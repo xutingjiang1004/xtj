@@ -936,9 +936,10 @@
                     if (d._ppOrientationHandler) { window.removeEventListener("orientationchange", d._ppOrientationHandler); d._ppOrientationHandler = null; }
                 }
                 d._cleanupPreview = _ppCleanupFn, d.addEventListener("pointerdown", function(e) {
+                    if (window.__xtjPhotoPreviewHotfixInstalled) return;
                     var n = e.target, i = n.closest(".pp-story, .pp-comments-panel, .photo-preview-close, .pp-nav-arrow, .pp-zoom-btn, .pp-info-btn, .pp-share-btn, .pp-rotate-btn, .pp-delete-btn, .pp-error-retry"), a = n.closest(".pp-info-modal-content, .pp-download-confirm-content"), r = n.closest(".pp-info-modal, .pp-download-confirm-overlay"), l = E;
-                    if (I && (clearTimeout(I), I = null), P && (clearTimeout(P), P = null), i || l) e.stopPropagation(); else if (a) e.stopPropagation(); else {
-                        r && e.stopPropagation(), Date.now(), b = e.clientX, L = e.clientY, x = 0;
+                    if (I && (clearTimeout(I), I = null), P && (clearTimeout(P), P = null), i || l) e.stopPropagation(); else if (a || r) e.stopPropagation(); else {
+                        Date.now(), b = e.clientX, L = e.clientY, x = 0;
                         var d = e.pointerId, p = {
                             x: e.clientX,
                             y: e.clientY
@@ -988,6 +989,7 @@
                         } : (B.isActive = !0, B.dy = 0, B.scale = 1, B.opacity = 1);
                     }
                 }), d.addEventListener("pointermove", function(e) {
+                    if (window.__xtjPhotoPreviewHotfixInstalled) return;
                     if (0 !== m.size) {
                         var t = e.clientX - b, p = e.clientY - L;
                         (x = Math.abs(t) + Math.abs(p)) > 15 && P && (clearTimeout(P), P = null);
@@ -1028,12 +1030,13 @@
                         }
                     }
                 }), d.addEventListener("pointerup", function(e) {
+                    if (window.__xtjPhotoPreviewHotfixInstalled) return;
                     P && (clearTimeout(P), P = null);
                     var t = e.target, r = t.closest(".photo-preview-close, .pp-nav-arrow, .pp-zoom-btn, .pp-info-btn, .pp-share-btn, .pp-rotate-btn, .pp-delete-btn, .pp-story, .pp-comments-panel"), s = t.closest(".pp-info-modal-content, .pp-download-confirm-content"), h = t.closest(".pp-info-modal, .pp-download-confirm-overlay");
-                    if (r || E) return e.stopPropagation(), m.clear(), y = null, void (B.isActive = !1);
-                    if (s) return e.stopPropagation(), m.clear(), y = null, void (B.isActive = !1);
+                    if (r || E) return e.stopPropagation(), m.clear(), y = null, d.style.opacity = "", d.style.transition = "", void (B.isActive = !1);
+                    if (s) return e.stopPropagation(), m.clear(), y = null, d.style.opacity = "", d.style.transition = "", void (B.isActive = !1);
                     if (h) {
-                        e.stopPropagation(), m.clear(), y = null, B.isActive = !1;
+                        e.stopPropagation(), m.clear(), y = null, B.isActive = !1, d.style.opacity = "", d.style.transition = "";
                         var b = document.getElementById("ppInfoModal");
                         b && "none" !== b.style.display && window.closePhotoInfo();
                         var L = document.getElementById("ppDownloadConfirmModal");
@@ -1088,11 +1091,12 @@
                         }
                     }
                 }), d.addEventListener("pointercancel", function(e) {
+                    if (window.__xtjPhotoPreviewHotfixInstalled) return;
                     // 仅删除被 cancel 的指针，保留其他手指的状态，避免双指缩放卡死
                     if (P && (clearTimeout(P), P = null), m.delete(e.pointerId), v = null, y = null, B.isActive) {
                         var t = document.getElementById("photoPreviewImage");
                         t && (d.style.transition = "opacity 0.3s cubic-bezier(0.25, 1, 0.4, 1)", t.style.transition = "transform 0.3s cubic-bezier(0.25, 1, 0.4, 1)",
-                        d.style.opacity = 1, t.style.transform = ""), B.isActive = !1;
+                        d.style.opacity = "", t.style.transform = ""), B.isActive = !1;
                     }
                     o.scale <= 1.01 && A(0);
                 });
@@ -1139,7 +1143,7 @@
                 }
             }
             _._openOrigin = D, _._openOriginImg = W,
-            _.classList.add("active"), document.body.classList.add("photo-previewing"), _.style.opacity = "1",
+            _.classList.add("active"), document.body.classList.add("photo-previewing"), _.style.transition = "", _.style.opacity = window.__xtjPhotoPreviewHotfixInstalled ? "" : "1",
             M(), s && (s.style.transition = "none", s.style.transform = "translateX(" + -a + "px)");
             j(b), F(b);
             var J = document.getElementById("photoPreviewImage"), Q = !1, $ = null, ee = (_._openLoadGen || 0) + 1;
@@ -1194,6 +1198,7 @@
                     setTimeout(function() {
                         if (!J || !J.isConnected || J._ppUrl !== S.imageUrl) return;
                         if (J.style.transform || J.style.borderRadius) { J.style.transition = ""; J.style.transform = ""; J.style.transformOrigin = ""; J.style.borderRadius = ""; }
+                        if (_ && _.classList.contains("active") && !_.classList.contains("pp-transition-closing") && window.__xtjPhotoPreviewHotfixInstalled) { _.style.transition = ""; _.style.opacity = ""; }
                     }, 600);
                 } else if (hasThumb) {
                     // ★ 2026-09-23 原图提速：原先走 fetch→Blob→objectURL，必须等原图 100%

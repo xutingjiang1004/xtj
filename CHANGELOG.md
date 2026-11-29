@@ -1,5 +1,16 @@
 # 更新日志
 
+## 2026-11-29 照片预览修复与小猫 AI 双额度重构及扣费精准化
+
+- **全屏照片预览「照片详情（i）」统一为通透半透明（消除开合模糊跳变）**：`xtjMorph` 打开动画期间临时关闭 `backdrop-filter`，动画落定后恢复 `blur(22px)` 导致「弹出时透明、停下后骤然变糊」；现将 `css/style.css` 与 `css/photo-preview.css` 中 `#photoPreviewOverlay .pp-info-modal-content` 统一为 `rgba(14, 19, 27, 0.48)` + `backdrop-filter: none`，帖子图与照片墙预览在浅/深色模式及动画全周期保持一致通透质感。
+- **修复照片墙全屏预览半透明卡死并透出底层整站页面**：根因为 `js/photo-wall/preview.js` 旧指针监听在 `preview-hotfix.js` 已接管时仍在运行，触摸 `.pp-info-modal` 遮罩时未 `return` 而误触发旧下拉关闭并向 `#photoPreviewOverlay` 写入内联 `style.opacity`（约 0.5），松手关闭信息窗后未复位且热修复仅重置 CSS 变量 `--pp-overlay-opacity`；现让旧监听在热修复接管后直接让位并修复独立模式遮罩早退，同时在 `js/photo-wall/preview-hotfix.js` 各重置/关闭/取消入口显式清理内联 `root.style.opacity` 与 `transition`，并修复拖过控件时中断活跃手势的问题。
+- **修复小猫 AI token 与双窗口额度计算、扣费失真及同步滞后**：
+  - 修复 `render-api/server.js` 中 `getEffectiveQuotaForContext`、`enforceAiChatAccessForContext`、`recordAiTurnUsageForContext` 全部三处**参数错位 bug**（此前漏传 `userName` 导致登录用户被当游客查额、流式对话把 `usage` 当成 `userName` 传入并仅按兜底扣 **1 token**、跳过 V4 Pro 3× 倍率、游客 IP 3× 上限与字段名 `window_5h_remaining`/`window_week_remaining` 错配，且未跳过已预扣的第三方搜索计数）；补充 3 次扣费重试与 `recordAbortedStreamUsage` 的 `quotaCtx` 透传。
+  - 修复 `/api/agent/chat/stream` 缺失 `stream_options: { include_usage: true }` 且在收到 `finish_reason` 时立即 `break` 丢弃上游末尾 `usage` 帧的问题，改用 `foldRoundUsageIntoStream()` 按轮次无重复精确累加（含缓存命中与推理 token，并在 `finish_reason` 后短促等待尾包不阻塞收尾）；同步修复 `callDeepSeek` 丢弃 `reasoning_tokens` 及 `normalizeQuotaPayload` 在额度禁用（`0`）/无限（`-1`）时的百分比计算。
+  - 修复前端 `js/ai-agent.js` 中 `applyQuota` 字段拼写错误（`window_7d_reset_at` → `window_week_reset_at`）、引入单调序号 `S._quotaSeq` 防止在途旧 `/quota` 响应回滚 SSE `done` 刚下发的最新额度、允许 `fetchAiQuota(true)` 绕过非强制去重，并在流中断/超时/取消及深入研究结束或中止后自动补刷额度。
+- **重构小猫 AI 双窗口额度卡 UI**：移除 `#aiQuotaWeekWrap` 临时 DOM 拼接与冗长括号文案，改为原生双进度条卡片（头部 `AI 额度` + `V4 Pro 3×` 激活态标签 + 档位徽章，5 小时滚动窗口倒计时与本周周一重置双行表格式数字对齐，底部独立搜索额度状态条），在 `css/ai-agent.css` 与 `css/ai-assistant-features.css` 统一浅/深色配色并恢复警告/危险色与有消耗最小可见宽度。
+- 新增回归与运行时测试：`tests/quota-and-photo-preview-2026-11-29.test.js`。
+
 ## 2026-11-28 八项交互、深色视觉统一与加载速度优化
 
 - **小猫 AI 保留底部导航栏 & 修复冷启动白底白字骨架屏**：`window.__xtjOpenAiChat` 在冷启动阶段即把 `#panelAiChat` 归位至 `.app-container` 同一堆叠上下文（与 iOS `html.xtj-ios-viewport` 下底部 Dock 保持一致层级），并改由 CSS 类 `.ai-chat-skeleton` 跟随浅/深色主题（深色 `#0b0b10`）且为底部 Dock 预留 92px 底部空间；模块加载完成后若仍停留在 `ai-chat` tab，改走 `__xtjOpenAiChatFromDock()` 保持 Dock 模式；同步收敛深色模式下小猫 AI 顶栏/底栏为中性暗色。

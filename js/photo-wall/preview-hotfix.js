@@ -388,6 +388,9 @@
     if (root) {
       if (animate) toggleTimedClass(root, 'pp-animate-root', 240);
       else root.classList.remove('pp-animate-root');
+      // 清除可能被旧路径或中断手势残留的内联 opacity/transition，确保完全由 --pp-overlay-opacity 控制
+      root.style.opacity = '';
+      root.style.transition = '';
       setPreviewVars({ '--pp-overlay-opacity': 1 });
     }
     applyImageTransform(animate);
@@ -1087,7 +1090,14 @@
     var modal = infoModal();
     var root = overlay();
     state.infoOpen = false;
-    if (root) root.classList.remove('pp-info-open');
+    if (root) {
+      root.classList.remove('pp-info-open');
+      if (root.classList.contains('active') && !root.classList.contains('pp-transition-closing')) {
+        root.style.opacity = '';
+        root.style.transition = '';
+        setPreviewVars({ '--pp-overlay-opacity': 1 });
+      }
+    }
     if (!modal) return;
     modal.setAttribute('aria-hidden', 'true');
     if (modal.__xtjInfoCloseTimer) {
@@ -1226,7 +1236,11 @@
     state.forceClosing = true;
     // Hide before cancelling fill-forwards animations, so cleanup cannot reveal
     // the opaque fullscreen preview for a final frame.
-    if (root) root.classList.remove('active');
+    if (root) {
+      root.classList.remove('active');
+      root.style.opacity = '';
+      root.style.transition = '';
+    }
     clearCloseFallbackTimer();
     // ★ 关闭预览时清除单击延迟关闭定时器，避免关闭后再次触发二次 close
     if (state.singleTapCloseTimer) { clearTimeout(state.singleTapCloseTimer); state.singleTapCloseTimer = 0; }
@@ -1461,7 +1475,9 @@
     }, true);
 
     surface.addEventListener('pointermove', function (event) {
-      if (isControl(event.target) || isModalOpen()) return;
+      if (isModalOpen()) return;
+      var isTrackingPointer = (event.pointerType === 'touch' && state.pointers.has(event.pointerId)) || (event.pointerType !== 'touch' && state.mouseDown);
+      if (!isTrackingPointer && isControl(event.target)) return;
       if (state.activePointerId == null && event.pointerType !== 'touch') return;
       if (event.pointerType === 'touch' && !state.pointers.has(event.pointerId)) return;
       if (event.pointerType !== 'touch' && !state.mouseDown) return;
@@ -1983,7 +1999,7 @@
   function reducedMotion(){return document.documentElement.getAttribute('data-xtj-motion')==='off'||(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);}
   function cancelPreviewMotion(){
     motionEpoch++;motionAnimations.forEach(function(animation){animation.cancel();});motionAnimations=[];motionClosing=false;
-    var root=overlay();if(root)root.classList.remove('pp-transition-closing','pp-motion-active');
+    var root=overlay();if(root){root.classList.remove('pp-transition-closing','pp-motion-active');root.style.opacity='';root.style.transition='';}
   }
   function originForCurrent(){
     var photo=activePhoto(),grid=document.getElementById('photoGrid'),root=overlay(),node=null;

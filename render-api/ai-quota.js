@@ -151,12 +151,16 @@ function normalizeQuotaPayload(raw) {
     window_5h_used: raw.window_5h_used != null ? Math.max(0, Number(raw.window_5h_used) || 0) : null,
     window_5h_limit: raw.window_5h_limit != null ? Number(raw.window_5h_limit) : null,
     window_5h_remaining: raw.window_5h_remaining != null ? Number(raw.window_5h_remaining) : null,
-    window_5h_percent: (Number(raw.window_5h_limit) > 0) ? Math.min(100, Math.round((Math.max(0, Number(raw.window_5h_used) || 0) * 1000) / Number(raw.window_5h_limit)) / 10) : (typeof raw.window_5h_percent === 'number' ? Math.min(100, Number(raw.window_5h_percent)) : null),
+    window_5h_percent: raw.window_5h_limit != null
+      ? (Number(raw.window_5h_limit) < 0 ? 0 : (Number(raw.window_5h_limit) === 0 ? 100 : Math.min(100, Math.round((Math.max(0, Number(raw.window_5h_used) || 0) * 1000) / Number(raw.window_5h_limit)) / 10)))
+      : (typeof raw.window_5h_percent === 'number' ? Math.min(100, Math.max(0, Number(raw.window_5h_percent))) : null),
     window_5h_reset_at: raw.window_5h_reset_at || null,
     window_week_used: raw.window_week_used != null ? Math.max(0, Number(raw.window_week_used) || 0) : null,
     window_week_limit: raw.window_week_limit != null ? Number(raw.window_week_limit) : null,
     window_week_remaining: raw.window_week_remaining != null ? Number(raw.window_week_remaining) : (tokensUnlimited ? -1 : null),
-    window_week_percent: (Number(raw.window_week_limit) > 0) ? Math.min(100, Math.round((Math.max(0, Number(raw.window_week_used) || 0) * 1000) / Number(raw.window_week_limit)) / 10) : (typeof raw.window_week_percent === 'number' ? Math.min(100, Number(raw.window_week_percent)) : null),
+    window_week_percent: raw.window_week_limit != null
+      ? (Number(raw.window_week_limit) < 0 ? 0 : (Number(raw.window_week_limit) === 0 ? 100 : Math.min(100, Math.round((Math.max(0, Number(raw.window_week_used) || 0) * 1000) / Number(raw.window_week_limit)) / 10)))
+      : (typeof raw.window_week_percent === 'number' ? Math.min(100, Math.max(0, Number(raw.window_week_percent))) : null),
     window_week_reset_at: raw.window_week_reset_at || null,
     exhausted_window: raw.exhausted_window || null
   };
@@ -164,7 +168,7 @@ function normalizeQuotaPayload(raw) {
 
 function getTokenQuotaErrorMessage(reason, quota) {
   if (reason === 'token_limit_week') return '本周 AI 额度已用完，开通 Pro 可获得更高每周额度';
-  if (reason === 'token_limit_5h') return '当前 5 小时 AI 额度已用完，请稍后再试或开通 Pro 获得更高额度';
+  if (reason === 'token_limit_5h' || reason === 'token_limit') return '当前 5 小时 AI 额度已用完，请稍后再试或开通 Pro 获得更高额度';
   if (reason === 'search_limit') return '今日第三方网页搜索次数已达上限，仍可用模型内置搜索；开通 Pro 可无限第三方搜索';
   if (reason === 'quota_unavailable') return '额度服务暂不可用，请稍后重试';
   if (reason === 'no_user') return '请先登录后再使用小猫 AI';
@@ -183,7 +187,7 @@ function getTokenQuotaErrorMessage(reason, quota) {
 //      都用不了），等于把用户锁死而不是回退默认。
 //   2) Number(true) === 1 → 布尔 true 变成"每天 1 token"。
 //   3) Number('0x10') === 16、Number('1e5') === 100000 → 非十进制字面量被当合法数字。
-//   现改为：仅接受 nu, subject_key: raw.subject_key || null, is_guest: raw.is_guest === true, week_key: raw.week_key || null, window_5h_used: raw.window_5h_used != null ? Math.max(0, Number(raw.window_5h_used) || 0) : tokensUsed, window_5h_limit: raw.window_5h_limit != null ? Number(raw.window_5h_limit) : tokensLimit, window_5h_remaining: raw.window_5h_remaining != null ? Number(raw.window_5h_remaining) : tokensRemaining, window_5h_reset_at: raw.window_5h_reset_at || null, window_week_used: raw.window_week_used != null ? Math.max(0, Number(raw.window_week_used) || 0) : tokensUsed, window_week_limit: raw.window_week_limit != null ? Number(raw.window_week_limit) : (isPro ? PRO_WEEK_TOKEN_LIMIT : FREE_WEEK_TOKEN_LIMIT), window_week_remaining: raw.window_week_remaining != null ? Number(raw.window_week_remaining) : (tokensUnlimited ? -1 : Math.max(0, (isPro ? PRO_WEEK_TOKEN_LIMIT : FREE_WEEK_TOKEN_LIMIT) - tokensUsed)), window_week_reset_at: raw.window_week_reset_at || null, exhausted_window: raw.exhausted_window || nullmber 类型或**纯十进制数字字符串**；其余一律 null（用默认额度）。
+//   现改为：仅接受 number 类型或**纯十进制数字字符串**；其余一律 null（用默认额度）。
 //   保留 0 与 -1 两个语义值：search 的 0 = 禁用搜索、-1 = 无限（054 迁移语义）。
 function normalizeDailyLimit(value) {
   if (value === null || value === undefined) return null;

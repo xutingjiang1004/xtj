@@ -695,7 +695,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     _quotaFetchFailed: false,
     _quotaTimer: null,
     _quotaInflight: null,
-    _quotaInflightStartedAt: 0
+    _quotaInflightStartedAt: 0,
+    _quotaSeq: 0
   };
 
   // ★ D-L2：配额缓存窗口统一常量 20000ms。三处原值：fetchAiQuota 内
@@ -781,25 +782,30 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
     var descText = '额度已刷新，可立即使用';
     if (quota) {
-      var dTokLim = Number(quota.tokens_limit);
-      var dTokUnlim = dTokLim === -1;
-      var dLimit = dTokUnlim ? -1 : (dTokLim || PRO_TOKEN_DEFAULT);
+      var d5hRaw = quota.window_5h_limit != null ? quota.window_5h_limit : quota.tokens_limit;
+      var d5hLim = Number(d5hRaw);
+      var d5hUnlim = d5hLim === -1;
+      var dWkRaw = quota.window_week_limit != null ? quota.window_week_limit : (d5hUnlim ? -1 : (d5hLim || PRO_TOKEN_DEFAULT) * 10);
+      var dWkLim = Number(dWkRaw);
+      var dWkUnlim = dWkLim === -1;
       var dSearchUnlim = quota.search_unlimited === true || Number(quota.search_limit) < 0;
       var dSearchLimit = Number(quota.search_limit);
-      descText = (dTokUnlim ? 'Token 无限' : ('每日 ' + formatTokenCount(dLimit) + ' tokens'))
-        + (dSearchUnlim ? ' · 无限搜索' : (' · 搜索 ' + Math.max(0, dSearchLimit) + ' 次/日'));
+      var tokSummary = (d5hUnlim && dWkUnlim)
+        ? 'Token 无限'
+        : ('5h ' + (d5hUnlim ? '无限' : formatTokenCount(d5hLim || PRO_TOKEN_DEFAULT)) + ' · 周 ' + (dWkUnlim ? '无限' : formatTokenCount(dWkLim || (PRO_TOKEN_DEFAULT * 10))));
+      descText = tokSummary + (dSearchUnlim ? ' · 无限搜索' : (' · 搜索 ' + Math.max(0, dSearchLimit) + ' 次/日'));
     }
 
     var quotaLine = '';
     if (quota) {
-      var tokLim = Number(quota.tokens_limit);
+      var tokLim = Number(quota.window_5h_limit != null ? quota.window_5h_limit : quota.tokens_limit);
       var tokUnlim = tokLim === -1;
       var limit = tokUnlim ? -1 : (tokLim || PRO_TOKEN_DEFAULT);
-      var used = Number(quota.tokens_used) || 0;
+      var used = Number(quota.window_5h_used != null ? quota.window_5h_used : quota.tokens_used) || 0;
       var remain = tokUnlim ? -1 : Math.max(0, limit - used);
       quotaLine = tokUnlim
-        ? '今日已用 ' + formatTokenCount(used) + ' · 无限额度'
-        : '今日可用 ' + formatTokenCount(remain) + ' / ' + formatTokenCount(limit);
+        ? '本窗口已用 ' + formatTokenCount(used) + ' · 无限额度'
+        : '5 小时可用 ' + formatTokenCount(remain) + ' / ' + formatTokenCount(limit);
     }
 
     overlay.innerHTML =
@@ -870,10 +876,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var _prevQuota = S.quota;
     var _mergedQuota = Object.assign(defaultQuotaShape(), _prevQuota || {});
     Object.keys(quota).forEach(function(k) { if (quota[k] !== null && quota[k] !== undefined) _mergedQuota[k] = quota[k]; });
-    ['exhausted_window', 'window_5h_reset_at', 'window_7d_reset_at'].forEach(function(k) {
+    ['exhausted_window', 'window_5h_reset_at', 'window_week_reset_at'].forEach(function(k) {
       if (Object.prototype.hasOwnProperty.call(quota, k) && quota[k] === null) _mergedQuota[k] = null;
     });
+    if (quota.window_5h_used != null && quota.tokens_used == null) _mergedQuota.tokens_used = quota.window_5h_used;
+    if (quota.window_5h_limit != null && quota.tokens_limit == null) _mergedQuota.tokens_limit = quota.window_5h_limit;
     if (quota.can_chat === true && !quota.exhausted_window) _mergedQuota.exhausted_window = null;
+    S._quotaSeq = (S._quotaSeq || 0) + 1;
     S.quota = _mergedQuota;
     S.quotaFetchedAt = Date.now();
     S._quotaFetchFailed = false;
@@ -926,13 +935,17 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (!force && S.quota && (Date.now() - S.quotaFetchedAt) < AI_QUOTA_CACHE_MS) {
       return S.quota;
     }
-    if (S._quotaInflight && (Date.now() - S._quotaInflightStartedAt) < AI_QUOTA_CACHE_MS) return S._quotaInflight;
+    if (!force && S._quotaInflight && (Date.now() - S._quotaInflightStartedAt) < AI_QUOTA_CACHE_MS) return S._quotaInflight;
     S._quotaInflightStartedAt = Date.now();
+    var reqSeq = (S._quotaSeq = (S._quotaSeq || 0) + 1);
     var quotaOwner = customModelIdentity();
     var inflight = (async function() {
       try {
         var r = await apiRequest('GET', '/quota');
         if (!customModelIdentityCurrent(quotaOwner)) return null;
+        // 若请求在途期间已有更新的额度落袋（例如 SSE done 刚回传扣费后额度或新的强制刷新），
+        // 丢弃本次旧快照，避免把已扣减的新额度回滚成旧值。
+        if (reqSeq < (S._quotaSeq || 0)) return S.quota;
         var payload = r && r.data ? r.data : null;
         if (r && r.ok && payload && payload.quota) {
           applyQuota(payload.quota);
@@ -8737,6 +8750,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       renderResearchResult();
       if (answer.trim() && progressCard.isConnected && !controller.signal.aborted && window.XTJHaptics) window.XTJHaptics.play('success');
       if (result && result.quota) applyQuota(result.quota);
+      else { try { fetchAiQuota(true); } catch (_) {} }
       if (!chatMode && result && result.conversation_id && !S.dtConversationId) { S.dtConversationId = result.conversation_id; saveDtConvId(); }
       // ★ 复查修复（R4）：游客窗口内研究结果本就不落库（saved:false 属预期），
       //   报告已正常返回，不应再标红成 interrupted。只有登录用户保存失败才提示。
@@ -8748,11 +8762,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var errMsg = (err && err.message) || '研究失败';
       var cardState = (progressCard && progressCard._researchState) ? progressCard._researchState.state : null;
       if ((err && err.cancelled) || cardState === 'cancelled') {
-        // 用户点击停止/取消: 卡片已由 cancelDeepThink 置为 cancelled
+        // 用户点击停止/取消: 卡片已由 cancelDeepThink 置为 cancelled；补刷服务端已扣减的额度
+        setTimeout(function() { try { fetchAiQuota(true); } catch (_) {} }, 500);
         console.warn('[AI] Tavily research cancelled:', errMsg);
         return 'done';
       }
       if (err && err.tavilyTimeout) {
+        setTimeout(function() { try { fetchAiQuota(true); } catch (_) {} }, 500);
         console.warn('[AI] Tavily research timeout:', errMsg);
         if (isResearchCard(progressCard) && cardState !== 'cancelled') {
           markResearchCardOutcome(progressCard, 'timeout', '超过 ' + Math.round(RESEARCH_IDLE_TIMEOUT_MS / 1000) + ' 秒未收到新数据，本次研究已停止。');
@@ -9890,6 +9906,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }, dtSettings.custom || {}));
 
     var aborted = false;
+    var quotaAppliedInTurn = false;
     var aiContent = '';
     var finalMeta = null;
     var finalModel = '';
@@ -11749,6 +11766,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
 
     var aborted = false;
+    var quotaAppliedInTurn = false;
     // ★ A-H3：SSE 溢出截断标记。单行事件 >2MB 被丢弃、或未闭合缓冲 >4MB
     //   被迫中断时置位；收尾据此保留已收内容并提示，而不是整条删掉无提示。
     var sseTruncated = false;
@@ -13932,7 +13950,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           
           if (evt.type === 'error') {
             hideAssistantTyping();
-            if (evt.quota) { try { applyQuota(evt.quota); } catch (_) {} }
+            if (evt.quota) { try { applyQuota(evt.quota); quotaAppliedInTurn = true; } catch (_) {} }
             var errMsg = evt.error || 'AI 调用失败';
             // ★★★ 2026-09-17 修复（P1「内置模型回复时误报 AI 连接中断」）：
             //   症状：内置模型调用失败时，用户有时看到"AI 连接中断，请稍后重试"
@@ -14209,8 +14227,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               if (typeof evt.reasoning === 'string' && (!aiReasoning.trim() || evt.reasoning.indexOf(aiReasoning) === 0)) {
                 aiReasoning = evt.reasoning.slice(0,200000);
               }
-              if (evt.quota) applyQuota(evt.quota);
-              else fetchAiQuota(true);
+              if (evt.quota) { applyQuota(evt.quota); quotaAppliedInTurn = true; }
+              else { fetchAiQuota(true); quotaAppliedInTurn = true; }
             } catch (e) {}
             
             // Sanitized final content was already selected above. Let the same
@@ -14494,6 +14512,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     
     } finally {
+      // 若本轮已产生上游调用但未通过 SSE done/error 收到最新额度（例如用户中途停止、超时、断连或非流式兜底），
+      // 延迟 450ms 强制同步一次，让后端 recordAbortedStreamUsage 落库后的最新双窗口额度立刻反映到界面。
+      if (!quotaAppliedInTurn && !sendCustomCfg && (doneReceived || aiContent || aiReasoning || aborted || timedOut)) {
+        var _qDelay = doneReceived ? 0 : 450;
+        setTimeout(function() { try { fetchAiQuota(true); } catch (_) {} }, _qDelay);
+      }
       // 无论正常收尾还是任意早退 return，都在此统一释放共享控制器，杜绝泄漏
       if (sharedCtrl) {
         if (sharedAbortHandler && typeof sharedCtrl.signal.removeEventListener === 'function') {
@@ -16240,17 +16264,46 @@ function showChatMessages() {
       '<div class="ai-plus-panel-content">' +
         '<div class="ai-menu-heading"><span>对话工具</span><button type="button" class="ai-menu-close" data-action="close-panel" aria-label="关闭更多选项"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>' +
         '<div class="ai-panel-page is-active" id="aiPanelPrimary" data-page="primary">' +
-          '<div class="ai-quota-card" id="aiQuotaCard" role="status" aria-live="polite">' +
+          '<div class="ai-quota-card is-loading" id="aiQuotaCard" role="status" aria-live="polite">' +
             '<div class="ai-quota-card-head">' +
-              '<span class="ai-quota-card-title">AI 额度</span>' +
+              '<div class="ai-quota-head-left">' +
+                '<span class="ai-quota-card-title">AI 额度</span>' +
+                '<span class="ai-quota-rate-pill" id="aiQuotaRatePill" title="V4 Pro 按 3 倍 token 折算">V4 Pro 3×</span>' +
+              '</div>' +
               '<span class="ai-quota-plan-badge" id="aiQuotaPlanBadge">免费</span>' +
             '</div>' +
-            '<div class="ai-quota-bar" aria-hidden="true"><i id="aiQuotaBarFill"></i></div>' +
-            '<div class="ai-quota-meta">' +
-              '<span id="aiQuotaTokenText">加载中…</span>' +
-              '<span id="aiQuotaPercentText">—</span>' +
+            '<div class="ai-quota-meters">' +
+              '<div class="ai-quota-meter" id="aiQuota5hWrap">' +
+                '<div class="ai-quota-meter-head">' +
+                  '<div class="ai-quota-meter-label">' +
+                    '<span class="ai-quota-window-name">5 小时</span>' +
+                    '<span class="ai-quota-window-reset" id="aiQuota5hReset"></span>' +
+                  '</div>' +
+                  '<div class="ai-quota-meter-nums">' +
+                    '<span class="ai-quota-token-text" id="aiQuotaTokenText">5小时: 加载中…</span>' +
+                    '<span class="ai-quota-pct-pill" id="aiQuotaPercentText">—</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="ai-quota-bar" aria-hidden="true"><i id="aiQuotaBarFill"></i></div>' +
+              '</div>' +
+              '<div class="ai-quota-meter" id="aiQuotaWeekWrap">' +
+                '<div class="ai-quota-meter-head">' +
+                  '<div class="ai-quota-meter-label">' +
+                    '<span class="ai-quota-window-name">本周</span>' +
+                    '<span class="ai-quota-window-reset" id="aiQuotaWeekReset"></span>' +
+                  '</div>' +
+                  '<div class="ai-quota-meter-nums">' +
+                    '<span class="ai-quota-token-text" id="aiQuotaWeekText">本周: 加载中…</span>' +
+                    '<span class="ai-quota-pct-pill" id="aiQuotaWeekPercentText">—</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="ai-quota-bar" aria-hidden="true"><i id="aiQuotaWeekBarFill"></i></div>' +
+              '</div>' +
             '</div>' +
-            '<div class="ai-quota-search-line" id="aiQuotaSearchLine">搜索 —</div>' +
+            '<div class="ai-quota-foot">' +
+              '<span class="ai-quota-search-dot" id="aiQuotaSearchDot" aria-hidden="true"></span>' +
+              '<div class="ai-quota-search-line" id="aiQuotaSearchLine">网页搜索：加载中…</div>' +
+            '</div>' +
           '</div>' +
           '<div class="ai-panel-menu-list" role="group" aria-label="功能选项">' +
             '<div class="ai-panel-group">' +
@@ -16527,6 +16580,8 @@ function showChatMessages() {
         else sum.textContent = modelLabels[S.selectedModel] || S.selectedModel;
         if (flash) flashPanelValue(sum);
       }
+      var ratePill = panelShell.querySelector('#aiQuotaRatePill');
+      if (ratePill) ratePill.classList.toggle('is-active', /pro/i.test(String(S.selectedModel || '')));
       // ★ 2026-09-24（课题④）：自定义模型增删后，同步刷新深入研究页的模型下拉，
       //   否则用户在小猫AI 里新加的第三方模型，研究板块选不到。
       try { refreshResearchModelOptions(document.getElementById('panelDeepThink')); } catch (eRmo) {}
@@ -16615,49 +16670,121 @@ function showChatMessages() {
       }
     }
     function renderQuotaUI() {
+      var card = panelShell.querySelector('#aiQuotaCard');
+      var ratePill = panelShell.querySelector('#aiQuotaRatePill');
+      if (ratePill) ratePill.classList.toggle('is-active', /pro/i.test(String(S.selectedModel || '')));
       // ★ 第二轮修复（额-2）：S.quota 为 null 表示从来没拉到过真实额度，
       //   不能把默认占位值（0/100k、0/1M、0/10）当真额度显示——用户发了
       //   消息也永远是 0%。没数据时显示“加载中”，并触发一次重拉。
       if (!S.quota) {
+        if (card) card.classList.add('is-loading');
         // ★ 第二轮修复（额-3）：拉取失败时显示“加载失败”，别永远“加载中”。
         var _quotaFailText = S._quotaFetchFailed ? '加载失败' : '加载中…';
         var _lf = panelShell.querySelector('#aiQuotaBarFill');
-        if (_lf) { _lf.style.width = '0%'; _lf.classList.remove('is-warn', 'is-danger'); }
+        if (_lf) { _lf.style.width = '0%'; _lf.classList.remove('is-warn', 'is-danger', 'has-usage'); }
         var _lt = panelShell.querySelector('#aiQuotaTokenText');
         if (_lt) _lt.textContent = '5小时: ' + _quotaFailText;
         var _lp = panelShell.querySelector('#aiQuotaPercentText');
-        if (_lp) _lp.textContent = '—';
+        if (_lp) { _lp.textContent = '—'; _lp.classList.remove('is-warn', 'is-danger'); }
+        var _lr5 = panelShell.querySelector('#aiQuota5hReset');
+        if (_lr5) _lr5.textContent = '';
         var _ls = panelShell.querySelector('#aiQuotaSearchLine');
         if (_ls) _ls.textContent = '网页搜索：' + _quotaFailText;
+        var _lsd = panelShell.querySelector('#aiQuotaSearchDot');
+        if (_lsd) _lsd.classList.remove('is-exhausted');
         var _lw = panelShell.querySelector('#aiQuotaWeekWrap');
         if (_lw) {
           var _lwt = _lw.querySelector('#aiQuotaWeekText');
           if (_lwt) _lwt.textContent = '本周: ' + _quotaFailText;
           var _lwp = _lw.querySelector('#aiQuotaWeekPercentText');
-          if (_lwp) _lwp.textContent = '—';
+          if (_lwp) { _lwp.textContent = '—'; _lwp.classList.remove('is-warn', 'is-danger'); }
+          var _lrw = _lw.querySelector('#aiQuotaWeekReset');
+          if (_lrw) _lrw.textContent = '';
           var _lwf = _lw.querySelector('#aiQuotaWeekBarFill');
-          if (_lwf) _lwf.style.width = '0%';
+          if (_lwf) { _lwf.style.width = '0%'; _lwf.classList.remove('is-warn', 'is-danger', 'has-usage'); }
         }
         updateSearchStatus();
         try { fetchAiQuota(false); } catch (eQuotaRetry) {}
         return;
       }
+      if (card) card.classList.remove('is-loading');
       var q = S.quota;
-      function fmtReset(iso) { if (!iso) return ''; var ms = Math.max(0, new Date(iso).getTime() - Date.now()); if (!isFinite(ms) || ms <= 0) return ''; var mins = Math.ceil(ms / 60000); var h = Math.floor(mins / 60), m = mins % 60; return (h > 0 ? (m > 0 ? h + 'h ' + m + 'm' : h + 'h') : (m + 'm')) + '后重置'; } var _rawUsed5h = q.window_5h_used != null ? q.window_5h_used : q.tokens_used; var _rawLimit5h = q.window_5h_limit != null ? q.window_5h_limit : q.tokens_limit; var used = Math.max(0, Number(_rawUsed5h) || 0); var tokensUnlimited = Number(_rawLimit5h) === -1; var limit = tokensUnlimited ? -1 : Math.max(1, Number(_rawLimit5h) || FREE_TOKEN_DEFAULT); var _rawPct5h = typeof q.window_5h_percent === 'number' ? q.window_5h_percent : q.tokens_percent; var pct = tokensUnlimited ? 0 : (typeof _rawPct5h === 'number' ? Math.min(100, Math.max(0, _rawPct5h)) : Math.min(100, Math.round((used * 1000) / limit) / 10));
+      function fmtReset(iso) {
+        if (!iso) return '';
+        var ms = Math.max(0, new Date(iso).getTime() - Date.now());
+        if (!isFinite(ms) || ms <= 0) return '';
+        var mins = Math.ceil(ms / 60000);
+        var h = Math.floor(mins / 60), m = mins % 60;
+        return (h > 0 ? (m > 0 ? h + 'h ' + m + 'm' : h + 'h') : (m + 'm')) + ' 后重置';
+      }
+      var _rawUsed5h = q.window_5h_used != null ? q.window_5h_used : q.tokens_used;
+      var _rawLimit5h = q.window_5h_limit != null ? q.window_5h_limit : q.tokens_limit;
+      var used = Math.max(0, Number(_rawUsed5h) || 0);
+      var tokensUnlimited = Number(_rawLimit5h) < 0;
+      var disabled5h = _rawLimit5h != null && Number(_rawLimit5h) === 0;
+      var limit = tokensUnlimited ? -1 : (disabled5h ? 0 : Math.max(1, Number(_rawLimit5h) || FREE_TOKEN_DEFAULT));
+      var _rawPct5h = typeof q.window_5h_percent === 'number' ? q.window_5h_percent : q.tokens_percent;
+      var pct = tokensUnlimited ? 0 : (disabled5h ? 100 : (typeof _rawPct5h === 'number' ? Math.min(100, Math.max(0, _rawPct5h)) : Math.min(100, Math.round((used * 1000) / limit) / 10)));
       var fill = panelShell.querySelector('#aiQuotaBarFill');
       var tokenText = panelShell.querySelector('#aiQuotaTokenText');
       var pctText = panelShell.querySelector('#aiQuotaPercentText');
+      var reset5hEl = panelShell.querySelector('#aiQuota5hReset');
       var searchLine = panelShell.querySelector('#aiQuotaSearchLine');
+      var searchDot = panelShell.querySelector('#aiQuotaSearchDot');
       var planBadge = panelShell.querySelector('#aiQuotaPlanBadge');
       var proTitle = panelShell.querySelector('#aiProCardTitle');
       var proDesc = panelShell.querySelector('#aiProCardDesc');
       var proBtn = panelShell.querySelector('#aiProOpenBtn');
       if (fill) {
         fill.style.width = pct + '%';
-        fill.classList.toggle('is-warn', pct >= 70 && pct < 92);
-        fill.classList.toggle('is-danger', pct >= 92);
+        fill.classList.toggle('has-usage', !tokensUnlimited && used > 0);
+        fill.classList.toggle('is-warn', !tokensUnlimited && pct >= 70 && pct < 92);
+        fill.classList.toggle('is-danger', (!tokensUnlimited && pct >= 92) || disabled5h);
       }
-      if (tokenText) { var _r5 = fmtReset(q.window_5h_reset_at); tokenText.textContent = (tokensUnlimited ? ('5小时: ' + formatTokenCount(used) + ' / 无限') : ('5小时: ' + formatTokenCount(used) + ' / ' + formatTokenCount(limit))) + (_r5 ? '（' + _r5 + '）' : ''); } if (pctText) pctText.textContent = pct + '%'; var _barTrack = fill && fill.parentElement; var _weekWrap = panelShell.querySelector('#aiQuotaWeekWrap'); if (!_weekWrap && _barTrack && _barTrack.parentElement) { _weekWrap = document.createElement('div'); _weekWrap.id = 'aiQuotaWeekWrap'; _weekWrap.style.marginTop = '8px'; _weekWrap.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:4px;opacity:.9;"><span id="aiQuotaWeekText"></span><span id="aiQuotaWeekPercentText"></span></div><div class="' + (_barTrack.className || '') + '"><div id="aiQuotaWeekBarFill" class="' + (fill ? fill.className.replace(/\bis-(warn|danger)\b/g, '').trim() : '') + '"></div></div>'; _barTrack.parentElement.insertBefore(_weekWrap, _barTrack.nextSibling); } if (_weekWrap) { var _wUsed = Math.max(0, Number(q.window_week_used) || 0); var _wRawLimit = q.window_week_limit != null ? q.window_week_limit : (tokensUnlimited ? -1 : limit * 10); var _wUnlimited = Number(_wRawLimit) === -1; var _wLimit = _wUnlimited ? -1 : Math.max(1, Number(_wRawLimit) || (limit * 10)); var _wPct = _wUnlimited ? 0 : (typeof q.window_week_percent === 'number' ? Math.min(100, Math.max(0, q.window_week_percent)) : Math.min(100, Math.round((_wUsed * 1000) / _wLimit) / 10)); var _wFill = _weekWrap.querySelector('#aiQuotaWeekBarFill'); var _wText = _weekWrap.querySelector('#aiQuotaWeekText'); var _wPctText = _weekWrap.querySelector('#aiQuotaWeekPercentText'); if (_wFill) { _wFill.style.width = _wPct + '%'; _wFill.classList.toggle('is-warn', _wPct >= 70 && _wPct < 92); _wFill.classList.toggle('is-danger', _wPct >= 92); } if (_wText) _wText.textContent = _wUnlimited ? ('本周: ' + formatTokenCount(_wUsed) + ' / 无限（周一00:00重置 · V4 Pro 3×）') : ('本周: ' + formatTokenCount(_wUsed) + ' / ' + formatTokenCount(_wLimit) + '（周一00:00重置 · V4 Pro 3×）'); if (_wPctText) _wPctText.textContent = _wPct + '%'; }
+      if (reset5hEl) {
+        var _r5 = fmtReset(q.window_5h_reset_at);
+        reset5hEl.textContent = tokensUnlimited ? '不限额' : (_r5 || (used > 0 ? '5h 滚动重置' : '未开始计窗'));
+      }
+      if (tokenText) {
+        tokenText.textContent = tokensUnlimited
+          ? (formatTokenCount(used) + ' / 无限')
+          : (formatTokenCount(used) + ' / ' + formatTokenCount(limit));
+      }
+      if (pctText) {
+        pctText.textContent = tokensUnlimited ? '无限' : (pct + '%');
+        pctText.classList.toggle('is-warn', !tokensUnlimited && pct >= 70 && pct < 92);
+        pctText.classList.toggle('is-danger', (!tokensUnlimited && pct >= 92) || disabled5h);
+      }
+      var _weekWrap = panelShell.querySelector('#aiQuotaWeekWrap');
+      if (_weekWrap) {
+        var _wUsed = Math.max(0, Number(q.window_week_used) || 0);
+        var _wRawLimit = q.window_week_limit != null ? q.window_week_limit : (tokensUnlimited ? -1 : (disabled5h ? 0 : limit * 10));
+        var _wUnlimited = Number(_wRawLimit) < 0;
+        var _wDisabled = _wRawLimit != null && Number(_wRawLimit) === 0;
+        var _wLimit = _wUnlimited ? -1 : (_wDisabled ? 0 : Math.max(1, Number(_wRawLimit) || (limit * 10)));
+        var _wPct = _wUnlimited ? 0 : (_wDisabled ? 100 : (typeof q.window_week_percent === 'number' ? Math.min(100, Math.max(0, q.window_week_percent)) : Math.min(100, Math.round((_wUsed * 1000) / _wLimit) / 10)));
+        var _wFill = _weekWrap.querySelector('#aiQuotaWeekBarFill');
+        var _wText = _weekWrap.querySelector('#aiQuotaWeekText');
+        var _wPctText = _weekWrap.querySelector('#aiQuotaWeekPercentText');
+        var _wReset = _weekWrap.querySelector('#aiQuotaWeekReset');
+        if (_wFill) {
+          _wFill.style.width = _wPct + '%';
+          _wFill.classList.toggle('has-usage', !_wUnlimited && _wUsed > 0);
+          _wFill.classList.toggle('is-warn', !_wUnlimited && _wPct >= 70 && _wPct < 92);
+          _wFill.classList.toggle('is-danger', (!_wUnlimited && _wPct >= 92) || _wDisabled);
+        }
+        if (_wReset) _wReset.textContent = _wUnlimited ? '不限额' : '周一 00:00 重置';
+        if (_wText) {
+          _wText.textContent = _wUnlimited
+            ? (formatTokenCount(_wUsed) + ' / 无限')
+            : (formatTokenCount(_wUsed) + ' / ' + formatTokenCount(_wLimit));
+        }
+        if (_wPctText) {
+          _wPctText.textContent = _wUnlimited ? '无限' : (_wPct + '%');
+          _wPctText.classList.toggle('is-warn', !_wUnlimited && _wPct >= 70 && _wPct < 92);
+          _wPctText.classList.toggle('is-danger', (!_wUnlimited && _wPct >= 92) || _wDisabled);
+        }
+      }
       // 搜索额度：只看 search_unlimited / search_limit，不要用 is_pro 一刀切成「无限」
       // （邀请码可给 Pro + 自定义每日搜索次数，例如 10 次/天）
       var searchUsed = Math.max(0, Number(q.search_used) || 0);
@@ -16671,6 +16798,9 @@ function showChatMessages() {
         } else {
           searchLine.textContent = '网页搜索：' + searchUsed + ' / ' + Math.max(0, searchLimit) + ' 次';
         }
+      }
+      if (searchDot) {
+        searchDot.classList.toggle('is-exhausted', !searchUnlimited && searchLimit >= 0 && searchUsed >= searchLimit);
       }
       if (planBadge) {
         planBadge.textContent = q.is_pro ? 'Pro' : ((q.is_guest || !window.currentUser) ? '游客' : '免费');
@@ -16699,7 +16829,7 @@ function showChatMessages() {
       var top = Math.max((viewport ? viewport.offsetTop : 0) + 8, header ? header.getBoundingClientRect().bottom + 8 : 0);
       panelShell.style.maxHeight = Math.max(80, bar.top - top - 10) + 'px';
       panelShell.style.overflowY = 'auto';
-      var panelW = Math.min(308, Math.max(268, bar.width - 16));
+      var panelW = Math.min(324, Math.max(276, bar.width - 16));
       panelShell.style.width = panelW + 'px';
       // 菜单左缘尽量贴 + 按钮
       var left = btnRect.left - bar.left;

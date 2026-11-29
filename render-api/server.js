@@ -8358,6 +8358,9 @@ async function callDeepSeek(messages, options) {
     prompt_tokens: 0,
     completion_tokens: 0,
     total_tokens: 0,
+    reasoning_tokens: 0,
+    reasoning_included_in_completion: true,
+    cached_tokens: 0,
     prompt_cache_hit_tokens: 0,
     prompt_cache_miss_tokens: 0
   };
@@ -9009,6 +9012,9 @@ async function callDeepSeek(messages, options) {
           totalUsage.total_tokens += data.usage.total_tokens || 0;
           if (typeof data.usage.prompt_cache_hit_tokens === 'number') totalUsage.prompt_cache_hit_tokens += data.usage.prompt_cache_hit_tokens;
           if (typeof data.usage.prompt_cache_miss_tokens === 'number') totalUsage.prompt_cache_miss_tokens += data.usage.prompt_cache_miss_tokens;
+          if (data.usage.prompt_tokens_details && typeof data.usage.prompt_tokens_details.cached_tokens === 'number') totalUsage.cached_tokens = (totalUsage.cached_tokens || 0) + data.usage.prompt_tokens_details.cached_tokens;
+          var _nrTok = (data.usage.completion_tokens_details && typeof data.usage.completion_tokens_details.reasoning_tokens === 'number') ? data.usage.completion_tokens_details.reasoning_tokens : (typeof data.usage.reasoning_tokens === 'number' ? data.usage.reasoning_tokens : 0);
+          if (_nrTok > 0) totalUsage.reasoning_tokens = (totalUsage.reasoning_tokens || 0) + _nrTok;
         }
         if (useThinking) {
           var r = message.reasoning_content;
@@ -9182,6 +9188,9 @@ async function callDeepSeek(messages, options) {
             totalUsage.total_tokens += noToolData.usage.total_tokens || 0;
             totalUsage.prompt_cache_hit_tokens += noToolData.usage.prompt_cache_hit_tokens || 0;
             totalUsage.prompt_cache_miss_tokens += noToolData.usage.prompt_cache_miss_tokens || 0;
+            if (noToolData.usage.prompt_tokens_details && typeof noToolData.usage.prompt_tokens_details.cached_tokens === 'number') totalUsage.cached_tokens = (totalUsage.cached_tokens || 0) + noToolData.usage.prompt_tokens_details.cached_tokens;
+            var _ntReas = (noToolData.usage.completion_tokens_details && typeof noToolData.usage.completion_tokens_details.reasoning_tokens === 'number') ? noToolData.usage.completion_tokens_details.reasoning_tokens : (typeof noToolData.usage.reasoning_tokens === 'number' ? noToolData.usage.reasoning_tokens : 0);
+            if (_ntReas > 0) totalUsage.reasoning_tokens = (totalUsage.reasoning_tokens || 0) + _ntReas;
           }
           if (noToolResp.ok && noToolData && noToolData.choices && noToolData.choices[0] && noToolData.choices[0].message) {
             var noToolMsg = noToolData.choices[0].message;
@@ -9273,13 +9282,18 @@ async function callDeepSeek(messages, options) {
     var usage = null;
     if (lastUsage) {
       // 用累计的 total（如果多轮）+ 最后一次的 cache 字段
-      var hit = typeof totalUsage.prompt_cache_hit_tokens === 'number' ? totalUsage.prompt_cache_hit_tokens : 0;
+      var hit = Math.max(
+        typeof totalUsage.prompt_cache_hit_tokens === 'number' ? totalUsage.prompt_cache_hit_tokens : 0,
+        typeof totalUsage.cached_tokens === 'number' ? totalUsage.cached_tokens : 0
+      );
       var miss;
       miss = Math.max(0, totalUsage.prompt_tokens - hit);
       usage = {
         prompt_tokens: totalUsage.prompt_tokens || lastUsage.prompt_tokens || 0,
         completion_tokens: totalUsage.completion_tokens || lastUsage.completion_tokens || 0,
         total_tokens: totalUsage.total_tokens || lastUsage.total_tokens || 0,
+        reasoning_tokens: totalUsage.reasoning_tokens || (lastUsage.completion_tokens_details && lastUsage.completion_tokens_details.reasoning_tokens) || lastUsage.reasoning_tokens || 0,
+        reasoning_included_in_completion: true,
         prompt_cache_hit_tokens: hit,
         prompt_cache_miss_tokens: miss,
 
@@ -11508,7 +11522,175 @@ async function checkAiUserRateLimit(userName) {
  * @param {string} userName
  * @param {{ needSearch?: boolean }} [opts]
  */
-const GUEST_IP_OVERRIDE_LIMITS = { free5h: aiQuota.FREE_5H_TOKEN_LIMIT * 3, freeWeek: aiQuota.FREE_WEEK_TOKEN_LIMIT * 3 }; function getGuestCookieSecret() { return process.env.GUEST_COOKIE_SECRET || API_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || 'xtj-guest-quota-v1'; } function signGuestId(id) { return id + '.' + crypto.createHmac('sha256', getGuestCookieSecret()).update(String(id)).digest('hex'); } function verifyGuestCookie(raw) { if (!raw || typeof raw !== 'string') return ''; var idx = raw.lastIndexOf('.'); if (idx <= 0) return ''; var id = raw.slice(0, idx), sig = raw.slice(idx + 1); if (!/^[a-f0-9]{32}$/i.test(id) || !/^[a-f0-9]{64}$/i.test(sig)) return ''; var expected = crypto.createHmac('sha256', getGuestCookieSecret()).update(id).digest('hex'); try { return crypto.timingSafeEqual(Buffer.from(sig, 'hex'), Buffer.from(expected, 'hex')) ? id : ''; } catch (_) { return ''; } } function parseCookieMap(h) { var m = {}; if (!h || typeof h !== 'string') return m; h.split(';').forEach(function(p) { var eq = p.indexOf('='); if (eq > 0) m[p.slice(0, eq).trim()] = decodeURIComponent(p.slice(eq + 1).trim()); }); return m; } function resolveQuotaContext(req, res) { if (req && req.userName) return { isGuest: false, userName: req.userName, primarySubject: 'user:' + String(req.userName).toLowerCase(), ipSubject: null }; var cookies = parseCookieMap(req && req.headers && req.headers.cookie); var guestId = verifyGuestCookie(cookies.xtj_guest_id); if (!guestId) { guestId = crypto.randomBytes(16).toString('hex'); if (res && !res.headersSent) { var isHttps = !!(req && (req.secure || String((req.headers && req.headers['x-forwarded-proto']) || '').split(',')[0].trim() === 'https')); var cv = 'xtj_guest_id=' + encodeURIComponent(signGuestId(guestId)) + '; Path=/; Max-Age=2592000; HttpOnly; ' + (isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax'); if (typeof res.append === 'function') res.append('Set-Cookie', cv); else res.setHeader('Set-Cookie', cv); } } var ipHash = crypto.createHmac('sha256', getGuestCookieSecret()).update(String(getClientIp(req) || 'unknown')).digest('hex').slice(0, 24); return { isGuest: true, userName: '', primarySubject: 'guest:' + guestId, ipSubject: 'ip:' + ipHash }; } async function getEffectiveQuotaForContext(ctx) { if (ctx && ctx.isGuest && guestAiPublicWindowOpen()) return aiQuota.normalizeQuotaPayload({ ok: true, is_guest: true, plan: 'free', is_pro: false, tokens_limit: -1, tokens_unlimited: true, tokens_remaining: -1, window_5h_limit: -1, window_5h_remaining: -1, window_week_limit: -1, window_week_remaining: -1, search_limit: -1, search_unlimited: true, search_remaining: -1, can_chat: true, can_search: true }); if (!ctx || !ctx.isGuest) return await aiQuota.getQuotaBySubject(ctx.primarySubject); var r = await Promise.all([aiQuota.getQuotaBySubject(ctx.primarySubject), aiQuota.getQuotaBySubject(ctx.ipSubject, GUEST_IP_OVERRIDE_LIMITS)]); var gQ = r[0], ipQ = r[1]; if (!ipQ) return gQ; if (!gQ) return ipQ; var g5 = Number(gQ.tokens_remaining_5h), ip5 = Number(ipQ.tokens_remaining_5h), gW = Number(gQ.tokens_remaining_week), ipW = Number(ipQ.tokens_remaining_week); return Object.assign({}, gQ, { tokens_remaining_5h: (Number.isFinite(g5) && Number.isFinite(ip5)) ? Math.min(g5, ip5) : gQ.tokens_remaining_5h, tokens_remaining_week: (Number.isFinite(gW) && Number.isFinite(ipW)) ? Math.min(gW, ipW) : gQ.tokens_remaining_week, tokens_remaining: (Number.isFinite(Number(gQ.tokens_remaining)) && Number.isFinite(Number(ipQ.tokens_remaining))) ? Math.min(Number(gQ.tokens_remaining), Number(ipQ.tokens_remaining)) : gQ.tokens_remaining }); } async function enforceAiChatAccessForContext(ctx, opts) { opts = opts || {}; /* GUEST-FREE 2026-11-19: 窗口内游客跳过全部配额RPC，DB故障也不拦截 */ if (ctx && ctx.isGuest && guestAiPublicWindowOpen()) return { allowed: true, reason: null, quota: null }; if (!ctx || !ctx.isGuest) { var results = await Promise.all([aiQuota.checkBeforeChatBySubject(ctx.primarySubject, !!opts.needSearch).catch(function() { return { allowed: false, reason: 'quota_unavailable', quota: null }; }), checkAiUserRateLimit(ctx.userName).catch(function() { return { allowed: false, reason: 'quota_unavailable' }; })]); var tokenGate = results[0] || {}, rl = results[1] || {}; if (tokenGate.allowed && opts.promptChars > 0) { var _q = tokenGate.quota || {}, _remain = Number(_q.tokens_remaining), _est = Math.ceil(Number(opts.promptChars) / 2); if (Number.isFinite(_remain) && _remain >= 0 && _est > _remain) return { allowed: false, reason: 'token_limit', quota: _q }; } if (!tokenGate.allowed) return tokenGate; if (!rl.allowed) return { allowed: false, reason: rl.reason || 'hourly_limit', quota: tokenGate.quota }; return { allowed: true, reason: null, quota: tokenGate.quota }; } var gates = await Promise.all([aiQuota.checkBeforeChatBySubject(ctx.primarySubject, !!opts.needSearch).catch(function() { return { allowed: false, reason: 'quota_unavailable', quota: null }; }), aiQuota.checkBeforeChatBySubject(ctx.ipSubject, !!opts.needSearch, GUEST_IP_OVERRIDE_LIMITS).catch(function() { return { allowed: false, reason: 'quota_unavailable', quota: null }; })]); if (!gates[0].allowed) return gates[0]; if (!gates[1].allowed) return gates[1]; return gates[0]; } async function recordAiTurnUsageForContext(ctx, usage, opts) { if (ctx && ctx.isGuest && guestAiPublicWindowOpen()) return null; if (!ctx || !ctx.isGuest) return await aiQuota.recordUsageBySubject(ctx.primarySubject, usage, opts); var r = await Promise.all([aiQuota.recordUsageBySubject(ctx.primarySubject, usage, opts), aiQuota.recordUsageBySubject(ctx.ipSubject, usage, opts, GUEST_IP_OVERRIDE_LIMITS).catch(function() { return null; })]); return r[0]; } async function enforceAiChatAccess(userName, opts) {
+const GUEST_IP_OVERRIDE_LIMITS = { free5h: aiQuota.FREE_5H_TOKEN_LIMIT * 3, freeWeek: aiQuota.FREE_WEEK_TOKEN_LIMIT * 3 };
+function getGuestCookieSecret() { return process.env.GUEST_COOKIE_SECRET || API_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || 'xtj-guest-quota-v1'; }
+function signGuestId(id) { return id + '.' + crypto.createHmac('sha256', getGuestCookieSecret()).update(String(id)).digest('hex'); }
+function verifyGuestCookie(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  var idx = raw.lastIndexOf('.');
+  if (idx <= 0) return '';
+  var id = raw.slice(0, idx), sig = raw.slice(idx + 1);
+  if (!/^[a-f0-9]{32}$/i.test(id) || !/^[a-f0-9]{64}$/i.test(sig)) return '';
+  var expected = crypto.createHmac('sha256', getGuestCookieSecret()).update(id).digest('hex');
+  try { return crypto.timingSafeEqual(Buffer.from(sig, 'hex'), Buffer.from(expected, 'hex')) ? id : ''; } catch (_) { return ''; }
+}
+function parseCookieMap(h) {
+  var m = {};
+  if (!h || typeof h !== 'string') return m;
+  h.split(';').forEach(function(p) {
+    var eq = p.indexOf('=');
+    if (eq > 0) m[p.slice(0, eq).trim()] = decodeURIComponent(p.slice(eq + 1).trim());
+  });
+  return m;
+}
+function resolveQuotaContext(req, res) {
+  if (req && req.userName) return { isGuest: false, userName: req.userName, primarySubject: 'user:' + String(req.userName).toLowerCase(), ipSubject: null };
+  var cookies = parseCookieMap(req && req.headers && req.headers.cookie);
+  var guestId = verifyGuestCookie(cookies.xtj_guest_id);
+  if (!guestId) {
+    guestId = crypto.randomBytes(16).toString('hex');
+    if (res && !res.headersSent) {
+      var isHttps = !!(req && (req.secure || String((req.headers && req.headers['x-forwarded-proto']) || '').split(',')[0].trim() === 'https'));
+      var cv = 'xtj_guest_id=' + encodeURIComponent(signGuestId(guestId)) + '; Path=/; Max-Age=2592000; HttpOnly; ' + (isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax');
+      if (typeof res.append === 'function') res.append('Set-Cookie', cv); else res.setHeader('Set-Cookie', cv);
+    }
+  }
+  var ipHash = crypto.createHmac('sha256', getGuestCookieSecret()).update(String(getClientIp(req) || 'unknown')).digest('hex').slice(0, 24);
+  return { isGuest: true, userName: '', primarySubject: 'guest:' + guestId, ipSubject: 'ip:' + ipHash };
+}
+function mergeGuestWindowQuota(gQ, ipQ) {
+  if (!ipQ || ipQ.ok === false) return gQ;
+  if (!gQ || gQ.ok === false) return ipQ;
+  function minRem(a, b) {
+    var na = Number(a), nb = Number(b);
+    if (!Number.isFinite(na)) return Number.isFinite(nb) ? nb : a;
+    if (!Number.isFinite(nb)) return na;
+    if (na < 0) return nb;
+    if (nb < 0) return na;
+    return Math.min(na, nb);
+  }
+  var eff5hRem = minRem(gQ.window_5h_remaining, ipQ.window_5h_remaining);
+  var effWeekRem = minRem(gQ.window_week_remaining, ipQ.window_week_remaining);
+  var effTokRem = minRem(gQ.tokens_remaining, ipQ.tokens_remaining);
+  var can5h = eff5hRem < 0 || eff5hRem > 0;
+  var canWeek = effWeekRem < 0 || effWeekRem > 0;
+  var effCanChat = (gQ.can_chat !== false) && (ipQ.can_chat !== false) && can5h && canWeek;
+  var effExhausted = !canWeek ? 'week' : (!can5h ? '5h' : (gQ.exhausted_window || ipQ.exhausted_window || null));
+  var lim5h = Number(gQ.window_5h_limit);
+  var limWk = Number(gQ.window_week_limit);
+  var used5h = (Number.isFinite(lim5h) && lim5h >= 0 && Number.isFinite(eff5hRem) && eff5hRem >= 0)
+    ? Math.max(Number(gQ.window_5h_used) || 0, Math.max(0, lim5h - eff5hRem))
+    : gQ.window_5h_used;
+  var usedWk = (Number.isFinite(limWk) && limWk >= 0 && Number.isFinite(effWeekRem) && effWeekRem >= 0)
+    ? Math.max(Number(gQ.window_week_used) || 0, Math.max(0, limWk - effWeekRem))
+    : gQ.window_week_used;
+  var pct5h = (Number.isFinite(lim5h) && lim5h > 0) ? Math.min(100, Math.round((used5h * 1000) / lim5h) / 10) : (lim5h === 0 ? 100 : 0);
+  var pctWk = (Number.isFinite(limWk) && limWk > 0) ? Math.min(100, Math.round((usedWk * 1000) / limWk) / 10) : (limWk === 0 ? 100 : 0);
+  return Object.assign({}, gQ, {
+    window_5h_used: used5h,
+    window_5h_remaining: eff5hRem,
+    window_5h_percent: pct5h,
+    window_week_used: usedWk,
+    window_week_remaining: effWeekRem,
+    window_week_percent: pctWk,
+    tokens_used: used5h,
+    tokens_remaining: effTokRem,
+    tokens_percent: pct5h,
+    can_chat: effCanChat,
+    exhausted_window: effExhausted
+  });
+}
+async function getEffectiveQuotaForContext(ctx) {
+  if (ctx && ctx.isGuest && guestAiPublicWindowOpen()) return aiQuota.normalizeQuotaPayload({ ok: true, is_guest: true, plan: 'free', is_pro: false, tokens_limit: -1, tokens_unlimited: true, tokens_remaining: -1, window_5h_limit: -1, window_5h_remaining: -1, window_week_limit: -1, window_week_remaining: -1, search_limit: -1, search_unlimited: true, search_remaining: -1, can_chat: true, can_search: true });
+  if (!ctx || !ctx.isGuest) {
+    var uName = (ctx && ctx.userName) || '';
+    var subj = (ctx && ctx.primarySubject) || ('user:' + String(uName).trim().toLowerCase());
+    return await aiQuota.getQuotaBySubject(subj, uName);
+  }
+  var r = await Promise.all([
+    aiQuota.getQuotaBySubject(ctx.primarySubject, ''),
+    aiQuota.getQuotaBySubject(ctx.ipSubject, '', GUEST_IP_OVERRIDE_LIMITS)
+  ]);
+  return mergeGuestWindowQuota(r[0], r[1]);
+}
+async function enforceAiChatAccessForContext(ctx, opts) {
+  opts = opts || {};
+  /* GUEST-FREE 2026-11-19: 窗口内游客跳过全部配额RPC，DB故障也不拦截 */
+  if (ctx && ctx.isGuest && guestAiPublicWindowOpen()) return { allowed: true, reason: null, quota: null };
+  if (!ctx || !ctx.isGuest) {
+    var uName = (ctx && ctx.userName) || '';
+    var subj = (ctx && ctx.primarySubject) || ('user:' + String(uName).trim().toLowerCase());
+    var results = await Promise.all([
+      aiQuota.checkBeforeChatBySubject(subj, uName, !!opts.needSearch).catch(function() { return { allowed: false, reason: 'quota_unavailable', quota: null }; }),
+      checkAiUserRateLimit(uName).catch(function() { return { allowed: false, reason: 'quota_unavailable' }; })
+    ]);
+    var tokenGate = results[0] || {}, rl = results[1] || {};
+    if (tokenGate.allowed && opts.promptChars > 0) {
+      var _q = tokenGate.quota || {}, _remain = Number(_q.tokens_remaining), _est = Math.ceil(Number(opts.promptChars) / 2);
+      if (Number.isFinite(_remain) && _remain >= 0 && _est > _remain) {
+        var _remWk = Number(_q.window_week_remaining);
+        var _exceedReason = (Number.isFinite(_remWk) && _remWk >= 0 && _est > _remWk) ? 'token_limit_week' : 'token_limit_5h';
+        return { allowed: false, reason: _exceedReason, quota: _q };
+      }
+    }
+    if (!tokenGate.allowed) return tokenGate;
+    if (!rl.allowed) return { allowed: false, reason: rl.reason || 'hourly_limit', quota: tokenGate.quota };
+    return { allowed: true, reason: null, quota: tokenGate.quota };
+  }
+  var gates = await Promise.all([
+    aiQuota.checkBeforeChatBySubject(ctx.primarySubject, '', !!opts.needSearch).catch(function() { return { allowed: false, reason: 'quota_unavailable', quota: null }; }),
+    aiQuota.checkBeforeChatBySubject(ctx.ipSubject, '', !!opts.needSearch, GUEST_IP_OVERRIDE_LIMITS).catch(function() { return { allowed: false, reason: 'quota_unavailable', quota: null }; })
+  ]);
+  if (!gates[0].allowed) return gates[0];
+  if (!gates[1].allowed) return gates[1];
+  var mergedGuestQuota = mergeGuestWindowQuota(gates[0].quota, gates[1].quota);
+  if (opts.promptChars > 0 && mergedGuestQuota) {
+    var _gRem = Number(mergedGuestQuota.tokens_remaining), _gEst = Math.ceil(Number(opts.promptChars) / 2);
+    if (Number.isFinite(_gRem) && _gRem >= 0 && _gEst > _gRem) {
+      var _gRemWk = Number(mergedGuestQuota.window_week_remaining);
+      return { allowed: false, reason: (Number.isFinite(_gRemWk) && _gRemWk >= 0 && _gEst > _gRemWk) ? 'token_limit_week' : 'token_limit_5h', quota: mergedGuestQuota };
+    }
+  }
+  return { allowed: true, reason: null, quota: mergedGuestQuota };
+}
+async function recordAiTurnUsageForContext(ctx, usage, opts) {
+  if (ctx && ctx.isGuest && guestAiPublicWindowOpen()) return null;
+  // Searches are already charged atomically before their provider call.
+  var cleanOpts = Object.assign({}, opts || {}, { search_count: 0, did_search: false, search_already_claimed: true });
+  if (!ctx || !ctx.isGuest) {
+    var uName = (ctx && ctx.userName) || '';
+    var subj = (ctx && ctx.primarySubject) || ('user:' + String(uName).trim().toLowerCase());
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        var recorded = await aiQuota.recordUsageBySubject(subj, uName, usage || {}, cleanOpts);
+        if (recorded && recorded.ok !== false) return recorded;
+      } catch (e) {
+        console.error('[AI-QUOTA] recordAiTurnUsageForContext attempt ' + (attempt + 1) + ' failed:', e && e.message);
+      }
+      if (attempt < 2) await new Promise(function(resolve) { setTimeout(resolve, 200 * (attempt + 1)); });
+    }
+    console.error('[AI-QUOTA] recordAiTurnUsageForContext FAILED after 3 attempts:', 'subject=' + subj, 'user=' + uName, 'source=' + String(cleanOpts.source || ''), 'model=' + String(cleanOpts.model || (usage && usage.model) || ''));
+    return null;
+  }
+  var guestPrimary = null;
+  for (var gAttempt = 0; gAttempt < 3; gAttempt++) {
+    try {
+      var gRec = await aiQuota.recordUsageBySubject(ctx.primarySubject, '', usage || {}, cleanOpts);
+      if (gRec && gRec.ok !== false) { guestPrimary = gRec; break; }
+    } catch (eG) {
+      console.error('[AI-QUOTA] recordAiTurnUsageForContext guest attempt ' + (gAttempt + 1) + ' failed:', eG && eG.message);
+    }
+    if (gAttempt < 2) await new Promise(function(resolve) { setTimeout(resolve, 200 * (gAttempt + 1)); });
+  }
+  var ipRec = null;
+  if (ctx.ipSubject) {
+    try {
+      ipRec = await aiQuota.recordUsageBySubject(ctx.ipSubject, '', usage || {}, Object.assign({}, cleanOpts, { overrideLimits: GUEST_IP_OVERRIDE_LIMITS }));
+    } catch (_) { ipRec = null; }
+  }
+  return mergeGuestWindowQuota(guestPrimary, ipRec);
+}
+async function enforceAiChatAccess(userName, opts) {
   opts = opts || {};
   // ★ 2026-09-22 首包延迟优化（用户反馈「发消息到开始思考这段有点慢」）：
   //   旧实现是**串行的两次往返**：
@@ -11585,7 +11767,7 @@ async function recordAiTurnUsage(userName, usage, options) {
     try {
       // Searches are already charged atomically before their provider call.
       var recorded = await aiQuota.recordUsage(userName, usage || {}, Object.assign({}, options || {}, { search_count: 0, did_search: false }));
-      if (recorded) return recorded;
+      if (recorded && recorded.ok !== false) return recorded;
     } catch (e) {
       console.error('[AI-QUOTA] recordAiTurnUsage attempt ' + (attempt + 1) + ' failed:', e && e.message);
     }
@@ -25476,7 +25658,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
           await recordAbortedStreamUsage(userName, {
             convId: convId, usedModel: usedModel, source: 'chat_stream_aborted',
             message: message, content: contentBuffer || responsesContent, reasoning: reasoningBuffer || responsesReasoning,
-            searchApiCount: (req._searchApiCalls && req._searchApiCalls.n) || 0
+            searchApiCount: (req._searchApiCalls && req._searchApiCalls.n) || 0, quotaCtx: quotaCtx
           });
           return safeEnd();
         }
@@ -25545,7 +25727,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
           reasoning: reasoningBuffer || responsesReasoning,
           usage: responsesResult.usage,
           searchApiCount: (req._searchApiCalls && req._searchApiCalls.n) || 0,
-          searchMeta: _sharedSearchMeta || null
+          searchMeta: _sharedSearchMeta || null,
+          quotaCtx: quotaCtx
         });
         return safeEnd();
       }
@@ -26245,7 +26428,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     var apiBody = {
       model: usedModel,
       messages: roundMessages,
-      stream: true
+      stream: true,
+      // DeepSeek/OpenAI 兼容流式接口仅在显式请求时于末尾返回真实 usage
+      stream_options: { include_usage: true }
     };
     // ★ 修复：关闭思考时必须显式 thinking:disabled，否则 DeepSeek 默认开启推理
     //   且与 tools 并存时可能返回空 content（仅有 reasoning_content，前端过滤后气泡为空）
@@ -26407,7 +26592,44 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     //   避免「工具执行代码」被当作正文展示或入库。
     var dsmlFallbackCalls = null;
     var finishReason = '';
+    var roundUsage = null;
+    var roundUsageFolded = false;
+    var roundStreamDone = false;
     var _streamReadFailed = false;
+    function foldRoundUsageIntoStream() {
+      if (roundUsageFolded || !roundUsage || typeof roundUsage !== 'object') return;
+      roundUsageFolded = true;
+      var u = roundUsage;
+      var _p = Math.max(0, Number(u.prompt_tokens) || Number(u.input_tokens) || 0);
+      var _c = Math.max(0, Number(u.completion_tokens) || Number(u.output_tokens) || 0);
+      var _t = Math.max(0, Number(u.total_tokens) || 0);
+      var _hasDetailsReas = !!(u.completion_tokens_details && typeof u.completion_tokens_details.reasoning_tokens === 'number') || !!(u.output_tokens_details && typeof u.output_tokens_details.reasoning_tokens === 'number');
+      var _r = Math.max(0, Number((u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens) || (u.output_tokens_details && u.output_tokens_details.reasoning_tokens) || u.reasoning_tokens) || 0);
+      var _rIncluded = _hasDetailsReas || u.reasoning_included_in_completion === true || (_t > 0 && _p + _c === _t);
+      var _roundTot = _t > 0 ? (_rIncluded ? _t : Math.max(_t, _p + _c + _r)) : (_rIncluded ? (_p + _c) : (_p + _c + _r));
+      var _hit = Math.max(0, Number(u.prompt_cache_hit_tokens) || Number(u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || Number(u.input_tokens_details && u.input_tokens_details.cached_tokens) || 0);
+      var _miss = typeof u.prompt_cache_miss_tokens === 'number' ? Math.max(0, u.prompt_cache_miss_tokens) : Math.max(0, _p - _hit);
+      if (!usageInStream) {
+        usageInStream = {
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+          prompt_cache_hit_tokens: 0,
+          prompt_cache_miss_tokens: 0,
+          cached_tokens: 0,
+          reasoning_tokens: 0,
+          reasoning_included_in_completion: true
+        };
+      }
+      usageInStream.prompt_tokens += _p;
+      usageInStream.completion_tokens += _c;
+      usageInStream.total_tokens += _roundTot;
+      usageInStream.prompt_cache_hit_tokens += _hit;
+      usageInStream.prompt_cache_miss_tokens += _miss;
+      usageInStream.cached_tokens += _hit;
+      usageInStream.reasoning_tokens += _r;
+      usageInStream.reasoning_included_in_completion = true;
+    }
     
     var lastChunkTime = Date.now();
     // ★ H-2 修复：chunk 读取超时定时器必须复用，避免每轮 while 循环新建一个
@@ -26416,14 +26638,17 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     function clearChunkTimer() { if (chunkTimer) { clearTimeout(chunkTimer); chunkTimer = null; } }
     function startChunkTimer() {
       clearChunkTimer();
+      // 已收到 finish_reason 后仅短促等待尾包 usage / [DONE]（最多 1500ms），避免挂住收尾
+      var timeoutMs = finishReason ? 1500 : (useThinking ? 1800000 : 120000);
       return new Promise(function (_, reject) {
-        chunkTimer = setTimeout(function () { chunkTimer = null; reject(new Error('chunk_timeout')); }, useThinking ? 1800000 : 120000);
+        chunkTimer = setTimeout(function () { chunkTimer = null; reject(new Error('chunk_timeout')); }, timeoutMs);
       });
     }
     while (true) {
       if (aborted) {
         clearChunkTimer();
         controller.abort();
+        foldRoundUsageIntoStream();
         // ★ 2026-09-24 修复（资损）：客户端断开/总超时后此前直接 safeEnd —— 已流出
         //   的内容不落库、recordAiTurnUsage 全部漏记，"边收边断"可零成本消费上游 token。
         //   与 catch 分支（S2/S11 修复）及 Responses 路径对齐：补记账后再收尾。
@@ -26444,6 +26669,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       if (idleElapsed > (useThinking ? 1800000 : 120000)) {
         console.log('[AGENT-STREAM] idle timeout ' + (useThinking ? '30m' : '120s') + ', aborting');
         controller.abort();
+        foldRoundUsageIntoStream();
         if (!aborted) {
           if (contentBuffer && contentBuffer.length > 0) {
             await finishStream(res, {
@@ -26488,7 +26714,12 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       } catch (e) {
         if (e && e.message === 'chunk_timeout') {
           try { reader.cancel(); } catch (e2) {}
+          if (finishReason) {
+            // finish_reason 已到，仅是上游没发尾包 usage/[DONE] 或延迟关闭连接：正常按本轮结束收尾
+            break;
+          }
           controller.abort();
+          foldRoundUsageIntoStream();
           if (!aborted) {
             var pc = contentBuffer && contentBuffer.length > 0;
             if (pc) {
@@ -26502,7 +26733,23 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
         }
         break;
       }
-      if (readResult && readResult.done) { clearChunkTimer(); break; }
+      if (readResult && readResult.done) {
+        clearChunkTimer();
+        buffer += decoder.decode();
+        if (buffer) {
+          var tailLines = buffer.split('\n');
+          buffer = '';
+          for (var tli = 0; tli < tailLines.length; tli++) {
+            var tailLine = tailLines[tli].trim();
+            if (!tailLine || tailLine === 'data: [DONE]' || !tailLine.startsWith('data: ')) continue;
+            try {
+              var tailChunk = JSON.parse(tailLine.slice(6));
+              if (tailChunk && tailChunk.usage) roundUsage = tailChunk.usage;
+            } catch (_) {}
+          }
+        }
+        break;
+      }
       if (readResult && readResult._readError) {
         // ★ 上游读取失败（连接中断/网络重置）：清除定时器并退出循环，
         // 走下方"流意外结束"逻辑（有内容则保存，无内容则提示连接中断）。
@@ -26520,13 +26767,16 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       for (var i = 0; i < lines.length; i++) {
         var line = lines[i].trim();
         if (!line) continue;
-        if (line === 'data: [DONE]') continue;
+        if (line === 'data: [DONE]') { roundStreamDone = true; break; }
         if (!line.startsWith('data: ')) continue;
         
         var jsonStr = line.slice(6);
         var chunk;
         try { chunk = JSON.parse(jsonStr); } catch (e) { continue; }
-        if (chunk && chunk.usage) { if (!usageInStream) usageInStream = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 0, cached_tokens: 0, reasoning_tokens: 0, reasoning_included_in_completion: true }; var u = chunk.usage; usageInStream.prompt_tokens += (u.prompt_tokens || 0); usageInStream.completion_tokens += (u.completion_tokens || 0); usageInStream.total_tokens += (u.total_tokens || 0); usageInStream.prompt_cache_hit_tokens += (u.prompt_cache_hit_tokens || 0); usageInStream.prompt_cache_miss_tokens += (u.prompt_cache_miss_tokens || 0); usageInStream.cached_tokens += ((u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || u.cached_tokens || 0); usageInStream.reasoning_tokens += ((u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens) || u.reasoning_tokens || 0); usageInStream.reasoning_included_in_completion = true; }
+        if (chunk && chunk.usage) {
+          // 同一轮若多次下发 usage 只保留最新一份，轮次结束时统一折入 usageInStream，避免重复累加
+          roundUsage = chunk.usage;
+        }
         if (!chunk || !chunk.choices || !chunk.choices[0]) continue;
         
         var delta = chunk.choices[0].delta || {};
@@ -26592,54 +26842,50 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
         
         if (finish === 'tool_calls') {
           finishReason = 'tool_calls';
-          break;
-        }
-        
-        if (finish === 'stop' || finish === 'length') {
+        } else if (finish === 'stop' || finish === 'length') {
           finishReason = finish;
-          break;
         }
       }
-      // ★ 2026-09-17：循环退出（含 break 到此处）时，务必把合并缓冲里的
-      //   尾部内容立即刷出。否则 40ms 窗口内未到点的最后几个字会被丢弃，
-      //   表现为"回复末尾少字"或"思考正文结尾截断"。
+      // ★ 2026-09-17：每次循环（含收到 finish_reason）立即刷出合并缓冲，不延迟可见正文，
+      //   同时不急着丢弃紧随 finish_reason 之后到达的 usage 尾包与 [DONE]。
       flushContentCoalesce();
       flushReasoningCoalesce();
-      if (finishReason === 'tool_calls') break;
-      if (finishReason === 'stop' || finishReason === 'length') {
-        // ★ 2026-09-18（Bug 2）：若本轮产生了原生 tool_calls 则走原生分支（22853+）。
-        //   若原生 tool_calls 为空但正文含工具协议（第三方网关不支持原生 function
-        //   calling，把工具调用以 DSML/XML/裸 JSON 文本塞进 content），解析成真实
-        //   工具调用，与原生路径同一条执行链，避免「工具执行代码」泄露为正文。
-        var _hasNativeCalls = Object.keys(pendingToolCalls).length > 0;
-        if (!_hasNativeCalls && !aborted) {
-          var _roundProto = contentBuffer.slice(roundContentStart);
-          if (_roundProto && String(_roundProto).trim()) {
-            try {
-              var _dsmlProbe = parseDsmlToolCallsGlobal(_roundProto, toolRound, aiToolsForSearch(true));
-              if (_dsmlProbe && _dsmlProbe.detected && _dsmlProbe.calls && _dsmlProbe.calls.length) {
-                dsmlFallbackCalls = _dsmlProbe.calls;
-                // 把本轮正文回写为协议之外的可见文本（通常为空或一句引导语），
-                // 原始协议片段绝不当正文展示，也绝不入库、不下发给模型的历史。
-                contentBuffer = contentBuffer.slice(0, roundContentStart) + String(_dsmlProbe.visibleContent || '').trim();
-                break; // 退出内层 while，到 22853+ 统一走工具执行链
+      if (roundStreamDone || (finishReason && roundUsage)) break;
+    }
+    foldRoundUsageIntoStream();
+    if (finishReason === 'stop' || finishReason === 'length') {
+      // ★ 2026-09-18（Bug 2）：若本轮产生了原生 tool_calls 则走原生分支。
+      //   若原生 tool_calls 为空但正文含工具协议（第三方网关不支持原生 function
+      //   calling，把工具调用以 DSML/XML/裸 JSON 文本塞进 content），解析成真实
+      //   工具调用，与原生路径同一条执行链，避免「工具执行代码」泄露为正文。
+      var _hasNativeCalls = Object.keys(pendingToolCalls).length > 0;
+      if (!_hasNativeCalls && !aborted) {
+        var _roundProto = contentBuffer.slice(roundContentStart);
+        if (_roundProto && String(_roundProto).trim()) {
+          try {
+            var _dsmlProbe = parseDsmlToolCallsGlobal(_roundProto, toolRound, aiToolsForSearch(true));
+            if (_dsmlProbe && _dsmlProbe.detected && _dsmlProbe.calls && _dsmlProbe.calls.length) {
+              dsmlFallbackCalls = _dsmlProbe.calls;
+              // 把本轮正文回写为协议之外的可见文本（通常为空或一句引导语），
+              // 原始协议片段绝不当正文展示，也绝不入库、不下发给模型的历史。
+              contentBuffer = contentBuffer.slice(0, roundContentStart) + String(_dsmlProbe.visibleContent || '').trim();
+            } else if (_dsmlProbe && _dsmlProbe.detected && _dsmlProbe.error) {
+              // 修复(2026-11-22)：解析失败先保住协议外的可见正文，确实为空才用提示替代。
+              var _salvaged = salvageVisibleFinalReply(String(_dsmlProbe.visibleContent || ''));
+              if (_salvaged) {
+                console.warn('[AGENT-STREAM] DSML parse failed, kept visible text:', _dsmlProbe.error, 'round', toolRound);
+                contentBuffer = contentBuffer.slice(0, roundContentStart) + _salvaged;
+              } else {
+                console.error('[AGENT-STREAM] DSML tool protocol parse failed:', _dsmlProbe.error, 'round', toolRound);
+                contentBuffer = contentBuffer.slice(0, roundContentStart) + '（工具调用解析失败，请重试。）';
               }
-              if (_dsmlProbe && _dsmlProbe.detected && _dsmlProbe.error) {
-                // 修复(2026-11-22)：解析失败先保住协议外的可见正文，确实为空才用提示替代。
-                var _salvaged = salvageVisibleFinalReply(String(_dsmlProbe.visibleContent || ''));
-                if (_salvaged) {
-                  console.warn('[AGENT-STREAM] DSML parse failed, kept visible text:', _dsmlProbe.error, 'round', toolRound);
-                  contentBuffer = contentBuffer.slice(0, roundContentStart) + _salvaged;
-                } else {
-                  console.error('[AGENT-STREAM] DSML tool protocol parse failed:', _dsmlProbe.error, 'round', toolRound);
-                  contentBuffer = contentBuffer.slice(0, roundContentStart) + '（工具调用解析失败，请重试。）';
-                }
-              }
-            } catch (eDsml) {
-              console.error('[AGENT-STREAM] DSML fallback exception:', eDsml && eDsml.message);
             }
+          } catch (eDsml) {
+            console.error('[AGENT-STREAM] DSML fallback exception:', eDsml && eDsml.message);
           }
         }
+      }
+      if (!dsmlFallbackCalls && !aborted) {
         await finishStream(res, {
           reqWorkMode: req._workMode === true,
           contentBuffer: contentBuffer,
