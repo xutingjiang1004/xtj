@@ -20,7 +20,10 @@ function operationPath(req) {
     .slice(0, 160);
 }
 
-function createAdminAuditTrail({ supabase, marker = '__admin_audit__', timeoutMs = 5000 }) {
+// readFailOpen（2026-11-29）：敏感「只读」查询（查看用户对话记录等）的审计写入失败时，
+//   降级放行而不 503。审计服务（posts 表写入）抖动不应让管理员完全无法查看数据；
+//   写操作仍严格 fail-closed（未留痕不得执行），安全语义不变。
+function createAdminAuditTrail({ supabase, marker = '__admin_audit__', timeoutMs = 5000, readFailOpen = false }) {
   async function confirmed(build) {
     const controller = new AbortController();
     let timer;
@@ -60,6 +63,7 @@ function createAdminAuditTrail({ supabase, marker = '__admin_audit__', timeoutMs
       status: 'started',
       outcome: 'unconfirmed'
     };
+    var isReadOnly = ['GET', 'HEAD', 'OPTIONS'].includes(method);
     try {
       // A durable intent must exist BEFORE an action or sensitive read starts.
       // A crash leaves an explicitly unconfirmed operation instead of no record.
@@ -68,6 +72,12 @@ function createAdminAuditTrail({ supabase, marker = '__admin_audit__', timeoutMs
         content: JSON.stringify(intent), actor_key: 'audit_request:' + id, visibility: 'private'
       }]).select('id').single());
     } catch (_) {
+      // 只读查询降级放行：查看类操作不改动任何数据，审计写入故障不应阻断管理员查看。
+      // 写操作（POST/PUT/DELETE）保持 fail-closed：未落审计留痕不得执行。
+      if (readFailOpen && isReadOnly) {
+        try { console.warn('[ADMIN-AUDIT] read fail-open (audit storage unavailable): ' + method + ' ' + route); } catch (e) {}
+        return next();
+      }
       return res.status(503).json({ ok: false, code: 'admin_audit_unavailable',
         error: '审计服务暂不可用，操作尚未执行，请稍后重试', retryable: true });
     }

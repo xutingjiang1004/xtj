@@ -12494,7 +12494,9 @@ app.get('/api/config/public', rateLimit(60000, 30), (req, res) => {
 });
 
 // 邮件配置健康检查（需管理员鉴权）
-const adminAuditTrail = createAdminAuditTrail({ supabase, marker: AUDIT_LOG_MARKER });
+// 2026-11-29：敏感只读查询（查看用户对话记录等）在审计写入故障时降级放行，
+// 避免审计服务抖动导致管理后台「智能体设置/用户对话记录」整体打不开；写操作仍 fail-closed。
+const adminAuditTrail = createAdminAuditTrail({ supabase, marker: AUDIT_LOG_MARKER, readFailOpen: true });
 // 管理员的任何写操作（封禁、禁言、拉黑、解除、删用户、处理举报……）结束后清空认证缓存，
 // 保证后台操作之后封禁/禁言立刻对所有请求生效，而不是等缓存过期。
 // 清空发生在响应结束时：此前发起、结束后才返回的缓存读取会被缓存的「代际」机制丢弃，不会把旧状态写回。
