@@ -6838,7 +6838,12 @@ async function checkPersistentRateLimit(key, windowMs, maxRequests) {
 }
 
 // 组合限流：第一层本地（快速），第二层持久化（安全敏感操作）
-function securityRateLimit(windowMs, maxRequests) {
+// opts.failOpen（2026-11-29）：仅用于「已鉴权的管理后台接口」。这类接口前置 verifyToken，
+//   本身不是口令爆破面，持久化限流（写 posts 表）故障时应放行而不是 fail-closed 503，
+//   否则 Supabase 限流表写入抖动会让管理后台「又慢又加载失败」。安全由 verifyToken + 本地
+//   rateLimit 兜底。口令类接口（/api/user/login、/admin/login）绝不传 failOpen，保持 fail-closed。
+function securityRateLimit(windowMs, maxRequests, opts) {
+  var failOpen = !!(opts && opts.failOpen);
   var localLimit = rateLimit(windowMs, maxRequests);
   return async function(req, res, next) {
     // 先执行本地限流
@@ -6858,6 +6863,11 @@ function securityRateLimit(windowMs, maxRequests) {
       var retryAfter = result.retryAfter || 30;
       res.setHeader('Retry-After', retryAfter);
       if (result.unavailable) {
+        // 已鉴权的管理接口：限流服务故障时 fail-open 放行，避免整块后台不可用。
+        if (failOpen) {
+          try { console.warn('[RATE-LIMIT] fail-open (DB unavailable) for authenticated admin route: ' + req.method + ' ' + req.path); } catch (e) {}
+          return next();
+        }
         return res.status(503).json({ error: '安全限流服务暂不可用，请稍后重试', code: 'RATE_LIMIT_UNAVAILABLE', retry_after: retryAfter });
       }
       return res.status(429).json({ error: '请求过于频繁，请稍后再试', code: 'RATE_LIMITED', retry_after: retryAfter });
@@ -21483,7 +21493,7 @@ function generateInviteCode(length) {
 }
 
 // POST /admin/ai-agent/invite-codes — 批量生成邀请码
-app.post('/admin/ai-agent/invite-codes', verifyToken, securityRateLimit(60000, 20), async (req, res) => {
+app.post('/admin/ai-agent/invite-codes', verifyToken, securityRateLimit(60000, 20, { failOpen: true }), async (req, res) => {
   try {
     var body = req.body || {};
     var count = Math.max(1, Math.min(100, parseInt(body.count, 10) || 1));
@@ -21640,7 +21650,7 @@ app.post('/admin/ai-agent/invite-codes', verifyToken, securityRateLimit(60000, 2
 });
 
 // GET /admin/ai-agent/invite-codes — 邀请码列表（分页 + 搜索）
-app.get('/admin/ai-agent/invite-codes', verifyToken, securityRateLimit(60000, 60), async (req, res) => {
+app.get('/admin/ai-agent/invite-codes', verifyToken, securityRateLimit(60000, 60, { failOpen: true }), async (req, res) => {
   try {
     var page = Math.max(1, parseInt(req.query.page, 10) || 1);
     var pageSize = Math.max(1, Math.min(200, parseInt(req.query.page_size, 10) || 50));
@@ -21712,7 +21722,7 @@ app.delete('/admin/ai-agent/invite-codes/:code', verifyToken, securityRateLimit(
 });
 
 // POST /admin/ai-agent/pro-users/cancel — 管理员取消 Pro（verifyToken，非用户 JWT）
-app.post('/admin/ai-agent/pro-users/cancel', verifyToken, securityRateLimit(60000, 20), async (req, res) => {
+app.post('/admin/ai-agent/pro-users/cancel', verifyToken, securityRateLimit(60000, 20, { failOpen: true }), async (req, res) => {
   try {
     var target = String((req.body && req.body.user_name) || '').trim().toLowerCase();
     if (!target) return res.status(400).json({ ok: false, error: '缺少用户名' });
@@ -21740,7 +21750,7 @@ app.post('/admin/ai-agent/pro-users/cancel', verifyToken, securityRateLimit(6000
 });
 
 // GET /admin/ai-agent/pro-users — Pro 会员列表
-app.get('/admin/ai-agent/pro-users', verifyToken, securityRateLimit(60000, 60), async (req, res) => {
+app.get('/admin/ai-agent/pro-users', verifyToken, securityRateLimit(60000, 60, { failOpen: true }), async (req, res) => {
   try {
     var result = await supabase
       .from('ai_user_membership')
@@ -21760,7 +21770,7 @@ app.get('/admin/ai-agent/pro-users', verifyToken, securityRateLimit(60000, 60), 
 });
 
 // GET /admin/ai-agent/invite-redemptions — 激活记录（附带今日额度使用情况）
-app.get('/admin/ai-agent/invite-redemptions', verifyToken, securityRateLimit(60000, 60), async (req, res) => {
+app.get('/admin/ai-agent/invite-redemptions', verifyToken, securityRateLimit(60000, 60, { failOpen: true }), async (req, res) => {
   try {
     var page = Math.max(1, parseInt(req.query.page, 10) || 1);
     var pageSize = Math.max(1, Math.min(200, parseInt(req.query.page_size, 10) || 50));
@@ -21819,7 +21829,7 @@ app.get('/admin/ai-agent/invite-redemptions', verifyToken, securityRateLimit(600
 });
 
 // GET /admin/ai-agent/daily-usage — 今日所有用户额度使用（含普通 free 用户）
-app.get('/admin/ai-agent/daily-usage', verifyToken, securityRateLimit(60000, 60), async (req, res) => {
+app.get('/admin/ai-agent/daily-usage', verifyToken, securityRateLimit(60000, 60, { failOpen: true }), async (req, res) => {
   try {
     var limit = Math.max(1, Math.min(300, parseInt(req.query.limit, 10) || 80));
     var dayR = await supabase.rpc('ai_quota_shanghai_day');
@@ -29346,7 +29356,7 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
 
 // ===================== 管理员 AI 管理接口 =====================
 // GET /admin/ai-agent/config - 管理员获取 AI 完整配置
-app.get('/admin/ai-agent/config', verifyToken, securityRateLimit(60000, 60), async (req, res) => {
+app.get('/admin/ai-agent/config', verifyToken, securityRateLimit(60000, 60, { failOpen: true }), async (req, res) => {
   try {
     var config = (await readPersistedAiConfig()).config;
     return res.json({ ok: true, config: Object.assign({},config,{avatar_url:mediaGatewayUrl(config.avatar_url,SUPABASE_URL)}), deepseek_models: getDeepSeekProbeSnapshot() });
@@ -29357,7 +29367,7 @@ app.get('/admin/ai-agent/config', verifyToken, securityRateLimit(60000, 60), asy
 });
 
 // GET /admin/ai-agent/effective-prompt — 管理员查看当前生效的系统提示词
-app.get('/admin/ai-agent/effective-prompt', verifyToken, securityRateLimit(60000, 60), async (req, res) => {
+app.get('/admin/ai-agent/effective-prompt', verifyToken, securityRateLimit(60000, 60, { failOpen: true }), async (req, res) => {
   try {
     var config = (await readPersistedAiConfig()).config;
     var corePrompt = buildAiCorePrompt(config);
@@ -29381,7 +29391,7 @@ app.get('/admin/ai-agent/effective-prompt', verifyToken, securityRateLimit(60000
 });
 
 // POST /admin/ai-agent/config - 管理员更新 AI 配置
-app.post('/admin/ai-agent/config', verifyToken, securityRateLimit(60000, 20), async (req, res) => {
+app.post('/admin/ai-agent/config', verifyToken, securityRateLimit(60000, 20, { failOpen: true }), async (req, res) => {
   try {
     var body = req.body || {};
     var configPayload = migrateConfig(body);
@@ -29552,13 +29562,13 @@ async function handleAvatarUpload(req, res) {
 }
 
 app.post('/api/admin/ai-agent/avatar', verifyToken, adminAuditTrail.middleware, securityRateLimit(60000, 20), express.json({ limit: '10mb' }), handleAvatarUpload);
-app.post('/admin/ai-agent/avatar', verifyToken, securityRateLimit(60000, 20), express.json({ limit: '10mb' }), handleAvatarUpload);
+app.post('/admin/ai-agent/avatar', verifyToken, securityRateLimit(60000, 20, { failOpen: true }), express.json({ limit: '10mb' }), handleAvatarUpload);
 
 
 // GET /admin/ai-agent/usage-summary - 管理员获取统计
 // 默认只查最近 30 天数据，避免全表扫描拖死接口。
 // 可通过 ?days=30 | 90 | all 切换窗口。
-app.get('/admin/ai-agent/usage-summary', verifyToken, securityRateLimit(60000, 30), async (req, res) => {
+app.get('/admin/ai-agent/usage-summary', verifyToken, securityRateLimit(60000, 30, { failOpen: true }), async (req, res) => {
   try {
     var daysParam = String(req.query.days || '30').toLowerCase();
     var days;
@@ -29678,7 +29688,7 @@ app.get('/admin/ai-agent/usage-summary', verifyToken, securityRateLimit(60000, 3
 });
 
 // GET /admin/ai-agent/users - 管理员查看有 AI 聊天记录的用户列表（含 tokens 统计）
-app.get('/admin/ai-agent/users', verifyToken, securityRateLimit(60000, 30), async (req, res) => {
+app.get('/admin/ai-agent/users', verifyToken, securityRateLimit(60000, 30, { failOpen: true }), async (req, res) => {
   try {
     var days = parseInt(req.query.days, 10);
     if (isNaN(days) || days < 1) days = 90;
@@ -29760,7 +29770,7 @@ app.get('/admin/ai-agent/users', verifyToken, securityRateLimit(60000, 30), asyn
 
 // GET /admin/ai-agent/conversations?user_name=xxx&days=30 - 获取用户对话列表
 // 性能：限制最近 30 天，可通过 days 调整
-app.get('/admin/ai-agent/conversations', verifyToken, securityRateLimit(60000, 30), async (req, res) => {
+app.get('/admin/ai-agent/conversations', verifyToken, securityRateLimit(60000, 30, { failOpen: true }), async (req, res) => {
   try {
     var targetUser = String(req.query.user_name || '').trim();
     if (!targetUser) return res.status(400).json({ error: '缺少 user_name 参数' });
@@ -29856,7 +29866,7 @@ app.get('/admin/ai-agent/conversations', verifyToken, securityRateLimit(60000, 3
 });
 
 // GET /admin/ai-agent/conversation?user_name=xxx&conversation_id=xxx - 获取指定对话详情
-app.get('/admin/ai-agent/conversation', verifyToken, securityRateLimit(60000, 60), async (req, res) => {
+app.get('/admin/ai-agent/conversation', verifyToken, securityRateLimit(60000, 60, { failOpen: true }), async (req, res) => {
   try {
     var targetUser = String(req.query.user_name || '').trim();
     var convId = String(req.query.conversation_id || '').trim();
@@ -29949,7 +29959,7 @@ async function deleteAiMessageBatch(cutoff, batchSize) {
 
 // POST /admin/ai-agent/cleanup — 清理过期的 AI 聊天记录
 // older_than_days: 默认 30 天
-app.post('/admin/ai-agent/cleanup', verifyToken, securityRateLimit(600000, 5), async (req, res) => {
+app.post('/admin/ai-agent/cleanup', verifyToken, securityRateLimit(600000, 5, { failOpen: true }), async (req, res) => {
   try {
     // ★ 高危全站物理删除：必须显式确认（confirm === true），防止单请求误触发
     // 不可恢复地清空全站 AI 历史。

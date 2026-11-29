@@ -42,7 +42,9 @@ test('P1-2 限流键必须归一化（大小写/尾斜杠变体共用同一计�
   assert.doesNotMatch(localLimiter, /getRealIp\(req\) \+ ':' \+ req\.path/, '不得再用原始 req.path 作为键');
   const persistent = server.slice(server.indexOf('async function checkPersistentRateLimit'), server.indexOf('async function checkPersistentRateLimit') + 400);
   assert.doesNotMatch(persistent, /req\.path/, '持久化层的键由调用方归一化后传入');
-  const securityLimiter = server.slice(server.indexOf('function securityRateLimit(windowMs, maxRequests)'), server.indexOf('function securityRateLimit(windowMs, maxRequests)') + 900);
+  // ★ 2026-11-29：securityRateLimit 增加第三个 opts 参数（管理接口 failOpen），
+  //   定位改为只看函数名前缀，避免绑定参数个数导致误判。
+  const securityLimiter = server.slice(server.indexOf('function securityRateLimit('), server.indexOf('function securityRateLimit(') + 900);
   assert.match(securityLimiter, /rateLimitPathKey\(req\)/, '持久化限流层必须使用同一归一化键');
 });
 
