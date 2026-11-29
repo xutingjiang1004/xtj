@@ -151,8 +151,11 @@
   function captureThumb(entry, done) {
     var img = new Image();
     var settled = false;
+    var timer = setTimeout(function () { finish(null); }, 10000);
     function finish(blob) {
       if (settled) return; settled = true;
+      clearTimeout(timer);
+      img.onload = img.onerror = null;
       try { img.src = ''; } catch (_) {}
       done(blob || null);
     }

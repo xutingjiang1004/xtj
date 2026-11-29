@@ -208,7 +208,7 @@
           esc(p.id) +
           '" data-early="1">' +
           '<div class="post-header"><span class="avatar">' +
-          name.charAt(0).toUpperCase() +
+          esc((Array.from(String(p.user_name || '用户'))[0] || '用').toUpperCase()) +
           '</span><div class="user-info"><span class="user-name">' +
           name +
           '</span><span class="post-time">' +

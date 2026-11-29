@@ -30,11 +30,20 @@
             let upcRequestSeq = 0;
 
             window.openUserProfile = async function(userName) {
-                // P-03 修复：若浏览/点赞统计弹窗(#postStatsModal, z-index:2200)正开着，先关闭它，
-                // 避免它被置 inert=true 后仍死盖在 z-index:105 的 #userProfileModal 上方锁死移动端。
+                // P-03 修复：若浏览/点赞统计弹窗(#postStatsModal, z-index:2200)或帖子详情弹窗
+                // (#postDetailModal, z-index:110)正开着，先走 closeModal 关闭它们，
+                // 避免被置 inert=true 后仍盖在 z-index:105 的 #userProfileModal 上方锁死页面。
                 try {
                     if (typeof window.closePostStatsModal === 'function') window.closePostStatsModal();
+                    else if (typeof closeModal === 'function') closeModal('postStatsModal');
                     else { var _ps = document.getElementById('postStatsModal'); if (_ps) _ps.classList.remove('active'); }
+                } catch (_) {}
+                try {
+                    var _pd = document.getElementById('postDetailModal');
+                    if (_pd && _pd.classList.contains('active')) {
+                        if (typeof closeModal === 'function') closeModal('postDetailModal');
+                        else _pd.classList.remove('active');
+                    }
                 } catch (_) {}
                 upcTargetUser = userName;
                 var _seq = ++upcRequestSeq;
@@ -76,7 +85,7 @@
                 if (showAvatar) {
                     avatarEl.innerHTML = '<img decoding="async" src="' + escapeHtml(sanitizeUrl(showAvatar)) + '" alt="头像">';
                 } else {
-                    avatarEl.innerHTML = '<span id="upcAvatarText">' + escapeHtml(String(userName || '?').charAt(0).toUpperCase()) + '</span>';
+                    avatarEl.innerHTML = '<span id="upcAvatarText">' + escapeHtml((Array.from(String(userName || '?'))[0] || '?').toUpperCase()) + '</span>';
                 }
                 
                 if (userName === currentUser) {
@@ -1463,10 +1472,18 @@ function renderProfileActivityList(kind) {
                     if (!sameAccount()) return;
                     if (!response.ok || !result.ok) throw new Error(result.error || '删除评论失败');
                     
+                    if (!targetPostId && result && result.post_id) {
+                        targetPostId = result.post_id;
+                    }
                     if (!targetPostId && window.__xtjPostDetailComments) {
                         var detailComment = window.__xtjPostDetailComments.find(function(row) { return String(row.id) === String(commentId); });
                         if (detailComment) targetPostId = detailComment.post_id;
                     }
+                    if (!targetPostId && window.__xtjPostDetailRecentComments) {
+                        var recentDetailComment = window.__xtjPostDetailRecentComments.find(function(row) { return String(row.id) === String(commentId); });
+                        if (recentDetailComment) targetPostId = recentDetailComment.post_id;
+                    }
+                    if (typeof cancelCatAiTask === 'function') cancelCatAiTask(commentId);
                     window.__xtjApplyCommentDeletion(commentId, result, targetPostId);
                     if (window.XTJHaptics) window.XTJHaptics.play('success');
                     if (typeof writeFeedCacheSnapshot === 'function') writeFeedCacheSnapshot();
@@ -1479,6 +1496,8 @@ function renderProfileActivityList(kind) {
                         btn.disabled = false;
                         if (btn.textContent === '删除中..') btn.textContent = originalText || '删除';
                     }
+                    if (typeof loadStats === 'function') loadStats(true);
+                    if (typeof loadProfileActivity === 'function') loadProfileActivity(true).catch(function() {});
                     loadPersonalRecordSummary(currentUser, true);
                     showToast('评论已删除');
                 } catch (e) {
@@ -1819,19 +1838,19 @@ function renderProfileActivityList(kind) {
                 window.__catAiPollTimers[commentIdStr] = setTimeout(poll, immediate ? 0 : baseInterval);
             }
 
-            // ★ 显示重试按钮
+            // ★ 显示重试按钮（同时覆盖信息流卡片与帖子详情弹窗中的状态节点）
             function retryBtnSetup(commentId, postId) {
-                var statusEl = document.querySelector('.cat-ai-status[data-comment-id="' + catAiCssValue(commentId) + '"]');
-                if (statusEl) {
+                var statusEls = document.querySelectorAll('.cat-ai-status[data-comment-id="' + catAiCssValue(commentId) + '"]');
+                Array.prototype.forEach.call(statusEls, function(statusEl) {
                     statusEl.innerHTML = '小猫暂时无法回复 <button type="button" class="cat-ai-retry-btn" onclick="window.__xtjRetryCatAi(\'' + safeJsStr(commentId) + '\', \'' + safeJsStr(postId) + '\')">重试</button>';
-                }
+                });
             }
             window.__xtjRetryCatAi = async function(commentId, postId) {
                 var commentIdStr = String(commentId);
                 // ★ 修复：状态元素由 showCatAiStatus 创建，类名为 cat-ai-status + data-comment-id，
-                // 不存在 id="cat-ai-status-<id>" 的元素，改用 querySelector 定位。
-                var statusEl = document.querySelector('.cat-ai-status[data-comment-id="' + catAiCssValue(commentIdStr) + '"]');
-                if (statusEl) statusEl.innerHTML = '小猫正在恢复……';
+                // 同步更新信息流卡片和帖子详情弹窗中的所有匹配节点。
+                var statusEls = document.querySelectorAll('.cat-ai-status[data-comment-id="' + catAiCssValue(commentIdStr) + '"]');
+                Array.prototype.forEach.call(statusEls, function(statusEl) { statusEl.innerHTML = '小猫正在恢复……'; });
                 try {
                     var resp = await window.xtjProtectedFetch('/api/comments/ai-reply-retry', {
                         method: 'POST',
@@ -1878,14 +1897,17 @@ function renderProfileActivityList(kind) {
                 var srcIdStr = String(sourceCommentId);
                 if (String(aiComment.parent_comment_id || '') !== srcIdStr) return;
                 if (postId != null && aiComment.post_id != null && String(aiComment.post_id) !== String(postId)) return;
-                // 去重：检查 feedAllComments 和 DOM
+                // 去重：检查 feedAllComments、信息流和帖子详情 DOM
                 var existingInFeed = (feedAllComments || []).some(function(item) {
                     return item && item.id != null && String(item.id) === aiIdStr;
                 });
                 var insertedNewComment = !existingInFeed;
                 var feedRoot = document.getElementById('feed');
+                var detailModal = document.getElementById('postDetailModal');
+                var detailActive = !!(detailModal && detailModal.classList.contains('active') && String(window.__xtjPostDetailCurrentId || '') === String(postId || aiComment.post_id || ''));
                 var existingInDom = feedRoot ? feedRoot.querySelector('.comment-item[data-comment-id="' + catAiCssValue(aiIdStr) + '"]') : document.querySelector('.comment-item[data-comment-id="' + catAiCssValue(aiIdStr) + '"]');
-                if (existingInFeed && existingInDom) return; // 已存在，跳过
+                var existingInDetail = !detailActive || (detailModal && detailModal.querySelector('.comment-item[data-comment-id="' + catAiCssValue(aiIdStr) + '"]'));
+                if (existingInFeed && existingInDom && existingInDetail) return; // 已存在，跳过
                 // 加入 feedAllComments
                 feedAllComments = (feedAllComments || []).filter(function(item) {
                     return !(item && item.id != null && String(item.id) === aiIdStr);
@@ -1897,6 +1919,9 @@ function renderProfileActivityList(kind) {
                         var total = Number(post.comment_count);
                         if (Number.isFinite(total)) post.comment_count = total + 1;
                     });
+                }
+                if (typeof window.__xtjApplyPostDetailComment === 'function') {
+                    try { window.__xtjApplyPostDetailComment('INSERT', aiComment); } catch (_) {}
                 }
                 // Phase 3-P0-3: 修复缓存写入顺序——先插入 DOM，成功后再写缓存。
                 // 原代码在 DOM 插入前写缓存，若 insertCatAiCommentIntoDOM 返回
@@ -1924,36 +1949,40 @@ function renderProfileActivityList(kind) {
                 if (typeof renderProfileActivity === 'function') renderProfileActivity();
             }
 
-            // ★ 直接将 AI 回复插入 DOM（正确层级：源评论的 .comment-replies 容器内）
+            // ★ 直接将 AI 回复插入 DOM（正确层级：源评论的 .comment-replies 容器内；同时覆盖信息流与详情弹窗）
             function insertCatAiCommentIntoDOM(aiComment, sourceCommentId, postId) {
                 if (!aiComment || !aiComment.id) return { inserted: false, reason: 'invalid_data' };
                 var aiIdStr = String(aiComment.id);
                 var srcIdStr = String(sourceCommentId);
-                var sourceEl = document.querySelector('.comment-item[data-comment-id="' + catAiCssValue(srcIdStr) + '"]');
-                if (!sourceEl) return { inserted: false, reason: 'source_comment_missing' };
+                var sourceEls = document.querySelectorAll('.comment-item[data-comment-id="' + catAiCssValue(srcIdStr) + '"]');
+                if (!sourceEls || !sourceEls.length) return { inserted: false, reason: 'source_comment_missing' };
                 // 移除旧状态
                 removeCatAiStatus(srcIdStr);
-                // 检查是否已存在
-                var existing = document.querySelector('.comment-item[data-comment-id="' + catAiCssValue(aiIdStr) + '"]');
-                if (existing) return { inserted: false, reason: 'already_exists' };
-                // ★ 查找或创建 .comment-replies 容器
-                var repliesContainer = sourceEl.querySelector('.comment-replies');
-                if (!repliesContainer) {
-                    repliesContainer = document.createElement('div');
-                    repliesContainer.className = 'comment-replies';
-                    sourceEl.appendChild(repliesContainer);
-                }
-                // 创建 AI 评论 DOM（与静态渲染共用 buildCommentRowHtml，结构一致）
-                var aiEl = document.createElement('div');
-                aiEl.className = 'comment-item cat-ai-comment';
-                aiEl.setAttribute('data-comment-id', aiIdStr);
-                aiEl.setAttribute('data-parent-comment-id', srcIdStr);
-                aiEl.setAttribute('data-user-name', '小猫');
-                // 回复挂在第二层以下的评论上时，用 @ 点名上一条的作者。
-                var nestedUnderReply = sourceEl.closest('.comment-replies');
-                aiEl.innerHTML = buildCommentRowHtml(aiComment, nestedUnderReply ? sourceEl.getAttribute('data-user-name') : '');
-                // ★ 追加到 .comment-replies 容器内，而非源评论的兄弟节点
-                repliesContainer.appendChild(aiEl);
+                var insertedCount = 0;
+                Array.prototype.forEach.call(sourceEls, function(sourceEl) {
+                    var scope = sourceEl.closest('#postDetailModal') || sourceEl.closest('#feed') || document;
+                    if (scope.querySelector('.comment-item[data-comment-id="' + catAiCssValue(aiIdStr) + '"]')) return;
+                    // ★ 查找或创建 .comment-replies 容器
+                    var repliesContainer = sourceEl.querySelector('.comment-replies');
+                    if (!repliesContainer) {
+                        repliesContainer = document.createElement('div');
+                        repliesContainer.className = 'comment-replies';
+                        sourceEl.appendChild(repliesContainer);
+                    }
+                    // 创建 AI 评论 DOM（与静态渲染共用 buildCommentRowHtml，结构一致）
+                    var aiEl = document.createElement('div');
+                    aiEl.className = 'comment-item cat-ai-comment';
+                    aiEl.setAttribute('data-comment-id', aiIdStr);
+                    aiEl.setAttribute('data-parent-comment-id', srcIdStr);
+                    aiEl.setAttribute('data-user-name', '小猫');
+                    // 回复挂在第二层以下的评论上时，用 @ 点名上一条的作者。
+                    var nestedUnderReply = sourceEl.closest('.comment-replies');
+                    aiEl.innerHTML = buildCommentRowHtml(aiComment, nestedUnderReply ? sourceEl.getAttribute('data-user-name') : '');
+                    // ★ 追加到 .comment-replies 容器内，而非源评论的兄弟节点
+                    repliesContainer.appendChild(aiEl);
+                    insertedCount++;
+                });
+                if (!insertedCount) return { inserted: false, reason: 'already_exists' };
                 return { inserted: true, reason: 'ok' };
             }
 
@@ -1987,42 +2016,48 @@ function renderProfileActivityList(kind) {
                         localStorage.setItem('xtj_cat_ai_retryable_' + String(commentId), JSON.stringify(retryableEntry));
                     } catch(e) {}
                 }
-                var existing = document.querySelector('.cat-ai-status[data-comment-id="' + catAiCssValue(commentId) + '"]');
-                if (existing) {
-                    existing.textContent = message;
+                var commentEls = document.querySelectorAll('.comment-item[data-comment-id="' + catAiCssValue(commentId) + '"]');
+                var existingEls = document.querySelectorAll('.cat-ai-status[data-comment-id="' + catAiCssValue(commentId) + '"]');
+                if (existingEls.length) {
+                    Array.prototype.forEach.call(existingEls, function(existing) {
+                        existing.textContent = message;
+                        if (fadeOut) {
+                            existing.classList.add('cat-ai-fade-out');
+                            setTimeout(function() {
+                                if (!existing.parentNode) return;
+                                // S-2：定时器到期时二次判定，按钮已存在则不移除
+                                if (_catAiHasRetryBtn(existing)) return;
+                                existing.parentNode.removeChild(existing);
+                            }, 3000);
+                        }
+                    });
+                }
+                Array.prototype.forEach.call(commentEls, function(commentEl) {
+                    var nextEl = commentEl.nextElementSibling;
+                    if (nextEl && nextEl.classList && nextEl.classList.contains('cat-ai-status') && nextEl.getAttribute('data-comment-id') === String(commentId)) return;
+                    var statusEl = document.createElement('div');
+                    statusEl.className = 'cat-ai-status';
+                    statusEl.setAttribute('data-comment-id', commentId);
+                    statusEl.textContent = message;
+                    statusEl.style.cssText = 'font-size:12px;color:var(--text-muted);padding:4px 0 4px 8px;font-style:italic;margin-left:36px;animation:catAiPulse 1.5s ease-in-out infinite;';
                     if (fadeOut) {
-                        existing.classList.add('cat-ai-fade-out');
+                        statusEl.classList.add('cat-ai-fade-out');
                         setTimeout(function() {
-                            if (!existing.parentNode) return;
-                            // S-2：定时器到期时二次判定，按钮已存在则不移除
-                            if (_catAiHasRetryBtn(existing)) return;
-                            existing.parentNode.removeChild(existing);
+                            if (!statusEl.parentNode) return;
+                            // S-2：同上，retryBtnSetup 在这 3 秒窗口内注入的按钮不能被摘掉
+                            if (_catAiHasRetryBtn(statusEl)) return;
+                            statusEl.parentNode.removeChild(statusEl);
                         }, 3000);
                     }
-                    return;
-                }
-                var commentEl = document.querySelector('.comment-item[data-comment-id="' + catAiCssValue(commentId) + '"]');
-                if (!commentEl) return;
-                var statusEl = document.createElement('div');
-                statusEl.className = 'cat-ai-status';
-                statusEl.setAttribute('data-comment-id', commentId);
-                statusEl.textContent = message;
-                statusEl.style.cssText = 'font-size:12px;color:var(--text-muted);padding:4px 0 4px 8px;font-style:italic;margin-left:36px;animation:catAiPulse 1.5s ease-in-out infinite;';
-                if (fadeOut) {
-                    statusEl.classList.add('cat-ai-fade-out');
-                    setTimeout(function() {
-                        if (!statusEl.parentNode) return;
-                        // S-2：同上，retryBtnSetup 在这 3 秒窗口内注入的按钮不能被摘掉
-                        if (_catAiHasRetryBtn(statusEl)) return;
-                        statusEl.parentNode.removeChild(statusEl);
-                    }, 3000);
-                }
-                commentEl.parentNode.insertBefore(statusEl, commentEl.nextSibling);
+                    if (commentEl.parentNode) commentEl.parentNode.insertBefore(statusEl, commentEl.nextSibling);
+                });
             }
 
             function removeCatAiStatus(commentId) {
-                var el = document.querySelector('.cat-ai-status[data-comment-id="' + catAiCssValue(commentId) + '"]');
-                if (el && el.parentNode) el.parentNode.removeChild(el);
+                var els = document.querySelectorAll('.cat-ai-status[data-comment-id="' + catAiCssValue(commentId) + '"]');
+                Array.prototype.forEach.call(els, function(el) {
+                    if (el && el.parentNode) el.parentNode.removeChild(el);
+                });
                 // Phase 3-P0-5: 状态被显式移除（completed/blocked）时也清除 retryable 缓存。
                 try { localStorage.removeItem('xtj_cat_ai_retryable_' + String(commentId)); } catch(e) {}
             }

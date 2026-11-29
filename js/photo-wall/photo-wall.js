@@ -33,6 +33,9 @@
       if (typeof window.renderPhotoWallWithoutReload === 'function') {
         window.renderPhotoWallWithoutReload();
       }
+      if (typeof window.loadPhotoWallData === 'function' && window.currentUser) {
+        Promise.resolve(window.loadPhotoWallData(false)).catch(function() {});
+      }
       warmVisibleImages();
       return Promise.resolve(true);
     }
@@ -59,7 +62,11 @@
       // ★ 再次检查 generation
       if (currentGen !== _initGeneration) return true;
 
-      initialized = true;
+      if (window.photoWallLoadError) {
+        initialized = false;
+      } else {
+        initialized = true;
+      }
 
       if (!grid.children.length) {
         throw new Error('photo_grid_not_rendered');

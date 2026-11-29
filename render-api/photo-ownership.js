@@ -22,10 +22,18 @@ async function ownsPhotoUpload(supabase, path, actor, uploadId) {
   const row = await lookupPhotoUpload(supabase, path);
   return !!(row && row.user_name === actor && row.upload_id === uploadId && row.status !== 'cleanup');
 }
+async function inspectPhotoUploadOwnership(supabase, path, actor, uploadId) {
+  const row = await lookupPhotoUpload(supabase, path);
+  if (!row) return 'not_registered';
+  if (row.user_name === actor && row.upload_id === uploadId) {
+    return row.status === 'cleanup' ? 'already_cleaned' : 'owned';
+  }
+  return 'forbidden';
+}
 async function ownedPhotoUploadPaths(supabase, paths, actor, uploadId) {
   const result = await supabase.from('photo_upload_registry').select('storage_path').eq('user_name', actor).eq('upload_id', uploadId).in('storage_path', paths);
   if (!result || result.error) throw (result && result.error || new Error('photo_ownership_unavailable'));
   const allowed = new Set((result.data || []).map(row => row.storage_path));
   return paths.filter(path => allowed.has(path));
 }
-module.exports = { claimPhotoUpload, ownsPhotoUpload, ownedPhotoUploadPaths };
+module.exports = { claimPhotoUpload, ownsPhotoUpload, inspectPhotoUploadOwnership, ownedPhotoUploadPaths };

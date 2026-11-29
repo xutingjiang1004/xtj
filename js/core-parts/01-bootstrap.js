@@ -2511,17 +2511,18 @@ function isAdmin() {
 
         function parsePostContent(post) {
             var raw = post && typeof post.content === "string" ? post.content : "";
-            if (!raw) return { text: "", meta: {} };
+            if (!raw) return { text: "", meta: {}, hasEnvelope: false };
             try {
                 var parsed = JSON.parse(raw);
                 if (parsed && typeof parsed === "object" && parsed.__type === POST_METADATA_MARKER) {
                     return {
                         text: typeof parsed.text === "string" ? parsed.text : "",
-                        meta: parsed.meta && typeof parsed.meta === "object" ? parsed.meta : {}
+                        meta: parsed.meta && typeof parsed.meta === "object" ? parsed.meta : {},
+                        hasEnvelope: true
                     };
                 }
             } catch (e) {}
-            return { text: raw, meta: {} };
+            return { text: raw, meta: {}, hasEnvelope: false };
         }
         window.parsePostContent = parsePostContent;
 
@@ -2535,17 +2536,24 @@ function isAdmin() {
 
         function normalizePost(post) {
             var parsed = parsePostContent(post || {});
-            var meta = Object.assign({}, POST_META_DEFAULTS, parsed.meta || {});
+            var priorMeta = (!parsed.hasEnvelope && post && post._contentMeta && typeof post._contentMeta === "object") ? post._contentMeta : {};
+            var meta = Object.assign({}, POST_META_DEFAULTS, priorMeta, parsed.meta || {});
             var realVisibility = post && typeof post.visibility === "string" && post.visibility ? post.visibility : "";
             var effectiveVisibility = realVisibility || meta.visibility || "public";
-            var rawMode = typeof meta.visibility_mode === "string" ? meta.visibility_mode.trim().toLowerCase() : "";
+            var rawModeSource = parsed.hasEnvelope
+                ? (typeof meta.visibility_mode === "string" ? meta.visibility_mode : "")
+                : (typeof (post && post.visibility_mode) === "string" && post.visibility_mode ? post.visibility_mode : (typeof meta.visibility_mode === "string" ? meta.visibility_mode : ""));
+            var rawMode = rawModeSource.trim().toLowerCase();
             var visibilityMode = effectiveVisibility === "private"
                 ? "private"
                 : (effectiveVisibility === "unlisted"
                     ? ((rawMode === "allow_list" || rawMode === "deny_list" || rawMode === "restricted") ? rawMode : "private")
                     : "public");
-            var visibilityUsers = Array.isArray(meta.visibility_users)
-                ? meta.visibility_users.map(function(u) { return String(u || "").trim(); }).filter(Boolean)
+            var rawUsersSource = parsed.hasEnvelope
+                ? meta.visibility_users
+                : (Array.isArray(post && post.visibility_users) ? post.visibility_users : meta.visibility_users);
+            var visibilityUsers = (visibilityMode === "allow_list" || visibilityMode === "deny_list") && Array.isArray(rawUsersSource)
+                ? rawUsersSource.map(function(u) { return String(u || "").trim(); }).filter(Boolean)
                 : [];
             var hasRealPinned = !!(post && (post.is_pinned === true || post.is_pinned === false));
             var hasRealPinnedAt = !!(post && post.pinned_at);

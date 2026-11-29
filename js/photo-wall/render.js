@@ -20,6 +20,14 @@
     var entry=recentPhotos.get(id);if(!entry)return;
     recentPhotos.delete(id);recentBytes-=entry.bytes;clearTimeout(entry.timer);
     if(entry.image){entry.image.onload=entry.image.onerror=null;entry.image.removeAttribute('src');}
+    if(entry.remote && typeof document!=='undefined' && document.querySelectorAll){
+      var previewUrl=window.xtjMediaPreviewUrl?window.xtjMediaPreviewUrl(entry.remote):entry.remote;
+      Array.from(document.querySelectorAll('img[data-recent-upload-id]')).forEach(function(img){
+        if(img.getAttribute('data-recent-upload-id')!==id)return;
+        img.removeAttribute('data-recent-upload-id');
+        if(img.getAttribute('src')===entry.url)img.src=previewUrl||entry.remote;
+      });
+    }
     URL.revokeObjectURL(entry.url);
   }
   window.registerRecentlyUploadedPhoto=function(photo,file){
@@ -318,13 +326,19 @@
     img.removeAttribute('src');
     img._pwLoadFailed = false;
     img._pwQueued = false;
-    img.classList.remove('pw-load-error', 'pw-load-timeout');
+    img.classList.remove('pw-load-error', 'pw-load-timeout', 'pw-blur-done');
+    img.classList.add('pw-blur-in');
     // ★ 第二轮修复（影-2）：重试时把 finishImg 藏掉的骨架还给 CSS 控制，
     //   重载期间重新显示占位。
     var _skRetry = img.nextElementSibling;
     if (_skRetry && _skRetry.classList && _skRetry.classList.contains('pw-skeleton')) _skRetry.style.display = '';
     img.style.cursor = '';
     img.onclick = null;
+    try {
+      var retryUrl = new URL(url, window.location && window.location.origin ? window.location.origin : 'https://localhost');
+      retryUrl.searchParams.set('xtj_retry', String(Date.now()));
+      img.setAttribute('data-src', retryUrl.origin === (window.location && window.location.origin) ? (retryUrl.pathname + retryUrl.search) : retryUrl.href);
+    } catch (_) {}
     queueImage(img);
     pumpImages();
   }
@@ -429,6 +443,9 @@
       if (!img.isConnected || loadGeneration !== _pwImageGeneration || img._pwLoadToken !== loadToken) { settleImage(true); return; }
       requestStarted = true;
       fallbackTimer = setTimeout(function(){ settleImage(true, true); }, 30000);
+      // 队列已由 IntersectionObserver 控流；离屏卡片若保持 loading="lazy"，
+      // 浏览器不会发出请求，会占满 4 个槽位死等 30 秒超时。
+      try { img.loading = 'eager'; } catch (_) {}
       img.src = url;
       if (img.complete) settleImage(img.naturalWidth === 0);
     }
@@ -651,7 +668,7 @@
       if (loadingMore || sentinel.isConnected === false) return;
       var generation = ++loadMoreGeneration, viewKey = currentPhotoWallViewKey(), batchStart = photoBatchStart;
       var owner = window.currentUser, epoch = window.__xtjGetAuthEpoch ? window.__xtjGetAuthEpoch() : 0;
-      function current(){return generation === loadMoreGeneration && photoBatchStart === batchStart && viewKey === currentPhotoWallViewKey() && owner === window.currentUser && epoch === (window.__xtjGetAuthEpoch ? window.__xtjGetAuthEpoch() : 0);}
+      function current(){return sentinel.isConnected !== false && generation === loadMoreGeneration && photoBatchStart === batchStart && viewKey === currentPhotoWallViewKey() && owner === window.currentUser && epoch === (window.__xtjGetAuthEpoch ? window.__xtjGetAuthEpoch() : 0);}
       var sortedBefore = sortPhotoWallData(window.photoWallData || [], window.pwSortKey || 'date_desc');
       var visibleBefore = currentPhotoWallList(sortedBefore);
       if (visibleBefore.length > photoBatchStart + MAX_DOM_PHOTOS) {
@@ -997,6 +1014,11 @@
       //   本页卡片的 id/图址/作者/文案/时间/宽高与最近上传态；浏览数不计入
       //   （它由 updatePhotoViewDisplays 定点更新，不走重建）。
       var _renderSig = computeRenderSignature(_renderSlice, window.currentUser, photoBatchStart);
+      if (grid.__xtjPwSig === _renderSig && grid.querySelector('.photo-wall-item[data-photo-id]')) {
+        var _wantMoreSentinel = !!(window.hasMorePhotos && window.loadMorePhotos && window.hasMorePhotos());
+        var _existingSentinel = grid.querySelector('.pw-load-more-sentinel');
+        if (_wantMoreSentinel !== !!_existingSentinel) installLoadMoreSentinel(grid);
+      }
       if (grid.__xtjPwSig === _renderSig && grid.querySelector('.photo-wall-item[data-photo-id]')) return;
       grid.__xtjPwSig = _renderSig;
       grid.innerHTML = photoCardHtml(_renderSlice, photoBatchStart) + photoBatchNavHtml(photos);
@@ -1020,6 +1042,9 @@
     var group = groups.find(function(item){ return item.key === window.pwAlbumGroupKey; });
     if (!group) {
       window.pwAlbumGroupKey = '';
+      loadMoreGeneration++;
+      loadMoreScope = currentPhotoWallViewKey();
+      grid.classList.add('pw-album-overview');
       window.pwCurrentSortedPhotos = photos.slice();
       grid.__xtjPwSig = '';
       grid.innerHTML = albumHtml(groups);

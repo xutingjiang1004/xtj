@@ -15,7 +15,7 @@ function installPostViews(app, { supabase, authenticateUser, rateLimit, normaliz
       let postRow = null;
       if (typeof supabase.from === 'function') {
         const lookup = await supabase.from('posts')
-          .select('id,user_name,media_type,visibility,is_deleted,content,views')
+          .select('id,user_name,media_type,media_url,visibility,is_deleted,content,views')
           .eq('id', postId).maybeSingle();
         if (lookup && lookup.error) throw new Error('post_view_lookup_failed');
         postRow = lookup && lookup.data ? lookup.data : null;
@@ -34,26 +34,42 @@ function installPostViews(app, { supabase, authenticateUser, rateLimit, normaliz
         return res.json(result.data);
       }
 
-      const utcDay = new Date().toISOString().slice(0, 10);
-      const actorKey = 'view:' + postId + ':' + req.userName + ':' + utcDay;
+      const viewedAt = new Date().toISOString();
+      const utcDay = viewedAt.slice(0, 10);
+      const actorKey = 'pview_' + postId + '_' + String(req.userName).toLowerCase() + '_' + utcDay;
       const existing = await supabase.from('posts')
         .select('id').eq('media_type', '__post_view__').eq('actor_key', actorKey).maybeSingle();
       if (existing && existing.error) throw new Error('post_view_dedup_failed');
       let currentViews = Number(postRow.views) || 0;
       if (existing && existing.data) {
-        return res.json({ ok: true, views: currentViews, counted: false });
+        return res.json({ ok: true, views: currentViews, counted: false, recorded: false, reason: 'already_viewed_today' });
       }
+      let postText = String(postRow.content || '');
+      try {
+        const envelope = JSON.parse(postText);
+        if (envelope && envelope.__type === '__xtj_post_v2__' && typeof envelope.text === 'string') {
+          postText = envelope.text;
+        }
+      } catch (_) {}
       const ins = await supabase.from('posts').insert({
         user_name: req.userName,
         media_type: '__post_view__',
         media_url: String(postId),
         actor_key: actorKey,
         visibility: 'private',
-        content: JSON.stringify({ post_id: postId, post_author: postRow.user_name, day: utcDay })
+        created_at: viewedAt,
+        content: JSON.stringify({
+          post_id: postId,
+          post_author: postRow.user_name,
+          post_content: postText.slice(0, 200),
+          media_url: String(postRow.media_url || ''),
+          media_type: String(postRow.media_type || ''),
+          viewed_at: viewedAt
+        })
       });
       if (ins && ins.error && ins.error.code !== '23505') throw new Error('post_view_insert_failed');
       if (ins && ins.error && ins.error.code === '23505') {
-        return res.json({ ok: true, views: currentViews, counted: false });
+        return res.json({ ok: true, views: currentViews, counted: false, recorded: false, reason: 'already_viewed_today' });
       }
       const nextViews = currentViews + 1;
       const upd = await supabase.from('posts').update({ views: nextViews }).eq('id', postId).select('views').maybeSingle();
@@ -62,7 +78,7 @@ function installPostViews(app, { supabase, authenticateUser, rateLimit, normaliz
       } else {
         currentViews = nextViews;
       }
-      return res.json({ ok: true, views: currentViews, counted: true });
+      return res.json({ ok: true, views: currentViews, counted: true, recorded: true, viewed_at: viewedAt });
     } catch (_) {
       return res.status(503).json({ error: '浏览记录暂时无法更新，请重试', code: 'post_view_record_failed' });
     }

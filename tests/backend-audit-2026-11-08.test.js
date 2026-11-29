@@ -106,9 +106,9 @@ test('帖子元数据里只保留本站自己的缩略图/封面地址，外链�
   assert.equal(cleaned.text, 'hi');
   // 普通文本、别的 JSON 都不碰
   for (const plain of ['hello', '{"a":1}', '', '{not json']) assert.deepEqual(sanitizePostContent(plain, ctx), { content: plain, changed: false });
-  // 超过 9 张的缩略图数组被截断
-  const many = JSON.stringify({ __type: '__xtj_post_v2__', meta: { thumbs: Array.from({ length: 20 }, () => oss(THUMB)) } });
-  assert.equal(JSON.parse(sanitizePostContent(many, ctx).content).meta.thumbs.length, 9);
+  // 超过 MAX_POST_IMAGES (18) 张的缩略图数组被截断
+  const many = JSON.stringify({ __type: '__xtj_post_v2__', meta: { thumbs: Array.from({ length: 24 }, () => oss(THUMB)) } });
+  assert.equal(JSON.parse(sanitizePostContent(many, ctx).content).meta.thumbs.length, 18);
 }));
 
 test('发帖和改帖都经过元数据清洗', () => {

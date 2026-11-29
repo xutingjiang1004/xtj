@@ -12,7 +12,7 @@
       var track = document.createElement('span'); track.className = 'post-publish-progress-track';
       track.setAttribute('role', 'progressbar'); track.setAttribute('aria-label', '帖子发布进度'); track.setAttribute('aria-valuemin', '0'); track.setAttribute('aria-valuemax', '100');
       // 修复：缓存按钮原始子节点，cancel() 时恢复（避免取消后按钮永久显示进度条）
-      var originalNodes = button ? Array.prototype.slice.call(button.childNodes) : [];
+      var originalNodes = (button && button.childNodes) ? Array.prototype.slice.call(button.childNodes) : [];
       var fill = document.createElement('span'); track.appendChild(fill); copy.append(label, track); host.appendChild(copy); button.replaceChildren(host);
       function update(value, stage) {
         if (stopped || !isCurrent()) return;

@@ -86,6 +86,7 @@
     try { window.safeStorage.remove(CACHE_KEY); window.safeStorage.remove(CACHE_OWNER_KEY); } catch (_) {}
     if (window.forceClosePhotoPreview) window.forceClosePhotoPreview();
     else if (window.closePhotoPreview) window.closePhotoPreview();
+    if (window.__xtjResetPhotoUploadState) window.__xtjResetPhotoUploadState();
     if (window.__xtjClearRecentPhotoOriginals) window.__xtjClearRecentPhotoOriginals();
     var grid = byId('photoGrid');
     if (!window.currentUser && window.renderPhotoWallLockedState) window.renderPhotoWallLockedState();
@@ -720,7 +721,7 @@
     else if (window.closePhotoPreview) window.closePhotoPreview();
   }
 
-  function hasMorePhotos(){ return !!more; }
+  function hasMorePhotos(){ return !!(firstPageLoaded && more); }
 
   function broadcastSync(type, payload){
     var message = Object.assign({ type: type, ts: Date.now() }, payload || {});
@@ -764,7 +765,11 @@
       }
     }
     var remainingCards = grid && grid.querySelectorAll ? grid.querySelectorAll('.photo-wall-item[data-photo-id]').length : -1;
-    if (shouldRender !== false && (!removedDom || remainingCards === 0) && before !== window.photoWallData.length && typeof window.renderPhotoWallWithoutReload === 'function') {
+    if (removedDom && grid && window.pwAlbumView && window.pwAlbumGroupKey && remainingCards > 0) {
+      var albumCountEl = grid.querySelector('.pw-album-toolbar-meta span');
+      if (albumCountEl) albumCountEl.textContent = remainingCards + ' 张照片';
+    }
+    if ((remainingCards === 0 || (shouldRender !== false && !removedDom)) && before !== window.photoWallData.length && typeof window.renderPhotoWallWithoutReload === 'function') {
       window.renderPhotoWallWithoutReload();
     }
     return before !== window.photoWallData.length;

@@ -58,6 +58,7 @@ test('the actual critique route enforces post visibility and bills image provide
   const pass = (req, res, next) => next();
   const scope = vm.createContext({ app, supabase, require: localRequire, ADMIN_USERNAME: 'xxz', SUPABASE_URL: 'https://supabase.test', AbortController, console,
     canUserViewPost: localRequire('./post-visibility').canUserViewPost,
+    isNormalPost: localRequire('./post-query').isNormalPost,
     DEEPSEEK_MODEL_VISION: 'deepseek-flash', DEEPSEEK_MODEL_FLASH: 'deepseek-flash', endSse:require('../render-api/sse-write').endSse,writeSse: localRequire('./sse-write').writeSse,
     authenticateUser: (req, res, next) => { req.userName = req.headers['x-fixture-user']; if (!req.userName) return res.status(401).json({ error: 'unauthorized' }); next(); },
     guestAiAuth: (req, res, next) => { req.userName = req.userName || req.headers['x-fixture-user']; if (!req.userName) return res.status(401).json({ error: 'unauthorized' }); next(); },

@@ -115,7 +115,11 @@
       copy.appendChild(textNode);
     }
     var labels = [];
-    if (post.visibility === 'private') labels.push('仅自己可见');
+    var visMode = post.visibility_mode || (post.visibility === 'private' ? 'private' : (post.visibility === 'unlisted' ? 'restricted' : 'public'));
+    if (visMode === 'private') labels.push('仅自己可见');
+    else if (visMode === 'allow_list') labels.push('部分可见');
+    else if (visMode === 'deny_list') labels.push('部分不可见');
+    else if (visMode === 'restricted') labels.push('部分可见');
     if (post.location_name) labels.push(post.location_name);
     if (labels.length) copy.appendChild(make('span', 'author-post-meta', labels.join(' · ')));
     if (copy.childNodes.length) button.appendChild(copy);
@@ -387,9 +391,10 @@
     for (var i = 0; i < state.posts.length; i++) if (String(state.posts[i].id) === String(id)) return state.posts[i];
     return null;
   };
-  window.__xtjRemoveAuthorPost = function (id) {
+  window.__xtjRemoveAuthorPost = function (id, authorName) {
+    var curId = identity();
+    if (authorName) dropCache({ owner: curId.owner, author: authorName });
     if (!state || !current(state)) {
-      var curId = identity();
       if (curId.owner) dropCache({ owner: curId.owner, author: curId.owner });
       return;
     }

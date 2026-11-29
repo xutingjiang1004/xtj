@@ -161,12 +161,14 @@
                             }
                             window.showToast('正在刷新...');
                             ensurePhotoWallLoaded().then(function() {
+                                if (typeof window.renderPhotoWall === 'function') {
+                                    return window.renderPhotoWall({ force: true }).then(function() {
+                                        if (window.photoWallLoadError) throw window.photoWallLoadError;
+                                    });
+                                }
                                 if (typeof window.loadPhotoWallData === 'function') {
                                     return window.loadPhotoWallData(true).then(function(res) {
-                                        if (res && res.ok === false) throw new Error('refresh_failed');
-                                        if (typeof window.renderPhotoWall === 'function') {
-                                            return window.renderPhotoWall({ force: true });
-                                        }
+                                        if ((res && res.ok === false) || window.photoWallLoadError) throw new Error('refresh_failed');
                                     });
                                 }
                             }).then(function() {
@@ -272,9 +274,6 @@
                 // 记录本次点击的 tab
                 lastTabTapTime[tab] = now;
                 lastTabTapCount[tab] = 1;
-                if (currentDockTab === 'ai' && tab !== 'ai' && typeof window.cleanupPhotoWallTransientState === 'function') {
-                    window.cleanupPhotoWallTransientState();
-                }
                 var previousPanel = document.querySelector('.dock-panel.active');
                 // Keep receiving sitewide messages; off-tab polling only reads the list.
                 if (window.currentUser) startDMPolling(30000, true);
@@ -9109,8 +9108,22 @@
         }
         function reportLoadedFeedPosts() {
             var loaded = [];
-            try { loaded = (typeof feedAllPosts !== 'undefined' && Array.isArray(feedAllPosts)) ? feedAllPosts : []; } catch (e) { loaded = []; }
-            return loaded.filter(function(p) { return p && p.id && p.user_name && !(typeof isSystemPost === 'function' && isSystemPost(p)); });
+            var seen = Object.create(null);
+            function pushCandidate(p) {
+                if (!p || !p.id || !p.user_name || seen[String(p.id)]) return;
+                if (typeof isSystemPost === 'function' && isSystemPost(p)) return;
+                seen[String(p.id)] = true;
+                loaded.push(p);
+            }
+            if (window.__xtjPostDetailSnapshot) pushCandidate(window.__xtjPostDetailSnapshot);
+            if (_reportSelectedId && typeof window.__xtjAuthorPostLookup === 'function') {
+                try { pushCandidate(window.__xtjAuthorPostLookup(_reportSelectedId)); } catch (_) {}
+            }
+            try {
+                var feedList = (typeof feedAllPosts !== 'undefined' && Array.isArray(feedAllPosts)) ? feedAllPosts : [];
+                feedList.forEach(pushCandidate);
+            } catch (e) {}
+            return loaded;
         }
         function withReportFeedPosts(items) {
             var list = Array.isArray(items) ? items.slice() : [];
@@ -9471,7 +9484,14 @@
                 var likeCount = Number.isFinite(Number(normalizedPost.like_count)) ? Number(normalizedPost.like_count) : (likes || []).length;
                 var commentCount = Number.isFinite(Number(normalizedPost.comment_count)) ? Number(normalizedPost.comment_count) : (comments || []).length;
                 var mediaHtml = renderPostMediaGrid(normalizedPost, { detail: true });
-                var visibilityLabel = normalizedPost.visibility === 'private' ? '私密' : '公开';
+                var visMode = normalizedPost.visibility_mode || (normalizedPost.visibility === 'private' ? 'private' : (normalizedPost.visibility === 'unlisted' ? 'restricted' : 'public'));
+                var visibilityLabel = visMode === 'private'
+                    ? '私密'
+                    : (visMode === 'allow_list'
+                        ? '部分可见'
+                        : (visMode === 'deny_list'
+                            ? '部分不可见'
+                            : (visMode === 'restricted' ? '部分可见' : '公开')));
                 var contentText = String(normalizedPost.content || '').trim();
                 var detailActions = [buildPostActionHtml(normalizedPost, typeof normalizedPost.liked_by_me === 'boolean' ? normalizedPost.liked_by_me : (likes || []).some(function(l) { return l.user_name === currentUser; }), canDeletePost(normalizedPost))];
                 return [

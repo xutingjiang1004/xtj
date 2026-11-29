@@ -2041,6 +2041,7 @@
     var origin=originForCurrent(),to=origin?motionTransform(origin):'scale(.98)';
     var from=getComputedStyle(previewImage()).transform;
     state.scale=1;state.tx=0;state.ty=0;state.rotation=0;applyImageTransform(false);
+    var closeImg=previewImage();if(closeImg)syncPreviewImageFit(closeImg);
     if(reducedMotion()||!wrap||!wrap.animate){forceClosePhotoPreview();return;}
     root.classList.add('pp-transition-closing','pp-motion-active');var token=motionEpoch;
     motionAnimations=[wrap.animate([{transform:from,opacity:1},{transform:to,opacity:.3}],{duration:240,easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'}),root.animate([{opacity:getComputedStyle(root).opacity},{opacity:0}],{duration:240,easing:'ease-in',fill:'forwards'})];
@@ -2098,11 +2099,12 @@
 
   window.ppRotatePhoto = function () {
     state.rotation = (state.rotation + 90) % 360;
-    applyImageTransform(true);
-    // ★ 第二轮修复（预-4）：旋转后立即按新角度重算 fit，否则缓存签名
-    //   不变会跳过重算，图片溢出视口。
+    // ★ 第二轮修复（预-4）：旋转后立即按新角度重算 fit，并按新尺寸夹紧缩放偏移，
+    //   否则缓存签名不变或平移越界会导致图片溢出视口。
     var _rotImg = previewImage();
     if (_rotImg) syncPreviewImageFit(_rotImg);
+    if (state.scale > 1.01) clampPan();
+    applyImageTransform(true);
     if (window.showToast) window.showToast('已旋转');
   };
 

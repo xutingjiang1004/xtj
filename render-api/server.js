@@ -24,7 +24,7 @@ const { markAuxAttached } = require('./aux-media');
 const { verifyPostOssMedia } = require('./oss-sign');
 const { readPhotoWallPage } = require('./photo-wall-page');
 const { createAdaptivePoller } = require('./adaptive-poller');
-const { createMediaPreviews } = require('./media-previews');
+const { createMediaPreviews, photoThumbPath } = require('./media-previews');
 const { mediaTraffic } = require('./media-traffic');
 // ★ 2026-11-16（审计 P0 U-S9 / U-S10）：官方 Files API 的 file_id 归属登记。
 //   与 render-api/deepseek-files.js 共享同一实例：上传时登记，引用/删除时校验。
@@ -233,7 +233,7 @@ app.disable('x-powered-by');
 // secrets; missing admin credentials do not prevent ordinary service startup.
 const { readAuthRecord } = require('./auth-record');
 const { readAccountIdentity, matchesAccount } = require('./account-identity');
-const { claimPhotoUpload, ownsPhotoUpload, ownedPhotoUploadPaths } = require('./photo-ownership');
+const { claimPhotoUpload, ownsPhotoUpload, inspectPhotoUploadOwnership, ownedPhotoUploadPaths } = require('./photo-ownership');
 const ADMIN_USERNAME = 'xxz';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 if (!ADMIN_PASSWORD) {
@@ -13960,8 +13960,16 @@ app.post('/api/photo/upload', authenticateUser, rateLimit(3600000, 60), photoUpl
       return res.status(400).json({ error: '不支持的图片内容', code: 'INVALID_IMAGE' });
     }
     var claimedKind = String(mimeType).split('/')[1] ? String(mimeType).split('/')[1].toLowerCase() : '';
-    var claimedNormalized = claimedKind === 'jpg' ? 'jpeg' : (claimedKind === 'tif' ? 'tiff' : (claimedKind === 'x-ms-bmp' ? 'bmp' : claimedKind));
-    var realNormalized = realFormat === 'jpg' ? 'jpeg' : (realFormat === 'tif' ? 'tiff' : (realFormat === 'x-ms-bmp' ? 'bmp' : realFormat));
+    var claimedNormalized = claimedKind === 'jpg' ? 'jpeg'
+      : (claimedKind === 'tif' ? 'tiff'
+      : (claimedKind === 'x-ms-bmp' ? 'bmp'
+      : (claimedKind === 'heic' ? 'heif' : claimedKind)));
+    var realCompression = decodedMeta && decodedMeta.compression ? String(decodedMeta.compression).toLowerCase() : '';
+    var realNormalized = realFormat === 'jpg' ? 'jpeg'
+      : (realFormat === 'tif' ? 'tiff'
+      : (realFormat === 'x-ms-bmp' ? 'bmp'
+      : (realFormat === 'heif' && realCompression === 'av1' ? 'avif'
+      : (realFormat === 'heic' ? 'heif' : realFormat))));
     if (claimedNormalized && realNormalized && claimedNormalized !== realNormalized) {
       return res.status(400).json({ error: '图片内容与声明类型不符', code: 'INVALID_INPUT' });
     }
@@ -14026,7 +14034,7 @@ app.post('/api/photo/status', authenticateUser, rateLimit(60000, 30), async (req
     var photo = null;
     if (newActorKey !== legacyActorKey) {
       var newKeyRes = await supabase.from('posts')
-        .select('id, media_url, created_at, content')
+        .select('id, user_name, media_url, created_at, content, views, actor_key')
         .eq('media_type', '__photo_wall__')
         .eq('actor_key', newActorKey)
         .eq('user_name', req.userName)
@@ -14036,7 +14044,7 @@ app.post('/api/photo/status', authenticateUser, rateLimit(60000, 30), async (req
     }
     if (!photo) {
       var legacyRes = await supabase.from('posts')
-        .select('id, media_url, created_at, content')
+        .select('id, user_name, media_url, created_at, content, views, actor_key')
         .eq('media_type', '__photo_wall__')
         .eq('actor_key', legacyActorKey)
         .eq('user_name', req.userName)
@@ -14064,7 +14072,7 @@ app.post('/api/photo/status', authenticateUser, rateLimit(60000, 30), async (req
         // 孤儿文件由 24h storage-cleanup 任务兜底），返回 committed 不阻塞用户。
         if (storageFiles.length > 30) {
           console.warn('[PhotoWall] status: too many files for uploadId, skipping detailed reconcile', 'uploadId:', uploadId, 'count:', storageFiles.length);
-          return res.json({ status: 'committed', cleanup_pending: false, data: photo, caution: 'reconcile_skipped_large' });
+          return res.json({ status: 'committed', cleanup_pending: false, data: photoPayload(photo), caution: 'reconcile_skipped_large' });
         }
         if (storageFiles.length > 1) {
           var unreferenced = storageFiles
@@ -14093,7 +14101,7 @@ app.post('/api/photo/status', authenticateUser, rateLimit(60000, 30), async (req
                 // 存在引用（可能属于其他用户）或无法确认 → 不清理，避免跨用户删除
                 console.warn('[PhotoWall] status cleanup skipped: files referenced or ownership unverifiable', 'uploadId:', uploadId);
               } else {
-                var cleanupResult = await removeStorageWithQueue(supabase, { bucket: PHOTO_BUCKET, paths: toClean, photoId: photo.id });
+                var cleanupResult = await removeStorageWithQueue(supabase, { bucket: PHOTO_BUCKET, paths: appendPhotoThumbPaths(toClean), photoId: photo.id });
                 if (!cleanupResult.ok && !cleanupResult.cleanup_pending) {
                   return res.status(503).json({ status: 'retry', retryable: true, error: 'Photo cleanup could not be queued' });
                 }
@@ -14137,10 +14145,26 @@ app.post('/api/photo/cleanup', authenticateUser, rateLimit(60000, 60), async (re
     if (path.indexOf('photos/thumbs/') === 0 || path.indexOf('photos/rotated/') === 0) {
       return res.status(403).json({ ok: false, error: '无权清理该文件' });
     }
+    var ownershipState = 'forbidden';
     try {
-      if (!(await ownsPhotoUpload(supabase, path, req.userName, uploadId))) return res.status(403).json({ ok: false, error: '无权清理该文件' });
+      ownershipState = await inspectPhotoUploadOwnership(supabase, path, req.userName, uploadId);
     } catch (error) {
       return res.status(503).json({ ok: false, retryable: true, error: '暂时无法确认上传归属' });
+    }
+    if (ownershipState === 'already_cleaned') {
+      return res.json({ ok: true, not_found: true, already_cleaned: true, cleanup_pending: false });
+    }
+    if (ownershipState === 'not_registered') {
+      try {
+        var existsProbe = await supabase.storage.from(PHOTO_BUCKET).exists(path);
+        if (existsProbe && !existsProbe.error && existsProbe.data === false) {
+          return res.json({ ok: true, not_found: true, cleanup_pending: false });
+        }
+      } catch (_) {}
+      return res.status(403).json({ ok: false, error: '无权清理该文件' });
+    }
+    if (ownershipState !== 'owned') {
+      return res.status(403).json({ ok: false, error: '无权清理该文件' });
     }
     // 归属校验：仅允许清理"未被任何照片记录引用"的孤儿文件（本次上传失败遗留）。
     // 已发布的照片在 DB 中必然有记录引用其 storagePath/media_url，任何用户都不可通过本接口删除。
@@ -14190,11 +14214,12 @@ app.post('/api/photo/cleanup', authenticateUser, rateLimit(60000, 60), async (re
     var namePart = path.slice('photos/'.length);
     var tsMatch = String(namePart).match(/^[a-z0-9_-]{6,128}_(\d{10,})\_/i);
     var PHOTO_CLEANUP_MAX_AGE_MS = 8 * 24 * 60 * 60 * 1000;
+    var PHOTO_CLEANUP_CLOCK_SKEW_MS = 15 * 60 * 1000;
     var allowedByAge = false;
     if (tsMatch) {
       var ts = Number(tsMatch[1]);
       var now = Date.now();
-      if (Number.isSafeInteger(ts) && ts > 0 && ts <= now && (now - ts) < PHOTO_CLEANUP_MAX_AGE_MS) allowedByAge = true;
+      if (Number.isSafeInteger(ts) && ts > 0 && ts <= now + PHOTO_CLEANUP_CLOCK_SKEW_MS && (now - ts) < PHOTO_CLEANUP_MAX_AGE_MS) allowedByAge = true;
     }
     if (!allowedByAge) {
       return res.status(403).json({ ok: false, error: '文件超出清理时限，无权清理' });
@@ -14203,7 +14228,7 @@ app.post('/api/photo/cleanup', authenticateUser, rateLimit(60000, 60), async (re
     try {
       cleanupResult = await removeStorageWithQueue(supabase, {
         bucket: PHOTO_BUCKET,
-        paths: [path],
+        paths: appendPhotoThumbPaths([path]),
         photoId: 'photo_' + uploadId
       });
     } catch (cleanupError) {
@@ -14255,6 +14280,19 @@ function collectPhotoStoragePaths(photo) {
   return paths;
 }
 
+function appendPhotoThumbPaths(paths) {
+  var result = Array.isArray(paths) ? paths.slice() : [];
+  if (typeof photoThumbPath !== 'function') return result;
+  for (var i = 0; i < result.length; i++) {
+    var p = String(result[i] || '').trim().replace(/^\/+/, '');
+    if (/^photos\/[^/]+$/.test(p)) {
+      var thumb = photoThumbPath(p);
+      if (thumb && result.indexOf(thumb) < 0) result.push(thumb);
+    }
+  }
+  return result;
+}
+
 async function hardDeleteContent(params) {
   // ★ 安全：postId 必须是合法 UUID，否则直接拒绝（路由层 normalizePostId 已拦，
   //   此处为纵深防御，杜绝 .or() 拼接注入路径）
@@ -14268,7 +14306,7 @@ async function hardDeleteContent(params) {
     p_is_admin: !!params.isAdmin,
     p_expect_photo: !!params.expectPhoto,
     p_actor_key: params.actorKey || null,
-    p_storage_paths: params.storagePaths || []
+    p_storage_paths: params.expectPhoto ? appendPhotoThumbPaths(params.storagePaths || []) : (params.storagePaths || [])
   });
   if (rpc.error) {
     var rpcMessage = String(rpc.error.message || rpc.error.details || '');
@@ -14537,7 +14575,7 @@ app.post('/api/photo/delete', authenticateUser, rateLimit(60000, 20), async (req
     }
 
     // The transaction removes the public row and persists cleanup work first.
-    var storagePaths = collectPhotoStoragePaths(photo);
+    var storagePaths = appendPhotoThumbPaths(collectPhotoStoragePaths(photo));
     var storageErrors = [];
     var actorKey = photo.actor_key || 'photo_' + photoId + '_' + Date.now();
     var hardDelete = await hardDeleteContent({
@@ -15071,9 +15109,11 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
       if (contentStr.length > 50000) return res.status(400).json({ error: '内容长度超过限制（50000字符）' });
       if (!contentStr.trim() && !post.media_url) return res.status(400).json({ error: '请输入帖子内容', code: 'empty_post' });
       updates.content = sanitizePostContent(contentStr, { supabaseUrl: SUPABASE_URL, hosts: [SERVER_HOSTNAME, req.headers.host], authorName: post.user_name }).content;
-    } else if (updates.visibility) {
-      // 旧入口切换 public/private 时同步清理 content meta 中的受众定向配置，避免状态分裂。
-      updates.content = applyPostVisibilityToContent(post.content, updates.visibility, [], post.user_name).content;
+    }
+    if (updates.visibility) {
+      // 切换 public/private 时无论是否同时传了 content，都同步清理 content meta 中的受众定向配置，避免状态分裂。
+      var baseContentForVisibility = Object.prototype.hasOwnProperty.call(updates, 'content') ? updates.content : post.content;
+      updates.content = applyPostVisibilityToContent(baseContentForVisibility, updates.visibility, [], post.user_name).content;
     }
     // 服务端生成 updated_at（不允许客户端传入）
     if (Object.keys(updates).length === 0) return res.status(400).json({ error: '没有要更新的字段' });
@@ -15174,7 +15214,12 @@ app.get('/api/users/directory', authenticateUser, rateLimit(60000, 60), async (r
     var limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 80));
     var userQuery = supabase.from('posts')
       .select('user_name, created_at')
-      .eq('media_type', AUTH_MARKER)
+      .eq('media_type', AUTH_MARKER);
+    if (q) {
+      var escapedDirQ = q.replace(/[\\%_]/g, '\\$&');
+      userQuery = userQuery.ilike('user_name', '%' + escapedDirQ + '%');
+    }
+    userQuery = userQuery
       .order('created_at', { ascending: false })
       .limit(500);
     var result = await userQuery;
@@ -15802,7 +15847,8 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
       var searchPage = await require('./feed-search').readFeedSearch(supabase,req.query,req.userName,selectFields);
       posts=searchPage.posts.filter(function(post){return isNormalPost(post)&&!looksLikeSystemTelemetry(post.content)&&
         canUserViewPost(post, req.userName);});
-      if (isLoggedIn && req.query.visibility !== 'private' && !cursorMode) {
+      var unlistedTrimmed = false;
+      if (isLoggedIn && req.query.visibility !== 'private' && req.query.visibility !== 'public' && !cursorMode) {
         try {
           var qLower = String(req.query.q || '').trim().toLowerCase();
           var unlistedQ = supabase.from('posts').select(selectFields)
@@ -15828,11 +15874,21 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
             posts.sort(function(a, b) {
               return String(b.created_at || '').localeCompare(String(a.created_at || '')) || String(b.id || '').localeCompare(String(a.id || ''));
             });
-            if (posts.length > limit) posts = posts.slice(0, limit);
+            if (posts.length > limit) {
+              posts = posts.slice(0, limit);
+              unlistedTrimmed = true;
+            }
           }
         } catch (_) {}
       }
-      scannedCount=searchPage.posts.length;nextCursor=searchPage.nextCursor;endReached=searchPage.endReached;
+      scannedCount=searchPage.posts.length;
+      if (unlistedTrimmed && posts.length) {
+        var lastMerged = posts[posts.length - 1];
+        nextCursor = lastMerged && lastMerged.created_at && lastMerged.id ? { created_at: lastMerged.created_at, id: lastMerged.id } : searchPage.nextCursor;
+        endReached = false;
+      } else {
+        nextCursor=searchPage.nextCursor;endReached=searchPage.endReached;
+      }
       res.set('Cache-Control','no-store');
     } else if (!cursorMode) {
       var firstResult = await buildFeedQuery(null, true).range(from, from + limit - 1);
@@ -21939,9 +21995,9 @@ async function maybeUpdateConversationSummary(userName, convId, messages) {
     var saveContent = JSON.stringify(summaryObj);
     
     if (lastSummary && lastSummary.id) {
-      await supabase.from('posts').update({ content: saveContent, created_at: summaryObj.created_at }).eq('id', lastSummary.id);
+      await supabase.from('posts').update({ content: saveContent, created_at: summaryObj.created_at, visibility: 'private' }).eq('id', lastSummary.id);
     } else {
-      await supabase.from('posts').insert([{ user_name: userName, content: saveContent, media_type: AI_AGENT_CONV_SUMMARY_MARKER, media_url: convId, actor_key: 'conv_summary_' + userName + '_' + convId + '_' + Date.now() }]);
+      await supabase.from('posts').insert([{ user_name: userName, content: saveContent, media_type: AI_AGENT_CONV_SUMMARY_MARKER, media_url: convId, visibility: 'private', actor_key: 'conv_summary_' + userName + '_' + convId + '_' + Date.now() }]);
     }
     
     console.log('[MEMORY] summary updated for', userName, 'conv=', convId.slice(0, 8));
@@ -28702,7 +28758,7 @@ async function loadPostToolPost(postId, userName) {
   var found = await supabase.from('posts').select('id,user_name,content,visibility,media_type,media_url,is_deleted,created_at,updated_at').eq('id', postId).maybeSingle();
   if (found.error) throw new Error('post_lookup_failed');
   var post = found.data;
-  if (!post || post.is_deleted === true || String(post.media_type || '').indexOf('__') === 0) throw new Error('post_not_found');
+  if (!post || post.is_deleted === true || !isNormalPost(post)) throw new Error('post_not_found');
   if (!canUserViewPost(post, userName)) throw new Error('post_not_visible');
   return post;
 }

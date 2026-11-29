@@ -1,5 +1,23 @@
 # 更新日志
 
+## 2026-11-29 前端帖子板块与照片墙全量深度审计修复
+
+- **照片墙上传、分页、图片队列与互动修复**：
+  - 修复上传失败后点击「重试失败项」或对账触发 `/api/photo/cleanup` 永久 403 死锁：`js/photo-wall/upload-ui.js` 在清理成功或存储前明确拒绝时清空 `job.storagePath`；`render-api/photo-ownership.js` 新增 `inspectPhotoUploadOwnership`，`/api/photo/cleanup` 对同用户同 `upload_id` 已清理状态（`status === 'cleanup'`）或未落盘不存在对象返回幂等 `200`，并容忍 15 分钟客户端时钟超前；低频重试队列遇永久 `400`/`403` 或超 14 天自动出队，不再死循环。
+  - 修复 SWR 缓存首屏期间无限滚动永久卡死在红色「当前页没有可显示照片，点击继续加载」横幅：`js/photo-wall/data.js` 的 `hasMorePhotos()` 改为要求 `firstPageLoaded && more`；`js/photo-wall/render.js` 在签名缓存命中时同步挂载/卸载底部哨兵，并在 `doLoadMore` 校验 `sentinel.isConnected`。
+  - 修复服务端 `/api/photo/upload` 对 AVIF（`sharp` 报 `format: 'heif', compression: 'av1'`）与 HEIC（`format: 'heif'`）100% 误拒 400 的格式规范化 bug；修复 `/api/photo/status` 漏查 `user_name`/`views`/`actor_key` 且 `>30` 文件分支未过 `photoPayload()` 泄露私有桶 URL；删除/清理照片时同步清理落盘 WebP 缩略图（`photos/thumbs/<sha256>.webp`）。
+  - 修复快速滚动时照片墙并发队列因 `loading="lazy"` 离屏不发请求而被 4 张卡片死锁 30 秒（`requestOriginal` 置 `img.loading = 'eager'`）；修复 `initPhotoWall` 初次加载失败后误标 `initialized = true` 锁死错误页且切回不触发 10 分钟 TTL 补刷；修复登出未清理上传结果与待传草稿、切离照片墙重复关闭抽屉冲掉失败重试入口、双击照片墙 Dock tab 重复拉接口并误报「刷新完成」；修复相册详情删图未刷新顶部计数/清空最后一张白屏、消失分组回退漏加 `.pw-album-overview`、图片失败重试未恢复骨架与缓存破坏参数、`retireRecentPhoto` 吊销 blob 前先换回远端图；修复 `js/photo-wall/preview-hotfix.js` 缩放旋转后平移越界及旋转态关闭动画比例失配。
+  - 修复 `js/photo-wall/story.js` 令牌/登录态代次变化后点击「互动暂未加载，点击重试」因 `storyAuthEpoch` 过期而丢弃 200 响应的问题，并在 `auth-ready` 后自动补拉互动、跳过未登录态无效 401 预加载。
+- **帖子板块交互、弹窗、权限、搜索与安全修复**：
+  - 修复 `js/core-parts/01-bootstrap.js` 中 `normalizePost()` 二次归一化不幂等的重大 P0 缺陷（首轮将 `__xtj_post_v2__` JSON 解包成纯文本后，后续 `canViewPost` / `renderPostCard` / `openPostVisibilityModal` 再次归一化会丢弃 `_contentMeta`、`visibility_mode`、`visibility_users`、`edited_at` 与 `thumbs`，导致受众定向帖对被授权接收者在前端被过滤隐藏、卡片误显示「私密」且重开权限弹窗丢失已选名单）。
+  - 修复在 `#postDetailModal` 内点击任意头像（或从 `#postStatsModal` 跳转资料卡）触发的全站 UI 冻结死锁：`openUserProfile` 先通过 `closeModal` 关闭 `#postStatsModal`（并补齐 `window.closePostStatsModal`）与 `#postDetailModal`，修复 Emoji 用户名首字 `.charAt(0)` 拆代理对乱码。
+  - 修复 `render-api/server.js` 中 `loadPostToolPost` 仅检查 `media_type.indexOf('__') === 0` 而漏过 `**ai_agent_conv_summary**` 等 `**` 系统行的问题，改为统一使用 `!isNormalPost(post)` 并在写入会话摘要时显式标记 `visibility: 'private'`。
+  - 修复滚过超过 60 条评论（或已展开完成）的帖子卡片时自动评论展开观察器误触发并强行弹出 `#postDetailModal` 的问题：仅对「展开其余」按钮加 `data-expand-mode="expand"` 观察，并确保自动展开永不调用 `openPostDetail`。
+  - 修复帖子权限保存后卡片 `.post-badge-stack` 与 `postInfoCache` 未更新、`#postDetailModal` 与作者动态页把受众定向帖（`仅谁可见` / `仅谁不可见`）误标为「公开」、权限选人弹窗仅拉前 100 人且不查服务端 `?q=`（后端 `/api/users/directory` 新增 DB `.ilike` 过滤，前端新增 220ms 防抖远端搜索）。
+  - 修复 `#postDetailModal` 内点赞后「点赞用户 N」计数差 1、详情弹窗内 `@小猫` 状态/重试按钮/AI 回复仅作用于背景 `#feed` 而不同步至详情弹窗、置顶不在 `feedAllPosts` 中的旧帖丢失图集与统计且未同步取消置顶帖至作者动态、举报弹窗遗漏仅在详情/作者动态中的帖子及旧 AI 检测 `.catch` 覆盖新结果、删评 `deleteFeedComment` 未取消小猫 AI 任务与刷新统计、删帖残留 `postInfoCache` 与跨作者动态缓存、登出残留草稿预览、`@小猫` 候选浮层移动端 `touchend` 穿透与视口底部裁切、`refreshPostDetailIfActive` 被 `resetCommentModalState` 误清 `activePostId` 失效、无 MIME 文件发布跳尺寸读取、`captureThumb` 缺超时、`early-feed.js` Emoji/实体首字错乱。
+  - 修复后端 `render-api/post-meta.js` 将 10–18 张图集帖子缩略图截断为 9 张（改为与 `MAX_POST_IMAGES = 18` 对齐）、`render-api/post-views.js` 受众定向帖浏览记录字段/键名与 `record_post_view` 不一致、`POST /api/post/update` 同传 `content` 与 `visibility` 漏清受众元数据、`GET /api/feed?q=...` 在 `visibility=public` 下混入 `unlisted` 且合并截断时未重算 `nextCursor` 导致跨页丢帖。
+- 新增回归与运行时测试：`tests/posts-and-photowall-audit-2026-11-29.test.js`。
+
 ## 2026-11-29 照片预览修复与小猫 AI 双额度重构及扣费精准化
 
 - **全屏照片预览「照片详情（i）」统一为通透半透明（消除开合模糊跳变）**：`xtjMorph` 打开动画期间临时关闭 `backdrop-filter`，动画落定后恢复 `blur(22px)` 导致「弹出时透明、停下后骤然变糊」；现将 `css/style.css` 与 `css/photo-preview.css` 中 `#photoPreviewOverlay .pp-info-modal-content` 统一为 `rgba(14, 19, 27, 0.48)` + `backdrop-filter: none`，帖子图与照片墙预览在浅/深色模式及动画全周期保持一致通透质感。

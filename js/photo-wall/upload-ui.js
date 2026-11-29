@@ -540,7 +540,7 @@
                   signal: cleanupController ? cleanupController.signal : undefined
                 });
                 var cleanupData = await cleanupResp.json().catch(function(){ return {}; });
-                if (cleanupResp.ok && cleanupData && cleanupData.ok === true) keepEntry = false;
+                if ((cleanupResp.ok && cleanupData && cleanupData.ok === true) || cleanupResp.status === 400 || cleanupResp.status === 403 || (entry.createdAt && (now - entry.createdAt) > 14 * 24 * 60 * 60 * 1000)) keepEntry = false;
               } finally {
                 if (cleanupTimeoutId) clearTimeout(cleanupTimeoutId);
               }
@@ -755,9 +755,11 @@
     var sheet = byId('pwUploadSheet');
     if (!sheet) return;
     if (state.uploading && !options.force) return;
+    if (!options.force && !sheet.classList.contains('active')) return;
     sheet.classList.remove('active');
     sheet.inert = true;
     sheet.setAttribute('aria-hidden', 'true');
+    if (window.__xtjSyncFocusSurfaces) window.__xtjSyncFocusSurfaces();
     
     if (!options.force) {
       revoke('photoUrls');
@@ -774,7 +776,7 @@
       if (subtitle) subtitle.textContent = '最多 ' + MAX_BATCH_COUNT + ' 张图片，单张不超过 50MB';
       var skipMeta = byId('pwUploadSheetSkipped');
       if (skipMeta) { skipMeta.style.display = 'none'; skipMeta.textContent = ''; }
-      setUploadResult('', false);
+      if (!options.preserveResult) setUploadResult('', false);
     } else {
       // force 分支（如开始上传时）也要回收预览 URL，避免 Blob 内存泄漏
       revoke('photoUrls');
@@ -1106,13 +1108,16 @@
       var uncertain = storageError.photoUploadCode === 'timeout' || storageError.photoUploadCode === 'network_error' || storageError.name === 'AbortError';
       if (uncertain || storageError.photoUploadCode === 'identity_changed' || state.cancelRequested || (signal && signal.aborted))
         savePendingPhotoUpload({uploadId:uploadId,path:path,fileName:file.name,fileSize:file.size,mimeType:type,owner:identity.owner});
+      else
+        job.storagePath = '';
       storageError.photoUploadStage = uncertain ? 'pending' : 'storage';
       if(uncertain)storageError._pendingRetry = true;
       throw storageError;
     }
     if (state.cancelRequested || (signal && signal.aborted)) {
       // 取消上传：必须走后端 /api/photo/cleanup 校验路径归属，禁止前端 anon key 直删 Storage
-      await cleanupStorage(path, uploadId, {identity:identity});
+      var cancelClean = await cleanupStorage(path, uploadId, {identity:identity});
+      if (cancelClean && cancelClean.ok) job.storagePath = '';
       throw createPhotoUploadError('cancelled');
     }
     var cleanupAfterCreateOptions = {
@@ -1150,7 +1155,8 @@
       clearTimeout(timeoutTimer);
       timedOut = fetchError.name === 'AbortError';
       if (state.cancelRequested || (signal && signal.aborted)) {
-        await cleanupStorage(path, uploadId, cleanupAfterCreateOptions);
+        var abortCreateClean = await cleanupStorage(path, uploadId, cleanupAfterCreateOptions);
+        if (abortCreateClean && abortCreateClean.ok) job.storagePath = '';
         throw createPhotoUploadError('cancelled');
       }
       if (timedOut) {
@@ -1227,7 +1233,8 @@
     if (!createRes.ok) {
       if (state.cancelRequested) {
         if (typeof createRes.dispose === 'function') createRes.dispose();
-        await cleanupStorage(path, uploadId, cleanupAfterCreateOptions);
+        var cancelCreateClean = await cleanupStorage(path, uploadId, cleanupAfterCreateOptions);
+        if (cancelCreateClean && cancelCreateClean.ok) job.storagePath = '';
         throw createPhotoUploadError('cancelled');
       }
       var errBody = {};
@@ -1236,7 +1243,8 @@
       recordError.status = createRes.status;
       recordError.serverCode = errBody && errBody.code;
       recordError.photoUploadStage = 'record';
-      await cleanupStorage(path, uploadId, cleanupAfterCreateOptions);
+      var recordClean = await cleanupStorage(path, uploadId, cleanupAfterCreateOptions);
+      if (recordClean && recordClean.ok) job.storagePath = '';
       throw recordError;
     }
     var createData;
@@ -1554,6 +1562,7 @@
           if (cleanupResp.status !== 404 && !cleanupData.not_found && (!cleanupResp.ok || !cleanupData.ok)) {
             throw new Error(cleanupData.error || '旧照片文件清理失败');
           }
+          j.storagePath = '';
         } catch (cleanupError) {
           j.status = 'confirming';
           j.error = cleanupError;
@@ -1726,8 +1735,35 @@
   window.setPhotoUploadResultState = setUploadResultState;
   window.clearPhotoUploadResult = clearUploadResult;
   window.__xtjSavePendingPhotoUpload = savePendingPhotoUpload;
+  window.__xtjResetPhotoUploadState = function () {
+    if (isBusy()) cancelCurrentUpload();
+    state.resultJobs.forEach(function (job) { job.file = null; job.onProgress = null; });
+    state.failedJobs = [];
+    state.resultJobs = [];
+    state.batchJobs = [];
+    state.identity = null;
+    revoke('photoUrls');
+    state.photoFiles = [];
+    state.photoCaptions.clear();
+    state.skippedFiles = [];
+    var sheet = byId('pwUploadSheet');
+    if (sheet) {
+      sheet.classList.remove('active');
+      sheet.inert = true;
+      sheet.setAttribute('aria-hidden', 'true');
+    }
+    var grid = byId('pwUploadSheetGrid');
+    if (grid) grid.innerHTML = '';
+    var input = byId('photoFileInput');
+    if (input) input.value = '';
+    var skipMeta = byId('pwUploadSheetSkipped');
+    if (skipMeta) { skipMeta.style.display = 'none'; skipMeta.textContent = ''; }
+    setProgress('', 0);
+    clearUploadResult();
+    if (window.__xtjSyncFocusSurfaces) window.__xtjSyncFocusSurfaces();
+  };
   window.cleanupPhotoWallTransientState = function () {
-    if (!state.uploading) closeSheet();
+    if (!state.uploading) closeSheet({ restoreFocus: false, preserveResult: true });
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

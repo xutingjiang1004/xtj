@@ -6,8 +6,9 @@
 // 这里在发帖/改帖时清洗：只保留本站自己产生的几种地址形态，其余置空。内容没问题时原字符串原样返回。
 const { parseOssMediaUrl } = require('./post-media');
 const { POST_VISIBILITY_MODES, cleanVisibilityUsers } = require('./post-visibility');
+const { MAX_POST_IMAGES } = require('../js/post-media');
 
-const MAX_THUMBS = 9;
+const MAX_THUMBS = MAX_POST_IMAGES || 18;
 const MAX_URL = 2048;
 const PROXY_PATH = /^\/api\/uploads\/media\?path=(?:posts|posters)(?:%2F|\/)[^&#]+$/i;
 const SUPABASE_PUBLIC_PATH = /^\/storage\/v1\/object\/public\/uploads\/(?:posts|posters)\/[^?#]+$/;
