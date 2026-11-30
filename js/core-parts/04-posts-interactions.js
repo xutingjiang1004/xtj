@@ -3732,10 +3732,16 @@
                     return;
                 }
                 // Snapshot the interrupted frame so rapid close/reopen reverses smoothly.
+                // 2026-11-30: 动画方向跟随菜单实际展开方向 —— 菜单翻到按钮上方时，从靠近按钮的下沿进入，
+                //   缩放原点同步改为 bottom right；菜单在按钮下方时维持原样（上沿进入 / top right）。
                 var style = getComputedStyle(menu);
-                var from = fresh ? {opacity:0,transform:'translate3d(0,-5px,0) scale(.97)'} : {opacity:style.opacity,transform:style.transform};
+                var upward = !!entry.openUpward;
+                var enterY = upward ? 5 : -5;
+                var exitY = upward ? 4 : -4;
+                menu.style.transformOrigin = upward ? 'bottom right' : 'top right';
+                var from = fresh ? {opacity:0,transform:'translate3d(0,' + enterY + 'px,0) scale(.97)'} : {opacity:style.opacity,transform:style.transform};
                 if (entry.animation) entry.animation.cancel();
-                var animation = menu.animate([from, opening ? {opacity:1,transform:'translate3d(0,0,0) scale(1)'} : {opacity:0,transform:'translate3d(0,-4px,0) scale(.98)'}],
+                var animation = menu.animate([from, opening ? {opacity:1,transform:'translate3d(0,0,0) scale(1)'} : {opacity:0,transform:'translate3d(0,' + exitY + 'px,0) scale(.98)'}],
                     {duration:opening ? 190 : 150,easing:'cubic-bezier(.2,.7,.2,1)',fill:'both'});
                 entry.animation = animation;
                 animation.finished.then(function() {
@@ -3769,6 +3775,9 @@
                 else if (aboveTop >= 8) menuTop = aboveTop;
                 else menuTop = Math.max(8, viewportHeight - bottomReserve - height);
                 menu.style.top = menuTop + 'px';
+                // 2026-11-30: 记录菜单是翻到按钮上方展开，供 animatePostToolsMenu 决定动画方向。
+                //   菜单顶部高于按钮顶部 = 向上展开（从下沿滑入），否则向下展开（从上沿滑入）。
+                entry.openUpward = menuTop < rect.top;
                 menu.classList.remove('is-closing'); menu.removeAttribute('aria-hidden'); menu.removeAttribute('inert');
                 closingPostToolsMenus.delete(entry);
                 trigger.setAttribute('aria-expanded', 'true'); activePostToolsMenu = entry;
