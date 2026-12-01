@@ -14915,8 +14915,90 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   }
 
   // 获取会话列表（普通聊天只显示普通会话，深入研究会话分开管理）
+  // ★ 2026-12-02：会话列表持久化缓存。关闭面板时内存 S.conversations 会被清空，
+  //   旧实现每次重开都要走完整网络链路才能显示列表，弱网/冷启动时用户盯着
+  //   「暂无聊天记录」以为卡死，也点不到任何会话。这里按账号隔离缓存一份，
+  //   点击「历史对话」瞬间先渲染缓存，网络刷新降级为后台静默行为。
+  var AI_CONV_LIST_CACHE_KEY = 'xtj_ai_conv_list_cache_v1';
+  function readConversationListCache() {
+    try {
+      var raw = scopedStorageGet(AI_CONV_LIST_CACHE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.conversations)) return null;
+      // scopedStorage 已按账号隔离，再校验 owner/epoch 防止重登后串出旧账号列表
+      if (parsed.owner !== (window.currentUser || '')) return null;
+      if (parsed.epoch !== readAiAuthEpoch()) return null;
+      return {
+        conversations: parsed.conversations,
+        hasMore: parsed.hasMore === true,
+        cursor: parsed.cursor || null,
+        savedAt: Number(parsed.savedAt) || 0
+      };
+    } catch (_) { return null; }
+  }
+  function writeConversationListCache() {
+    try {
+      scopedStorageSet(AI_CONV_LIST_CACHE_KEY, JSON.stringify({
+        conversations: (S.conversations || []).slice(0, 300),
+        hasMore: !!S.conversationHasMore,
+        cursor: S.conversationCursor || null,
+        owner: window.currentUser || '',
+        epoch: readAiAuthEpoch(),
+        savedAt: Date.now()
+      }));
+    } catch (_) {}
+  }
+  function hydrateConversationsFromCache() {
+    if (S.conversations && S.conversations.length) return true;
+    var cached = readConversationListCache();
+    if (!cached || !cached.conversations.length) return false;
+    S.conversations = cached.conversations;
+    S.conversationHasMore = cached.hasMore;
+    S.conversationCursor = cached.cursor;
+    // 缓存只用于立即渲染，绝不冒充「新鲜」——后台仍会静默刷新
+    S._conversationsFreshUntil = 0;
+    return true;
+  }
   function invalidateConversationListCache() {
     S._conversationsFreshUntil = 0;
+    // 内存列表变化（新建/删除会话）后同步刷新持久化缓存，
+    // 避免下次打开面板先从旧缓存里冒出已删除/过时的会话
+    writeConversationListCache();
+  }
+  // 后台静默刷新会话列表：不禁用按钮、不改文案、不阻塞任何点击。
+  // 首屏由缓存渲染；刷新回来仅在当前列表可见时重绘，并自动续拉更早会话。
+  function refreshConversationsInBackground(force) {
+    if (S._historyBusy) return;
+    if (!force && S._conversationsFreshUntil && Date.now() < S._conversationsFreshUntil && S.conversations && S.conversations.length) return;
+    S._historyBusy = true;
+    var life = S.lifecycleId, owner = window.currentUser || '', epoch = readAiAuthEpoch();
+    function alive() { return life === S.lifecycleId && owner === (window.currentUser || '') && epoch === readAiAuthEpoch(); }
+    function repaint() { if (alive() && conversationListShown() && S.conversationsEl) renderConversationListStyled(S.conversationsEl); }
+    var extraPages = 0;
+    function step(append) {
+      return fetchConversations(append).then(function(loaded) {
+        if (!alive()) return;
+        if (loaded) repaint();
+        // 「立马全部显示」：第一页到达后后台逐页补齐更早会话，用户全程可点
+        if (loaded && !append && S.conversationHasMore && S.conversationCursor && extraPages < 5) {
+          extraPages += 1;
+          return step(true);
+        }
+      });
+    }
+    step(false).catch(function() {
+      if (!alive() || !conversationListShown() || !S.conversationsEl) return;
+      // 仅当完全没有可显示的会话时才给失败重试入口，不打扰正常浏览
+      if (S.conversations.length) return;
+      renderConversationListStyled(S.conversationsEl);
+      var retryHistory = el('button', { type: 'button', class: 'ai-history-retry', text: '加载失败，点击重试' });
+      retryHistory.onclick = function() {
+        if (retryHistory.parentNode) retryHistory.parentNode.removeChild(retryHistory);
+        refreshConversationsInBackground(true);
+      };
+      S.conversationsEl.insertBefore(retryHistory, S.conversationsEl.firstChild);
+    }).then(function() { S._historyBusy = false; });
   }
 
   async function fetchConversations(append) {
@@ -14935,9 +15017,26 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }));
       S.conversationHasMore = r.data.has_more === true;
       S.conversationCursor = r.data.next_cursor || null;
-      await refreshConversationMetadata(r.data.conversations.map(function(row){return row.conversation_id;}),current);
-      if (!current()) return false;
-      if (!append && S.conversations.length) S._conversationsFreshUntil = Date.now() + 20000;
+      // ★ 2026-12-02：会话标题只是增强信息，绝不能阻塞主列表渲染。
+      //   旧实现 await 这个次要请求（最长 10s）：主列表 RPC 早已返回，界面
+      //   却仍停在「暂无聊天记录」。改为后台刷新，回来后只就地更新标题文本，
+      //   不整页重建（避免动画重播 / 用户点击瞬间 DOM 被替换导致点不中）。
+      var ids = r.data.conversations.map(function(row) { return row.conversation_id; });
+      refreshConversationMetadata(ids, current).then(function() {
+        if (!current() || !conversationListShown() || !S.conversationsEl) return;
+        try {
+          var nodes = S.conversationsEl.querySelectorAll('.ai-conv-item');
+          Array.prototype.forEach.call(nodes, function(node) {
+            var cid = node.getAttribute('data-conv-id');
+            var titleEl = node.querySelector('.ai-conv-title');
+            if (!cid || !titleEl || ids.indexOf(cid) < 0) return;
+            var override = getConversationTitleOverride(cid);
+            if (override) titleEl.textContent = override;
+          });
+        } catch (eTitleSync) {}
+      }).catch(function() {});
+      if (!append && S.conversations.length) S._conversationsFreshUntil = Date.now() + 60000;
+      if (S.conversations.length) writeConversationListCache();
       return true;
     } catch (error) {
       if (!current()) return false;
@@ -15086,7 +15185,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         meta.appendChild(delBtn);
         item.appendChild(meta);
         openBtn.addEventListener('click', function() {
-          if (S.sending) return;
+          // ★ 2026-12-02：旧实现 `if (S.sending) return;` 静默吞掉点击——AI 回复中
+          //   （或 sending 状态残留）用户反复点会话毫无反应，表现为「一直点不进去」。
+          //   switchConversation 已自带 abortCurrentRequest + _currentReqId 作废
+          //   （S2 防旧流污染新会话），允许切换是安全的。
           var cid = item.getAttribute('data-conv-id');
           switchConversation(cid);
         });
@@ -15169,6 +15271,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (S._switchAiComposerDraft) S._switchAiComposerDraft(cid);
     if (S._aiChatFilesCleanup) S._aiChatFilesCleanup();
     abortCurrentRequest('chat');
+    // ★ 2026-12-02：旧流已中断，复位 sending。否则 loadHistory 里绘制缓存/骨架
+    //   的分支都要求 `!S.sending`，会整段跳过 → 切进会话后聊天区一片空白。
+    S.sending = false;
     // ★★ 2026-09-29（审计 S2「切会话后旧流仍继续收尾，污染新会话」）：
     //   现象：A 会话 AI 还在输出时切到 B，B 里会莫名多出一条 A 的 AI 回复，
     //   并被写进 B 的本地缓存（下次打开 B 还能看到"别人的回答"）；若 A 流还没
@@ -15196,12 +15301,24 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (S.messagesEl) {
       S.messagesEl.innerHTML = '';
       removeHistoryUnavailableBanner(S.messagesEl);
+      // ★ 2026-12-02：点击会话后先用本地历史缓存立即呈现，不等网络。
+      //   loadHistory 内部也会画缓存，但依赖 !S.sending 与 __xtjCachePainted
+      //   标记；这里显式画一次保证「点即见」，网络返回后再整体校准。
+      var switchCache = null;
+      try { switchCache = getAiHistoryCache(cid); } catch (eSwitchCache) {}
+      if (switchCache && Array.isArray(switchCache.messages) && switchCache.messages.length) {
+        paintCachedHistory(S.messagesEl, switchCache.messages);
+      } else {
+        S.messagesEl.appendChild(buildHistoryLoadingState());
+      }
     }
     showChatMessages();
     if (S.messagesEl) {
       S.loading = false;
       S.loadingMore = false;
-      await loadHistory(S.messagesEl, null);
+      // ★ 不 await：切换会话立即完成，历史在后台补齐，用户可马上输入/操作；
+      //   避免放宽后的超时 + 静默重试把「进入会话」卡在长等待上。
+      loadHistory(S.messagesEl, null).catch(function() {});
     }
   }
   
@@ -15829,12 +15946,12 @@ function showChatMessages() {
       type: 'button', class: 'ai-chat-hist-btn', 'aria-label': '历史会话',
       title: '历史会话'
     }, '历史对话');
-    // ★ 2026-09-24 修复（课题①「历史按钮点不动/有延迟」）：
-    //   旧实现点击后直接 await fetchConversations()，网络往返期间界面零反馈，
-    //   用户以为没点到而反复点击 → 重复请求 → 更卡。现改为：
-    //   ① 点击瞬间立刻进入 loading 态（按钮禁用 + 文案「加载中」+ 面板显示骨架）；
-    //   ② 加 _historyBusy 并发锁，进行中忽略重复点击；
-    //   ③ 失败时明确提示并保持原状，不再静默显示空列表。
+    // ★ 2026-12-02（历史对话秒开）：旧实现点击后先 disabled + 「加载中」+ 空骨架，
+    //   再串行等两次请求（主列表 15s + 标题 metadata 10s）才渲染列表，用户盯着
+    //   「暂无聊天记录」以为卡死，且此时没有任何会话条目可点。现改为：
+    //   ① 点击瞬间先渲染持久化缓存里的全部会话（完全不等网络）；
+    //   ② 后台静默刷新并逐页补齐更早会话，全程不禁用按钮、不改变文案、不阻塞点击；
+    //   ③ 只有连缓存都没有、且刷新确实失败时，才在列表里提供重试入口。
     histBtn.addEventListener('click', function() {
       if (!readUserName()) {
         notify('游客聊天不会保存记录，登录后可查看历史对话');
@@ -15845,42 +15962,10 @@ function showChatMessages() {
         syncAiHeaderButtons(histBtn, newBtn);
         return;
       }
-      if (S._historyBusy) return; // 并发锁：忽略重复点击
-      if (S._conversationsFreshUntil && Date.now() < S._conversationsFreshUntil && S.conversations && S.conversations.length) {
-        openConversationListPage();
-        syncAiHeaderButtons(histBtn, newBtn);
-        if (S.conversationsEl) renderConversationListStyled(S.conversationsEl);
-        return;
-      }
-      S._historyBusy = true;
-      var _prevText = histBtn.textContent;
-      histBtn.disabled = true;
-      histBtn.textContent = '加载中';
-      // 立即打开二级页并显示骨架屏（点击即反馈，不等网络）
+      hydrateConversationsFromCache();
       openConversationListPage();
       syncAiHeaderButtons(histBtn, newBtn);
-      var historyLife = S.lifecycleId;
-      fetchConversations().then(function(loaded) {
-        if (historyLife !== S.lifecycleId || !histBtn.isConnected) return;
-        S._historyBusy = false;
-        histBtn.disabled = false;
-        if (!histBtn.textContent || histBtn.textContent === '加载中') histBtn.textContent = _prevText;
-        syncAiHeaderButtons(histBtn, newBtn);
-        if (loaded && S.conversationsEl) renderConversationListStyled(S.conversationsEl);
-      }).catch(function() {
-        if (historyLife !== S.lifecycleId || !histBtn.isConnected) return;
-        S._historyBusy = false;
-        histBtn.disabled = false;
-        histBtn.textContent = _prevText;
-        syncAiHeaderButtons(histBtn, newBtn);
-        notify('历史会话加载失败，请稍后重试');
-        if (S.conversationsEl) {
-          renderConversationListStyled(S.conversationsEl);
-          var retryHistory = el('button', { type: 'button', class: 'ai-history-retry', text: '加载失败，点击重试' });
-          retryHistory.onclick = function() { S.showingHistory = false; histBtn.click(); };
-          S.conversationsEl.insertBefore(retryHistory, S.conversationsEl.firstChild);
-        }
-      });
+      refreshConversationsInBackground(false);
     });
     header.appendChild(histBtn);
 

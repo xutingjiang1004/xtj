@@ -8336,6 +8336,13 @@ html.xtj-ios-viewport.xtj-keyboard-open .ai-chat-input-bar { padding-bottom:8px!
 }
 .ai-conv-open::before, .ai-conv-open::after { display: none !important; }
 .ai-conv-title, .ai-conv-time, .ai-conv-preview, .ai-conv-count { pointer-events: none; }
+/* ★ 2026-12-02：.ai-conv-open 是铺满整行的绝对定位按钮，但 .ai-conv-meta 容器在
+   正常流里绘制在它之上，会吃掉会话卡片下半部分（时间/计数区域）的点击，
+   表现为「点半天点不进去」。让容器穿透，只有行内操作按钮自己接收点击。 */
+.ai-conv-meta { pointer-events: none; }
+.ai-conv-meta .ai-conv-rename,
+.ai-conv-meta .ai-conv-del,
+.ai-conv-meta .ai-conv-export { pointer-events: auto; }
 .ai-conv-meta .ai-conv-rename, .ai-conv-meta .ai-conv-del {
   position: relative;
   z-index: 1;

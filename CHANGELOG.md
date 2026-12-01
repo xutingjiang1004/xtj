@@ -1,5 +1,29 @@
 # 更新日志
 
+## 2026-12-02 小猫 AI 历史会话「秒开 + 点得进去」（用户明确要求）
+
+> 用户反馈：「点击历史对话框就应该立马全部给我显示出来」「点半天点击没有反应，一直都点不进去」。**本节覆盖此前「点击后先『加载中』再等网络」的历史会话交互描述**，维护时不要再按旧实现还原。
+
+**根因（4 条）**
+
+1. 点击「历史对话」先 `histBtn.disabled = true` + 文案「加载中」+ 空骨架，再**串行**等两次请求：`/chat/conversations`（15s）与 `await /chat/metadata/read`（10s），`.then()` 里才 `renderConversationListStyled()` → 长时间停在「暂无聊天记录」。
+2. 关闭面板时 `S.conversations = []` 清空内存列表，每次重开都必须重走网络；内存缓存新鲜期仅 20s。
+3. 会话条目 `openBtn` 点击首行 `if (S.sending) return;` **静默吞掉点击**（AI 回复中或 sending 状态残留时所有会话都点不动）。
+4. CSS `.ai-conv-meta` 容器绘制在铺满整行的绝对定位 `.ai-conv-open` 之上，吃掉卡片下半部分点击；切换会话还 `await loadHistory()`（上一轮放宽为 16s + 2×18s 重试），无缓存时空白久等。
+
+**改动（仅 `js/ai-agent.js` + `css/ai-agent.css`）**
+
+- 新增按账号隔离的会话列表持久化缓存 `xtj_ai_conv_list_cache_v1`（`scopedStorage` + `owner` + `readAiAuthEpoch()` 双校验），`fetchConversations()` 成功与 `invalidateConversationListCache()` 时同步写入，最多 300 条。
+- 点击「历史对话」：`hydrateConversationsFromCache()` → `openConversationListPage()` **立即渲染缓存里的全部会话** → `refreshConversationsInBackground(false)` 后台静默刷新，并**逐页自动补齐更早会话**（最多 5 页）。缓存只用于渲染，`_conversationsFreshUntil` 归零，不冒充新鲜。
+- `fetchConversations()` 的 `await refreshConversationMetadata` 改为后台 `.then()`，回来只就地更新 `.ai-conv-title` 文本，不整页重建（避免动画重播 / 点击瞬间 DOM 被替换）；新鲜期 20s → 60s。
+- 去掉按钮禁用与「加载中」；`_historyBusy` 只用于去重后台刷新，**不再吞用户点击**。无缓存且刷新确实失败时仍保留 `.ai-history-retry` 重试入口。
+- `openBtn` 去掉 `if (S.sending) return;`（`switchConversation` 已自带 `abortCurrentRequest` + `_currentReqId` 作废，S2 防旧流污染，切换安全）。
+- CSS：`.ai-conv-meta { pointer-events: none; }`，`.ai-conv-rename / .ai-conv-del / .ai-conv-export` 保留 `pointer-events: auto`。
+- `switchConversation`：中断旧流后复位 `S.sending = false`（否则 `loadHistory` 的 `!S.sending` 分支跳过缓存/骨架绘制）；先用 `paintCachedHistory()` 同步呈现目标会话缓存，再 `loadHistory(...).catch()` **不 await**，切换立即完成、用户可马上输入。
+- 新增 12 项静态回归 `tests/cat-ai-history-instant-2026-12-02.test.js` 并登记 `scripts.test`。
+
+**注意**：上一轮（2026-12-01）为减少「加载失败」误报把 `loadHistory` 超时放宽到 16s + 2 次重试，逻辑**保留**，但通过缓存优先渲染把等待从用户感知里移除；不要再改回 10s，也不要恢复「点击先等网络」的旧交互。游客无限免费逻辑、Dock / dock capsule / 移动端 dock bar / 动画、签名提交锁均未触碰。
+
 ## 2026-12-01 小猫 AI 计费口径整体翻倍、工具调用纳入扣费（用户明确要求）
 
 > **本节覆盖此前所有「V4 Pro 3× / 普通 1×」与 DeepSeek 官方单价的描述。** 维护时以本节为准，不要再按旧倍率/旧费率还原；历史章节仅作记录。
