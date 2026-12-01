@@ -75,16 +75,18 @@ test('pricing distinguishes Flash-1017/Pro, Beijing peak boundaries, weekends an
   const usage={prompt_tokens:1e6,completion_tokens:1e6,prompt_cache_hit_tokens:200000};
   const off=price.estimate(usage,'deepseek-flash','2026-10-19T00:59:59Z',{});
   const peak=price.estimate(usage,'DeepSeek-V4.1-Flash-1017','2026-10-19T01:00:00Z',{});
-  assert.equal(off.cost,4.804);assert.equal(peak.cost,9.608);assert.equal(peak.pricing.band,'peak');
-  assert.equal(price.estimate(usage,'deepseek-v4-pro','2026-10-19T01:00:00Z',{}).cost,34.26);
+  // 2026-12-01：默认费率整体 ×2（宁多扣不少扣），旧值 4.804 / 9.608 / 34.26 同步翻倍。
+  assert.equal(off.cost,9.608);assert.equal(peak.cost,19.216);assert.equal(peak.pricing.band,'peak');
+  assert.equal(price.estimate(usage,'deepseek-v4-pro','2026-10-19T01:00:00Z',{}).cost,68.52);
   for(const at of ['2026-10-19T04:00:00Z','2026-10-19T10:00:00Z','2026-10-18T01:00:00Z','2026-10-01T01:00:00Z'])assert.equal(price.pricing('deepseek-flash',at,{}).band,'off_peak');
   assert.equal(price.pricing('deepseek-flash','2027-01-04T01:00:00Z',{}).calendar_confirmed,false);
 });
 test('pricing charges missing cache breakdown, honors explicit zero/model overrides and preserves old data',()=>{
   const original={prompt_tokens:1000000,completion_tokens:1000000};
   const off='2026-10-18T01:00:00Z';
-  assert.equal(price.estimate(original,'deepseek-flash',off,{}).cost,5);assert.equal(original.cost,undefined);
+  assert.equal(price.estimate(original,'deepseek-flash',off,{}).cost,10);assert.equal(original.cost,undefined);
   assert.equal(price.estimate(original,'deepseek-flash',off,{DEEPSEEK_INPUT_PRICE_PER_1M:'0',DEEPSEEK_OUTPUT_PRICE_PER_1M:'0'}).cost,0);
+  // 显式 env 单价覆盖仍按原值生效，不再二次翻倍。
   assert.equal(price.estimate(original,'deepseek-v4-pro',off,{DEEPSEEK_PRO_INPUT_PRICE_PER_1M:'2',DEEPSEEK_PRO_OUTPUT_PRICE_PER_1M:'3'}).cost,5);
 });
 
@@ -148,8 +150,8 @@ test('research aggregation preserves per-model and per-time prices instead of re
  const target={};
  price.accumulate(target,price.estimate({prompt_tokens:1e6,completion_tokens:1e6},'deepseek-flash','2026-10-18T01:00:00Z',{}));
  price.accumulate(target,price.estimate({prompt_tokens:1e6,completion_tokens:1e6},'deepseek-v4-pro','2026-10-19T01:00:00Z',{}));
- assert.equal(target.cost,41);assert.equal(target.pricing.requests,2);assert.equal(target.pricing.parts[0].model_family,'flash');assert.equal(target.pricing.parts[1].band,'peak');assert.equal(target.prompt_cache_miss_tokens,2e6);
- price.accumulate(target,{prompt_tokens:100});assert.equal(target.cost_incomplete,true);assert.equal(target.cost,41);
+ assert.equal(target.cost,82);assert.equal(target.pricing.requests,2);assert.equal(target.pricing.parts[0].model_family,'flash');assert.equal(target.pricing.parts[1].band,'peak');assert.equal(target.prompt_cache_miss_tokens,2e6);
+ price.accumulate(target,{prompt_tokens:100});assert.equal(target.cost_incomplete,true);assert.equal(target.cost,82);
  price.accumulate(target,{cost:2,currency:'USD'});assert.equal(target.cost,null);assert.equal(target.currency,'mixed');assert.equal(target.costs_by_currency.USD,2);
 });
 

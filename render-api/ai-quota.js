@@ -7,6 +7,8 @@
  * 下方 FREE_TOKEN_LIMIT / PRO_TOKEN_LIMIT 是 legacy「每日」额度，只用于旧 RPC
  * 兜底与邀请码默认文案，不参与双窗口判定；两者刻意解耦，改动窗口额度不影响旧契约。
  * 搜索额度仅约束第三方搜索（Tavily/Serper 等）；额度用尽后仍可用模型内置 web_search。
+ * 计费倍率（2026-12-01 起）：普通模型 2×、V4 Pro 6×；每次工具调用额外计扣
+ * TOOL_CALL_TOKEN_COST token。所有折算一律向上取整，遵循「可多扣、不可少扣」。
  *
  * Stripe is intentionally NOT wired here — only membership storage + stubs.
  */
@@ -22,10 +24,17 @@ var FREE_5H_TOKEN_LIMIT = Math.max(1000, parseInt(process.env.AI_FREE_TOKEN_5H |
 var FREE_WEEK_TOKEN_LIMIT = Math.max(FREE_5H_TOKEN_LIMIT, parseInt(process.env.AI_FREE_TOKEN_WEEKLY || '10000000', 10) || 10000000);
 var PRO_5H_TOKEN_LIMIT = Math.max(FREE_5H_TOKEN_LIMIT, parseInt(process.env.AI_PRO_TOKEN_5H || '10000000', 10) || 10000000);
 var PRO_WEEK_TOKEN_LIMIT = Math.max(PRO_5H_TOKEN_LIMIT, parseInt(process.env.AI_PRO_TOKEN_WEEKLY || '100000000', 10) || 100000000);
-var V4_PRO_TOKEN_MULTIPLIER = Math.max(1, Number(process.env.AI_PRO_MODEL_MULTIPLIER) || 3);
-  
+// 2026-12-01 用户要求：所有费率与模型倍率整体按「消耗两倍」计算，宁多扣不少扣。
+// 内置两个模型原为「普通 1× / V4 Pro 3×」，现统一翻倍为「普通 2× / V4 Pro 6×」。
+var BASE_MODEL_MULTIPLIER = Math.max(1, Number(process.env.AI_BASE_MODEL_MULTIPLIER) || 2);
+var V4_PRO_TOKEN_MULTIPLIER = Math.max(BASE_MODEL_MULTIPLIER, Number(process.env.AI_PRO_MODEL_MULTIPLIER) || 6);
+// 2026-12-01 用户要求：工具调用也计入额度扣费。每次工具调用额外计扣固定 token，
+// 用于覆盖工具往返带来的额外模型上下文与第三方调用成本（不额外计入 ¥ 模型估算）。
+var configuredToolCallCost = parseInt(process.env.AI_TOOL_CALL_TOKEN_COST, 10);
+var TOOL_CALL_TOKEN_COST = Number.isFinite(configuredToolCallCost) ? Math.max(0, configuredToolCallCost) : 1000;
+
 function getModelTokenMultiplier(model) {
-  return /pro/i.test(String(model || '')) ? V4_PRO_TOKEN_MULTIPLIER : 1;
+  return /pro/i.test(String(model || '')) ? V4_PRO_TOKEN_MULTIPLIER : BASE_MODEL_MULTIPLIER;
 }
 
 function limits() {
@@ -36,7 +45,9 @@ function limits() {
     free_week_token_limit: FREE_WEEK_TOKEN_LIMIT,
     pro_5h_token_limit: PRO_5H_TOKEN_LIMIT,
     pro_week_token_limit: PRO_WEEK_TOKEN_LIMIT,
+    base_model_multiplier: BASE_MODEL_MULTIPLIER,
     v4_pro_multiplier: V4_PRO_TOKEN_MULTIPLIER,
+    tool_call_token_cost: TOOL_CALL_TOKEN_COST,
     free_search_limit: FREE_SEARCH_LIMIT
   };
 }
@@ -72,6 +83,20 @@ function computeBillableTokens(usage, opts) {
   var cjk = (combined.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
   var est = Math.ceil(cjk * 0.85 + (len - cjk) / 4);
   return Math.ceil(Math.max(1, est) * getModelTokenMultiplier(opts.model || usage.model));
+}
+
+// 2026-12-01：每次工具调用额外计扣固定 token。工具调用次数由 server.js 随 usage
+// 以 tool_call_count 透传（deepSeekPricing.estimate 会展开保留该字段），也允许调用方
+// 通过 options.tool_call_count 显式指定。宁多勿少：次数向下取整后乘以固定单价。
+function computeToolCallTokens(usage, opts) {
+  var raw = (opts && opts.tool_call_count != null) ? opts.tool_call_count : (usage && usage.tool_call_count);
+  var count = Math.max(0, Math.floor(Number(raw) || 0));
+  return count * TOOL_CALL_TOKEN_COST;
+}
+
+// 一次对话最终计入双窗口额度的 token = 模型 billable token + 工具调用附加 token。
+function computeTotalBillableTokens(usage, opts) {
+  return Math.max(1, Math.ceil(computeBillableTokens(usage, opts) + computeToolCallTokens(usage, opts)));
 }
 
 function normalizeQuotaPayload(raw) {
@@ -508,7 +533,7 @@ function createAiQuota(supabase) {
     var key = String(subjectKey || '').trim().toLowerCase();
     var u = String(userName || '').trim();
     options = options || {};
-    var billable = computeBillableTokens(usage, options);
+    var billable = computeTotalBillableTokens(usage, options);
     var searchCount = Math.max(0, Math.floor(Number(options.search_count) || 0));
     if (options.did_search && searchCount < 1) searchCount = 1;
     if (options && options.search_already_claimed === true) searchCount = 0;
@@ -615,7 +640,7 @@ function createAiQuota(supabase) {
   
     async function recordLegacyUsage(userName, usage, options, billable, searchCount, prompt, completion, reasoning) {
     options = options || {};
-    var billable = computeBillableTokens(usage, options);
+    var billable = computeTotalBillableTokens(usage, options);
     var searchCount = Math.max(0, Math.floor(Number(options.search_count) || 0));
     // One chat turn that actually searched counts as 1 search credit.
     if (options.did_search && searchCount < 1) searchCount = 1;
@@ -723,10 +748,14 @@ module.exports = {
   FREE_WEEK_TOKEN_LIMIT: FREE_WEEK_TOKEN_LIMIT,
   PRO_5H_TOKEN_LIMIT: PRO_5H_TOKEN_LIMIT,
   PRO_WEEK_TOKEN_LIMIT: PRO_WEEK_TOKEN_LIMIT,
+  BASE_MODEL_MULTIPLIER: BASE_MODEL_MULTIPLIER,
   V4_PRO_TOKEN_MULTIPLIER: V4_PRO_TOKEN_MULTIPLIER,
+  TOOL_CALL_TOKEN_COST: TOOL_CALL_TOKEN_COST,
   getModelTokenMultiplier: getModelTokenMultiplier,
   limits: limits,
   computeBillableTokens: computeBillableTokens,
+  computeToolCallTokens: computeToolCallTokens,
+  computeTotalBillableTokens: computeTotalBillableTokens,
   normalizeQuotaPayload: normalizeQuotaPayload,
   getTokenQuotaErrorMessage: getTokenQuotaErrorMessage,
   createAiQuota: createAiQuota

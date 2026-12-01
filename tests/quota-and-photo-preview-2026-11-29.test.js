@@ -158,13 +158,13 @@ test('logged-in Pro user: *ForContext passes userName accurately, charges V4 Pro
   );
   assert.equal(qAfter.ok, true);
   assert.equal(qAfter.is_pro, true);
-  // 2000 * 3 (V4 Pro multiplier) = 6000 tokens — NEVER the broken 1 token!
-  assert.equal(qAfter.window_5h_used, 6000);
-  assert.equal(qAfter.window_week_used, 6000);
+  // 2026-12-01：V4 Pro 倍率 3×→6×，2000 * 6 = 12000 tokens — NEVER the broken 1 token!
+  assert.equal(qAfter.window_5h_used, 12000);
+  assert.equal(qAfter.window_week_used, 12000);
   const consumeCalls = rpcCalls.filter((c) => c.name === 'consume_ai_window_usage');
   assert.equal(consumeCalls.length, 2, 'should retry once after transient failure');
   assert.equal(consumeCalls[1].params.p_user_name, 'xxz');
-  assert.equal(consumeCalls[1].params.p_tokens, 6000);
+  assert.equal(consumeCalls[1].params.p_tokens, 12000);
   assert.equal(consumeCalls[1].params.p_search_count, 0, 'searches already claimed atomically must not be double-charged');
   assert.equal(consumeCalls[1].params.p_model, 'deepseek-v4-pro');
 });
@@ -191,11 +191,12 @@ test('guest outside open window: *ForContext passes empty userName, applies IP 3
   // Verify guest usage recording passes overrideLimits in options (not shifted positional arg)
   state[ctx.ipSubject] = { used5h: 0, usedWeek: 0, searchUsed: 0 };
   const rec = await fns.recordAiTurnUsageForContext(ctx, { prompt_tokens: 500, completion_tokens: 500, total_tokens: 1000 }, { model: 'deepseek-flash', source: 'chat_stream' });
-  assert.equal(rec.window_5h_used, 1000);
+  // 2026-12-01：普通模型倍率 1×→2×，1000 raw token 计扣 2000（旧 1000）。
+  assert.equal(rec.window_5h_used, 2000);
   const ipConsume = rpcCalls.find((c) => c.name === 'consume_ai_window_usage' && c.params.p_subject_key === ctx.ipSubject);
   assert.ok(ipConsume, 'should record IP usage');
   assert.equal(ipConsume.params.p_user_name, null);
-  assert.equal(ipConsume.params.p_tokens, 1000);
+  assert.equal(ipConsume.params.p_tokens, 2000);
   assert.equal(ipConsume.params.p_free_5h_limit, aiQuotaMod.FREE_5H_TOKEN_LIMIT * 3);
 });
 

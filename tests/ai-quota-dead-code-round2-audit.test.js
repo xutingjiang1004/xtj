@@ -13,8 +13,8 @@ const src = fs.readFileSync(path.join(root, 'render-api', 'ai-quota.js'), 'utf8'
 
 test('额-7: getModelTokenMultiplier 不再有 return 后的不可达代码', () => {
   const fn = src.slice(src.indexOf('function getModelTokenMultiplier'), src.indexOf('function limits()'));
-  assert.ok(fn.includes("return /pro/i.test(String(model || '')) ? V4_PRO_TOKEN_MULTIPLIER : 1;"),
-    '应保留原有的 pro 判定返回');
+  assert.ok(fn.includes("return /pro/i.test(String(model || '')) ? V4_PRO_TOKEN_MULTIPLIER : BASE_MODEL_MULTIPLIER;"),
+    '应保留原有的 pro 判定返回（2026-12-01 起普通模型倍率改为常量 BASE_MODEL_MULTIPLIER）');
   assert.ok(!fn.includes("var m = String(model || '').toLowerCase();"), '不可达的 var m 应删除');
   assert.ok(!fn.includes("m.indexOf('pro')"), '不可达的 pro 分支应删除');
 });
@@ -27,7 +27,8 @@ test('额-7: computeBillableTokens 的 var total 只声明一次', () => {
 test('额-7: 删死代码后模块仍可加载且行为不变', () => {
   const quota = require(path.join(root, 'render-api', 'ai-quota.js'));
   assert.equal(typeof quota.getModelTokenMultiplier, 'function');
-  assert.equal(quota.getModelTokenMultiplier('gpt-pro'), 3);
-  assert.equal(quota.getModelTokenMultiplier('flash'), 1);
-  assert.equal(quota.computeBillableTokens({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }, { model: 'flash' }), 15);
+  // 2026-12-01：整体消耗翻倍，普通 1×→2×、V4 Pro 3×→6×。
+  assert.equal(quota.getModelTokenMultiplier('gpt-pro'), 6);
+  assert.equal(quota.getModelTokenMultiplier('flash'), 2);
+  assert.equal(quota.computeBillableTokens({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }, { model: 'flash' }), 30);
 });

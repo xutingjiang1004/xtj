@@ -16315,7 +16315,7 @@ function showChatMessages() {
             '<div class="ai-quota-card-head">' +
               '<div class="ai-quota-head-left">' +
                 '<span class="ai-quota-card-title">AI 额度</span>' +
-                '<span class="ai-quota-rate-pill" id="aiQuotaRatePill" title="V4 Pro 按 3 倍 token 折算">V4 Pro 3×</span>' +
+                '<span class="ai-quota-rate-pill" id="aiQuotaRatePill" title="普通模型 2×、V4 Pro 6× 折算；工具调用另计">V4 Pro 6×</span>' +
               '</div>' +
               '<span class="ai-quota-plan-badge" id="aiQuotaPlanBadge">免费</span>' +
             '</div>' +

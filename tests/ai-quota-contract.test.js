@@ -19,20 +19,21 @@ test('billable tokens preserve independent reasoning only without authoritative 
     prompt_tokens: 100,
     completion_tokens: 50,
     reasoning_tokens: 30
-  }), 180);
+  }), 360);
 
+  // 2026-12-01：普通模型倍率 1×→2×，以下期望值同步翻倍（旧 180 / 200 / 15）。
   assert.equal(quotaMod.computeBillableTokens({
     prompt_tokens: 100,
     completion_tokens: 50,
     total_tokens: 200
-  }), 200);
+  }), 400);
 
   assert.equal(quotaMod.computeBillableTokens({
     prompt_tokens: 10,
     completion_tokens: 5,
     reasoning_tokens: 20,
     total_tokens: 15
-  }), 15);
+  }), 30);
 
   // fallback estimate when provider omits usage
   var est = quotaMod.computeBillableTokens(null, {

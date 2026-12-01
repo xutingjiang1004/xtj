@@ -1,10 +1,15 @@
 'use strict';
 // Official list prices, checked 2026-10-19. Estimates are separate from the
 // provider's invoice. Old stored messages retain their original price metadata.
-const PRICE_VERSION = 'deepseek-2026-10-19';
+//
+// 2026-12-01 用户要求：后台估算与服务商账单存在差距，且「额度可以多扣，不能少扣」。
+// 因此把默认单价整体 ×2（输入 / 缓存命中 / 输出三档同时翻倍），让新请求的估算成为
+// 保守上界。管理员通过 DEEPSEEK_*_PRICE_PER_1M 显式指定的单价仍按原值生效（显式配置
+// 优先，不再二次翻倍）。历史消息保留原有 cost 与 price_version 不变。
+const PRICE_VERSION = 'deepseek-2026-12-01-2x';
 const RATES = {
-  CNY: { flash: [1, .02, 4], pro: [4.5, .15, 13.5] },
-  USD: { flash: [.15, .003, .6], pro: [.66, .022, 1.98] }
+  CNY: { flash: [2, .04, 8], pro: [9, .3, 27] },
+  USD: { flash: [.3, .006, 1.2], pro: [1.32, .044, 3.96] }
 };
 // 国办发明电〔2025〕7号; weekends always use off-peak provider pricing.
 const HOLIDAYS_2026 = [['01-01','01-03'],['02-15','02-23'],['04-04','04-06'],['05-01','05-05'],['06-19','06-21'],['09-25','09-27'],['10-01','10-07']];

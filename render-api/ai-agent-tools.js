@@ -182,17 +182,19 @@ function createAgentTools(deps) {
     const sUsed = Number(quota.search_used || 0);
     const sLim = quota.search_limit != null ? Number(quota.search_limit) : 10;
     const sRem = sLim < 0 ? -1 : Math.max(0, sLim - sUsed);
-    const v4Mult = Number(quota.v4_pro_multiplier || 3);
+    const v4Mult = Number(quota.v4_pro_multiplier || 6);
+    const baseMult = Number(quota.base_model_multiplier || 2);
+    const toolCost = Number(quota.tool_call_token_cost || 1000);
 
     const lines = [
-      '当前账号：' + (loggedIn(ctx) ? user(ctx) : '游客') + '｜档位：' + tierText + '（使用 V4 Pro 模型按 ' + v4Mult + '× 计扣 token）',
+      '当前账号：' + (loggedIn(ctx) ? user(ctx) : '游客') + '｜档位：' + tierText + '（普通模型按 ' + baseMult + '×、V4 Pro 按 ' + v4Mult + '× 计扣 token；每次工具调用额外扣 ' + toolCost + ' token）',
       '· 5 小时滚动窗口：已用 ' + fmtTok(w5Used) + ' / ' + (w5Lim < 0 ? '无限' : fmtTok(w5Lim)) + (w5Lim >= 0 ? ('（剩余 ' + fmtTok(w5Rem) + '，已用 ' + w5Pct + '%）') : '') + '｜重置：' + fmtReset(quota.window_5h_reset_at),
       '· 本周窗口（周一 00:00 北京时间重置）：已用 ' + fmtTok(wkUsed) + ' / ' + (wkLim < 0 ? '无限' : fmtTok(wkLim)) + (wkLim >= 0 ? ('（剩余 ' + fmtTok(wkRem) + '，已用 ' + wkPct + '%）') : '') + (quota.window_week_reset_at ? ('｜下次重置：' + fmtReset(quota.window_week_reset_at)) : ''),
       '· 今日第三方联网搜索：已用 ' + sUsed + ' 次 / ' + (sLim < 0 ? '无限' : (sLim + ' 次（剩余 ' + sRem + ' 次）')),
       '· 当前可用状态：对话 ' + (quota.can_chat !== false ? '可用' : '已达上限（' + (quota.exhausted_window === 'week' ? '本周额度已满' : '5小时额度已满') + '）') + '｜联网搜索 ' + (quota.can_search !== false ? '可用' : '今日已满')
     ];
     const statsItems = [
-      { label: '当前档位', value: isPro ? 'Pro' : (ctx && ctx.guest ? '游客' : 'Free'), note: 'V4 Pro ' + v4Mult + '× 计费' },
+      { label: '当前档位', value: isPro ? 'Pro' : (ctx && ctx.guest ? '游客' : 'Free'), note: '普通 ' + baseMult + '× / V4 Pro ' + v4Mult + '× 计费' },
       { label: '5 小时额度', value: fmtTok(w5Used) + ' / ' + (w5Lim < 0 ? '无限' : fmtTok(w5Lim)), note: w5Lim < 0 ? '不限上限' : ('剩 ' + fmtTok(w5Rem) + ' · ' + w5Pct + '%') },
       { label: '本周额度', value: fmtTok(wkUsed) + ' / ' + (wkLim < 0 ? '无限' : fmtTok(wkLim)), note: wkLim < 0 ? '不限上限' : ('剩 ' + fmtTok(wkRem) + ' · ' + wkPct + '%') },
       { label: '今日搜索', value: sLim < 0 ? (sUsed + ' / 无限') : (sUsed + ' / ' + sLim + ' 次'), note: sLim < 0 ? '不限次数' : ('剩 ' + sRem + ' 次') }

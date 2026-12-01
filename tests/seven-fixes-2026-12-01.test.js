@@ -223,7 +223,9 @@ test('6a. my_ai_quota returns accurate dual-window limits, search counts, and pe
       search_unlimited: true,
       can_chat: true,
       can_search: true,
-      v4_pro_multiplier: 3
+      v4_pro_multiplier: 6,
+      base_model_multiplier: 2,
+      tool_call_token_cost: 1000
     }),
     getMyAiSpending: async (userName, days) => {
       assert.equal(userName, 'xxz');

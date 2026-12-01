@@ -1,5 +1,29 @@
 # 更新日志
 
+## 2026-12-01 小猫 AI 计费口径整体翻倍、工具调用纳入扣费（用户明确要求）
+
+> **本节覆盖此前所有「V4 Pro 3× / 普通 1×」与 DeepSeek 官方单价的描述。** 维护时以本节为准，不要再按旧倍率/旧费率还原；历史章节仅作记录。
+
+- **背景**：管理后台「模型估算」与 DeepSeek 官方账单存在差距，用户明确要求「额度可以多扣，但是不能少扣」——所有折算取保守上界。
+- **模型倍率（消耗翻倍）**：`render-api/ai-quota.js`
+  - 普通模型 `1× → 2×`：新增 `BASE_MODEL_MULTIPLIER`（env `AI_BASE_MODEL_MULTIPLIER`，默认 2）；
+  - V4 Pro `3× → 6×`：`V4_PRO_TOKEN_MULTIPLIER` 的 env `AI_PRO_MODEL_MULTIPLIER` 默认值由 3 改为 6；
+  - `getModelTokenMultiplier()` 返回 `BASE_MODEL_MULTIPLIER` / `V4_PRO_TOKEN_MULTIPLIER`；`computeBillableTokens()` 继续用 `Math.ceil` 向上取整，保证不少扣。
+- **费率（¥ 估算翻倍）**：`render-api/deepseek-pricing.js`
+  - `RATES` 三档单价整体 ×2：CNY `flash [1,.02,4]→[2,.04,8]`、`pro [4.5,.15,13.5]→[9,.3,27]`；USD `flash [.15,.003,.6]→[.3,.006,1.2]`、`pro [.66,.022,1.98]→[1.32,.044,3.96]`；
+  - `PRICE_VERSION` 更新为 `deepseek-2026-12-01-2x`；**历史消息保留原有 `cost` 与 `price_version`，不回溯重算**（后台「今日/累计模型估算」读的是落库时算好的 `meta.usage.cost`）；
+  - 管理员通过 `DEEPSEEK_*_PRICE_PER_1M` 显式指定的单价**仍按原值生效**，不二次翻倍（显式配置优先）；
+  - 第三方联网搜索成本仍由 `render-api/deepseek-web.js` 独立按 `0.005 CNY/次` 计价（`web_usage.estimated_cost`），不受模型费率影响。
+- **工具调用纳入额度扣费**：`render-api/ai-quota.js`
+  - 新增 `TOOL_CALL_TOKEN_COST = 1000`（env `AI_TOOL_CALL_TOKEN_COST` 可配，设 0 可关闭）；每次工具调用额外计扣 1000 token；
+  - 次数取 `usage.tool_call_count`（`server.js` 在 9399 / 10649 行写入，`deepSeekPricing.estimate()` 展开保留该字段），也允许 `options.tool_call_count` 显式指定；
+  - 新增 `computeToolCallTokens()` 与 `computeTotalBillableTokens()`；`recordUsageBySubject()` 与 `recordLegacyUsage()` 两个扣费入口统一改用后者，`p_tokens` = 模型 billable token + 工具调用 token，至少 1；
+  - 该附加 token **只计入用户额度窗口，不计入 ¥ 模型估算**（模型估算只反映服务商模型账单）。
+- **展示同步**：`js/ai-agent.js` 额度卡由 `V4 Pro 3×` 改为 `V4 Pro 6×`（title 注明普通 2×、工具另计）；`render-api/ai-agent-tools.js` 的 `my_ai_quota` 文案改为「普通模型 2× / V4 Pro 6× / 每次工具调用额外扣 N token」，默认值兜底同步为 6 / 2 / 1000；`limits()` 新增 `base_model_multiplier`、`tool_call_token_cost` 供前端与工具读取。
+- **不变项（勿误改）**：`features.pro_multiplier: 10` 是 Pro 会员**额度上限**为免费档 10 倍，不是模型计费倍率；免费用户第三方网页搜索仍是**默认 10 次/天**（`AI_FREE_SEARCH_DAILY`），Pro 无限，邀请码可自定义，用尽后仍可用模型内置 `web_search`；游客无限免费逻辑、Dock / dock capsule / 移动端 dock bar / 动画、`closeAnnouncementModal`、P1-54 签名提交锁一律未动。
+- **契约测试同步**：`tests/ai-quota-dead-code-round2-audit.test.js`（6 / 2 / 30）、`tests/quota-and-photo-preview-2026-11-29.test.js`（12000）、`tests/seven-fixes-2026-12-01.test.js`（fixture 6 / 2 / 1000）、`tests/deepseek-web-runtime.test.js`（9.608 / 19.216 / 68.52 / 10 / 82，显式 env 覆盖仍 0 / 5）。
+- 新增回归测试：`tests/cat-ai-billing-2x-2026-12-01.test.js`。
+
 ## 2026-12-01 管理后台 AI 提速、小猫 AI 看图/全站生态打通、聊天新消息条、三点菜单与按需原图
 
 - **管理后台 AI 管理（智能体设置 / 用户对话记录 / 邀请码）加载失败与卡顿修复**：
