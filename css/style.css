@@ -1,4 +1,10 @@
 
+        /* 2026-12-01：顶层 color-scheme 跟随主题。移动端 Safari/Chrome 会在未声明
+           color-scheme 时对原生控件、滚动条、默认背景做「自动反色」，导致深色界面
+           里冒出浅色块（聊天板块色差）。这里由 data-theme 直接驱动，JS 未加载时也生效。 */
+        :root { color-scheme: light; }
+        :root[data-theme="dark"] { color-scheme: dark; }
+
         /* 顶栏 AI 工具：自定义下拉（Win 原生 select 会空弹） */
         .ai-tools-nav {
             position: relative;

@@ -28,9 +28,9 @@ const TOOL_DEFS = [
     days: int('估算花费统计天数（默认 30，范围 1 到 90）', 1, 90)
   }),
   tool('inspect_site_content', '读取并查看站内帖子、照片墙照片，或站内分享链接（/share/photos/...、/share/posts/...）的完整正文、评论统计与图片画面内容（自动鉴权并看图）。只读。', {
-    url: str('站内分享链接或路径，例如 https://xtj.onrender.com/share/photos/... 或 /share/posts/...'),
-    kind: str('当不传 url 时指定对象类型', { enum: ['post', 'photo'] }),
-    id: str('帖子或照片的 UUID 编号'),
+    url: str('可选：站内分享链接或路径。只有在确实拿到完整分享链接时才传；不要把搜索结果的 UUID 拼成 /share/... 路径'),
+    kind: str('对象类型：站内搜索结果的 source_id 对应帖子用 post、照片墙照片用 photo。优先用 kind+id 直读', { enum: ['post', 'photo'] }),
+    id: str('帖子或照片的 UUID 编号，直接填站内搜索结果的 source_id（带横线 UUID 或 32 位无横线 hex 均可）'),
     question: str('需要针对图片或内容重点核查的问题，可空')
   }),
   tool('my_site_overview', '查看我自己的站内生态总览：个人资料摘要、好友与私信联系人列表、我加入的群聊列表以及最近动态概览。只读，严格仅限本人数据。', {}),

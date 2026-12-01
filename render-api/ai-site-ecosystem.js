@@ -9,6 +9,18 @@ const { catPostImageParts } = require('./cat-post-images');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHARE_PHOTO_RE = /(?:https?:\/\/[^\s<>"'`]+)?\/share\/photos\/([A-Za-z0-9_-]{60,6000})/g;
 const SHARE_POST_RE = /(?:https?:\/\/[^\s<>"'`]+)?\/share\/posts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
+// 2026-12-01：站内搜索结果的 source_id 是帖子/照片 UUID。AI 常把它拼成
+// /share/photos/<uuid> 传给 inspect_site_content，此前 parseSiteShareUrl 只认
+// 60+ 字符的加密分享 token，UUID 恒解析失败，报出「明明是站内链接却说不支持」并反复重试。
+// 统一把「带横线 UUID / 32 位无横线 hex」规范化，供按 id 直读（仍走 canReadPhoto 鉴权）。
+function normalizeUuid(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (UUID_RE.test(s)) return s.toLowerCase();
+  if (/^[0-9a-f]{32}$/i.test(s)) {
+    return (s.slice(0, 8) + '-' + s.slice(8, 12) + '-' + s.slice(12, 16) + '-' + s.slice(16, 20) + '-' + s.slice(20)).toLowerCase();
+  }
+  return null;
+}
 
 function clip(value, max) {
   const s = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
@@ -32,6 +44,13 @@ function parseSiteShareUrl(rawUrl) {
   if (pm) return { kind: 'share_photos', token: pm[1], raw };
   const sm = pathname.match(/^\/share\/posts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i);
   if (sm) return { kind: 'share_post', id: sm[1].toLowerCase(), raw };
+  // 2026-12-01：兼容 /share/photos/<uuid>、/share/posts/<uuid> 这类「站内对象 id」形态，
+  // 直接按 id 读取，而不是当成分享 token 解析失败后反复报错重试。
+  const idMatch = pathname.match(/^\/share\/(photos|posts)\/([0-9a-f-]{32,36})\/?$/i);
+  if (idMatch) {
+    const id = normalizeUuid(idMatch[2]);
+    if (id) return { kind: idMatch[1].toLowerCase() === 'photos' ? 'photo' : 'post', id: id, raw };
+  }
   return null;
 }
 
@@ -292,10 +311,12 @@ function createAiSiteEcosystem(deps) {
         });
         return { content: lines.join('\n'), results_count: rows.length, cards: [makeCard('search_results', '分享照片 · ' + rows.length + ' 张', { results })] };
       }
-      kind = 'post';
+      // share_post 走按 post id 读取；新加的 photo/post 直读形态按各自 kind 读取。
+      kind = parsed.kind === 'photo' ? 'photo' : 'post';
       id = parsed.id;
     }
 
+    id = normalizeUuid(id) || id;
     if (!UUID_RE.test(id)) return { error: '请提供有效的帖子或照片 UUID 编号' };
 
     if (kind === 'post') {

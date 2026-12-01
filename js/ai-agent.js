@@ -3541,7 +3541,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     card.hidden = !event.error && !items.length;
     if (event.error) {
       card.appendChild(el('div', {class:'ai-tool-result-error',text:String(event.error).slice(0,240)}));
-      if(event.retry_token){var retry=el('button',{type:'button',class:'ai-msg-act',text:'重试这一步'});retry.addEventListener('click',function(){retryAiToolStep(card,event,retry);});card.appendChild(retry);}
+      if(event.retry_token){var retry=el('button',{type:'button',class:'ai-msg-act ai-tool-step-retry',text:'重试这一步'});retry.addEventListener('click',function(){retryAiToolStep(card,event,retry);});card.appendChild(retry);}
       return card;
     }
     var button=el('button',{type:'button',class:'ai-tool-result-card-title','aria-expanded':String(!!expanded)});
@@ -14714,17 +14714,19 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (S.conversationId) qs += '&conversation_id=' + encodeURIComponent(S.conversationId);
       if (before) qs += '&before=' + encodeURIComponent(before);
       qs += '&mode=normal';
-      // 历史接口偶发慢/弱网：超时放宽并做一次静默重试，减少「缓存记录，刷新失败」误报
-      var r = await apiRequest('GET', '/chat/history' + qs, null, { timeoutMs: 10000, abortController: loadController });
+      // 历史接口偶发慢/弱网：Render 冷启动 + 后端串行两次 Supabase RPC，10s 常不够。
+      // 2026-12-01：放宽首次超时并做 2 次静默重试，减少「一直转圈 → 加载失败」误报。
+      var r = await apiRequest('GET', '/chat/history' + qs, null, { timeoutMs: 16000, abortController: loadController });
       if ((!r.ok || !r.data) && !before && r && r.error_code !== 'aborted') {
         var canRetry = r.retryable !== false && (r.status === 0 || r.error_code === 'timeout' || r.error_code === 'network_error' || (r.status >= 500));
         if (canRetry && requestId === S.historyRequestId) {
-          try {
-            await new Promise(function(resolve) { setTimeout(resolve, 400); });
-            if (requestId === S.historyRequestId && (!loadController || !loadController.signal || !loadController.signal.aborted)) {
-              r = await apiRequest('GET', '/chat/history' + qs, null, { timeoutMs: 12000, abortController: loadController });
-            }
-          } catch (eRetry) {}
+          for (var attempt = 0; attempt < 2 && (!r.ok || !r.data); attempt++) {
+            try {
+              await new Promise(function(resolve) { setTimeout(resolve, 300 + attempt * 500); });
+              if (requestId !== S.historyRequestId || (loadController && loadController.signal && loadController.signal.aborted)) break;
+              r = await apiRequest('GET', '/chat/history' + qs, null, { timeoutMs: 18000, abortController: loadController });
+            } catch (eRetry) { break; }
+          }
         }
       }
 

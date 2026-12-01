@@ -7,6 +7,11 @@
 
   var STORAGE_KEY = 'xtj_theme';
   var LEGACY_STORAGE_KEY = 'xtj-theme';
+  // 2026-12-01：区分「用户主动选择」与「旧版本自动落盘的残留值」。
+  // 旧控制器曾在首次访问时把 light/dark 写进 localStorage（含系统为浅色时的自动写入），
+  // 此后 resolveThemeMode 会把残留 light 当成永久手动偏好，导致手机切到深色时网站不跟随。
+  // 只有用户真正点过主题按钮 / 下拉选择时才写入 explicit 标记并固化偏好；否则一律跟随系统。
+  var EXPLICIT_KEY = 'xtj_theme_explicit';
   var htmlEl = document.documentElement;
   var themeBtn, desktopThemeMode, systemThemeQuery;
   var gesture = null;
@@ -20,12 +25,11 @@
 
   function resolveThemeMode() {
     try {
-      var stored = localStorage.getItem(STORAGE_KEY);
-      if (stored === 'dark' || stored === 'light' || stored === 'system') return stored;
-      var legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (legacy === 'dark' || legacy === 'light') {
-        localStorage.setItem(STORAGE_KEY, legacy);
-        return legacy;
+      // 仅当用户主动选择过（explicit 标记）才把 localStorage 的 light/dark 当作手动偏好；
+      // 否则忽略旧版本自动落盘的残留值，默认跟随系统，避免手机深色时网站被锁死在浅色。
+      if (localStorage.getItem(EXPLICIT_KEY) === '1') {
+        var stored = localStorage.getItem(STORAGE_KEY);
+        if (stored === 'dark' || stored === 'light' || stored === 'system') return stored;
       }
     } catch (_) {}
     var mode = htmlEl.getAttribute('data-theme-mode');
@@ -38,6 +42,8 @@
 
   function persistTheme(mode) {
     try {
+      // 记录「这是用户主动选择」，供 resolveThemeMode 区分残留固化值。
+      localStorage.setItem(EXPLICIT_KEY, '1');
       localStorage.setItem(STORAGE_KEY, mode);
       localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch (_) {}
@@ -57,8 +63,12 @@
 
   function applyThemeMode(mode) {
     htmlEl.setAttribute('data-theme-mode', mode);
-    htmlEl.setAttribute('data-theme', resolveTheme(mode));
-    syncControls(resolveTheme(mode), mode);
+    var theme = resolveTheme(mode);
+    htmlEl.setAttribute('data-theme', theme);
+    // 2026-12-01：声明顶层 color-scheme，让浏览器原生控件、滚动条、表单、
+    // 自动反色逻辑与实际主题一致，消除「深色界面里冒出浅色块」的系统级混色。
+    try { htmlEl.style.setProperty('color-scheme', theme); } catch (_) {}
+    syncControls(theme, mode);
   }
 
   function clearThemeSwitching() {
@@ -473,7 +483,9 @@
     try {
       systemThemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
       var change = function () {
-        if (resolveThemeMode() === 'system') setThemeMode('system');
+        // 系统深/浅色切换时直接重算 application 主题，不走 persistTheme，
+        // 避免把「跟随系统」误记成用户主动选择（explicit 标记）。
+        if (resolveThemeMode() === 'system') applyThemeMode('system');
       };
       if (systemThemeQuery.addEventListener) systemThemeQuery.addEventListener('change', change);
       else if (systemThemeQuery.addListener) systemThemeQuery.addListener(change);

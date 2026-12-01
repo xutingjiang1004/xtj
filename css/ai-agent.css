@@ -1247,23 +1247,34 @@ html.xtj-reduce-motion .ai-rail-beat.is-open .ai-rail-reason {
   .ai-site-search-input-row button { min-width: 62px; padding: 0 10px; }
 }
 
+/* 2026-12-01：去掉白底 999px 胶囊，改为无底色方角文字链接（保留 44px 触控高度）。 */
 .ai-history-retry {
-  min-width: 148px;
+  min-width: 0;
   min-height: 44px;
-  margin-top: 14px;
-  padding: 9px 16px;
-  border: 1px solid rgba(78, 166, 137, 0.28);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
-  color: #287a64;
+  margin-top: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  -webkit-appearance: none;
+  color: var(--primary, #2f8a68);
   font: inherit;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
   cursor: pointer;
 }
+.ai-history-retry::before { content: '↻'; margin-right: 5px; font-size: 14px; font-weight: 700; text-decoration: none; }
+.ai-history-retry:hover { color: #1c6b4e; text-decoration-thickness: 2px; }
+[data-theme="dark"] .ai-history-retry { color: #8fd0b8; }
+[data-theme="dark"] .ai-history-retry:hover { color: #b6ecd6; }
 
 .ai-history-retry:focus-visible {
-  outline: 3px solid rgba(38, 156, 123, 0.32);
+  outline: 2px solid var(--primary, #2f8a68);
   outline-offset: 2px;
 }
 
@@ -8168,26 +8179,51 @@ body.xtj-ai-page-open #dockPanels {
   box-sizing: border-box;
   overflow-wrap: anywhere;
 }
-/* 工具结果里的「重试这一步」保持站内文字按钮的样子：无胶囊、无底色。 */
-.ai-tool-card .ai-msg-act,
-.ai-tool-result-error .ai-msg-act {
+/* 工具结果里的「重试这一步」改为纯文字链接：无胶囊、无底色、无边框、方角。
+   2026-12-01：按钮实际是 .ai-tool-result-error 的「兄弟」节点（append 到同一个
+   card），此前用后代选择器 .ai-tool-result-error .ai-msg-act 永远匹配不到，
+   于是落回全局白底 999px 玻璃胶囊样式。用专属 class 精准命中真实 DOM。 */
+.ai-tool-inline-result > button.ai-tool-step-retry,
+.ai-tool-result-card > button.ai-tool-step-retry,
+.ai-tool-card button.ai-tool-step-retry {
   display: inline-flex;
   align-items: center;
-  min-height: 26px;
-  padding: 0 2px;
+  align-self: flex-start;
+  gap: 4px;
+  min-height: 30px;
+  margin: 4px 0 0;
+  padding: 0;
   border: 0 !important;
   border-radius: 0 !important;
   background: none !important;
+  background-image: none !important;
   box-shadow: none !important;
-  color: var(--primary, #3a9271) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--primary, #2f8a68) !important;
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.4;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
-.ai-tool-card .ai-msg-act:hover,
-.ai-tool-result-error .ai-msg-act:hover { text-decoration: underline; }
-[data-theme="dark"] .ai-tool-card .ai-msg-act,
-[data-theme="dark"] .ai-tool-result-error .ai-msg-act { color: #8fd0b8 !important; }
+/* 前置一个小箭头符号，明确是「可点的文字」而非按钮，风格与胶囊彻底区分。 */
+.ai-tool-inline-result > button.ai-tool-step-retry::before,
+.ai-tool-result-card > button.ai-tool-step-retry::before,
+.ai-tool-card button.ai-tool-step-retry::before { content: '↻'; font-size: 13px; font-weight: 700; text-decoration: none; }
+.ai-tool-inline-result > button.ai-tool-step-retry:hover,
+.ai-tool-result-card > button.ai-tool-step-retry:hover,
+.ai-tool-card button.ai-tool-step-retry:hover { color: #1c6b4e !important; text-decoration-thickness: 2px; }
+.ai-tool-inline-result > button.ai-tool-step-retry:focus-visible,
+.ai-tool-result-card > button.ai-tool-step-retry:focus-visible,
+.ai-tool-card button.ai-tool-step-retry:focus-visible { outline: 2px solid var(--primary, #2f8a68); outline-offset: 2px; }
+[data-theme="dark"] .ai-tool-inline-result > button.ai-tool-step-retry,
+[data-theme="dark"] .ai-tool-result-card > button.ai-tool-step-retry,
+[data-theme="dark"] .ai-tool-card button.ai-tool-step-retry { color: #8fd0b8 !important; }
+[data-theme="dark"] .ai-tool-inline-result > button.ai-tool-step-retry:hover,
+[data-theme="dark"] .ai-tool-result-card > button.ai-tool-step-retry:hover,
+[data-theme="dark"] .ai-tool-card button.ai-tool-step-retry:hover { color: #b6ecd6 !important; }
 .ai-process-rail .ai-tool-inline-result > button.ai-tool-result-card-title,
 .ai-process-rail .ai-tool-data-details > summary { grid-column: auto; }
 .ai-process-timeline .ai-tool-step-detail { min-width:0; overflow-wrap:break-word; word-break:normal; white-space:normal; }

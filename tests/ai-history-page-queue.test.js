@@ -30,7 +30,9 @@ test('A-L1: 滚动到顶部时加载中不再丢弃请求，而是记待处理�
 test('A-L1: loadHistory 收尾消费待处理标志并补拉，加载完仍在顶部自动续拉一页', () => {
   const fnIdx = src.indexOf('async function loadHistory(');
   assert.ok(fnIdx >= 0, '应有 loadHistory');
-  const fnSrc = src.slice(fnIdx, fnIdx + 12000);
+  // 2026-12-01：loadHistory 增加超时重试后函数体变长，原来 12000 字符窗口
+  // 会截掉 finally 里的补拉分支（实际落在 ~12039）。放宽窗口，断言语义不变。
+  const fnSrc = src.slice(fnIdx, fnIdx + 20000);
   const finIdx = fnSrc.indexOf('S.loading = false;');
   assert.ok(finIdx >= 0, 'loadHistory finally 应复位 S.loading');
   const tail = fnSrc.slice(finIdx, finIdx + 1200);
