@@ -12,6 +12,10 @@
 - **聊天页「↓ N 条新消息」胶囊定位与宽度修复**：修复全局共享玻璃按钮重置规则（特异性 `(0,2,0)`）的 `position: relative` 覆盖 `.chat-jump-latest` 导致私聊新消息提示撑满整行并压在语音气泡上的问题，在 `css/style.css` 与 `css/chat-groups.css` 统一为紧凑右对齐悬浮胶囊，并在 `js/core-parts/06-chat-and-nav.js` 按 `.chat-input-area` 实际高度动态定位。
 - **修复帖子三点菜单与「个人动态」弹窗重叠**：在 `js/core-parts/04-posts-interactions.js` 增加捕获阶段 `pointerdown` / `click` 与 `Escape` 监听（先于头像 `event.stopPropagation()` 关闭菜单），并在 `openModal`、`openUserProfile`、`openPostDetail`、`switchDockTab` 打开前立即关闭残留三点菜单。
 - **照片预览改为 50% 透明「查看原图」按需加载并提升加载稳定性**：`js/photo-wall/preview.js`、`js/photo-wall/preview-hotfix.js`、`css/photo-preview.css` 打开照片时展示预览图与 50% 透明度「查看原图」按钮（不再自动下载原图以节省流量），点击后再加载原图并显示樱花进度条；修复 `re()` 4 秒重载竞态、缩略图失败自动重试与原图兜底、原图失败保留预览不破图、`watchOriginal` 401/403 刷新会话重试、LRU 驱逐同步清理已吊销 `blob:` 缓存，以及错误态自动清除樱花进度条。
+- **线上 Supabase 数据库迁移与索引/限流根因修复**（已应用至生产项目 `ithowxqignlhkwaykglt`，归档于 `supabase/migrations/20261201000000_admin_ai_perf_and_rate_limit_fix.sql`）：
+  - 排查并修复线上长期导致「安全限流服务暂不可用」的数据库根因：补建缺失的 `idx_rate_limit_posts_actor_key_unique`（先去重历史 `__rate_limit__` 行），并修复 `atomic_increment_rate_limit` 首次 `INSERT` 未写 `updated_at` 导致第 2 次命中重算为 1 的边界问题；
+  - 线上建齐 5 条管理后台 AI / 审计 / 邀请码 / 会员性能索引（`idx_posts_ai_agent_msg_created`、`idx_posts_ai_agent_msg_user_created`、`idx_posts_admin_audit_created`、`idx_ai_invite_redemptions_redeemed_at`、`idx_ai_user_membership_plan_updated`）并刷新统计信息；
+  - 补齐线上漏跑的 `20261116000000_security_audit_db_fixes.sql`（修复 `xtj_create_comment` 的 `search_path` 与 `chat_group_detail` 仅管理员可邀请时的 `qr_token` 泄露），并收回 `anon`/`authenticated` 对 `consume_ai_window_usage` 与 `get_ai_window_quota` 的 `EXECUTE` 权限（Supabase Security Advisors 降至 0 WARN / 0 ERROR）。
 - 新增综合回归测试：`tests/seven-fixes-2026-12-01.test.js`。
 
 ## 2026-11-29 前端帖子板块与照片墙全量深度审计修复
