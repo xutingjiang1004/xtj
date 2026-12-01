@@ -3396,7 +3396,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     github_repo: '查看 GitHub 仓库', github_issues: '搜索 GitHub issue', npm_pypi_lookup: '查询软件包', vuln_check: '检查漏洞',
     stackexchange_search: '搜索问答', hn_search: '搜索 Hacker News', wikidata_facts: '查询维基数据', dictionary: '查词典',
     rss_read: '读取订阅', news_gdelt: '搜索新闻', wayback: '查看网页快照',
-    my_activity_summary: '汇总我的动态', photo_timeline: '浏览照片时间线', site_navigate: '准备跳转', deep_research: '建议深入研究',
+    my_activity_summary: '汇总我的动态', photo_timeline: '浏览照片时间线', my_ai_quota: '查询 AI 额度', inspect_site_content: '查看站内内容', my_site_overview: '获取站内总览', site_navigate: '准备跳转', deep_research: '建议深入研究',
     parallel_subtasks: '并行处理子任务', verify_claims: '核对事实', self_check: '自查回答', workspace_files: '使用笔记空间', render_card: '生成卡片'
   };
   function inProcessRail(node) {
@@ -3451,7 +3451,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     github_repo: 'GitHub', github_issues: 'GitHub', npm_pypi_lookup: '软件包信息', vuln_check: '漏洞检查',
     stackexchange_search: '问答检索', hn_search: 'Hacker News', wikidata_facts: '维基数据', dictionary: '词典',
     rss_read: '订阅内容', news_gdelt: '新闻检索', wayback: '网页快照',
-    my_activity_summary: '我的动态', photo_timeline: '照片时间线', site_navigate: '跳转按钮', deep_research: '研究建议',
+    my_activity_summary: '我的动态', photo_timeline: '照片时间线', my_ai_quota: 'AI 额度', inspect_site_content: '站内内容', my_site_overview: '站内总览', site_navigate: '跳转按钮', deep_research: '研究建议',
     parallel_subtasks: '并行子任务', verify_claims: '事实核对', self_check: '回答自查', workspace_files: '笔记空间', render_card: '卡片'
   };
   // 检索类工具：命中则走"已搜索 N 个网页"句式（用户点名要的形态）
@@ -10432,6 +10432,40 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     try {
       if (tabs[page] && typeof window.switchDockTab === 'function') { closeAiChat(); window.switchDockTab(tabs[page]); return true; }
       if (page === 'post' && UUID_RE.test(target) && typeof window.openPostDetail === 'function') { closeAiChat(); window.openPostDetail(target); return true; }
+      if (page === 'photo' && UUID_RE.test(target) && typeof window.openPhotoPreview === 'function') {
+        var imgUrl = String(data && data.image_url || ('/api/photo/' + encodeURIComponent(target) + '/media'));
+        closeAiChat();
+        window.openPhotoPreview(0, { photos: [{ id: target, cloudId: target, imageUrl: imgUrl, thumbUrl: imgUrl + '?preview=1' }] });
+        return true;
+      }
+      if (page === 'group' && UUID_RE.test(target)) {
+        closeAiChat();
+        if (typeof window.switchDockTab === 'function') window.switchDockTab('chat');
+        if (window.XtjGroupChat && typeof window.XtjGroupChat.openGroup === 'function') {
+          window.XtjGroupChat.openGroup(target);
+          return true;
+        }
+        return true;
+      }
+      if (page === 'quota') {
+        var menuBtn = document.getElementById('aiMenuBtn') || document.querySelector('.ai-chat-menu-btn');
+        if (menuBtn && typeof menuBtn.click === 'function') { menuBtn.click(); return true; }
+      }
+      if (page === 'compose' && typeof window.switchDockTab === 'function') {
+        closeAiChat();
+        window.switchDockTab('posts');
+        setTimeout(function() {
+          var box = document.getElementById('postContent') || document.querySelector('#publishBox textarea');
+          if (box) {
+            if (target && !String(box.value || '').trim()) {
+              box.value = target;
+              box.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            try { box.focus(); box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+          }
+        }, 120);
+        return true;
+      }
       if (page === 'user' && target && target.length <= 40 && typeof window.openUserProfile === 'function') { closeAiChat(); window.openUserProfile(target); return true; }
       if (page === 'dm' && target && target.length <= 40 && typeof window.openChat === 'function') { closeAiChat(); window.openChat(target); return true; }
     } catch (eNav) { console.warn('[AI] navigate failed', eNav); }
@@ -11450,6 +11484,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         attachmentPayload = null;
       }
     }
+    var hasImageAttachment = !!(attachmentPayload && attachmentPayload.some(function(a) { return a && /^image\//i.test(String(a.type || '')); }));
+    var hasDocAttachment = !!(attachmentPayload && attachmentPayload.some(function(a) { return a && !/^image\//i.test(String(a.type || '')); }));
+    var initialThinkingStatus = hasImageAttachment ? '正在查看照片…' : '正在思考中';
+    var initialReplyPlaceholder = hasImageAttachment ? '正在查看照片…' : '正在回复…';
     if (!text) { S.sending = false; setAiSendBtnDisabled(false); return; }
     if (text.length > 50000) {
       notify('消息过长，最多 50000 字符，请精简后重试');
@@ -11619,22 +11657,22 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var _earlyThinkingShown = false;
     if (_sendThinkingMode !== 'off') {
       try {
-        // 发送后立刻展示思考节点，并默认展开，保证流式思考过程可见
+        // 发送后立刻展示思考/看图节点；带图片时先展示「正在查看照片…」，待模型真正输出思考或正文后再切换
         var earlyRn = buildReasoningNode('', messagesEl);
         var earlyLabel = earlyRn.querySelector('.ai-thinking-label');
-        if (earlyLabel) earlyLabel.textContent = '正在思考中';
-        earlyRn.dataset.phase = 'preparing';
+        if (earlyLabel) earlyLabel.textContent = initialThinkingStatus;
+        earlyRn.dataset.phase = hasImageAttachment ? 'viewing_image' : 'preparing';
         earlyRn.classList.add('is-thinking');
         setThinkingExpanded(earlyRn, false, messagesEl);
         assistantNode.insertBefore(earlyRn, assistantNode.firstChild);
         _earlyThinkingShown = true;
       } catch (eEarly) {}
     } else {
-      // 关闭思考时给轻量「准备中」占位，避免空白等太久
+      // 关闭思考时给轻量占位：带图片显示「正在查看照片…」，纯文字显示「正在回复…」
       try {
         assistantBubble.style.display = 'block';
         assistantBubble.classList.add('ai-reply-pending');
-        assistantBubble.textContent = '正在回复…';
+        assistantBubble.textContent = initialReplyPlaceholder;
       } catch (ePending) {}
     }
     messagesEl.appendChild(assistantNode);
@@ -11648,10 +11686,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var earlyThinking = assistantNode.querySelector('.ai-thinking');
       var thinkingBody = earlyThinking && earlyThinking.querySelector('.ai-thinking-body');
       var hasThinking = !!(thinkingBody && String(thinkingBody.textContent || '').trim());
-      var pendingReply = !!(assistantBubble && (assistantBubble.textContent === '正在回复…' || assistantBubble.classList.contains('ai-reply-pending')));
+      var pendingReply = !!(assistantBubble && (assistantBubble.textContent === '正在回复…' || assistantBubble.textContent === '正在查看照片…' || assistantBubble.classList.contains('ai-reply-pending')));
       var hasSegment = !!assistantNode.querySelector('.ai-content-segment, .ai-process-timeline, .ai-process-rail');
       var bubbleText = assistantBubble && String(assistantBubble.textContent || '').trim();
-      var hasAnswer = !!(bubbleText && bubbleText !== '正在回复…' && bubbleText !== '正在思考中');
+      var hasAnswer = !!(bubbleText && bubbleText !== '正在回复…' && bubbleText !== '正在思考中' && bubbleText !== '正在查看照片…');
       if (!hasThinking && !hasSegment && !hasAnswer) return false;
       assistantNode.classList.remove('generating');
       // 中断时还没有任何正文：不要留下一个空白气泡（只剩思考、工具时间轴和「已停止」提示）。
@@ -11661,7 +11699,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         assistantBubble.classList.remove('ai-typing', 'ai-reply-pending', 'ai-streaming-soft', 'ai-flow-in');
       }
       var earlyLabel = earlyThinking && earlyThinking.querySelector('.ai-thinking-label');
-      if (earlyLabel && /^正在思考/.test(String(earlyLabel.textContent || ''))) earlyLabel.textContent = '已停止';
+      if (earlyLabel && /^正在(?:思考|查看照片)/.test(String(earlyLabel.textContent || ''))) earlyLabel.textContent = '已停止';
       if (earlyThinking) { try { setThinkingActive(earlyThinking, false); } catch (eAct) {} }
       if (pendingReply && assistantBubble) {
         assistantBubble.textContent = '';
@@ -11704,7 +11742,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     function hideAssistantTyping() {
       try {
         assistantBubble.classList.remove('ai-typing-bubble');
-        if (assistantBubble.classList.contains('ai-reply-pending') && assistantBubble.textContent === '正在回复…') {
+        if (assistantBubble.classList.contains('ai-reply-pending') && (assistantBubble.textContent === '正在回复…' || assistantBubble.textContent === '正在查看照片…')) {
           assistantBubble.textContent = '';
         }
         assistantBubble.classList.add('ai-reply-pending');
@@ -11830,15 +11868,18 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || controller.signal.aborted) { abandonStaleSend(); return; }
     var headers = withOpenRouterHint(auth.headers || {}, isCustomModel ? customCfg : null);
     var waitingThinking = assistantNode.querySelector('.ai-thinking[data-phase]');
-    if (waitingThinking) { waitingThinking.dataset.phase = 'waiting'; setThinkingStatus(waitingThinking,'正在思考中'); }
+    if (waitingThinking) {
+      waitingThinking.dataset.phase = hasImageAttachment ? 'viewing_image' : 'waiting';
+      setThinkingStatus(waitingThinking, initialThinkingStatus);
+    }
     // ★ 2026-11-14：内置模型发送前先解析文档（UI 已立即显示，这里只等待解析结果）。
-    //   上传失败不阻断发送；第三方自定义模型不经过 DeepSeek，不需要 file_id。
-    if (!isCustomModel && attachmentPayload && attachmentPayload.length) {
+    //   上传失败不阻断发送；第三方自定义模型不经过 DeepSeek，不需要 file_id；纯图片附件不闪「正在解析文件…」。
+    if (!isCustomModel && attachmentPayload && attachmentPayload.length && hasDocAttachment) {
       var _fileHint = assistantNode.querySelector('.ai-thinking[data-phase]');
       if (_fileHint) { try { setThinkingStatus(_fileHint, '正在解析文件…'); } catch (_) {} }
       try { await ensureDeepSeekFileIds(attachmentPayload, headers, controller.signal); } catch (_) {}
       if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId) || !S.active || controller.signal.aborted) { if (!S.active) abandonInactiveSend(); else abandonStaleSend(); return; }
-      if (_fileHint) { try { setThinkingStatus(_fileHint, '正在思考中'); } catch (_) {} }
+      if (_fileHint) { try { setThinkingStatus(_fileHint, initialThinkingStatus); } catch (_) {} }
     }
     var fetchBody;
     // ★ A-H2 修复：发送前先补齐历史（见 ensureHistoryLoadedForSend）。
@@ -12309,7 +12350,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           // 不是模型真实正文；回读它会导致纯思考轮次多出一个「AI 暂无回复」错误气泡。
           var keptBubble = assistantBubble.classList.contains('ai-empty-fallback')
             ? '' : String(assistantBubble.textContent || '').trim();
-          if (keptBubble && keptBubble !== '正在回复…' && keptBubble !== '正在思考中'
+          if (keptBubble && keptBubble !== '正在回复…' && keptBubble !== '正在思考中' && keptBubble !== '正在查看照片…'
               && keptBubble !== 'AI 暂无回复，请重试。' && keptBubble !== 'AI 暂无回复。') {
             content = keptBubble;
             hasContent = true;
@@ -12411,7 +12452,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           }
         } else if (stoppedEarly && node) {
           var stuckThinkLabel = node.querySelector('.ai-thinking-label');
-          if (stuckThinkLabel && /^正在思考/.test(String(stuckThinkLabel.textContent || ''))) {
+          if (stuckThinkLabel && /^正在(?:思考|查看照片)/.test(String(stuckThinkLabel.textContent || ''))) {
             stuckThinkLabel.textContent = finalThinkingElapsedMs > 0 ? ('已思考 ' + formatThinkingElapsed(finalThinkingElapsedMs)) : '已停止';
           }
           var stuckThink = node.querySelector('.ai-thinking');
@@ -12526,7 +12567,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         try { if (reasoningRenderer && reasoningRenderer.flush) reasoningRenderer.flush(); } catch (eFlushR) {}
         try { if (contentRenderer && contentRenderer.flush) contentRenderer.flush(); } catch (eFlushC) {}
         var bubbleText = assistantBubble ? String(assistantBubble.textContent || '').trim() : '';
-        var visibleAnswer = bubbleText && bubbleText !== '正在回复…' && bubbleText !== '正在思考中';
+        var visibleAnswer = bubbleText && bubbleText !== '正在回复…' && bubbleText !== '正在思考中' && bubbleText !== '正在查看照片…';
         var keptVisible = !!(String(aiContent || '').trim() || String(aiReasoning || '').trim() || sealedContents.length ||
           visibleAnswer ||
           assistantNode.querySelector('.ai-reasoning-segment, .ai-content-segment, .ai-process-timeline, .ai-process-rail, .ai-tool-step'));
@@ -12542,7 +12583,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           } catch (eEmptyBubble) {}
           appendStoppedNote(assistantNode, stopNoteKind);
           var liveThinkLabel = assistantNode.querySelector('.ai-thinking-label');
-          if (liveThinkLabel && /^正在思考/.test(String(liveThinkLabel.textContent || ''))) {
+          if (liveThinkLabel && /^正在(?:思考|查看照片)/.test(String(liveThinkLabel.textContent || ''))) {
             liveThinkLabel.textContent = finalThinkingElapsedMs > 0 ? ('已思考 ' + formatThinkingElapsed(finalThinkingElapsedMs)) : '已停止';
           }
           try { attachContinueGenerateBtn(assistantNode, messagesEl); } catch (eStopCont) {}
@@ -12997,7 +13038,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         hideAssistantTyping();
         assistantBubble.classList.remove('ai-reply-pending');
         // 清掉发送后占位文案，避免和流式内容拼在一起
-        if (assistantBubble.textContent === '正在回复…' && !contentRenderer) {
+        if ((assistantBubble.textContent === '正在回复…' || assistantBubble.textContent === '正在查看照片…') && !contentRenderer) {
           try { assistantBubble.textContent = ''; } catch (eClr) {}
         }
         assistantBubble.style.display = 'block';
@@ -14020,9 +14061,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             break;
           }
           
-          if (evt.type === 'reasoning_start' && (evt.early || evt.phase === 'preparing' || evt.phase === 'waiting')) {
+          if (evt.type === 'reasoning_start' && (evt.early || evt.phase === 'preparing' || evt.phase === 'waiting' || evt.phase === 'viewing_image')) {
             var waitingNode = assistantNode.querySelector('.ai-thinking[data-phase]');
-            if (waitingNode && !aiContent.trim()) { waitingNode.dataset.phase = 'waiting'; setThinkingStatus(waitingNode,'正在思考中'); }
+            var isViewingPhoto = hasImageAttachment || evt.phase === 'viewing_image' || evt.has_images === true;
+            if (waitingNode && !aiContent.trim()) {
+              waitingNode.dataset.phase = isViewingPhoto ? 'viewing_image' : 'waiting';
+              setThinkingStatus(waitingNode, isViewingPhoto ? '正在查看照片…' : '正在思考中');
+            }
             continue;
           }
           if (evt.type === 'reasoning_start' && !reasoningStarted) {

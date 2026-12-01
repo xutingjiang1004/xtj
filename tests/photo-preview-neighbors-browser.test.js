@@ -17,13 +17,16 @@ test('neighbours show only their preview; the photo you move to loads its origin
     await p.evaluate((list) => { const items = list.map(id => { const u = location.origin + '/api/photo/' + id + '/media'; return { id, imageUrl: u, thumbUrl: window.xtjMediaPreviewUrl(u), user_name: 'alice', width: 800, height: 1000, created_at: new Date().toISOString() }; }); window.openPhotoPreview(0, { photos: items }); }, ids);
     await p.waitForFunction(() => document.getElementById('photoPreviewOverlay')?.classList.contains('active'));
     await p.waitForTimeout(700);
-    assert.ok(!requests.includes('22o') && !requests.includes('33o'), 'while the first photo loads, neighbours do not fetch their originals: ' + requests.join());
-    // go to the next photo before the first original finished
+    assert.ok(!requests.includes('11o') && !requests.includes('22o') && !requests.includes('33o'), 'opening preview does not auto-download any originals: ' + requests.join());
+    // go to the next photo — still preview-only until user taps 查看原图
     await p.evaluate(() => (document.getElementById('ppNextBtn') || document.querySelector('.pp-nav-arrow.pp-next, #ppNextArrow')).click());
+    await p.waitForTimeout(500);
+    assert.ok(!requests.includes('22o') && !requests.includes('33o'), 'navigating keeps preview-only without fetching originals: ' + requests.join());
+    await p.click('#ppOriginalBtn');
     await p.waitForTimeout(900);
     const state = await p.evaluate(() => { const i = document.getElementById('photoPreviewImage'), b = document.querySelector('.pp-load-progress'); return { src: i.currentSrc || i.src, bar: !!b && b.classList.contains('show') }; });
-    assert.match(state.src, /22222222.*preview=1/, 'the next photo shows its preview at once');
-    assert.equal(state.bar, true, 'and the progress bar follows the photo that is now on screen');
+    assert.match(state.src, /22222222.*preview=1/, 'the next photo shows its preview while original downloads');
+    assert.equal(state.bar, true, 'and the progress bar follows the photo after clicking 查看原图');
     assert.ok(requests.includes('22o'), 'its original is now being fetched');
     assert.ok(!requests.includes('33o'), 'but the one after it is not');
     await p.waitForFunction(() => { const i = document.getElementById('photoPreviewImage'); return !/preview=1/.test(i.currentSrc || i.src) && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
@@ -60,6 +63,8 @@ test('a dropped connection resumes the original from where it stopped, the bar f
   try {
     const p = s.page;
     await p.evaluate((b) => { window.__body = b; const u = location.origin + '/api/photo/' + '44444444-4444-4444-8444-444444444444' + '/media'; window.openPhotoPreview(0, { photos: [{ id: '44444444-4444-4444-8444-444444444444', imageUrl: u, thumbUrl: window.xtjMediaPreviewUrl(u), user_name: 'alice', width: 800, height: 600, created_at: new Date().toISOString() }] }); }, body);
+    await p.waitForSelector('#ppOriginalBtn:not([hidden])', { timeout: 10000 });
+    await p.click('#ppOriginalBtn');
     await p.waitForFunction(() => { const i = document.getElementById('photoPreviewImage'); return !/preview=1/.test(i.currentSrc || i.src) && i.complete && i.naturalWidth > 0; }, null, { timeout: 20000 });
     const info = await p.evaluate(() => ({ fx: window.__fx, seen: window.__seen, src: document.getElementById('photoPreviewImage').currentSrc }));
     assert.equal(info.fx[0], 'full');

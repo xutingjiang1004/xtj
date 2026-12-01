@@ -180,6 +180,7 @@
       '.pp-share-btn,' +
       '.pp-rotate-btn,' +
       '.pp-delete-btn,' +
+      '.pp-original-btn,' +
       '.pp-error-retry,' +
       '.pp-info-modal-close,' +
       '.pp-info-modal,' +
@@ -1258,6 +1259,9 @@
       cancelNavigation();
       clearInteractionState();
       clearImageError();
+      if (typeof window.__ppCancelProgress === 'function') { try { window.__ppCancelProgress(); } catch (_) {} }
+      var origBtn = document.getElementById('ppOriginalBtn');
+      if (origBtn) origBtn.hidden = true;
     // H-32: 关闭预览时隐藏下载确认弹窗，防止全屏遮罩残留阻塞页面
       try {
         var dm = document.getElementById('ppDownloadConfirmModal');
@@ -1706,7 +1710,7 @@
   // 因此这里：1) 用 addEventListener（preview.js 只清理属性处理器，不移除监听）；
   // 2) 错误 UI 延迟到重试窗口之后才显示；3) 任意成功加载立即清除错误 UI。
   var errorUiTimer = 0;
-  var ERROR_UI_DELAY_MS = 2500;
+  var ERROR_UI_DELAY_MS = 3600;
 
   function clearErrorUiTimer() {
     if (errorUiTimer) { clearTimeout(errorUiTimer); errorUiTimer = 0; }
@@ -1723,8 +1727,10 @@
         if (img.complete && img.naturalWidth > 0) { clearImageError(); return; }
         var root = overlay();
         if (!root || !root.classList.contains('active')) return;
+        if (typeof window.__ppCancelProgress === 'function') { try { window.__ppCancelProgress(); } catch (_) {} }
         if (root.classList.contains('pp-img-error')) return;
         root.classList.add('pp-img-error');
+        if (typeof window.__ppSyncOriginalBtn === 'function') { try { window.__ppSyncOriginalBtn(); } catch (_) {} }
         var slot = img.parentElement;
         if (!slot) return;
         var existing = root.querySelector('.pp-error-placeholder');

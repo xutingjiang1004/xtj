@@ -17030,6 +17030,64 @@ html.perf-lite .ai-chat-bubble {
 [data-theme="dark"] #panelChat #dockChatContainer .chat-msg.received,
 [data-theme="dark"] #panelChat #dockChatContainer .chat-input-wrap,
 [data-theme="dark"] #panelChat #dockChatContainer .chat-input-wrap:focus-within { background: #161922 !important; border-color: rgba(255,255,255,.09) !important; }
+#panelChat #dockChatContainer #dockChatDetailView { position: relative; }
+/* Override the global shared button reset (0,2,0) position:relative / glass-sheen
+   so the floating "↓ N 条新消息" pill stays compact, right-aligned, and anchored cleanly above the composer. */
+#panelChat #dockChatContainer #dockChatJumpLatest.chat-jump-latest {
+    position: absolute !important;
+    left: auto !important;
+    right: 16px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    z-index: 6;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: calc(100% - 32px);
+    height: auto !important;
+    min-height: 34px !important;
+    padding: 6px 13px !important;
+    border-radius: 999px !important;
+    border: 1px solid rgba(33, 157, 114, 0.24) !important;
+    background: rgba(255, 255, 255, 0.94) !important;
+    color: #167a56 !important;
+    box-shadow: 0 6px 20px rgba(15, 50, 35, 0.14) !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: visible;
+    opacity: 0;
+    pointer-events: none;
+    transform: translate3d(0, 8px, 0);
+    transition: opacity .18s ease, transform .18s ease;
+}
+#panelChat #dockChatContainer #dockChatJumpLatest.chat-jump-latest::before,
+#panelChat #dockChatContainer #dockChatJumpLatest.chat-jump-latest::after {
+    content: none !important;
+    display: none !important;
+}
+#panelChat #dockChatContainer #dockChatJumpLatest.chat-jump-latest.is-visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0);
+}
+#panelChat #dockChatContainer #dockChatJumpLatest.chat-jump-latest[hidden] {
+    display: none !important;
+}
+html.xtj-ios-viewport.xtj-keyboard-open #panelChat #dockChatContainer #dockChatJumpLatest.chat-jump-latest {
+    bottom: 74px;
+}
+[data-theme="dark"] #panelChat #dockChatContainer #dockChatJumpLatest.chat-jump-latest {
+    background: rgba(22, 26, 36, 0.94) !important;
+    border-color: rgba(52, 211, 153, 0.28) !important;
+    color: #6ee7b7 !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42) !important;
+}
 @media (max-width: 600px) {
     #panelChat #dockChatContainer .chat-header { padding: 10px 12px; gap: 4px; }
     #panelChat #dockChatContainer .chat-input-area { padding: 10px 10px max(10px, env(safe-area-inset-bottom)); }

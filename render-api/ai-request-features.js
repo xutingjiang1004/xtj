@@ -58,7 +58,7 @@ function search(task){
   if(scope&&!scope.searchDepth){if(scope.policy.maxSearches!==null&&scope.policy.searches>=scope.policy.maxSearches)throw failure('task_search_budget_exceeded','本次检索次数已达到设置的上限，已保留现有结果');scope.policy.searches++;}
   return scope?requests.run({...scope,searchDepth:(scope.searchDepth||0)+1},task):task();
 }
-const NETWORK_TOOLS=new Set(['search_web','tavily_search','search_social','get_weather','get_exchange_rate','get_stock_quote','read_web_page','read_document','web_extract','read_zip','image_info','image_process','page_meta','extract_links','search_posts','search_comments','search_photos','search_dm_messages','search_ai_history','search_users','search_everything'].concat(require('./ai-knowledge-tools').NETWORK_TOOL_NAMES,['verify_claims','parallel_subtasks','my_activity_summary','photo_timeline']));
+const NETWORK_TOOLS=new Set(['search_web','tavily_search','search_social','get_weather','get_exchange_rate','get_stock_quote','read_web_page','read_document','web_extract','read_zip','image_info','image_process','page_meta','extract_links','search_posts','search_comments','search_photos','search_dm_messages','search_ai_history','search_users','search_everything'].concat(require('./ai-knowledge-tools').NETWORK_TOOL_NAMES,['verify_claims','parallel_subtasks','my_activity_summary','photo_timeline','inspect_site_content','my_site_overview']));
 function guardTool(name){if(NETWORK_TOOLS.has(name))assertNetwork();}
 function makeMiddleware(deps={}){
   const cache=deps.store||store;

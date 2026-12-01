@@ -6,11 +6,11 @@
 // run with fakes and the server decides quotas, billing and models.
 const crypto = require('node:crypto');
 
-const TOOL_NAMES = ['my_activity_summary', 'photo_timeline', 'site_navigate', 'deep_research', 'parallel_subtasks', 'verify_claims', 'self_check', 'workspace_files', 'render_card'];
+const TOOL_NAMES = ['my_activity_summary', 'photo_timeline', 'my_ai_quota', 'inspect_site_content', 'my_site_overview', 'site_navigate', 'deep_research', 'parallel_subtasks', 'verify_claims', 'self_check', 'workspace_files', 'render_card'];
 // Tools that only make sense in the user's own chat: research workers and subtasks never get them.
-const META_TOOL_NAMES = ['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'memory_update', 'save_memory', 'list_memories', 'forget_memory', 'ask_user'];
+const META_TOOL_NAMES = ['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'memory_update', 'save_memory', 'list_memories', 'forget_memory', 'ask_user', 'my_ai_quota', 'my_site_overview'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PAGES = { home: '首页', photos: '照片墙', chat: '私信', profile: '我的' };
+const PAGES = { home: '首页', photos: '照片墙', chat: '私信', profile: '我的', quota: '我的 AI 额度', compose: '发帖编辑框' };
 
 function tool(name, description, properties, required) {
   return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required: required || [] } } };
@@ -24,8 +24,20 @@ const TOOL_DEFS = [
     from: str('起始日期 YYYY-MM-DD 或 YYYY-MM'), to: str('结束日期 YYYY-MM-DD 或 YYYY-MM'), keyword: str('描述关键词，如地名'),
     scope: str('范围，默认 mine', { enum: ['mine', 'visible'] }), limit: int('最多列出几张，默认 12', 1, 40)
   }),
-  tool('site_navigate', '给用户一个按钮，点一下就跳到站内页面、某个帖子或某个用户。不会自动跳转。', {
-    page: str('目标', { enum: ['home', 'photos', 'chat', 'profile', 'post', 'user', 'dm'] }), target: str('post 填帖子编号；user 或 dm 填用户名'), label: str('按钮文字，可空')
+  tool('my_ai_quota', '查看当前用户自己的小猫 AI 实时额度、5 小时窗口与本周剩余额度、重置时间、每日联网搜索次数、Pro 会员状态以及近期估算花费。只读，严格仅查本人。', {
+    days: int('估算花费统计天数（默认 30，范围 1 到 90）', 1, 90)
+  }),
+  tool('inspect_site_content', '读取并查看站内帖子、照片墙照片，或站内分享链接（/share/photos/...、/share/posts/...）的完整正文、评论统计与图片画面内容（自动鉴权并看图）。只读。', {
+    url: str('站内分享链接或路径，例如 https://xtj.onrender.com/share/photos/... 或 /share/posts/...'),
+    kind: str('当不传 url 时指定对象类型', { enum: ['post', 'photo'] }),
+    id: str('帖子或照片的 UUID 编号'),
+    question: str('需要针对图片或内容重点核查的问题，可空')
+  }),
+  tool('my_site_overview', '查看我自己的站内生态总览：个人资料摘要、好友与私信联系人列表、我加入的群聊列表以及最近动态概览。只读，严格仅限本人数据。', {}),
+  tool('site_navigate', '给用户一个按钮，点一下就跳到站内页面、某个帖子、某张照片、某个用户、群聊、额度面板或发帖框。不会自动跳转。', {
+    page: str('目标', { enum: ['home', 'photos', 'chat', 'profile', 'post', 'photo', 'user', 'dm', 'group', 'quota', 'compose'] }),
+    target: str('post/photo/group 填对应编号；user 或 dm 填用户名；compose 可填预填草稿文字'),
+    label: str('按钮文字，可空')
   }, ['page']),
   tool('deep_research', '问题复杂、需要多来源长报告时，给用户一个「开始深入研究」按钮（耗时数分钟、消耗额度，由用户点击确认）。调用后只简短说明，不要自己假装做完了。', {
     topic: str('研究主题，写成完整清楚的一句话（至少 6 个字）'), note: str('为什么建议深入研究，一句话')
@@ -131,14 +143,106 @@ function createAgentTools(deps) {
     return { tool_name: 'photo_timeline', results_count: rows.length, content: lines.join('\n'), cards: [makeCard('search_results', '照片时间线 · ' + rows.length + ' 张', { results })] };
   }
 
+  function fmtTok(n) {
+    const num = Math.max(0, Number(n) || 0);
+    if (num >= 1000000) return (num / 1000000).toFixed(2).replace(/\.?0+$/, '') + 'M';
+    if (num >= 1000) return (num / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    return String(Math.round(num));
+  }
+  function fmtReset(iso) {
+    if (!iso) return '未开始计时（首次对话后开始 5 小时滚动）';
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return String(iso);
+    const diff = ms - Date.now();
+    const sh = new Date(ms + 8 * 3600000).toISOString().replace('T', ' ').slice(5, 16) + ' 北京时间';
+    if (diff <= 0) return '即将重置';
+    const h = Math.floor(diff / 3600000), m = Math.ceil((diff % 3600000) / 60000);
+    return (h > 0 ? h + ' 小时 ' : '') + m + ' 分钟后（' + sh + '）';
+  }
+
+  async function my_ai_quota(args, ctx) {
+    if (typeof d.getQuota !== 'function') return fail('my_ai_quota', '当前环境未启用额度查询');
+    const days = Number.isInteger(args.days) ? Math.min(90, Math.max(1, args.days)) : 30;
+    const quota = await d.getQuota(ctx);
+    if (!quota || quota.ok === false) return fail('my_ai_quota', '当前暂时无法读取你的 AI 额度，请稍后再试');
+    let spend = null;
+    if (loggedIn(ctx) && typeof d.getMyAiSpending === 'function') {
+      try { spend = await d.getMyAiSpending(user(ctx), days); } catch (_) { spend = null; }
+    }
+    const isPro = quota.is_pro === true || quota.plan === 'pro';
+    const tierText = ctx && ctx.guest ? '游客限时体验' : (isPro ? ('Pro 会员' + (quota.pro_expires_at ? '（到期：' + String(quota.pro_expires_at).slice(0, 10) + '）' : '（永久）')) : 'Free 免费版');
+    const w5Used = Number(quota.window_5h_used ?? quota.tokens_used ?? 0);
+    const w5Lim = quota.window_5h_limit != null ? Number(quota.window_5h_limit) : Number(quota.tokens_limit ?? 0);
+    const w5Rem = w5Lim < 0 ? -1 : Math.max(0, w5Lim - w5Used);
+    const w5Pct = w5Lim < 0 ? 0 : (w5Lim === 0 ? 100 : Math.min(100, Math.round((w5Used * 1000) / w5Lim) / 10));
+    const wkUsed = Number(quota.window_week_used ?? w5Used);
+    const wkLim = quota.window_week_limit != null ? Number(quota.window_week_limit) : w5Lim;
+    const wkRem = wkLim < 0 ? -1 : Math.max(0, wkLim - wkUsed);
+    const wkPct = wkLim < 0 ? 0 : (wkLim === 0 ? 100 : Math.min(100, Math.round((wkUsed * 1000) / wkLim) / 10));
+    const sUsed = Number(quota.search_used || 0);
+    const sLim = quota.search_limit != null ? Number(quota.search_limit) : 10;
+    const sRem = sLim < 0 ? -1 : Math.max(0, sLim - sUsed);
+    const v4Mult = Number(quota.v4_pro_multiplier || 3);
+
+    const lines = [
+      '当前账号：' + (loggedIn(ctx) ? user(ctx) : '游客') + '｜档位：' + tierText + '（使用 V4 Pro 模型按 ' + v4Mult + '× 计扣 token）',
+      '· 5 小时滚动窗口：已用 ' + fmtTok(w5Used) + ' / ' + (w5Lim < 0 ? '无限' : fmtTok(w5Lim)) + (w5Lim >= 0 ? ('（剩余 ' + fmtTok(w5Rem) + '，已用 ' + w5Pct + '%）') : '') + '｜重置：' + fmtReset(quota.window_5h_reset_at),
+      '· 本周窗口（周一 00:00 北京时间重置）：已用 ' + fmtTok(wkUsed) + ' / ' + (wkLim < 0 ? '无限' : fmtTok(wkLim)) + (wkLim >= 0 ? ('（剩余 ' + fmtTok(wkRem) + '，已用 ' + wkPct + '%）') : '') + (quota.window_week_reset_at ? ('｜下次重置：' + fmtReset(quota.window_week_reset_at)) : ''),
+      '· 今日第三方联网搜索：已用 ' + sUsed + ' 次 / ' + (sLim < 0 ? '无限' : (sLim + ' 次（剩余 ' + sRem + ' 次）')),
+      '· 当前可用状态：对话 ' + (quota.can_chat !== false ? '可用' : '已达上限（' + (quota.exhausted_window === 'week' ? '本周额度已满' : '5小时额度已满') + '）') + '｜联网搜索 ' + (quota.can_search !== false ? '可用' : '今日已满')
+    ];
+    const statsItems = [
+      { label: '当前档位', value: isPro ? 'Pro' : (ctx && ctx.guest ? '游客' : 'Free'), note: 'V4 Pro ' + v4Mult + '× 计费' },
+      { label: '5 小时额度', value: fmtTok(w5Used) + ' / ' + (w5Lim < 0 ? '无限' : fmtTok(w5Lim)), note: w5Lim < 0 ? '不限上限' : ('剩 ' + fmtTok(w5Rem) + ' · ' + w5Pct + '%') },
+      { label: '本周额度', value: fmtTok(wkUsed) + ' / ' + (wkLim < 0 ? '无限' : fmtTok(wkLim)), note: wkLim < 0 ? '不限上限' : ('剩 ' + fmtTok(wkRem) + ' · ' + wkPct + '%') },
+      { label: '今日搜索', value: sLim < 0 ? (sUsed + ' / 无限') : (sUsed + ' / ' + sLim + ' 次'), note: sLim < 0 ? '不限次数' : ('剩 ' + sRem + ' 次') }
+    ];
+    if (spend) {
+      lines.push('· 估算模型花费（仅供参考，以服务商实际账单为准）：今日 ¥' + Number(spend.today_cost || 0).toFixed(4) + '（' + (spend.today_calls || 0) + ' 次对话，' + fmtTok(spend.today_tokens || 0) + ' tokens）；近 ' + spend.window_days + ' 天 ¥' + Number(spend.total_cost || 0).toFixed(4) + '（' + (spend.total_calls || 0) + ' 次对话，' + fmtTok(spend.total_tokens || 0) + ' tokens）' + (spend.total_web_cost_cny ? ('；网页搜索估算 ¥' + Number(spend.total_web_cost_cny).toFixed(3)) : '') + (spend.truncated ? '（注：近期记录过多，仅统计最近部分对话）' : ''));
+      statsItems.push({ label: '今日估算花费', value: '¥' + Number(spend.today_cost || 0).toFixed(4), note: (spend.today_calls || 0) + ' 次 · ' + fmtTok(spend.today_tokens || 0) + ' tok' });
+      statsItems.push({ label: '近 ' + spend.window_days + ' 天估算', value: '¥' + Number(spend.total_cost || 0).toFixed(4), note: (spend.total_calls || 0) + ' 次 · ' + fmtTok(spend.total_tokens || 0) + ' tok' });
+    }
+    return {
+      tool_name: 'my_ai_quota',
+      content: lines.join('\n'),
+      cards: [makeCard('rich_card', '我的小猫 AI 额度与用量', { variant: 'stats', items: statsItems })]
+    };
+  }
+
+  async function inspect_site_content(args, ctx) {
+    if (typeof d.inspectSiteContent !== 'function') return fail('inspect_site_content', '当前环境不支持读取站内内容详情');
+    const url = clip(args.url, 2500);
+    const kind = String(args.kind || '').trim().toLowerCase();
+    const id = clip(args.id, 80);
+    const question = clip(args.question, 300);
+    if (!url && (!kind || !id)) return fail('inspect_site_content', '请提供站内分享链接 url，或提供 kind（post/photo）与 id');
+    const res = await d.inspectSiteContent({ url, kind, id, question }, ctx);
+    if (!res || res.error) return fail('inspect_site_content', (res && res.error) || '暂时无法读取该站内内容');
+    const out = { tool_name: 'inspect_site_content', content: String(res.content || '已读取内容'), results_count: Number(res.results_count || 0) };
+    if (Array.isArray(res.cards) && res.cards.length) out.cards = res.cards;
+    return out;
+  }
+
+  async function my_site_overview(args, ctx) {
+    if (!loggedIn(ctx)) return fail('my_site_overview', '需要登录后才能查看自己的站内总览');
+    if (typeof d.getMySiteOverview !== 'function') return fail('my_site_overview', '当前环境不支持站内总览');
+    const res = await d.getMySiteOverview(args, ctx);
+    if (!res || res.error) return fail('my_site_overview', (res && res.error) || '暂时无法读取站内总览');
+    const out = { tool_name: 'my_site_overview', content: String(res.content || '已获取你的站内总览') };
+    if (Array.isArray(res.cards) && res.cards.length) out.cards = res.cards;
+    return out;
+  }
+
   // ---- cards the user taps ----
   async function site_navigate(args, ctx) {
     const page = String(args.page || '');
     const label = clip(args.label, 24);
-    if (Object.prototype.hasOwnProperty.call(PAGES, page)) {
-      return { tool_name: 'site_navigate', content: '已给用户一个「' + (label || '打开' + PAGES[page]) + '」按钮，点一下才会跳转。', cards: [makeCard('navigate', '站内跳转', { page, label: label || '打开' + PAGES[page] })] };
-    }
     const target = String(args.target || '').trim();
+    if (Object.prototype.hasOwnProperty.call(PAGES, page)) {
+      const payload = { page, label: label || '打开' + PAGES[page] };
+      if (page === 'compose' && target) payload.target = clip(target, 500);
+      return { tool_name: 'site_navigate', content: '已给用户一个「' + payload.label + '」按钮，点一下才会跳转。', cards: [makeCard('navigate', '站内跳转', payload)] };
+    }
     if (page === 'post') {
       if (!UUID.test(target)) return fail('site_navigate', '帖子编号无效，请先用 search_posts 找到帖子');
       if (d.supabase) {
@@ -148,6 +252,21 @@ function createAgentTools(deps) {
         if (!row || (d.isNormalPost && !d.isNormalPost(row)) || !canUserViewPost(row, user(ctx))) return fail('site_navigate', '没有找到这个帖子，或你没有权限查看');
       }
       return { tool_name: 'site_navigate', content: '已给用户一个打开帖子的按钮。', cards: [makeCard('navigate', '站内跳转', { page, target: target.toLowerCase(), label: label || '打开帖子' })] };
+    }
+    if (page === 'photo') {
+      if (!UUID.test(target)) return fail('site_navigate', '照片编号无效，请先用 search_photos 或 photo_timeline 找到照片');
+      if (d.supabase) {
+        const found = await d.supabase.from('posts').select('id,user_name,visibility,media_type,media_url,content,is_deleted').eq('id', target).maybeSingle();
+        const row = found && found.data;
+        const { canReadPhoto } = require('./photo-access');
+        if (!row || !canReadPhoto(row, user(ctx))) return fail('site_navigate', '没有找到这张照片，或你没有权限查看');
+      }
+      const imgUrl = d.photoUrl ? d.photoUrl(target.toLowerCase()) : '';
+      return { tool_name: 'site_navigate', content: '已给用户一个打开照片的按钮。', cards: [makeCard('navigate', '站内跳转', { page, target: target.toLowerCase(), image_url: imgUrl, label: label || '查看照片' })] };
+    }
+    if (page === 'group') {
+      if (!UUID.test(target)) return fail('site_navigate', '群聊编号无效，请先用 my_site_overview 查看你加入的群聊');
+      return { tool_name: 'site_navigate', content: '已给用户一个打开群聊的按钮。', cards: [makeCard('navigate', '站内跳转', { page, target: target.toLowerCase(), label: label || '打开群聊' })] };
     }
     if (page === 'user' || page === 'dm') {
       if (!target || target.length > 40 || /[\u0000-\u001f\u007f/\\<>]/.test(target)) return fail('site_navigate', '用户名无效');
@@ -330,7 +449,7 @@ function createAgentTools(deps) {
     return { tool_name: 'render_card', content: '卡片「' + title + '」已展示给用户。正文里不要再重复卡片里的内容，只补充结论或建议。', cards: [makeCard('rich_card', title, data)] };
   }
 
-  const handlers = { my_activity_summary, photo_timeline, site_navigate, deep_research, parallel_subtasks, verify_claims, self_check, workspace_files, render_card };
+  const handlers = { my_activity_summary, photo_timeline, my_ai_quota, inspect_site_content, my_site_overview, site_navigate, deep_research, parallel_subtasks, verify_claims, self_check, workspace_files, render_card };
   return {
     has: name => Object.prototype.hasOwnProperty.call(handlers, name),
     async execute(name, args, context) {

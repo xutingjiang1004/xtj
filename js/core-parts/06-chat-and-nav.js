@@ -52,6 +52,7 @@
             });
 
             window.switchDockTab = function(tab, skipReturn, options) {
+                if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                 var routePreviousTab = currentDockTab;
                 if (tab !== 'chat') _chatContextSeq++;
                 options = options || {};
@@ -2029,6 +2030,17 @@
                 var label=button.querySelector('span');if(label)label.textContent=count ? count+' 条新消息' : '最新消息';
                 button.hidden = !visible;
                 button.classList.toggle('is-visible', !!visible);
+                if (visible) {
+                    var detailView = document.getElementById('dockChatDetailView');
+                    var inputArea = detailView && detailView.querySelector('.chat-input-area');
+                    if (inputArea && inputArea.offsetHeight > 0) {
+                        button.style.bottom = (inputArea.offsetHeight + 12) + 'px';
+                    } else {
+                        button.style.bottom = '';
+                    }
+                } else {
+                    button.style.bottom = '';
+                }
             }
 
             // A single layout can change twice after rendering: once on DOM insertion and
@@ -9783,6 +9795,7 @@
             };
 
             window.openPostDetail = async function(postId, retriedInteractions) {
+                if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                 var _seq = ++_postDetailReqSeq;
                 var owner = currentUser;
                 var epoch = _authStateEpoch;

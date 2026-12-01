@@ -280,15 +280,39 @@ function createAiQuota(supabase) {
       return quota;
     }
   }
+  var missingWindowRpcUntil = 0;
+  var MISSING_RPC_CACHE_MS = 300000;
+  var missingMemWindowColsUntil = 0;
+  var missingWindowsTableUntil = 0;
+
   function isMissingRpcError(err) {
     var m = String(err && err.message || '');
     return /get_ai_window_quota|consume_ai_window_usage|does not exist|Could not find the function/i.test(m);
+  }
+  function isMissingSchemaError(err) {
+    var m = String(err && err.message || '');
+    return /does not exist|schema cache|Could not find the table|column .*does not exist/i.test(m);
+  }
+  function getShanghaiDayAndWeekKeys(nowMs) {
+    var sh = new Date((nowMs || Date.now()) + 8 * 3600000);
+    var dayKey = sh.toISOString().slice(0, 10);
+    // ISO Monday-based week start in Asia/Shanghai (matching PG date_trunc('week', ...))
+    var dow = sh.getUTCDay(); // 0=Sun..6=Sat
+    var offsetToMon = dow === 0 ? 6 : (dow - 1);
+    var mondayMs = Date.UTC(sh.getUTCFullYear(), sh.getUTCMonth(), sh.getUTCDate() - offsetToMon);
+    var weekKey = new Date(mondayMs).toISOString().slice(0, 10);
+    var weekResetAt = new Date(mondayMs + 7 * 86400000 - 8 * 3600000).toISOString();
+    return { dayKey: dayKey, weekKey: weekKey, weekResetAt: weekResetAt };
   }
   async function getQuotaBySubject(subjectKey, userName, overrideLimits) {
     var key = String(subjectKey || '').trim().toLowerCase();
     var u = String(userName || '').trim();
     var lim5h = (overrideLimits && overrideLimits.free5h) || FREE_5H_TOKEN_LIMIT;
     var limWk = (overrideLimits && overrideLimits.freeWeek) || FREE_WEEK_TOKEN_LIMIT;
+    if (Date.now() < missingWindowRpcUntil) {
+      if (u) return await getLegacyQuota(u);
+      return normalizeQuotaPayload({ ok: true, subject_key: key, is_guest: true, plan: 'free', is_pro: false, window_5h_used: 0, window_5h_limit: lim5h, window_5h_remaining: lim5h, window_week_used: 0, window_week_limit: limWk, window_week_remaining: limWk, tokens_used: 0, tokens_limit: lim5h, tokens_remaining: lim5h, search_used: 0, search_limit: FREE_SEARCH_LIMIT, search_remaining: FREE_SEARCH_LIMIT, can_chat: true, can_search: true });
+    }
     try {
       var result = await supabase.rpc('get_ai_window_quota', {
         p_subject_key: key,
@@ -300,6 +324,7 @@ function createAiQuota(supabase) {
         p_free_search_limit: FREE_SEARCH_LIMIT
       });
       if (result.error && isMissingRpcError(result.error)) {
+        missingWindowRpcUntil = Date.now() + MISSING_RPC_CACHE_MS;
         if (u) return await getLegacyQuota(u);
         return normalizeQuotaPayload({ ok: true, subject_key: key, is_guest: true, plan: 'free', is_pro: false, window_5h_used: 0, window_5h_limit: lim5h, window_5h_remaining: lim5h, window_week_used: 0, window_week_limit: limWk, window_week_remaining: limWk, tokens_used: 0, tokens_limit: lim5h, tokens_remaining: lim5h, search_used: 0, search_limit: FREE_SEARCH_LIMIT, search_remaining: FREE_SEARCH_LIMIT, can_chat: true, can_search: true });
       }
@@ -311,6 +336,156 @@ function createAiQuota(supabase) {
     } catch (e) {
       console.error('[AI-QUOTA] window get exception:', e && e.message);
       return normalizeQuotaPayload({ ok: false, reason: 'quota_unavailable' });
+    }
+  }
+
+  // Batch quota lookup for admin tables (e.g. invite-redemptions): replaces N+1 RPC storms
+  // (30–90 DB calls) with at most 3 parallel .in() queries.
+  async function getQuotaBatch(userNames) {
+    var out = Object.create(null);
+    var cleaned = [];
+    var seen = Object.create(null);
+    (Array.isArray(userNames) ? userNames : []).forEach(function(n) {
+      var k = String(n || '').trim().toLowerCase();
+      if (k && !seen[k]) { seen[k] = true; cleaned.push(k); }
+    });
+    if (!cleaned.length) return out;
+    var nowMs = Date.now();
+    var shKeys = getShanghaiDayAndWeekKeys(nowMs);
+    var subjectKeys = cleaned.map(function(u) { return 'user:' + u; });
+    try {
+      var memSelect = nowMs < missingMemWindowColsUntil
+        ? 'user_name, plan, pro_expires_at, token_limit_daily, search_limit_daily'
+        : 'user_name, plan, pro_expires_at, token_limit_daily, search_limit_daily, token_limit_5h, token_limit_week';
+      var memP = supabase.from('ai_user_membership').select(memSelect).in('user_name', cleaned);
+      var dailyP = supabase.from('ai_user_quota_daily')
+        .select('user_name, tokens_used, search_used')
+        .eq('day_key', shKeys.dayKey)
+        .in('user_name', cleaned);
+      var winP = nowMs < missingWindowsTableUntil
+        ? Promise.resolve({ data: null, error: { message: 'table_cached_missing' } })
+        : supabase.from('ai_quota_windows')
+            .select('subject_key, tokens_5h_used, window_5h_reset_at, tokens_week_used, week_key')
+            .in('subject_key', subjectKeys);
+
+      var [memRes, dailyRes, winRes] = await Promise.all([memP, dailyP, winP]);
+      if (memRes && memRes.error && isMissingSchemaError(memRes.error) && memSelect.indexOf('token_limit_5h') !== -1) {
+        missingMemWindowColsUntil = Date.now() + MISSING_RPC_CACHE_MS;
+        memRes = await supabase.from('ai_user_membership')
+          .select('user_name, plan, pro_expires_at, token_limit_daily, search_limit_daily')
+          .in('user_name', cleaned);
+      }
+      if (winRes && winRes.error && isMissingSchemaError(winRes.error)) {
+        missingWindowsTableUntil = Date.now() + MISSING_RPC_CACHE_MS;
+      }
+      if ((memRes && memRes.error) || (dailyRes && dailyRes.error)) {
+        throw Error((memRes && memRes.error && memRes.error.message) || (dailyRes && dailyRes.error && dailyRes.error.message) || 'batch_query_failed');
+      }
+
+      var memMap = Object.create(null);
+      (memRes && Array.isArray(memRes.data) ? memRes.data : []).forEach(function(r) {
+        var u = String((r && r.user_name) || '').trim().toLowerCase();
+        if (u) memMap[u] = r;
+      });
+      var dailyMap = Object.create(null);
+      (dailyRes && Array.isArray(dailyRes.data) ? dailyRes.data : []).forEach(function(r) {
+        var u = String((r && r.user_name) || '').trim().toLowerCase();
+        if (u) dailyMap[u] = r;
+      });
+      var winMap = Object.create(null);
+      var hasWinTable = !(winRes && winRes.error);
+      if (hasWinTable && Array.isArray(winRes.data)) {
+        winRes.data.forEach(function(r) {
+          var sk = String((r && r.subject_key) || '').trim().toLowerCase();
+          if (sk) winMap[sk] = r;
+        });
+      }
+
+      cleaned.forEach(function(u) {
+        var mem = memMap[u] || null;
+        var daily = dailyMap[u] || null;
+        var win = winMap['user:' + u] || null;
+        var proExpMs = mem && mem.pro_expires_at ? Date.parse(mem.pro_expires_at) : NaN;
+        var isPro = !!(mem && String(mem.plan || '').toLowerCase() === 'pro' && (!mem.pro_expires_at || (Number.isFinite(proExpMs) && proExpMs > nowMs)));
+        var customDaily = (mem && mem.token_limit_daily != null && (isPro || String(mem.plan || '').toLowerCase() !== 'pro')) ? Number(mem.token_limit_daily) : null;
+        var custom5h = (mem && mem.token_limit_5h != null && (isPro || String(mem.plan || '').toLowerCase() !== 'pro')) ? Number(mem.token_limit_5h) : null;
+        var customWeek = (mem && mem.token_limit_week != null && (isPro || String(mem.plan || '').toLowerCase() !== 'pro')) ? Number(mem.token_limit_week) : null;
+        var customSearch = (mem && mem.search_limit_daily != null && (isPro || String(mem.plan || '').toLowerCase() !== 'pro')) ? Number(mem.search_limit_daily) : null;
+
+        var lim5h = isPro ? PRO_5H_TOKEN_LIMIT : FREE_5H_TOKEN_LIMIT;
+        var limWeek = isPro ? PRO_WEEK_TOKEN_LIMIT : FREE_WEEK_TOKEN_LIMIT;
+        if (customDaily !== null && Number.isFinite(customDaily)) {
+          if (customDaily === -1) { lim5h = -1; limWeek = -1; }
+          else if (customDaily === 0) { lim5h = 0; limWeek = 0; }
+          else { lim5h = customDaily; limWeek = customDaily * 10; }
+        }
+        if (custom5h !== null && Number.isFinite(custom5h)) lim5h = custom5h;
+        if (customWeek !== null && Number.isFinite(customWeek)) limWeek = customWeek;
+
+        var searchLimit = customSearch !== null && Number.isFinite(customSearch)
+          ? customSearch
+          : (isPro ? -1 : FREE_SEARCH_LIMIT);
+        var searchUsed = Math.max(0, Number(daily && daily.search_used) || 0);
+
+        var used5h = 0;
+        var reset5h = null;
+        var usedWeek = 0;
+        if (hasWinTable && win) {
+          var r5Ms = win.window_5h_reset_at ? Date.parse(win.window_5h_reset_at) : NaN;
+          if (Number.isFinite(r5Ms) && r5Ms > nowMs) {
+            used5h = Math.max(0, Number(win.tokens_5h_used) || 0);
+            reset5h = win.window_5h_reset_at;
+          }
+          if (String(win.week_key || '').slice(0, 10) === shKeys.weekKey) {
+            usedWeek = Math.max(0, Number(win.tokens_week_used) || 0);
+          }
+        } else if (!hasWinTable && daily) {
+          used5h = Math.max(0, Number(daily.tokens_used) || 0);
+          usedWeek = used5h;
+        }
+
+        var can5h = lim5h < 0 || used5h < lim5h;
+        var canWeek = limWeek < 0 || usedWeek < limWeek;
+        var canChat = can5h && canWeek;
+        var canSearch = searchLimit < 0 || searchUsed < searchLimit;
+        var exhausted = !canWeek ? 'week' : (!can5h ? '5h' : null);
+
+        out[u] = normalizeQuotaPayload({
+          ok: true,
+          user_name: u,
+          subject_key: 'user:' + u,
+          day_key: shKeys.dayKey,
+          week_key: shKeys.weekKey,
+          plan: isPro ? 'pro' : 'free',
+          is_pro: isPro,
+          pro_expires_at: mem ? (mem.pro_expires_at || null) : null,
+          tokens_used: used5h,
+          tokens_limit: lim5h,
+          window_5h_used: used5h,
+          window_5h_limit: lim5h,
+          window_5h_remaining: lim5h < 0 ? -1 : Math.max(0, lim5h - used5h),
+          window_5h_reset_at: reset5h,
+          window_week_used: usedWeek,
+          window_week_limit: limWeek,
+          window_week_remaining: limWeek < 0 ? -1 : Math.max(0, limWeek - usedWeek),
+          window_week_reset_at: shKeys.weekResetAt,
+          search_used: searchUsed,
+          search_limit: searchLimit,
+          search_remaining: searchLimit < 0 ? -1 : Math.max(0, searchLimit - searchUsed),
+          search_unlimited: searchLimit < 0,
+          can_chat: canChat,
+          can_search: canSearch,
+          exhausted_window: exhausted
+        });
+      });
+      return out;
+    } catch (e) {
+      console.warn('[AI-QUOTA] batch lookup failed, falling back to single lookup:', e && e.message);
+      await Promise.all(cleaned.map(async function(u) {
+        try { out[u] = await getQuota(u); }
+        catch (_) { out[u] = normalizeQuotaPayload(null); }
+      }));
+      return out;
     }
   }
   async function checkBeforeChatBySubject(subjectKey, userName, needSearch, overrideLimits) {
@@ -530,6 +705,7 @@ function createAiQuota(supabase) {
     computeBillableTokens: computeBillableTokens,
     normalizeQuotaPayload: normalizeQuotaPayload,
     getQuota: getQuota,
+    getQuotaBatch: getQuotaBatch,
     checkBeforeChat: checkBeforeChat,
     recordUsage: recordUsage,
 getQuotaBySubject: getQuotaBySubject,

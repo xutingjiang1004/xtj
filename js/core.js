@@ -3626,6 +3626,7 @@ function isAdmin() {
             let upcRequestSeq = 0;
 
             window.openUserProfile = async function(userName) {
+                if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                 // P-03 修复：若浏览/点赞统计弹窗(#postStatsModal, z-index:2200)或帖子详情弹窗
                 // (#postDetailModal, z-index:110)正开着，先走 closeModal 关闭它们，
                 // 避免被置 inert=true 后仍盖在 z-index:105 的 #userProfileModal 上方锁死页面。
@@ -7298,6 +7299,7 @@ function renderProfileActivityList(kind) {
             };
 
             window.openModal = function (id) {
+                if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                 var el = document.getElementById(id);
                 if (!el) return;
                 if (isPostActionModalId(id)) {
@@ -7749,6 +7751,7 @@ function renderProfileActivityList(kind) {
                 // ----- modals -----
                 var baseOpen = window.openModal, baseClose = window.closeModal;
                 window.openModal = function(id) {
+                    if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                     var el = document.getElementById(id), box = el && el.querySelector('.modal-box');
                     var spec = ANIMATED[id] && motionOk() ? window.xtjMorph.last() : null;
                     var from = spec ? rectOfSpec(spec) : null;
@@ -9673,6 +9676,20 @@ function renderProfileActivityList(kind) {
             }
             // Capture scroll from dock panels as well as the document; the menu is appended to body.
             document.addEventListener('scroll', closePostToolsMenu, { capture: true, passive: true });
+            // Capture outside taps/clicks before inline onclick handlers (e.g. avatar stopPropagation -> openUserProfile) swallow bubbling.
+            function handlePostToolsOutsideInteraction(e) {
+                if (!activePostToolsMenu) return;
+                var t = e && e.target;
+                if (t && typeof t.closest === 'function') {
+                    if (t.closest('.post-tools-menu') || t.closest('.post-tools-trigger')) return;
+                }
+                closePostToolsMenu();
+            }
+            document.addEventListener('pointerdown', handlePostToolsOutsideInteraction, true);
+            document.addEventListener('click', handlePostToolsOutsideInteraction, true);
+            document.addEventListener('keydown', function(e) {
+                if (e && e.key === 'Escape' && activePostToolsMenu) closePostToolsMenu(true);
+            }, true);
             document.addEventListener('visibilitychange', function() {
                 if (document.hidden) closePostToolsMenu(true);
             });
@@ -15780,6 +15797,7 @@ function renderProfileActivityList(kind) {
             });
 
             window.switchDockTab = function(tab, skipReturn, options) {
+                if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                 var routePreviousTab = currentDockTab;
                 if (tab !== 'chat') _chatContextSeq++;
                 options = options || {};
@@ -17757,6 +17775,17 @@ function renderProfileActivityList(kind) {
                 var label=button.querySelector('span');if(label)label.textContent=count ? count+' 条新消息' : '最新消息';
                 button.hidden = !visible;
                 button.classList.toggle('is-visible', !!visible);
+                if (visible) {
+                    var detailView = document.getElementById('dockChatDetailView');
+                    var inputArea = detailView && detailView.querySelector('.chat-input-area');
+                    if (inputArea && inputArea.offsetHeight > 0) {
+                        button.style.bottom = (inputArea.offsetHeight + 12) + 'px';
+                    } else {
+                        button.style.bottom = '';
+                    }
+                } else {
+                    button.style.bottom = '';
+                }
             }
 
             // A single layout can change twice after rendering: once on DOM insertion and
@@ -25511,6 +25540,7 @@ function renderProfileActivityList(kind) {
             };
 
             window.openPostDetail = async function(postId, retriedInteractions) {
+                if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                 var _seq = ++_postDetailReqSeq;
                 var owner = currentUser;
                 var epoch = _authStateEpoch;

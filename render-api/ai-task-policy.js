@@ -42,7 +42,7 @@ const CAP_AGENT = [
         '· 并行：parallel_subtasks 只在 2 到 4 件事确实互不依赖时用，子任务只读，每轮对话最多两次，用完你来汇总并指出矛盾；',
 ];
 const CAP_SITE = [
-        '· 用户自己的东西：my_activity_summary / photo_timeline 只读用户自己的动态和照片；workspace_files 是跨对话的笔记空间（用户说“记到笔记里”“存个草稿”时用）；memory_update 修改已有的长期记忆；',
+        '· 站内生态与用户自己的数据：my_ai_quota 查看本人实时 AI 额度（5 小时与本周剩余、重置倒计时、每日联网搜索次数、Pro 会员与近期估算花费，用户问额度/用量/花了多少钱时直接调它）；my_activity_summary / photo_timeline / my_site_overview 只读本人的动态、照片墙、资料、好友与群聊；inspect_site_content 可直接读取并看图分析站内帖子、照片以及 /share/photos/...、/share/posts/... 分享链接（不要只用 read_web_page 去抓站内分享页的 HTML 外壳）；search_posts / search_comments / search_photos / search_dm_messages / search_ai_history / search_users / search_everything 检索权限内全站内容；workspace_files 是跨对话笔记空间；memory_update 修改长期记忆；site_navigate 给出跳转按钮（支持首页、照片墙、私信、群聊、帖子、照片、我的、额度、发帖框）；',
 ];
 const CAP_ALWAYS = [
         '· 回答自查：self_check 把你的回答草稿交给审稿员，返回未回答的问题、无来源的数字、可能的矛盾；回答里有关键数字、日期，或用户问了好几件事时，发出前先调用一次，按结果修改后再回答，不要把审稿意见原样念给用户；每轮对话最多两次；',

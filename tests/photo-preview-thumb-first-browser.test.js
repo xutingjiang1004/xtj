@@ -16,9 +16,11 @@ test('going to the next photo shows its preview at once while the original loads
     await p.waitForFunction(() => document.getElementById('photoPreviewOverlay')?.classList.contains('active'));
     await p.evaluate(() => (document.getElementById('ppNextBtn') || document.querySelector('.pp-nav-arrow.pp-next, #ppNextArrow')).click());
     await p.waitForTimeout(700);
-    const early = await p.evaluate(() => { const i = document.getElementById('photoPreviewImage'); return { opacity: getComputedStyle(i).opacity, src: i.currentSrc || i.src, nat: i.naturalWidth }; });
-    assert.equal(early.opacity, '1', 'never an empty screen while the original downloads');
+    const early = await p.evaluate(() => { const i = document.getElementById('photoPreviewImage'); return { opacity: getComputedStyle(i).opacity, src: i.currentSrc || i.src, nat: i.naturalWidth, btnHidden: document.getElementById('ppOriginalBtn')?.hidden }; });
+    assert.equal(early.opacity, '1', 'never an empty screen while viewing preview');
     assert.match(early.src, /22222222.*preview=1/); assert.ok(early.nat > 0);
+    assert.equal(early.btnHidden, false, '查看原图 button appears on the next photo');
+    await p.click('#ppOriginalBtn');
     await p.waitForFunction(() => { const i = document.getElementById('photoPreviewImage'); return !/preview=1/.test(i.currentSrc || i.src) && i.complete && getComputedStyle(i).opacity === '1'; }, null, { timeout: 15000 });
     assert.equal(await p.evaluate(() => document.getElementById('photoPreviewImage').style.backgroundImage), '', 'the preview underlay is removed once the original shows');
     assert.deepEqual(s.errors, []);

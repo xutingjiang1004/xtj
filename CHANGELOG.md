@@ -1,5 +1,19 @@
 # 更新日志
 
+## 2026-12-01 管理后台 AI 提速、小猫 AI 看图/全站生态打通、聊天新消息条、三点菜单与按需原图
+
+- **管理后台 AI 管理（智能体设置 / 用户对话记录 / 邀请码）加载失败与卡顿修复**：
+  - `render-api/server.js`：补齐遗漏的 `DELETE /admin/ai-agent/invite-codes/:code` 与 `POST /api/admin/ai-agent/avatar` 的 `{ failOpen: true }`；已鉴权的 `failOpen` 只读 `GET` 跳过同步持久化 `posts` 表限流写入（由 `verifyToken` + 本地限流兜底）；`checkPersistentRateLimit` 增加 2.5s 数据库超时、20s `failOpen` 故障冷却、修复 `atomic_increment_rate_limit` JSON/bigint 碰撞导致假 429 的问题，且库不可用时不再向 `posts` 表追加 `logAttack`；`usage-summary` 与 `users` 共享 20 秒窗口缓存与并发请求合并；`conversations` 去掉未使用的 `content` 字段读取；`invite-redemptions` 缓存旧列降级并将 N+1 逐人额度查询替换为 `aiQuota.getQuotaBatch` 3 次批量 `.in()` 查询。
+  - `render-api/admin-audit-trail.js`：`readFailOpen` 敏感只读查询超时收敛至 `<=1200ms` 并增加 30 秒故障冷却，响应阶段改为后台异步回写完成态（不阻塞 `res.json`、不给只读请求附加误导性的 `audit_pending` 告警）；所有写操作保持严格同步 fail-closed。
+  - `js/admin/admin.js`：打开或刷新 AI 管理 tab 时不再阻塞等待 `/admin/data` 全量帖子/评论/点赞；切换 AI 子页签立即通过 `AbortController` 取消前页在途请求；`邀请码` 改用 `Promise.allSettled` 独立容错渲染三块卡片并补充重试按钮；修复会话列表多余 `</div>` 标签。
+- **小猫 AI 发图先显示「正在查看照片…」**：`js/ai-agent.js` 与 `render-api/server.js` 在发送含图片附件的消息时先展示「正在查看照片…」（思考开启与关闭均生效，纯图片不闪烁「正在解析文件…」），待模型真正吐出思考内容或回复正文后再平滑切换至思考计时与回复流，同步更新所有中断/空泡占位判定。
+- **帖子评论区 `@小猫` 看图识人准确度优化 + 开启低思考**：`render-api/cat-post-images.js` 为帖图增加 `detail: 'high'`；`render-api/server.js` 对带图评论开启 `thinking_mode: 'low'`（`max_tokens: 2048`，带「带图关思考 → 纯文字」两级降级）、在 `getCatPostContext` 抽取帖子纯文本、对「这是谁」等纯指代提问跳过盲目联网搜索，并细化规则允许准确识别公众人物/明星/知名作品。
+- **小猫 AI 打通全站生态与个人额度**：新增 `render-api/ai-site-ecosystem.js` 并在 `ai-agent-tools.js` / `ai-tool-router.js` / `ai-task-policy.js` / `server.js` / `js/ai-agent.js` 接入 `my_ai_quota`（实时双窗口额度、搜索次数、V4 Pro 3× 倍率与本人近期估算花费）、`inspect_site_content`（站内帖子/照片及 `/share/photos/...`、`/share/posts/...` 分享链接鉴权直读与看图识别）、`my_site_overview`（本人资料、私信联系人、已加入群聊与统计）及扩展 `site_navigate`；在主聊天中直接粘贴站内照片/帖子分享链接时，服务端鉴权后自动将预览图送入主视觉轮直接看图。
+- **聊天页「↓ N 条新消息」胶囊定位与宽度修复**：修复全局共享玻璃按钮重置规则（特异性 `(0,2,0)`）的 `position: relative` 覆盖 `.chat-jump-latest` 导致私聊新消息提示撑满整行并压在语音气泡上的问题，在 `css/style.css` 与 `css/chat-groups.css` 统一为紧凑右对齐悬浮胶囊，并在 `js/core-parts/06-chat-and-nav.js` 按 `.chat-input-area` 实际高度动态定位。
+- **修复帖子三点菜单与「个人动态」弹窗重叠**：在 `js/core-parts/04-posts-interactions.js` 增加捕获阶段 `pointerdown` / `click` 与 `Escape` 监听（先于头像 `event.stopPropagation()` 关闭菜单），并在 `openModal`、`openUserProfile`、`openPostDetail`、`switchDockTab` 打开前立即关闭残留三点菜单。
+- **照片预览改为 50% 透明「查看原图」按需加载并提升加载稳定性**：`js/photo-wall/preview.js`、`js/photo-wall/preview-hotfix.js`、`css/photo-preview.css` 打开照片时展示预览图与 50% 透明度「查看原图」按钮（不再自动下载原图以节省流量），点击后再加载原图并显示樱花进度条；修复 `re()` 4 秒重载竞态、缩略图失败自动重试与原图兜底、原图失败保留预览不破图、`watchOriginal` 401/403 刷新会话重试、LRU 驱逐同步清理已吊销 `blob:` 缓存，以及错误态自动清除樱花进度条。
+- 新增综合回归测试：`tests/seven-fixes-2026-12-01.test.js`。
+
 ## 2026-11-29 前端帖子板块与照片墙全量深度审计修复
 
 - **照片墙上传、分页、图片队列与互动修复**：

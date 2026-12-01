@@ -1460,6 +1460,7 @@
             };
 
             window.openModal = function (id) {
+                if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                 var el = document.getElementById(id);
                 if (!el) return;
                 if (isPostActionModalId(id)) {
@@ -1911,6 +1912,7 @@
                 // ----- modals -----
                 var baseOpen = window.openModal, baseClose = window.closeModal;
                 window.openModal = function(id) {
+                    if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                     var el = document.getElementById(id), box = el && el.querySelector('.modal-box');
                     var spec = ANIMATED[id] && motionOk() ? window.xtjMorph.last() : null;
                     var from = spec ? rectOfSpec(spec) : null;
@@ -3835,6 +3837,20 @@
             }
             // Capture scroll from dock panels as well as the document; the menu is appended to body.
             document.addEventListener('scroll', closePostToolsMenu, { capture: true, passive: true });
+            // Capture outside taps/clicks before inline onclick handlers (e.g. avatar stopPropagation -> openUserProfile) swallow bubbling.
+            function handlePostToolsOutsideInteraction(e) {
+                if (!activePostToolsMenu) return;
+                var t = e && e.target;
+                if (t && typeof t.closest === 'function') {
+                    if (t.closest('.post-tools-menu') || t.closest('.post-tools-trigger')) return;
+                }
+                closePostToolsMenu();
+            }
+            document.addEventListener('pointerdown', handlePostToolsOutsideInteraction, true);
+            document.addEventListener('click', handlePostToolsOutsideInteraction, true);
+            document.addEventListener('keydown', function(e) {
+                if (e && e.key === 'Escape' && activePostToolsMenu) closePostToolsMenu(true);
+            }, true);
             document.addEventListener('visibilitychange', function() {
                 if (document.hidden) closePostToolsMenu(true);
             });

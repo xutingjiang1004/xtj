@@ -29,7 +29,7 @@ const UUID = '22222222-2222-4222-8222-222222222222';
 
 test('definitions are complete: every tool has a definition and a handler, descriptions stay short, meta tools are never offered to workers', () => {
   const t = createAgentTools(deps());
-  assert.equal(TOOL_DEFS.length, 9);
+  assert.equal(TOOL_DEFS.length, 12);
   for (const def of TOOL_DEFS) {
     const name = def.function.name;
     assert.ok(TOOL_NAMES.includes(name) && t.has(name), name);
@@ -203,7 +203,7 @@ test('wiring: every new tool is defined, dispatched, guarded for offline mode, t
   const client = fs.readFileSync(path.join(__dirname, '..', 'js', 'ai-agent.js'), 'utf8');
   const knowledge = require('../render-api/ai-knowledge-tools'), features = require('../render-api/ai-request-features');
   const all = knowledge.TOOL_NAMES.concat(TOOL_NAMES, ['memory_update']);
-  assert.equal(all.length, 25);
+  assert.equal(all.length, 28);
   // dispatch happens before the big switch and tolerates the isolated executor used by other tests
   const dispatch = server.indexOf("typeof aiKnowledgeTools !== 'undefined' && aiKnowledgeTools.has(name)");
   assert.ok(dispatch > 0 && dispatch < server.indexOf("  switch (name) {\n    case 'search_web'"), 'dispatch must run before the switch');
@@ -213,13 +213,13 @@ test('wiring: every new tool is defined, dispatched, guarded for offline mode, t
   assert.ok(push > 0 && push < server.indexOf('const CAT_AI_TOOL_SUMMARY ='));
   // (offline behavior is exercised for real in the next test)
   const src = fs.readFileSync(path.join(__dirname, '..', 'render-api', 'ai-request-features.js'), 'utf8');
-  assert.match(src, /require\('\.\/ai-knowledge-tools'\)\.NETWORK_TOOL_NAMES,\['verify_claims','parallel_subtasks','my_activity_summary','photo_timeline'\]/);
+  assert.match(src, /require\('\.\/ai-knowledge-tools'\)\.NETWORK_TOOL_NAMES,\['verify_claims','parallel_subtasks','my_activity_summary','photo_timeline','inspect_site_content','my_site_overview'\]/);
   // long-running tools get longer guards than the 30 s default; the knowledge tools and subtasks are billed or bounded
   assert.match(server, /guardName === 'parallel_subtasks'\) guardLimit = 75000/); assert.match(server, /guardName === 'verify_claims'\) guardLimit = 60000/);
   assert.match(server, /source: meta\.source, message: '', content: '', reasoning: '', search_count: 0, did_search: false/);
   assert.match(server, /max_tokens: 1800, max_tool_rounds: 3, total_timeout_ms: 55000/);
   // research and deep-think workers never receive the user-facing tools
-  assert.match(server, /var AI_WORKER_EXCLUDED_TOOLS = new Set\(\['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'memory_update'\]\)/);
+  assert.match(server, /var AI_WORKER_EXCLUDED_TOOLS = new Set\(\['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'memory_update', 'my_ai_quota', 'my_site_overview'\]\)/);
   assert.equal((server.match(/aiToolsForSearch\(true, true\)/g) || []).length, 3);
   // the UI has a Chinese step name and a finished-state noun for every tool
   const labels = client.slice(client.indexOf('var TOOL_LABELS = {'), client.indexOf('function inProcessRail')), done = client.slice(client.indexOf('var TOOL_DONE_LABELS = {'), client.indexOf('var TOOL_SEARCH_KINDS'));
@@ -237,13 +237,13 @@ test('in a "use only this conversation" request the network and site tools are r
   const refused = [], allowed = [];
   await new Promise((resolve, reject) => mw(req, res, () => {
     try {
-      for (const name of knowledge.NETWORK_TOOL_NAMES.concat(['verify_claims', 'parallel_subtasks', 'my_activity_summary', 'photo_timeline'])) { try { features.guardTool(name); allowed.push(name); } catch (e) { refused.push(name); } }
-      for (const name of ['cite_format', 'render_card', 'workspace_files', 'site_navigate', 'deep_research', 'memory_update']) { try { features.guardTool(name); } catch (e) { allowed.push('WRONGLY REFUSED ' + name); } }
+      for (const name of knowledge.NETWORK_TOOL_NAMES.concat(['verify_claims', 'parallel_subtasks', 'my_activity_summary', 'photo_timeline', 'inspect_site_content', 'my_site_overview'])) { try { features.guardTool(name); allowed.push(name); } catch (e) { refused.push(name); } }
+      for (const name of ['cite_format', 'render_card', 'workspace_files', 'site_navigate', 'deep_research', 'memory_update', 'my_ai_quota']) { try { features.guardTool(name); } catch (e) { allowed.push('WRONGLY REFUSED ' + name); } }
       resolve();
     } catch (error) { reject(error); }
   }));
   res.emit('finish');
-  assert.deepEqual(allowed, []); assert.equal(refused.length, knowledge.NETWORK_TOOL_NAMES.length + 4);
+  assert.deepEqual(allowed, []); assert.equal(refused.length, knowledge.NETWORK_TOOL_NAMES.length + 6);
 });
 
 test('self_check sends the question, draft and evidence to the reviewer, bills it, limits repeats and degrades quietly', async () => {

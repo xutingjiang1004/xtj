@@ -881,10 +881,15 @@
             if (btn) btn.classList.add('active');
             syncAdminTabSemantics(normalized);
 
-            await loadAllData(true);
-            await loadTabDataIfNeeded(normalized);
-            renderTab(normalized);
-            showToast('数据已刷新', 'success');
+            if (normalized === 'ai') {
+                renderTab(normalized);
+                showToast('数据已刷新', 'success');
+            } else {
+                await loadAllData(true);
+                await loadTabDataIfNeeded(normalized);
+                renderTab(normalized);
+                showToast('数据已刷新', 'success');
+            }
         } catch(e) {
             showToast('刷新失败：' + e.message, 'error');
         }
@@ -939,7 +944,6 @@
         if (savedTab && allowedTabs.indexOf(savedTab) !== -1) {
             currentTab = savedTab;
             syncAdminTabSemantics(savedTab);
-            await loadAllData(true);
             allowedTabs.forEach(function(t) {
                 var panel = document.getElementById('tab' + getTabDomName(t));
                 var btn = document.getElementById('tab' + getTabDomName(t) + 'Btn');
@@ -950,8 +954,15 @@
             var activeBtn = document.getElementById('tab' + getTabDomName(savedTab) + 'Btn');
             if (activePanel) activePanel.classList.add('active');
             if (activeBtn) activeBtn.classList.add('active');
-            await loadTabDataIfNeeded(savedTab);
-            await window.renderTab(savedTab);
+            if (savedTab === 'ai') {
+                // AI 管理不依赖 /admin/data 全量帖子/评论/点赞数组，优先秒开 AI 面板，后台静默预热全量数据。
+                await window.renderTab('ai');
+                loadAllData(true).catch(function() {});
+            } else {
+                await loadAllData(true);
+                await loadTabDataIfNeeded(savedTab);
+                await window.renderTab(savedTab);
+            }
         } else {
             await loadAllData();
         }
@@ -4995,8 +5006,25 @@
     // ===================== AI 管理 Tab =====================
     var _aiAdminSubTab = 'settings'; // 'settings' | 'users' | 'invite'
     var _aiAdminSubTabGeneration = 0; // ★ 修复：AI 子 Tab 代数计数，防快速切换被旧请求覆盖
+    var _aiAdminAbortController = null;
     var _aiAdminConvUser = null;
     var _aiAdminConvId = null;
+
+    function _resetAiAdminAbortSignal() {
+        if (_aiAdminAbortController) {
+            try { _aiAdminAbortController.abort(); } catch (_) {}
+            _aiAdminAbortController = null;
+        }
+        if (typeof AbortController !== 'undefined') {
+            _aiAdminAbortController = new AbortController();
+            return _aiAdminAbortController.signal;
+        }
+        return undefined;
+    }
+
+    function _getAiAdminSignal() {
+        return _aiAdminAbortController ? _aiAdminAbortController.signal : undefined;
+    }
 
     function renderAiTab(el) {
         if (!el) return;
@@ -5033,8 +5061,9 @@
     function renderAiAdminContent() {
         var content = document.getElementById('aiAdminContent');
         if (!content) return;
-        // ★ 修复：每次子视图切换/刷新都递增代数，过期请求据此丢弃，防止旧数据覆盖新子 Tab
+        // ★ 修复：每次子视图切换/刷新都递增代数并中止上一子页在途请求，防止慢请求占连接并覆盖新子 Tab
         _aiAdminSubTabGeneration++;
+        _resetAiAdminAbortSignal();
         if (_aiAdminSubTab === 'settings') {
             renderAiAdminSettings(content);
         } else if (_aiAdminSubTab === 'invite') {
@@ -5104,7 +5133,8 @@
         content.innerHTML = '<div style="text-align:center;padding:30px;color:var(--text-muted)">加载中...</div>';
         var _aiGen = _aiAdminSubTabGeneration; // ★ 代数守卫：捕获当前代数
         try {
-            var data = await apiCall('GET', '/admin/ai-agent/config');
+            var _sig = typeof _getAiAdminSignal === 'function' ? _getAiAdminSignal() : undefined;
+            var data = await apiCall('GET', '/admin/ai-agent/config', null, _sig ? { signal: _sig } : undefined);
             var cfg = data && data.config ? data.config : {
                 name: 'AI', avatar: '🐱', description: '', persona: '',
                 tone: '', system_prompt: '', welcome_message: ''
@@ -5536,8 +5566,12 @@
             }
 
         } catch(e) {
-            if (_aiGen !== _aiAdminSubTabGeneration) return; // ★ 过期请求丢弃
-            content.innerHTML = '<div style="text-align:center;padding:20px;color:red">加载失败: ' + escapeHtml(e.message) + '</div>';
+            if (_aiGen !== _aiAdminSubTabGeneration || (e && e.name === 'AbortError')) return; // ★ 过期/已取消请求丢弃
+            if (typeof renderAdminTabLoadError === 'function') {
+                renderAdminTabLoadError(content, 'ai', e);
+            } else {
+                content.innerHTML = '<div style="text-align:center;padding:24px;color:var(--danger,#ef4444)">加载失败: ' + escapeHtml(e.message) + '<div style="margin-top:12px;"><button type="button" class="btn-sm" onclick="window._switchAiAdminSubTab(\'settings\')">重新加载</button></div></div>';
+            }
         }
     }
 
@@ -5554,9 +5588,10 @@
             // 加载统计 + 用户列表
             // ★ 关键修复（M-05）：两个接口统一传同一个 days，消除"统计 30 天 / 用户 90 天"的口径分裂
             var _q = '?days=' + encodeURIComponent(_win);
+            var _usageOpts = typeof _getAiAdminSignal === 'function' && _getAiAdminSignal() ? { signal: _getAiAdminSignal() } : undefined;
             var [summaryData, usersData] = await Promise.all([
-                apiCall('GET', '/admin/ai-agent/usage-summary' + _q),
-                apiCall('GET', '/admin/ai-agent/users' + _q)
+                apiCall('GET', '/admin/ai-agent/usage-summary' + _q, null, _usageOpts),
+                apiCall('GET', '/admin/ai-agent/users' + _q, null, _usageOpts)
             ]);
             if (!summaryData || !summaryData.summary || !usersData || !Array.isArray(usersData.users)) throw adminApiError('AI统计响应不完整',503,{code:'invalid_response',retryable:true});
             var summary = summaryData && summaryData.summary ? summaryData.summary : null;
@@ -5656,7 +5691,7 @@
                 }
             });
         } catch(e) {
-            if (_aiGen !== _aiAdminSubTabGeneration) return; // ★ 过期请求丢弃
+            if (_aiGen !== _aiAdminSubTabGeneration || (e && e.name === 'AbortError')) return; // ★ 过期/已取消请求丢弃
             renderAdminTabLoadError(content,'ai',e);
         }
     }
@@ -5751,11 +5786,22 @@
         content.innerHTML = '<div class="ai-invite-empty">加载中...</div>';
         var _aiGen = _aiAdminSubTabGeneration; // ★ 代数守卫：捕获当前代数
         try {
-            var [codesData, redemptionsData, proUsersData] = await Promise.all([
-                apiCall('GET', '/admin/ai-agent/invite-codes?page=1&page_size=50'),
-                apiCall('GET', '/admin/ai-agent/invite-redemptions?page=1&page_size=30'),
-                apiCall('GET', '/admin/ai-agent/pro-users')
+            var _invOpts = typeof _getAiAdminSignal === 'function' && _getAiAdminSignal() ? { signal: _getAiAdminSignal() } : undefined;
+            var [codesRes, redemptionsRes, proUsersRes] = await Promise.allSettled([
+                apiCall('GET', '/admin/ai-agent/invite-codes?page=1&page_size=50', null, _invOpts),
+                apiCall('GET', '/admin/ai-agent/invite-redemptions?page=1&page_size=30', null, _invOpts),
+                apiCall('GET', '/admin/ai-agent/pro-users', null, _invOpts)
             ]);
+            if (_aiGen !== _aiAdminSubTabGeneration) return;
+            if (codesRes.status === 'rejected' && redemptionsRes.status === 'rejected' && proUsersRes.status === 'rejected') {
+                throw codesRes.reason || redemptionsRes.reason || proUsersRes.reason;
+            }
+            var codesData = codesRes.status === 'fulfilled' ? codesRes.value : null;
+            var redemptionsData = redemptionsRes.status === 'fulfilled' ? redemptionsRes.value : null;
+            var proUsersData = proUsersRes.status === 'fulfilled' ? proUsersRes.value : null;
+            var codesErr = codesRes.status === 'rejected' ? codesRes.reason : null;
+            var redemptionsErr = redemptionsRes.status === 'rejected' ? redemptionsRes.reason : null;
+            var proUsersErr = proUsersRes.status === 'rejected' ? proUsersRes.reason : null;
 
             var codes = (codesData && codesData.list) || [];
             var redemptions = (redemptionsData && redemptionsData.list) || [];
@@ -5786,7 +5832,9 @@
                 '<div class="ai-invite-card">',
                 '<div class="ai-invite-card-head"><h3>邀请码列表</h3><span class="count-pill">' + codes.length + '</span></div>'
             );
-            if (!codes.length) {
+            if (codesErr) {
+                html.push('<div class="ai-invite-empty" style="color:var(--danger,#ef4444)">邀请码列表加载失败：' + escapeHtml(codesErr.message || '请重试') + ' <button type="button" class="btn-sm" style="margin-left:8px" onclick="window._switchAiAdminSubTab(\'invite\')">重试</button></div>');
+            } else if (!codes.length) {
                 html.push('<div class="ai-invite-empty">暂无邀请码，先在上方生成</div>');
             } else {
                 html.push('<div class="ai-invite-table-wrap"><table><thead><tr>' +
@@ -5822,7 +5870,9 @@
                 '<div class="ai-invite-card">',
                 '<div class="ai-invite-card-head"><h3>最近激活记录和使用情况</h3><span class="count-pill">' + redemptions.length + '</span></div>'
             );
-            if (!redemptions.length) {
+            if (redemptionsErr) {
+                html.push('<div class="ai-invite-empty" style="color:var(--danger,#ef4444)">激活记录加载失败：' + escapeHtml(redemptionsErr.message || '请重试') + ' <button type="button" class="btn-sm" style="margin-left:8px" onclick="window._switchAiAdminSubTab(\'invite\')">重试</button></div>');
+            } else if (!redemptions.length) {
                 html.push('<div class="ai-invite-empty">暂无激活记录</div>');
             } else {
                 html.push('<div class="ai-usage-user-list">');
@@ -5853,7 +5903,9 @@
                 '<div class="ai-invite-card">',
                 '<div class="ai-invite-card-head"><h3>Pro 会员</h3><span class="count-pill">' + proUsers.length + '</span></div>'
             );
-            if (!proUsers.length) {
+            if (proUsersErr) {
+                html.push('<div class="ai-invite-empty" style="color:var(--danger,#ef4444)">Pro 会员加载失败：' + escapeHtml(proUsersErr.message || '请重试') + ' <button type="button" class="btn-sm" style="margin-left:8px" onclick="window._switchAiAdminSubTab(\'invite\')">重试</button></div>');
+            } else if (!proUsers.length) {
                 html.push('<div class="ai-invite-empty">暂无 Pro 会员</div>');
             } else {
                 html.push('<div class="ai-invite-table-wrap"><table><thead><tr>' +
@@ -6046,8 +6098,12 @@
                 });
             };
         } catch(e) {
-            if (_aiGen !== _aiAdminSubTabGeneration) return; // ★ 过期请求丢弃
-            content.innerHTML = '<div style="text-align:center;padding:20px;color:red">加载失败: ' + escapeHtml(e.message) + '</div>';
+            if (_aiGen !== _aiAdminSubTabGeneration || (e && e.name === 'AbortError')) return; // ★ 过期/已取消请求丢弃
+            if (typeof renderAdminTabLoadError === 'function') {
+                renderAdminTabLoadError(content, 'ai', e);
+            } else {
+                content.innerHTML = '<div style="text-align:center;padding:24px;color:var(--danger,#ef4444)">加载失败: ' + escapeHtml(e.message) + '<div style="margin-top:12px;"><button type="button" class="btn-sm" onclick="window._switchAiAdminSubTab(\'invite\')">重新加载</button></div></div>';
+            }
         }
     }
 
@@ -6058,7 +6114,8 @@
         content.innerHTML = '<div style="text-align:center;padding:30px;color:var(--text-muted)">加载中...</div>';
         var _aiGen = _aiAdminSubTabGeneration; // ★ 代数守卫：捕获当前代数
         try {
-            var data = await apiCall('GET', '/admin/ai-agent/conversations?user_name=' + encodeURIComponent(_aiAdminConvUser));
+            var _convOpts = typeof _getAiAdminSignal === 'function' && _getAiAdminSignal() ? { signal: _getAiAdminSignal() } : undefined;
+            var data = await apiCall('GET', '/admin/ai-agent/conversations?user_name=' + encodeURIComponent(_aiAdminConvUser), null, _convOpts);
             var convs = data && data.conversations ? data.conversations : [];
 
             var html = [
@@ -6077,7 +6134,7 @@
                     var lastAt = c.last_at ? new Date(c.last_at).toLocaleString() : '';
                     html.push('<div class="ai-conversation-item" data-conv-id="' + cid + '">');
                     html.push('<div class="conv-id">' + (c.conversation_id === 'legacy' ? '旧数据' : (c.conversation_id ? escapeHtml(String(c.conversation_id).slice(0, 14)) : '-')) + '</div>');
-                    html.push('<div class="ai-conv-time">' + created + '</div></div>');
+                    html.push('<div class="ai-conv-time">' + created + '</div>');
                     html.push('<div class="conv-stats">');
                     html.push('<span>' + c.message_count + ' 条</span>');
                     if (c.total_tokens) html.push('<span>' + (c.total_tokens || 0).toLocaleString() + ' tokens</span>');
@@ -6113,7 +6170,7 @@
                 };
             }
         } catch(e) {
-            if (_aiGen !== _aiAdminSubTabGeneration) return; // ★ 过期请求丢弃
+            if (_aiGen !== _aiAdminSubTabGeneration || (e && e.name === 'AbortError')) return; // ★ 过期/已取消请求丢弃
             renderAdminTabLoadError(content,'ai',e);
         }
     }
@@ -6127,7 +6184,8 @@
         try {
             var url='/admin/ai-agent/conversation?user_name='+encodeURIComponent(_aiAdminConvUser)+'&conversation_id='+encodeURIComponent(_aiAdminConvId);
             if(olderCursor)url+='&before_id='+encodeURIComponent(olderCursor.before_id)+'&before_at='+encodeURIComponent(olderCursor.before_at);
-            var data=await apiCall('GET',url);
+            var _detailOpts = typeof _getAiAdminSignal === 'function' && _getAiAdminSignal() ? { signal: _getAiAdminSignal() } : undefined;
+            var data=await apiCall('GET',url,null,_detailOpts);
             var fresh=data && Array.isArray(data.messages) ? data.messages : [];
             var msgs=olderCursor ? fresh.concat(content.__xtjAiMessages || []) : fresh;
             var ids=new Set();msgs=msgs.filter(function(m){if(ids.has(m.id))return false;ids.add(m.id);return true;});
@@ -6198,7 +6256,7 @@
                 };
             }
         } catch(e) {
-            if (_aiGen !== _aiAdminSubTabGeneration) return; // ★ 过期请求丢弃
+            if (_aiGen !== _aiAdminSubTabGeneration || (e && e.name === 'AbortError')) return; // ★ 过期/已取消请求丢弃
             renderAdminTabLoadError(content,'ai',e);
         }
     }

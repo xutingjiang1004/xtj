@@ -55,10 +55,21 @@
         if (pixelCost > PREVIEW_CACHE_PIXELS) return;
         // Cache detached images only: slide nodes change URL on every navigation.
         if (t.isConnected) {
-            var cached = new Image();
-            cached.decoding = "async";
-            cached.src = t.currentSrc || t.src || e;
-            t = cached;
+            var srcToCache = t.currentSrc || t.src || e;
+            // Never retain a transient blob: URL or re-fetch the raw HTTP URL for an already-fetched blob.
+            if (/^blob:/i.test(srcToCache)) {
+                if (!(t.naturalWidth > 0)) return;
+                t = { complete: !0, naturalWidth: t.naturalWidth, naturalHeight: t.naturalHeight, _ppBlobUrl: srcToCache };
+            } else {
+                var cached = new Image();
+                cached.decoding = "async";
+                cached.src = srcToCache;
+                t = cached;
+            }
+        } else if (/^blob:/i.test(t.currentSrc || t.src || "")) {
+            // Keep a zero-network metadata marker; blobUrls already owns the in-memory Blob URL.
+            if (!(t.naturalWidth > 0)) return;
+            t = { complete: !0, naturalWidth: t.naturalWidth, naturalHeight: t.naturalHeight, _ppBlobUrl: t.currentSrc || t.src };
         }
         t._ppCachedPixels = pixelCost;
         C[e] = t;
@@ -100,6 +111,11 @@
         if (!u) return;
         delete blobUrls[key]; delete blobSizes[key];
         var i = blobOrder.indexOf(key); i >= 0 && blobOrder.splice(i, 1);
+        if (C[key] && (C[key].src === u || C[key].currentSrc === u || C[key]._ppBlobUrl === u)) {
+            delete C[key];
+            var ci = previewCacheOrder.indexOf(key);
+            ci >= 0 && previewCacheOrder.splice(ci, 1);
+        }
         try { URL.revokeObjectURL(u); } catch (err) {}
     }
     function rememberBlob(key, blob) {
@@ -142,7 +158,7 @@
             entry.promise = new Promise(function(resolve) { finish = function(ok) { clearTimeout(entry.stall); if (warming[url] === entry) delete warming[url]; resolve(ok); }; });
             if (!url || /^(blob|data):/i.test(url) || typeof fetch !== "function") finish(!1);
             else (function() {
-                var chunks = [], loaded = 0, total = 0, type = "", etag = "", retries = 0;
+                var chunks = [], loaded = 0, total = 0, type = "", etag = "", retries = 0, sessionRefreshed = !1;
                 // 10 秒一个字节都没来：放弃这条下载，交给 <img> 直接加载（它自带 30 秒看门狗和「重试」界面），不让查看器一直转圈。
                 function arm() { clearTimeout(entry.stall); entry.stall = setTimeout(function() { try { entry.ctl && entry.ctl.abort(); } catch (err) {} finish(!1); }, 10000); }
                 function report() { if (total) { entry.p = Math.min(.94, loaded / total); entry.subs.slice().forEach(function(cb) { cb(entry.p); }); } }
@@ -162,6 +178,14 @@
                     arm();
                     var resume = loaded > 0 && !!etag;
                     fetch(url, { credentials: "same-origin", signal: entry.ctl ? entry.ctl.signal : undefined, headers: resume ? { Range: "bytes=" + loaded + "-", "If-Range": etag } : undefined }).then(function(res) {
+                        if ((res.status === 401 || res.status === 403) && !sessionRefreshed && typeof window.xtjEnsureMediaSession === "function") {
+                            sessionRefreshed = !0;
+                            clearTimeout(entry.stall);
+                            return window.xtjEnsureMediaSession(url, { force: !0 }).then(function(ok) {
+                                if (entry.ctl && entry.ctl.signal.aborted) return finish(!1);
+                                if (ok) attempt(); else finish(!1);
+                            }, function() { finish(!1); });
+                        }
                         if (res.status === 206 && resume) {
                             var range = (res.headers.get("Content-Range") || "").match(/\/(\d+)$/);
                             if (range) total = Number(range[1]);
@@ -288,9 +312,53 @@
                     // 稍作等待：换加载者时新加载者会立刻接手同一个进度条，不会闪一下消失再出现。
                     cancel: function() { if (s.owner !== token || s.dead) return; clearTimeout(s.cancelTimer); s.cancelTimer = setTimeout(function() { kill(s, 0); }, 160); }
                 };
-            }
+            },
+            cancelAll: function() { st && kill(st, 0); },
+            placeNode: place
         };
     })();
+    window.__ppCancelProgress = function() { ppBar.cancelAll(); };
+    function ensureOriginalBtn() {
+        var host = document.getElementById("photoPreviewOverlay");
+        if (!host) return null;
+        var btn = host.querySelector("#ppOriginalBtn");
+        if (!btn) {
+            btn = document.createElement("button");
+            btn.type = "button";
+            btn.id = "ppOriginalBtn";
+            btn.className = "pp-original-btn";
+            btn.hidden = !0;
+            btn.setAttribute("aria-label", "查看原图");
+            btn.textContent = "查看原图";
+            btn.addEventListener("pointerdown", function(ev) { ev.stopPropagation(); });
+            btn.addEventListener("click", function(ev) { window.ppLoadOriginal && window.ppLoadOriginal(ev); });
+            host.appendChild(btn);
+        }
+        return btn;
+    }
+    function syncOriginalBtn() {
+        var btn = ensureOriginalBtn();
+        if (!btn) return;
+        var host = document.getElementById("photoPreviewOverlay");
+        var img = document.getElementById("photoPreviewImage");
+        var curUrl = t && t.imageUrl;
+        var show = !!(e && host && !host.classList.contains("pp-img-error") && curUrl && img &&
+            img._ppUrl === curUrl && img._ppShowingPreview === !0 && !img._ppLoadingOriginal &&
+            !loadedOriginals[curUrl] && typeof img._ppLoadOriginal === "function");
+        btn.hidden = !show;
+        if (show) {
+            ppBar.placeNode(btn, host);
+            setTimeout(function() { !btn.hidden && host && host.classList.contains("active") && ppBar.placeNode(btn, host); }, 450);
+        }
+    }
+    window.__ppSyncOriginalBtn = syncOriginalBtn;
+    window.ppLoadOriginal = function(ev) {
+        if (ev) { try { ev.preventDefault(); ev.stopPropagation(); } catch (_) {} }
+        var img = document.getElementById("photoPreviewImage");
+        if (!img || typeof img._ppLoadOriginal !== "function" || img._ppLoadingOriginal) return !1;
+        img._ppLoadOriginal();
+        return !0;
+    };
     function U(e) {
         if (!e) return Promise.resolve();
         if (C[e]) return Promise.resolve();
@@ -325,6 +393,9 @@
         image._ppFullPreloadCleanup && image._ppFullPreloadCleanup(!0);
         image._ppFullPreloadCleanup = null;
         image._ppBeginOriginal = null;
+        image._ppLoadOriginal = null;
+        image._ppShowingPreview = !1;
+        image._ppLoadingOriginal = !1;
         image._ppObjectUrl && (URL.revokeObjectURL(image._ppObjectUrl), image._ppObjectUrl = null);
         image._ppCleanup && image._ppCleanup(), image._ppCleanup = null, image._ppLoadGen = (image._ppLoadGen || 0) + 1,
         image._ppUrl = null, image._ppProgressiveUrl = null, image._ppListenerUrl = null, image.onload = null, image.onerror = null,
@@ -355,9 +426,12 @@
                 e.classList.remove("pp-placeholder");
                 return;
             }
-            // 邻图槽只显示了预览图、原图还没开始读：它成了当前这张（id 换成 photoPreviewImage）就从这里接着读原图，带进度条。
-            if (e._ppUrl === t && e._ppBeginOriginal && e.id === 'photoPreviewImage' && !forceReload) {
-                var beginNow = e._ppBeginOriginal; e._ppBeginOriginal = null; beginNow(); return;
+            // 2026-12-01 按需加载原图：邻图槽已加载好预览并被提升为当前图时，不再自动拉原图，只刷新「查看原图」按钮。
+            if (e._ppUrl === t && e._ppShowingPreview && e.id === 'photoPreviewImage' && !forceReload) {
+                e.style.transition = "none";
+                e.style.opacity = "1";
+                syncOriginalBtn();
+                return;
             }
             if (e._ppUrl === t) {
                 // 若当前展示的是该 URL 的 Blob 对象图（渐进加载中），保持不动，避免用原 URL 覆盖
@@ -417,42 +491,121 @@
             var displaySource = originalDisplayUrl(t);
             var firstSource = forceReload || loadedOriginals[t] ? "" : previewFirstUrl(t);
             if (firstSource) {
-                // Show the preview now, fetch and decode the original behind it, then swap with no blank frame.
+                // 2026-12-01 按需加载原图（省流量）：先加载并展示预览图，不自动下载原图；
+                // 用户点击底部 50% 透明度的「查看原图」按钮后再下载原图并显示樱花加载进度条。
                 e.removeEventListener("load", handleLoad); e.removeEventListener("error", handleError); e._ppListenerUrl = null;
+                e._ppShowingPreview = !0; e._ppLoadingOriginal = !1;
+                var fullImage = null, swapped = !1, bar = null, watch = null, thumbRetries = 0, thumbRetryTimer = null;
+                function clearThumbListeners() {
+                    if (thumbRetryTimer) { clearTimeout(thumbRetryTimer); thumbRetryTimer = null; }
+                    e.removeEventListener("load", onThumbLoad);
+                    e.removeEventListener("error", onThumbError);
+                }
+                function onThumbLoad() {
+                    if (e._ppLoadGen !== a || e._ppUrl !== t) return;
+                    clearThumbListeners();
+                    e.style.opacity = "1";
+                    if (e.id === "photoPreviewImage") syncOriginalBtn();
+                }
+                function fallbackFromThumbToOriginal() {
+                    if (swapped || e._ppLoadGen !== a || e._ppUrl !== t) return;
+                    clearThumbListeners();
+                    e._ppShowingPreview = !1; e._ppLoadingOriginal = !1; e._ppLoadOriginal = null;
+                    if (e.id === "photoPreviewImage") syncOriginalBtn();
+                    e._ppCleanup = cleanup;
+                    e.addEventListener("load", handleLoad);
+                    e.addEventListener("error", handleError);
+                    e._ppListenerUrl = t;
+                    e.src = window.xtjRetryOriginalImageUrl ? window.xtjRetryOriginalImageUrl(t) : t;
+                }
+                function onThumbError() {
+                    if (swapped || e._ppLoadGen !== a || e._ppUrl !== t) return;
+                    if (thumbRetries < 2) {
+                        thumbRetries++;
+                        var delay = 450 * thumbRetries;
+                        thumbRetryTimer = setTimeout(function() {
+                            if (swapped || e._ppLoadGen !== a || e._ppUrl !== t) return;
+                            var retryUrl = window.xtjRetryOriginalImageUrl ? window.xtjRetryOriginalImageUrl(firstSource) : firstSource;
+                            var kick = function() {
+                                if (swapped || e._ppLoadGen !== a || e._ppUrl !== t) return;
+                                e.removeAttribute("src");
+                                e.src = retryUrl;
+                            };
+                            if (thumbRetries === 1 && typeof window.xtjEnsureMediaSession === "function") {
+                                window.xtjEnsureMediaSession(firstSource, { force: !0 }).then(kick, kick);
+                            } else {
+                                kick();
+                            }
+                        }, delay);
+                    } else {
+                        // 预览档多次失败时自动兜底直接加载原图，避免无谓落入「图片加载失败 · 重试」。
+                        fallbackFromThumbToOriginal();
+                    }
+                }
+                e.addEventListener("load", onThumbLoad);
+                e.addEventListener("error", onThumbError);
                 e.style.transition = "none"; e.src = firstSource; e.style.opacity = "1";
-                var fullImage = new Image(), swapped = !1, bar = null, watch = null;
-                fullImage.decoding = "async";
                 e._ppCleanup = function() {
-                    fullImage.onload = null; fullImage.onerror = null;
-                    if (!swapped) { try { fullImage.src = ""; } catch (err) {} watch && watch.release(); bar && bar.cancel(); }
+                    clearThumbListeners();
+                    if (fullImage) { fullImage.onload = null; fullImage.onerror = null; if (!swapped) { try { fullImage.src = ""; } catch (err) {} } fullImage = null; }
+                    if (!swapped) { watch && watch.release(); watch = null; bar && bar.cancel(); bar = null; }
                     e._ppBeginOriginal = null;
+                    e._ppLoadOriginal = null;
+                    e._ppShowingPreview = !1;
+                    e._ppLoadingOriginal = !1;
                     cleanup();
                 };
                 var swapToOriginal = function() {
                     if (swapped) return;
-                    swapped = !0; fullImage.onload = null; fullImage.onerror = null; watch && watch.release(); bar && bar.finish();
+                    swapped = !0;
+                    clearThumbListeners();
+                    if (fullImage) { fullImage.onload = null; fullImage.onerror = null; }
+                    watch && watch.release(); watch = null;
+                    bar && bar.finish(); bar = null;
                     if (e._ppLoadGen !== a || e._ppUrl !== t) return;
+                    e._ppShowingPreview = !1; e._ppLoadingOriginal = !1; e._ppLoadOriginal = null;
+                    markOriginalLoaded(t);
+                    if (e.id === "photoPreviewImage") syncOriginalBtn();
                     e.style.backgroundImage = "url(" + JSON.stringify(firstSource) + ")"; e.style.backgroundSize = "100% 100%"; e.style.backgroundRepeat = "no-repeat";
                     e._ppCleanup = cleanup; e.addEventListener("load", handleLoad); e.addEventListener("error", handleError); e._ppListenerUrl = t;
                     e.src = displaySource;
                     e.complete && e.naturalWidth > 0 && handleLoad();
                 };
-                fullImage.onload = function() { (typeof fullImage.decode === "function" ? fullImage.decode() : Promise.resolve()).then(swapToOriginal, swapToOriginal); };
-                fullImage.onerror = swapToOriginal;
-                var startOriginal = function() {
-                    if (swapped || e._ppLoadGen !== a || e._ppUrl !== t) return;
-                    displaySource = originalDisplayUrl(t);
-                    fullImage.src = displaySource;
-                    fullImage.complete && fullImage.naturalWidth > 0 && swapToOriginal();
+                var failOriginalKeepPreview = function() {
+                    if (swapped) return;
+                    if (fullImage) { fullImage.onload = null; fullImage.onerror = null; fullImage = null; }
+                    watch && watch.release(); watch = null;
+                    bar && bar.cancel(); bar = null;
+                    if (e._ppLoadGen !== a || e._ppUrl !== t) return;
+                    // 原图失败时保留当前可见的预览图，不把正常画面破坏成「图片加载失败」，允许再次点「查看原图」重试。
+                    e._ppLoadingOriginal = !1;
+                    e._ppShowingPreview = !0;
+                    if (e.id === "photoPreviewImage") {
+                        syncOriginalBtn();
+                        window.showToast && window.showToast("原图加载失败，请重试");
+                    }
                 };
-                // 原图从这里才开始读。当前这张立刻读（带进度条）；邻图槽先只显示预览，等它成为当前这张再读。
                 var beginOriginal = function() {
-                    if (swapped || e._ppLoadGen !== a || e._ppUrl !== t) return;
+                    if (swapped || e._ppLoadingOriginal || e._ppLoadGen !== a || e._ppUrl !== t) return;
+                    e._ppLoadingOriginal = !0;
+                    if (e.id === "photoPreviewImage") syncOriginalBtn();
+                    fullImage = new Image();
+                    fullImage.decoding = "async";
                     try { fullImage.fetchPriority = "high"; } catch (err) {}
-                    bar = ppBar.start(t); watch = watchOriginal(displaySource, bar.set, t);
+                    fullImage.onload = function() { (typeof fullImage.decode === "function" ? fullImage.decode() : Promise.resolve()).then(swapToOriginal, swapToOriginal); };
+                    fullImage.onerror = failOriginalKeepPreview;
+                    var startOriginal = function() {
+                        if (swapped || !fullImage || e._ppLoadGen !== a || e._ppUrl !== t) return;
+                        displaySource = originalDisplayUrl(t);
+                        fullImage.src = displaySource;
+                        fullImage.complete && fullImage.naturalWidth > 0 && swapToOriginal();
+                    };
+                    bar = ppBar.start(t);
+                    watch = watchOriginal(originalDisplayUrl(t), bar.set, t);
                     watch.promise.then(startOriginal);
                 };
-                if (e.id === "photoPreviewImage") beginOriginal(); else e._ppBeginOriginal = beginOriginal;
+                e._ppLoadOriginal = beginOriginal;
+                if (e.id === "photoPreviewImage") syncOriginalBtn();
                 return;
             }
             var directLoad = function() {
@@ -505,13 +658,14 @@
                 i = ready;
                 o = document.getElementById('ppPrevImg'); r = document.getElementById('ppNextImg');
             }
-            // 提升上来的邻图如果还只有预览图，现在开始读它的原图（带进度条）。
-            if (i && i._ppBeginOriginal && i._ppUrl === desired) { var beginPromoted = i._ppBeginOriginal; i._ppBeginOriginal = null; beginPromoted(); }
+            // 提升上来的邻图保持预览态并同步「查看原图」按钮，不再自动下载原图。
+            if (i && i._ppShowingPreview && i._ppUrl === desired) { syncOriginalBtn(); }
             // Only recycle side slots after the decoded neighbor owns the center.
             if (o) { clearPreviewImageLoad(o, !0); }
             if (r) { clearPreviewImageLoad(r, !0); }
             t[e] && D(i, t[e].imageUrl), e > 0 && t[e - 1] ? D(o, t[e - 1].imageUrl) : D(o, null),
             e < t.length - 1 && t[e + 1] ? D(r, t[e + 1].imageUrl) : D(r, null), l = 0, c = !1,
+            syncOriginalBtn(),
             s.classList.remove("snapping"), s.style.transition = "none", s.style.transform = "translateX(" + -a + "px)",
             // 强制一次回流后再允许 transition，防止残影叠在滑动层
             void s.offsetWidth,
@@ -686,6 +840,9 @@
     }
     function V(immediate) {
         cancelTrackAnimation();
+        ppBar.cancelAll();
+        var _ob = document.getElementById("ppOriginalBtn");
+        if (_ob) _ob.hidden = !0;
         if (e) {
             e = !1;
             var t = document.getElementById("photoPreviewOverlay");
@@ -904,7 +1061,7 @@
             var _ = document.getElementById("photoPreviewOverlay");
             if (!_) {
                 var H = document.createElement("div");
-                H.className = "photo-preview-overlay", H.id = "photoPreviewOverlay", H.innerHTML = '<div class="pp-ambient-bg" id="ppAmbientBg"></div><div class="pp-dots" id="ppDots"></div><button class="photo-preview-close" onclick="closePhotoPreview()" aria-label="关闭预览">' + T("close") + '</button><button class="pp-nav-arrow pp-nav-prev" id="ppPrevBtn" onclick="window.ppPrevPhoto()" aria-label="上一张"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M12 4L6 10L12 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="pp-nav-arrow pp-nav-next" id="ppNextBtn" onclick="window.ppNextPhoto()" aria-label="下一张"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M8 4L14 10L8 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="photo-preview-image-wrapper" id="ppImageWrapper"><div id="ppSlideTrack" class="pp-slide-track"><div class="pp-slide-slot pp-prev-slot"><img id="ppPrevImg" class="pp-slide-img" alt="prev"/></div><div class="pp-slide-slot pp-cur-slot"><img id="photoPreviewImage" class="pp-slide-img" alt="current"/></div><div class="pp-slide-slot pp-next-slot"><img id="ppNextImg" class="pp-slide-img" alt="next"/></div></div></div><button class="pp-zoom-btn pp-zoom-out" id="ppZoomOutBtn" title="缩小" onclick="window.zoomOut()"><span class="ui-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"></path></svg></span></button><button class="pp-zoom-btn pp-zoom-in" id="ppZoomInBtn" title="放大" onclick="window.zoomIn()"><span class="ui-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg></span></button><div class="pp-preview-toolbar"><button class="pp-info-btn" id="ppInfoBtn" title="照片信息" onclick="showPhotoInfo()">' + T("info") + '</button><button class="pp-share-btn" id="ppShareBtn" title="分享" onclick="window.shareCurrentPhoto()">' + T("share") + '</button><button class="pp-rotate-btn" id="ppRotateBtn" title="旋转 90 度" onclick="window.ppRotatePhoto()">' + T("rotate") + '</button><button hidden id="ppDeleteBtn" class="pp-delete-btn" onclick="window.deletePhotoFromPreview()">' + T("delete") + '</button></div><div class="photo-preview-info"><span class="pp-user" id="photoPreviewUser"></span><span class="pp-time" id="photoPreviewTime"></span><span class="pp-views" id="photoPreviewViews"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.8 12s3.2-5.5 9.2-5.5S21.2 12 21.2 12s-3.2 5.5-9.2 5.5S2.8 12 2.8 12Z"/><circle cx="12" cy="12" r="2.6"/></svg><span id="photoPreviewViewsCount">0</span></span></div><div class="pp-download-overlay" id="ppDownloadOverlay" style="display:none;"><div class="pp-download-content"><div class="pp-download-spinner"></div><div class="pp-download-text" id="ppDownloadText">正在下载...</div><div class="pp-download-progress"><div class="pp-download-progress-bar" id="ppDownloadProgressBar"></div></div><button class="pp-download-cancel-btn" id="ppDownloadCancelBtn" type="button" onclick="window.ppCancelDownload()">取消</button></div></div>',
+                H.className = "photo-preview-overlay", H.id = "photoPreviewOverlay", H.innerHTML = '<div class="pp-ambient-bg" id="ppAmbientBg"></div><div class="pp-dots" id="ppDots"></div><button class="photo-preview-close" onclick="closePhotoPreview()" aria-label="关闭预览">' + T("close") + '</button><button class="pp-nav-arrow pp-nav-prev" id="ppPrevBtn" onclick="window.ppPrevPhoto()" aria-label="上一张"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M12 4L6 10L12 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="pp-nav-arrow pp-nav-next" id="ppNextBtn" onclick="window.ppNextPhoto()" aria-label="下一张"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M8 4L14 10L8 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="photo-preview-image-wrapper" id="ppImageWrapper"><div id="ppSlideTrack" class="pp-slide-track"><div class="pp-slide-slot pp-prev-slot"><img id="ppPrevImg" class="pp-slide-img" alt="prev"/></div><div class="pp-slide-slot pp-cur-slot"><img id="photoPreviewImage" class="pp-slide-img" alt="current"/></div><div class="pp-slide-slot pp-next-slot"><img id="ppNextImg" class="pp-slide-img" alt="next"/></div></div></div><button type="button" class="pp-original-btn" id="ppOriginalBtn" hidden aria-label="查看原图" onclick="window.ppLoadOriginal && window.ppLoadOriginal(event)">查看原图</button><button class="pp-zoom-btn pp-zoom-out" id="ppZoomOutBtn" title="缩小" onclick="window.zoomOut()"><span class="ui-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"></path></svg></span></button><button class="pp-zoom-btn pp-zoom-in" id="ppZoomInBtn" title="放大" onclick="window.zoomIn()"><span class="ui-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg></span></button><div class="pp-preview-toolbar"><button class="pp-info-btn" id="ppInfoBtn" title="照片信息" onclick="showPhotoInfo()">' + T("info") + '</button><button class="pp-share-btn" id="ppShareBtn" title="分享" onclick="window.shareCurrentPhoto()">' + T("share") + '</button><button class="pp-rotate-btn" id="ppRotateBtn" title="旋转 90 度" onclick="window.ppRotatePhoto()">' + T("rotate") + '</button><button hidden id="ppDeleteBtn" class="pp-delete-btn" onclick="window.deletePhotoFromPreview()">' + T("delete") + '</button></div><div class="photo-preview-info"><span class="pp-user" id="photoPreviewUser"></span><span class="pp-time" id="photoPreviewTime"></span><span class="pp-views" id="photoPreviewViews"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.8 12s3.2-5.5 9.2-5.5S21.2 12 21.2 12s-3.2 5.5-9.2 5.5S2.8 12 2.8 12Z"/><circle cx="12" cy="12" r="2.6"/></svg><span id="photoPreviewViewsCount">0</span></span></div><div class="pp-download-overlay" id="ppDownloadOverlay" style="display:none;"><div class="pp-download-content"><div class="pp-download-spinner"></div><div class="pp-download-text" id="ppDownloadText">正在下载...</div><div class="pp-download-progress"><div class="pp-download-progress-bar" id="ppDownloadProgressBar"></div></div><button class="pp-download-cancel-btn" id="ppDownloadCancelBtn" type="button" onclick="window.ppCancelDownload()">取消</button></div></div>',
                 document.body.appendChild(H), _ = H;
             }
             _ && function(e) {
@@ -937,7 +1094,7 @@
                 }
                 d._cleanupPreview = _ppCleanupFn, d.addEventListener("pointerdown", function(e) {
                     if (window.__xtjPhotoPreviewHotfixInstalled) return;
-                    var n = e.target, i = n.closest(".pp-story, .pp-comments-panel, .photo-preview-close, .pp-nav-arrow, .pp-zoom-btn, .pp-info-btn, .pp-share-btn, .pp-rotate-btn, .pp-delete-btn, .pp-error-retry"), a = n.closest(".pp-info-modal-content, .pp-download-confirm-content"), r = n.closest(".pp-info-modal, .pp-download-confirm-overlay"), l = E;
+                    var n = e.target, i = n.closest(".pp-story, .pp-comments-panel, .photo-preview-close, .pp-nav-arrow, .pp-zoom-btn, .pp-info-btn, .pp-share-btn, .pp-rotate-btn, .pp-delete-btn, .pp-original-btn, .pp-error-retry"), a = n.closest(".pp-info-modal-content, .pp-download-confirm-content"), r = n.closest(".pp-info-modal, .pp-download-confirm-overlay"), l = E;
                     if (I && (clearTimeout(I), I = null), P && (clearTimeout(P), P = null), i || l) e.stopPropagation(); else if (a || r) e.stopPropagation(); else {
                         Date.now(), b = e.clientX, L = e.clientY, x = 0;
                         var d = e.pointerId, p = {
@@ -1032,7 +1189,7 @@
                 }), d.addEventListener("pointerup", function(e) {
                     if (window.__xtjPhotoPreviewHotfixInstalled) return;
                     P && (clearTimeout(P), P = null);
-                    var t = e.target, r = t.closest(".photo-preview-close, .pp-nav-arrow, .pp-zoom-btn, .pp-info-btn, .pp-share-btn, .pp-rotate-btn, .pp-delete-btn, .pp-story, .pp-comments-panel"), s = t.closest(".pp-info-modal-content, .pp-download-confirm-content"), h = t.closest(".pp-info-modal, .pp-download-confirm-overlay");
+                    var t = e.target, r = t.closest(".photo-preview-close, .pp-nav-arrow, .pp-zoom-btn, .pp-info-btn, .pp-share-btn, .pp-rotate-btn, .pp-delete-btn, .pp-original-btn, .pp-story, .pp-comments-panel"), s = t.closest(".pp-info-modal-content, .pp-download-confirm-content"), h = t.closest(".pp-info-modal, .pp-download-confirm-overlay");
                     if (r || E) return e.stopPropagation(), m.clear(), y = null, d.style.opacity = "", d.style.transition = "", void (B.isActive = !1);
                     if (s) return e.stopPropagation(), m.clear(), y = null, d.style.opacity = "", d.style.transition = "", void (B.isActive = !1);
                     if (h) {
@@ -1201,106 +1358,133 @@
                         if (_ && _.classList.contains("active") && !_.classList.contains("pp-transition-closing") && window.__xtjPhotoPreviewHotfixInstalled) { _.style.transition = ""; _.style.opacity = ""; }
                     }, 600);
                 } else if (hasThumb) {
-                    // ★ 2026-09-23 原图提速：原先走 fetch→Blob→objectURL，必须等原图 100%
-                    //   下载完才能替换显示，慢网下大图要干等数秒（期间一直看缩略图），
-                    //   且 Blob 会多一次内存拷贝、带 credentials 的 fetch 还常绕过 CDN 共享缓存。
-                    //   现改为：保留缩略图做首帧占位，直接把 <img> 指向原图 URL——
-                    //   浏览器可复用 HTTP 缓存、并按渐进式（逐行扫描）边下边渲染，
-                    //   用户能立刻看到逐渐清晰的画面，明显快于等待整个 Blob。
-                    J.src = thumbSrc, J.style.opacity = "1";
-                    J._ppProgressiveUrl = S.imageUrl;
+                    // 2026-12-01 按需原图（省流量）：打开预览先秒出预览图，并显示 50% 透明度的「查看原图」按钮；
+                    // 不自动下载大体积原图，用户点击「查看原图」后才开始拉取原图并展示樱花进度条。
                     var openFullUrl = S.imageUrl;
                     var openLoadSettled = !1;
+                    var openThumbRetries = 0, openThumbRetryTimer = null;
+                    J._ppUrl = openFullUrl;
+                    J._ppProgressiveUrl = openFullUrl;
+                    J._ppShowingPreview = !0;
+                    J._ppLoadingOriginal = !1;
                     function finishOpenLoad() {
                         if (openLoadSettled || _._openLoadGen !== ee || t !== S) return;
                         openLoadSettled = !0;
                         if ($) { clearTimeout($); $ = null; }
                         re();
+                        syncOriginalBtn();
                     }
-                    $ = setTimeout(function() {
-                        // 兜底：原图迟迟未就绪（如超慢网络）时先完成打开阶段，
-                        // 但保留预加载器，以便后续完成仍可升级到清晰原图。
+                    function clearOpenThumbListeners() {
+                        if (openThumbRetryTimer) { clearTimeout(openThumbRetryTimer); openThumbRetryTimer = null; }
+                        J.removeEventListener("load", onOpenThumbLoad);
+                        J.removeEventListener("error", onOpenThumbError);
+                    }
+                    function onOpenThumbLoad() {
+                        if (_._openLoadGen !== ee || t !== S) return;
+                        clearOpenThumbListeners();
+                        J.style.opacity = "1";
                         finishOpenLoad();
-                    }, 4e3);
+                    }
+                    function fallbackOpenThumbToOriginal() {
+                        if (_._openLoadGen !== ee || t !== S || !J || !J.isConnected) return;
+                        clearOpenThumbListeners();
+                        J._ppShowingPreview = !1;
+                        J._ppLoadingOriginal = !1;
+                        J._ppLoadOriginal = null;
+                        syncOriginalBtn();
+                        fullRequestStarted = !0;
+                        J.addEventListener("load", handleOpenLoad);
+                        J.addEventListener("error", handleOpenError);
+                        J.src = window.xtjRetryOriginalImageUrl ? window.xtjRetryOriginalImageUrl(openFullUrl) : originalDisplayUrl(openFullUrl);
+                    }
+                    function onOpenThumbError() {
+                        if (_._openLoadGen !== ee || t !== S) return;
+                        if (openThumbRetries < 2) {
+                            openThumbRetries++;
+                            var delay = 450 * openThumbRetries;
+                            openThumbRetryTimer = setTimeout(function() {
+                                if (_._openLoadGen !== ee || t !== S) return;
+                                var retryUrl = window.xtjRetryOriginalImageUrl ? window.xtjRetryOriginalImageUrl(thumbSrc) : thumbSrc;
+                                var kick = function() {
+                                    if (_._openLoadGen !== ee || t !== S) return;
+                                    J.removeAttribute("src");
+                                    J.src = retryUrl;
+                                };
+                                if (openThumbRetries === 1 && typeof window.xtjEnsureMediaSession === "function") {
+                                    window.xtjEnsureMediaSession(thumbSrc, { force: !0 }).then(kick, kick);
+                                } else {
+                                    kick();
+                                }
+                            }, delay);
+                        } else {
+                            fallbackOpenThumbToOriginal();
+                        }
+                    }
 
-                    // 用独立的预加载 Image 探测原图就绪，就绪后切主图，避免缩略图切换时闪白。
-                    // 预加载对象与槽位同生命周期；切图/关闭时移除回调，旧请求不能操作新预览。
-                    var preImg = new Image();
-                    var preDone = !1, preBar = null, preWatch = null;
+                    var preImg = null, preDone = !1, preBar = null, preWatch = null;
                     function cleanupFullPreload(cancelRequest) {
+                        clearOpenThumbListeners();
                         var wasPending = !preDone;
                         preDone = !0;
                         if (preWatch) { preWatch.release(); preWatch = null; }
                         if (preBar) { preBar.cancel(); preBar = null; }
-                        preImg.onload = null;
-                        preImg.onerror = null;
-                        if (cancelRequest && wasPending) {
-                            try { preImg.src = ''; } catch (e) {}
+                        if (preImg) {
+                            preImg.onload = null;
+                            preImg.onerror = null;
+                            if (cancelRequest && wasPending) { try { preImg.src = ''; } catch (e) {} }
+                            preImg = null;
                         }
                         if (J && J._ppFullPreloadCleanup === cleanupFullPreload) J._ppFullPreloadCleanup = null;
                     }
                     function swapToFull() {
                         if (preDone) return;
                         var doneBar = preBar; preBar = null;
+                        var loadedPreImg = preImg;
                         cleanupFullPreload(!1);
                         doneBar && doneBar.finish();
-                        cachePreviewImage(openFullUrl, preImg);
+                        loadedPreImg && cachePreviewImage(openFullUrl, loadedPreImg);
                         if (!(_._openLoadGen === ee && t === S && J && J.isConnected)) return;
-                        if (J._ppUrl !== openFullUrl) {
-                            fullRequestStarted = !0;
-                            J._ppUrl = openFullUrl;
-                            J.addEventListener("load", handleOpenLoad);
-                            J.addEventListener("error", handleOpenError);
-                            J.style.transition = "none";
-                            // 预览图垫在下面：换源的那一帧如果还没解码完，看到的仍是预览图，不会闪成空白。
-                            if (thumbSrc) { J.style.backgroundImage = "url(" + JSON.stringify(thumbSrc) + ")"; J.style.backgroundSize = "100% 100%"; J.style.backgroundRepeat = "no-repeat"; }
-                            J.src = originalDisplayUrl(openFullUrl);
-                            J.style.opacity = "1";
-                            if (J.complete) {
-                                J.naturalWidth > 0 ? handleOpenLoad() : handleOpenError();
-                            }
-                        } else {
-                            // already progressive-loaded; remove the stale thumb-era listeners
-                            cleanupOpenListeners();
-                        }
-                        if (!fullRequestStarted) {
-                            openLoadSettled = !0;
-                            if ($) { clearTimeout($); $ = null; }
-                            re();
-                        }
-                    }
-                    J._ppFullPreloadCleanup = cleanupFullPreload;
-                    // 提升原图请求优先级，让浏览器更快开始拉取大图
-                    try { preImg.fetchPriority = "high"; } catch (e) {}
-                    preImg.decoding = "async";
-                    preImg.onload = function() {
-                        var decoded = typeof preImg.decode === "function" ? preImg.decode() : Promise.resolve();
-                        decoded.then(swapToFull, swapToFull);
-                    };
-                    // 原图失败时回退为直接请求原图，让主图的重试 / 错误 UI 逻辑生效。
-                    preImg.onerror = function() {
-                        cleanupFullPreload(!0);
-                        if (!(_._openLoadGen === ee && t === S && J && J.isConnected)) return;
+                        markOriginalLoaded(openFullUrl);
+                        J._ppShowingPreview = !1;
+                        J._ppLoadingOriginal = !1;
+                        J._ppLoadOriginal = null;
+                        syncOriginalBtn();
                         fullRequestStarted = !0;
-                        J._ppProgressiveUrl = null;
                         J._ppUrl = openFullUrl;
                         J.addEventListener("load", handleOpenLoad);
                         J.addEventListener("error", handleOpenError);
+                        J.style.transition = "none";
+                        if (thumbSrc) { J.style.backgroundImage = "url(" + JSON.stringify(thumbSrc) + ")"; J.style.backgroundSize = "100% 100%"; J.style.backgroundRepeat = "no-repeat"; }
                         J.src = originalDisplayUrl(openFullUrl);
-                        if (J.complete) {
-                            J.naturalWidth > 0 ? handleOpenLoad() : handleOpenError();
-                        }
-                    };
-                    // 2026-10-31 先预览、后原图：预览图（约 100KB）和原图（数 MB）同时开始下载时，原图会占满手机带宽，
-                    //   让预览迟迟出不来。预览已在缓存（墙格里加载过）就立刻拉原图；否则等预览到了再拉，最多等 1.5 秒。
-                    var fullStarted = !1;
+                        J.style.opacity = "1";
+                        if (J.complete && J.naturalWidth > 0) handleOpenLoad();
+                    }
+                    function failOpenOriginalKeepPreview() {
+                        if (preDone) return;
+                        if (preWatch) { preWatch.release(); preWatch = null; }
+                        if (preBar) { preBar.cancel(); preBar = null; }
+                        if (preImg) { preImg.onload = null; preImg.onerror = null; preImg = null; }
+                        if (!(_._openLoadGen === ee && t === S && J && J.isConnected)) return;
+                        J._ppLoadingOriginal = !1;
+                        J._ppShowingPreview = !0;
+                        syncOriginalBtn();
+                        window.showToast && window.showToast("原图加载失败，请重试");
+                    }
                     function startFullLoad() {
-                        if (fullStarted || preDone) return;
-                        fullStarted = !0;
+                        if (preDone || J._ppLoadingOriginal || _._openLoadGen !== ee || t !== S) return;
+                        J._ppLoadingOriginal = !0;
+                        syncOriginalBtn();
+                        preImg = new Image();
+                        try { preImg.fetchPriority = "high"; } catch (e) {}
+                        preImg.decoding = "async";
+                        preImg.onload = function() {
+                            var decoded = typeof preImg.decode === "function" ? preImg.decode() : Promise.resolve();
+                            decoded.then(swapToFull, swapToFull);
+                        };
+                        preImg.onerror = failOpenOriginalKeepPreview;
                         var loadFull = function() {
-                            if (preDone) return;
+                            if (preDone || !preImg || _._openLoadGen !== ee || t !== S) return;
                             preImg.src = originalDisplayUrl(openFullUrl);
-                            // 若原图已在浏览器缓存中，onload 可能同步触发前就已 complete
                             if (preImg.complete && preImg.naturalWidth > 0) swapToFull();
                         };
                         var warmUrl = originalDisplayUrl(openFullUrl);
@@ -1308,11 +1492,14 @@
                         preWatch = watchOriginal(warmUrl, preBar.set, openFullUrl);
                         preWatch.promise.then(loadFull);
                     }
-                    if (J.complete && J.naturalWidth > 0) startFullLoad();
-                    else {
-                        J.addEventListener("load", startFullLoad, { once: !0 });
-                        setTimeout(startFullLoad, 1500);
-                    }
+                    J._ppFullPreloadCleanup = cleanupFullPreload;
+                    J._ppLoadOriginal = startFullLoad;
+                    J.addEventListener("load", onOpenThumbLoad);
+                    J.addEventListener("error", onOpenThumbError);
+                    J.src = thumbSrc, J.style.opacity = "1";
+                    syncOriginalBtn();
+                    if (J.complete && J.naturalWidth > 0) onOpenThumbLoad();
+                    else $ = setTimeout(finishOpenLoad, 1200);
                 } else {
                     var plainUrl = S.imageUrl, plainShown = !1;
                     var plainStart = function() {
@@ -1376,7 +1563,7 @@
             // 此前"G15 修复"误改用全局 window.__ppReExecuted 且从不重置，
             // 导致第二次起 O(b)/j(b)/F(b) 不再执行（分页圆点等缺失），已还原。
             Q || (Q = !0, _ && _._cleanupOpenListeners && _._cleanupOpenListeners(), J && (J.style.transition = "", J.style.transform = "", J.style.transformOrigin = "",
-            J.style.borderRadius = ""), _.style.transition = "", (J && J._ppUrl !== S.imageUrl && O(b)), j(b), F(b), W && (W.style.transition = "",
+            J.style.borderRadius = ""), _.style.transition = "", (J && J._ppUrl !== S.imageUrl ? O(b) : z(b)), j(b), F(b), syncOriginalBtn(), W && (W.style.transition = "",
             W.style.opacity = ""));
         }
     }, window.closePhotoPreview = V, window.retryPhotoPreviewImage = function() {

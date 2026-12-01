@@ -23,14 +23,23 @@ function operationPath(req) {
 // readFailOpen（2026-11-29）：敏感「只读」查询（查看用户对话记录等）的审计写入失败时，
 //   降级放行而不 503。审计服务（posts 表写入）抖动不应让管理员完全无法查看数据；
 //   写操作仍严格 fail-closed（未留痕不得执行），安全语义不变。
+// 2026-12-01 性能优化：readFailOpen=true 的只读查询改用更短超时（<=1200ms）+ 30s 故障冷却，
+//   且响应阶段改为后台异步落完成态（不阻塞 res.json 也不给只读查询挂误导性的 audit_pending 警告）；
+//   所有写操作及 readFailOpen=false 默认模式保持原同步 fail-closed 语义不变。
 function createAdminAuditTrail({ supabase, marker = '__admin_audit__', timeoutMs = 5000, readFailOpen = false }) {
-  async function confirmed(build) {
+  var readAuditCooldownUntil = 0;
+  var READ_AUDIT_COOLDOWN_MS = 30000;
+  async function confirmed(build, limitMs) {
+    const effectiveTimeout = limitMs && limitMs > 0 ? limitMs : timeoutMs;
     const controller = new AbortController();
     let timer;
     try {
       const query = build();
-      const result = await Promise.race([query.abortSignal(controller.signal), new Promise((_, reject) => {
-        timer = setTimeout(() => { controller.abort(); reject(Error('audit_timeout')); }, timeoutMs);
+      const exec = (query && typeof query.abortSignal === 'function')
+        ? query.abortSignal(controller.signal)
+        : query;
+      const result = await Promise.race([exec, new Promise((_, reject) => {
+        timer = setTimeout(() => { controller.abort(); reject(Error('audit_timeout')); }, effectiveTimeout);
       })]);
       if (!result || result.error || !result.data || !result.data.id) throw Error('audit_not_persisted');
       return result.data;
@@ -64,18 +73,23 @@ function createAdminAuditTrail({ supabase, marker = '__admin_audit__', timeoutMs
       outcome: 'unconfirmed'
     };
     var isReadOnly = ['GET', 'HEAD', 'OPTIONS'].includes(method);
+    if (readFailOpen && isReadOnly && Date.now() < readAuditCooldownUntil) {
+      return next();
+    }
+    var insertTimeoutMs = (readFailOpen && isReadOnly) ? Math.min(timeoutMs, 1200) : timeoutMs;
     try {
       // A durable intent must exist BEFORE an action or sensitive read starts.
       // A crash leaves an explicitly unconfirmed operation instead of no record.
       await confirmed(() => supabase.from('posts').insert([{
         id, user_name: operator, media_type: marker, media_url: intent.action,
         content: JSON.stringify(intent), actor_key: 'audit_request:' + id, visibility: 'private'
-      }]).select('id').single());
+      }]).select('id').single(), insertTimeoutMs);
     } catch (_) {
       // 只读查询降级放行：查看类操作不改动任何数据，审计写入故障不应阻断管理员查看。
       // 写操作（POST/PUT/DELETE）保持 fail-closed：未落审计留痕不得执行。
       if (readFailOpen && isReadOnly) {
-        try { console.warn('[ADMIN-AUDIT] read fail-open (audit storage unavailable): ' + method + ' ' + route); } catch (e) {}
+        readAuditCooldownUntil = Date.now() + READ_AUDIT_COOLDOWN_MS;
+        try { console.warn('[ADMIN-AUDIT] read fail-open (audit storage unavailable, cooldown 30s): ' + method + ' ' + route); } catch (e) {}
         return next();
       }
       return res.status(503).json({ ok: false, code: 'admin_audit_unavailable',
@@ -91,13 +105,21 @@ function createAdminAuditTrail({ supabase, marker = '__admin_audit__', timeoutMs
       // Store a bounded error CODE, never an upstream error/body or private content.
       if (body && typeof body.code === 'string' && /^[a-z0-9_-]{1,80}$/i.test(body.code)) record.result_code = body.code;
       await confirmed(() => supabase.from('posts').update({ content: JSON.stringify(record) })
-        .eq('id', id).eq('media_type', marker).select('id').single());
+        .eq('id', id).eq('media_type', marker).select('id').single(), insertTimeoutMs);
     }
 
     const sendJson = res.json.bind(res);
     res.json = function(body) {
       if (finishing) return sendJson(body);
       finishing = true;
+      if (readFailOpen && isReadOnly) {
+        // 只读查询在已落入开始留痕后立即返回响应，后台异步写回完成态，
+        // 避免二次 posts UPDATE 拖慢响应或给无害读请求挂上 audit_pending 告警。
+        finish('completed', body).catch(() => {
+          readAuditCooldownUntil = Date.now() + READ_AUDIT_COOLDOWN_MS;
+        });
+        return sendJson(body);
+      }
       return finish('completed', body).then(() => sendJson(body), () => {
         // The business action may already have committed. Preserve its result
         // and the durable intent; never encourage a second execution.

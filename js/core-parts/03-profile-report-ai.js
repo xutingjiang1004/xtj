@@ -30,6 +30,7 @@
             let upcRequestSeq = 0;
 
             window.openUserProfile = async function(userName) {
+                if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
                 // P-03 修复：若浏览/点赞统计弹窗(#postStatsModal, z-index:2200)或帖子详情弹窗
                 // (#postDetailModal, z-index:110)正开着，先走 closeModal 关闭它们，
                 // 避免被置 inert=true 后仍盖在 z-index:105 的 #userProfileModal 上方锁死页面。

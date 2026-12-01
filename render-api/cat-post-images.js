@@ -13,7 +13,7 @@ async function catPostImageParts({ post, supabase, supabaseUrl }) {
     const parts = [];
     for (const item of images) {
       if (parseOssMediaUrl(item.media_url)) {
-        parts.push({ type: 'image_url', image_url: { url: new URL(item.media_url).href } });
+        parts.push({ type: 'image_url', image_url: { url: new URL(item.media_url).href, detail: 'high' } });
         continue;
       }
       if (!origin) continue;
@@ -24,7 +24,7 @@ async function catPostImageParts({ post, supabase, supabaseUrl }) {
       if (!href) continue;
       const url = new URL(href);
       if (url.origin !== origin || url.protocol !== 'https:') continue;
-      parts.push({ type: 'image_url', image_url: { url: url.href } });
+      parts.push({ type: 'image_url', image_url: { url: url.href, detail: 'high' } });
     }
     return parts;
   } catch (_) { return []; }
