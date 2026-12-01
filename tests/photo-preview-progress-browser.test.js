@@ -26,12 +26,21 @@ test('opening a preview shows a 50%-opacity original button without auto-downloa
     assert.ok(Math.abs(btnInfo.opacity - 0.5) < 0.06, '查看原图 button should have ~50% opacity, got ' + btnInfo.opacity);
     assert.equal(requests.filter(r => r === '11o').length, 0, 'original must NOT auto-download before clicking 查看原图');
     assert.equal(await bar(), null, 'blossom bar must NOT appear before clicking 查看原图');
-    // Click 「查看原图」 -> original downloads with blossom progress bar.
+    // Click 「查看原图」 -> button hides immediately with zero flash, and blossom progress bar appears immediately showing volume/percentage progress (never static "原图加载中…").
     await p.click('#ppOriginalBtn');
+    const instant = await p.evaluate(() => ({
+      btnHidden: !!document.getElementById('ppOriginalBtn')?.hidden,
+      barShown: !!document.querySelector('.pp-load-progress.show'),
+      barText: (document.querySelector('.pp-load-progress .pp-load-label')?.textContent || '').trim()
+    }));
+    assert.equal(instant.btnHidden, true, '查看原图 button hides immediately on click');
+    assert.equal(instant.barShown, true, 'sakura progress bar appears immediately without a 250ms blank gap');
+    assert.doesNotMatch(instant.barText, /原图加载中/, 'static 原图加载中… label is replaced by size/percent progress');
     await p.waitForTimeout(1700);
     const mid = await bar();
     assert.ok(mid && mid.show, 'the bar appears while the original is loading after clicking 查看原图');
-    assert.equal(mid.text, '原图加载中…', 'the bar carries only the short label');
+    assert.doesNotMatch(mid.text, /原图加载中/, 'must not show legacy 原图加载中… text');
+    assert.match(mid.text, /^(?:\d+(?:\.\d+)?(?:KB|MB)\s*\/\s*\d+(?:\.\d+)?(?:KB|MB)|\d+%(?:\s*·\s*\d+(?:\.\d+)?(?:KB|MB))?)$/, 'the bar shows volume or percentage progress, got: ' + mid.text);
     assert.ok(mid.mid < 4, 'off by ' + mid.mid + ': ' + 'the bar sits at the height between the zoom buttons');
     assert.ok(mid.p > 0 && mid.p < 1, 'progress is between empty and full');
     assert.ok(mid.on >= 1 && mid.on < 14, 'blossoms fill in with the progress');

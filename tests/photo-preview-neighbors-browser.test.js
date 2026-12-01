@@ -65,6 +65,9 @@ test('a dropped connection resumes the original from where it stopped, the bar f
     await p.evaluate((b) => { window.__body = b; const u = location.origin + '/api/photo/' + '44444444-4444-4444-8444-444444444444' + '/media'; window.openPhotoPreview(0, { photos: [{ id: '44444444-4444-4444-8444-444444444444', imageUrl: u, thumbUrl: window.xtjMediaPreviewUrl(u), user_name: 'alice', width: 800, height: 600, created_at: new Date().toISOString() }] }); }, body);
     await p.waitForSelector('#ppOriginalBtn:not([hidden])', { timeout: 10000 });
     await p.click('#ppOriginalBtn');
+    await p.waitForTimeout(420);
+    const midLabel = await p.evaluate(() => (document.querySelector('.pp-load-progress .pp-load-label')?.textContent || '').trim());
+    assert.match(midLabel, /^\d+(?:\.\d+)?(?:KB|MB)\s*\/\s*\d+(?:\.\d+)?(?:KB|MB)$/, 'streaming original displays loaded/total size progress, got: ' + midLabel);
     await p.waitForFunction(() => { const i = document.getElementById('photoPreviewImage'); return !/preview=1/.test(i.currentSrc || i.src) && i.complete && i.naturalWidth > 0; }, null, { timeout: 20000 });
     const info = await p.evaluate(() => ({ fx: window.__fx, seen: window.__seen, src: document.getElementById('photoPreviewImage').currentSrc }));
     assert.equal(info.fx[0], 'full');

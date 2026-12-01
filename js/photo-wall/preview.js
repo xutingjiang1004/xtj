@@ -150,10 +150,48 @@
         window.__ppBlobOwner = who;
     });
     var BLOB_MAX_FILE = 64 * 1024 * 1024;
+    function formatBytesUnit(bytes, forceMB) {
+        var b = Math.max(0, Number(bytes) || 0);
+        if (forceMB || b >= 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + "MB";
+        if (b >= 1024) return Math.round(b / 1024) + "KB";
+        return b > 0 ? "1KB" : "0KB";
+    }
+    function formatOriginalProgressLabel(loaded, total, p, hasRealBytes) {
+        var l = Math.max(0, Number(loaded) || 0);
+        var tot = Math.max(0, Number(total) || 0);
+        if (tot > 0) {
+            var useMB = tot >= 1024 * 1024;
+            if (hasRealBytes || p <= 0 || p >= 1) {
+                var shown = p >= 1 ? tot : Math.min(l, tot);
+                return formatBytesUnit(shown, useMB) + " / " + formatBytesUnit(tot, useMB);
+            }
+            return Math.max(1, Math.min(99, Math.round((Number(p) || 0) * 100))) + "% · " + formatBytesUnit(tot, useMB);
+        }
+        if (l > 0) return formatBytesUnit(l, !1);
+        return Math.max(0, Math.min(100, Math.round((Number(p) || 0) * 100))) + "%";
+    }
+    function knownOriginalSize(url) {
+        try {
+            if (url && L && L[url] > 0) return Number(L[url]) || 0;
+            if (t && t.imageUrl === url) {
+                var s0 = Number(t.fileSize || t.file_size || t.size || 0);
+                if (s0 > 0) return s0;
+            }
+            if (Array.isArray(n)) {
+                for (var idx = 0; idx < n.length; idx++) {
+                    if (n[idx] && n[idx].imageUrl === url) {
+                        var s1 = Number(n[idx].fileSize || n[idx].file_size || n[idx].size || 0);
+                        if (s1 > 0) return s1;
+                    }
+                }
+            }
+        } catch (err) {}
+        return 0;
+    }
     function watchOriginal(url, onProgress, key) {
         var entry = warming[url];
         if (!entry) {
-            entry = warming[url] = { p: 0, subs: [], killTimer: 0, ctl: window.AbortController ? new AbortController() : null };
+            entry = warming[url] = { p: 0, loaded: 0, total: 0, subs: [], killTimer: 0, ctl: window.AbortController ? new AbortController() : null };
             var finish;
             entry.promise = new Promise(function(resolve) { finish = function(ok) { clearTimeout(entry.stall); if (warming[url] === entry) delete warming[url]; resolve(ok); }; });
             if (!url || /^(blob|data):/i.test(url) || typeof fetch !== "function") finish(!1);
@@ -161,10 +199,22 @@
                 var chunks = [], loaded = 0, total = 0, type = "", etag = "", retries = 0, sessionRefreshed = !1;
                 // 10 秒一个字节都没来：放弃这条下载，交给 <img> 直接加载（它自带 30 秒看门狗和「重试」界面），不让查看器一直转圈。
                 function arm() { clearTimeout(entry.stall); entry.stall = setTimeout(function() { try { entry.ctl && entry.ctl.abort(); } catch (err) {} finish(!1); }, 10000); }
-                function report() { if (total) { entry.p = Math.min(.94, loaded / total); entry.subs.slice().forEach(function(cb) { cb(entry.p); }); } }
+                function report(forceDone) {
+                    entry.loaded = loaded;
+                    entry.total = total;
+                    if (total > 0) entry.p = forceDone ? 1 : Math.min(.94, loaded / total);
+                    else if (forceDone) entry.p = 1;
+                    if (total > 0 || loaded > 0) {
+                        var info = { loaded: loaded, total: total };
+                        entry.subs.slice().forEach(function(cb) { cb(entry.p, info); });
+                    }
+                }
                 function complete() {
                     // 数据不够就当断了：接着取剩下的，不拿残缺的图当图显示。
                     if (total && loaded < total) return retry();
+                    if (!total && loaded > 0) total = loaded;
+                    if (key && total > 0 && L) L[key] = total;
+                    report(!0);
                     // 只收确实是图片的响应（服务端限额页、错误页不能当图显示）。
                     if (key && /^image\//i.test(type) && loaded > 0) rememberBlob(key, new Blob(chunks, { type: type }));
                     finish(!0);
@@ -193,10 +243,12 @@
                             if (resume) { chunks = []; loaded = 0; }
                             total = Number(res.headers.get("Content-Length")) || 0;
                         } else return retry();
+                        if (key && total > 0 && L) L[key] = total;
                         type = type || res.headers.get("Content-Type") || "";
                         etag = res.headers.get("ETag") || etag;
                         // 太大的原图不留在内存里：放弃这条下载，交给 <img> 直接加载（进度条走缓慢趋近）。
                         if (total > BLOB_MAX_FILE) { try { entry.ctl && entry.ctl.abort(); } catch (err) {} return finish(!1); }
+                        if (total > 0) report(!1);
                         if (!res.body || !res.body.getReader) return res.arrayBuffer().then(function(buffer) {
                             var bytes = new Uint8Array(buffer);
                             if (res.status === 206 && resume) { chunks.push(bytes); loaded += bytes.byteLength; }
@@ -211,7 +263,7 @@
                                 arm();
                                 if (r.value) { chunks.push(r.value); loaded += r.value.length; }
                                 if (loaded > BLOB_MAX_FILE) { try { entry.ctl && entry.ctl.abort(); } catch (err) {} return finish(!1); }
-                                report();
+                                report(!1);
                                 pump();
                             }, retry);
                         })();
@@ -221,7 +273,8 @@
             })();
         }
         clearTimeout(entry.killTimer); entry.killTimer = 0;
-        entry.subs.push(onProgress); entry.p && onProgress(entry.p);
+        entry.subs.push(onProgress);
+        if (entry.p || entry.loaded || entry.total) onProgress(entry.p, { loaded: entry.loaded, total: entry.total });
         return {
             promise: entry.promise,
             release: function() {
@@ -242,13 +295,13 @@
             if (!host) return null;
             var el = document.createElement("div");
             el.className = "pp-load-progress"; el.setAttribute("aria-hidden", "true");
-            var html = '<span class="pp-load-fill"></span><span class="pp-load-label">原图加载中…</span><span class="pp-load-flowers">';
+            var html = '<span class="pp-load-fill"></span><span class="pp-load-flowers">';
             for (var i = 0; i < FLOWERS; i++) {
                 var seed = (i * 37 + 11) % 17;
                 html += '<i style="left:' + ((i + .5) / FLOWERS * 100).toFixed(2) + '%;--r:' + (seed * 21 - 150) + 'deg;--y:' + ((seed % 5) - 2) + 'px;--s:' + (.82 + (seed % 4) * .09).toFixed(2) + '">' +
                     '<svg viewBox="0 0 20 20" focusable="false"><g fill="currentColor"><ellipse cx="10" cy="4.6" rx="3.1" ry="4.4"/><ellipse cx="10" cy="4.6" rx="3.1" ry="4.4" transform="rotate(72 10 10)"/><ellipse cx="10" cy="4.6" rx="3.1" ry="4.4" transform="rotate(144 10 10)"/><ellipse cx="10" cy="4.6" rx="3.1" ry="4.4" transform="rotate(216 10 10)"/><ellipse cx="10" cy="4.6" rx="3.1" ry="4.4" transform="rotate(288 10 10)"/></g><circle cx="10" cy="10" r="1.7" fill="#d9577f"/></svg></i>';
             }
-            el.innerHTML = html + "</span>";
+            el.innerHTML = html + '</span><span class="pp-load-label"></span>';
             host.appendChild(el);
             place(el, host);
             return el;
@@ -259,7 +312,7 @@
                 var zs = Array.prototype.filter.call(host.querySelectorAll(".pp-zoom-btn"), function(b) { var r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
                 if (zs.length < 2) return;
                 var hr = host.getBoundingClientRect(), a = zs[0].getBoundingClientRect(), b = zs[1].getBoundingClientRect();
-                var stacked = Math.abs(a.top - b.top) > Math.min(a.height, b.height) * .6, h = el.offsetHeight || 16, bottom;
+                var stacked = Math.abs(a.top - b.top) > Math.min(a.height, b.height) * .6, h = el.offsetHeight || 24, bottom;
                 if (stacked) bottom = hr.bottom - ((Math.min(a.top, b.top) + Math.max(a.bottom, b.bottom)) / 2 + h / 2);
                 else bottom = hr.bottom - Math.min(a.top, b.top) + 10;
                 el.style.bottom = Math.max(6, Math.round(bottom)) + "px";
@@ -270,11 +323,19 @@
             s.node.style.setProperty("--p", s.p.toFixed(3));
             var flowers = s.node.querySelectorAll(".pp-load-flowers i");
             for (var i = 0; i < flowers.length; i++) flowers[i].classList.toggle("on", (i + .5) / FLOWERS <= s.p + .001);
+            var lbl = s.node.querySelector(".pp-load-label");
+            if (lbl) lbl.textContent = formatOriginalProgressLabel(s.loaded, s.total, s.p, s.hasRealBytes);
         }
-        function setP(s, p, real) {
+        function setP(s, p, real, info) {
             if (s.dead) return;
-            real && (s.lastReal = Date.now());
-            p > s.p && (s.p = Math.min(.98, p), apply(s));
+            var dirty = !1;
+            if (real) s.lastReal = Date.now();
+            if (info && typeof info === "object") {
+                if (info.total > 0 && info.total !== s.total) { s.total = info.total; dirty = !0; }
+                if (info.loaded > 0 && info.loaded > s.loaded) { s.loaded = info.loaded; s.hasRealBytes = !0; dirty = !0; }
+            }
+            if (p > s.p) { s.p = Math.min(.98, p); dirty = !0; }
+            if (dirty) apply(s);
         }
         function kill(s, delay) {
             if (s.dead) return;
@@ -288,27 +349,46 @@
             }, delay);
         }
         return {
-            // 开始（或接手）某张原图的进度显示。进度条只在加载超过 ~0.25 秒时才出现，原图很快就位时不打扰。
-            start: function(url) {
+            // 开始（或接手）某张原图的进度显示。用户主动点击「查看原图」时传 immediate:true 立即无缝衔接显示，消除按钮闪现空档。
+            start: function(url, opts) {
                 var s = st;
-                if (s && !s.dead && s.url === url) { clearTimeout(s.cancelTimer); s.cancelTimer = 0; }
-                else {
+                var initTotal = Math.max(0, Number(opts && opts.totalBytes) || 0);
+                var immediate = !!(opts && opts.immediate);
+                if (s && !s.dead && s.url === url) {
+                    clearTimeout(s.cancelTimer); s.cancelTimer = 0;
+                    if (initTotal > 0 && !s.total) { s.total = initTotal; apply(s); }
+                } else {
                     s && kill(s, 0);
-                    s = st = { url: url, p: 0, node: null, dead: !1, lastReal: 0 };
-                    s.showTimer = setTimeout(function() {
+                    s = st = { url: url, p: 0, loaded: 0, total: initTotal, hasRealBytes: !1, node: null, dead: !1, lastReal: 0 };
+                    var mountBar = function() {
                         if (s.dead) return;
                         s.node = build(); if (!s.node) return;
-                        apply(s); void s.node.offsetWidth; s.node.classList.add("show");
+                        apply(s);
+                        if (immediate) {
+                            s.node.classList.add("show");
+                        } else {
+                            void s.node.offsetWidth;
+                            s.node.classList.add("show");
+                        }
                         // 工具栏按钮刚打开时还在做入场动画，位置稳定后再校准一次高度。
                         [450, 1000].forEach(function(ms) { setTimeout(function() { s.node && !s.dead && place(s.node, s.node.parentNode); }, ms); });
-                    }, 250);
+                    };
+                    if (immediate) mountBar();
+                    else s.showTimer = setTimeout(mountBar, 250);
                     // 服务端没给总大小或读取失败时，进度缓慢趋近 90%，原图一就位就走到 100%。
-                    s.creep = setInterval(function() { Date.now() - s.lastReal > 1200 && setP(s, s.p + (.9 - s.p) * .05); }, 140);
+                    s.creep = setInterval(function() { Date.now() - s.lastReal > 1200 && setP(s, s.p + (.9 - s.p) * .05, !1); }, 140);
                 }
                 var token = s.owner = ++seq;
                 return {
-                    set: function(p) { setP(s, p, !0); },
-                    finish: function() { if (s.owner !== token || s.dead) return; s.p = 1; apply(s); kill(s, s.node ? 380 : 0); },
+                    set: function(p, info) { setP(s, p, !0, info); },
+                    finish: function() {
+                        if (s.owner !== token || s.dead) return;
+                        s.p = 1;
+                        if (s.total > 0) { s.loaded = s.total; s.hasRealBytes = !0; }
+                        else if (s.loaded > 0) { s.total = s.loaded; s.hasRealBytes = !0; }
+                        apply(s);
+                        kill(s, s.node ? 380 : 0);
+                    },
                     // 稍作等待：换加载者时新加载者会立刻接手同一个进度条，不会闪一下消失再出现。
                     cancel: function() { if (s.owner !== token || s.dead) return; clearTimeout(s.cancelTimer); s.cancelTimer = setTimeout(function() { kill(s, 0); }, 160); }
                 };
@@ -330,9 +410,14 @@
             btn.hidden = !0;
             btn.setAttribute("aria-label", "查看原图");
             btn.textContent = "查看原图";
-            btn.addEventListener("pointerdown", function(ev) { ev.stopPropagation(); });
-            btn.addEventListener("click", function(ev) { window.ppLoadOriginal && window.ppLoadOriginal(ev); });
             host.appendChild(btn);
+        }
+        if (!btn._ppOrigBound) {
+            btn._ppOrigBound = !0;
+            btn.addEventListener("pointerdown", function(ev) { ev.stopPropagation(); });
+            if (!btn.getAttribute("onclick")) {
+                btn.addEventListener("click", function(ev) { window.ppLoadOriginal && window.ppLoadOriginal(ev); });
+            }
         }
         return btn;
     }
@@ -344,11 +429,15 @@
         var curUrl = t && t.imageUrl;
         var show = !!(e && host && !host.classList.contains("pp-img-error") && curUrl && img &&
             img._ppUrl === curUrl && img._ppShowingPreview === !0 && !img._ppLoadingOriginal &&
-            !loadedOriginals[curUrl] && typeof img._ppLoadOriginal === "function");
+            !warming[curUrl] && !loadedOriginals[curUrl] && typeof img._ppLoadOriginal === "function");
+        if (btn._ppPlaceTimer) { clearTimeout(btn._ppPlaceTimer); btn._ppPlaceTimer = 0; }
         btn.hidden = !show;
         if (show) {
             ppBar.placeNode(btn, host);
-            setTimeout(function() { !btn.hidden && host && host.classList.contains("active") && ppBar.placeNode(btn, host); }, 450);
+            btn._ppPlaceTimer = setTimeout(function() {
+                btn._ppPlaceTimer = 0;
+                !btn.hidden && host && host.classList.contains("active") && ppBar.placeNode(btn, host);
+            }, 450);
         }
     }
     window.__ppSyncOriginalBtn = syncOriginalBtn;
@@ -600,7 +689,7 @@
                         fullImage.src = displaySource;
                         fullImage.complete && fullImage.naturalWidth > 0 && swapToOriginal();
                     };
-                    bar = ppBar.start(t);
+                    bar = ppBar.start(t, { immediate: !0, totalBytes: knownOriginalSize(t) });
                     watch = watchOriginal(originalDisplayUrl(t), bar.set, t);
                     watch.promise.then(startOriginal);
                 };
@@ -614,7 +703,7 @@
             };
             // 没有预览图可垫底的当前这张：先读原图并显示进度条，读完（或读不了）再交给 <img>，错误重试照旧由 <img> 负责。
             if (e.id === "photoPreviewImage" && !forceReload && !loadedOriginals[t] && !/^(blob|data):/i.test(displaySource)) {
-                var directBar = ppBar.start(t), directWatch = watchOriginal(displaySource, directBar.set, t), directSettled = !1, directBarDone = !1;
+                var directBar = ppBar.start(t, { totalBytes: knownOriginalSize(t) }), directWatch = watchOriginal(displaySource, directBar.set, t), directSettled = !1, directBarDone = !1;
                 var doneDirectBar = function(ok) {
                     if (directBarDone) return;
                     directBarDone = !0;
@@ -1488,7 +1577,7 @@
                             if (preImg.complete && preImg.naturalWidth > 0) swapToFull();
                         };
                         var warmUrl = originalDisplayUrl(openFullUrl);
-                        preBar = ppBar.start(openFullUrl);
+                        preBar = ppBar.start(openFullUrl, { immediate: !0, totalBytes: knownOriginalSize(openFullUrl) });
                         preWatch = watchOriginal(warmUrl, preBar.set, openFullUrl);
                         preWatch.promise.then(loadFull);
                     }
@@ -1517,7 +1606,7 @@
                     }, 8e3);
                     // 没有预览图：先读原图并显示进度条（读完交给 <img> 显示）；读不了就直接让 <img> 去加载。
                     if (!loadedOriginals[plainUrl] && !/^(blob|data):/i.test(originalDisplayUrl(plainUrl))) {
-                        var plainBar = ppBar.start(plainUrl), plainWatch = watchOriginal(originalDisplayUrl(plainUrl), plainBar.set, plainUrl), plainBarDone = !1;
+                        var plainBar = ppBar.start(plainUrl, { totalBytes: knownOriginalSize(plainUrl) }), plainWatch = watchOriginal(originalDisplayUrl(plainUrl), plainBar.set, plainUrl), plainBarDone = !1;
                         var finishPlainBar = function(ok) {
                             if (plainBarDone) return;
                             plainBarDone = !0;

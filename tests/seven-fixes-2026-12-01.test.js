@@ -180,12 +180,17 @@ test('4. Chat jump-latest pill overrides global button reset and anchors to #doc
 
 // ─── 5. Photo preview on-demand original & load reliability ───
 
-test('5. Photo preview uses 50% opacity #ppOriginalBtn and cancels sakura progress on error/close', () => {
+test('5. Photo preview uses flash-free 50% opacity #ppOriginalBtn, byte-volume sakura progress, and cancels on error/close', () => {
   const previewJs = fs.readFileSync(path.join(ROOT, 'js/photo-wall/preview.js'), 'utf8');
   const hotfixJs = fs.readFileSync(path.join(ROOT, 'js/photo-wall/preview-hotfix.js'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'css/photo-preview.css'), 'utf8');
-  assert.match(css, /#photoPreviewOverlay \.pp-original-btn\s*\{[\s\S]*opacity:\s*0\.5;/);
+  assert.match(css, /#photoPreviewOverlay #ppOriginalBtn\.pp-original-btn\s*\{[\s\S]*opacity:\s*0\.5\s*!important;/);
+  assert.match(css, /#photoPreviewOverlay #ppOriginalBtn\.pp-original-btn\s*\{[\s\S]*transform:\s*none\s*!important;/);
+  assert.doesNotMatch(css, /\.pp-load-label[\s\S]*clip-path:/);
   assert.match(previewJs, /id="ppOriginalBtn"/);
+  assert.match(previewJs, /function formatOriginalProgressLabel\(/);
+  assert.match(previewJs, /ppBar\.start\([^)]*immediate:\s*!0/);
+  assert.doesNotMatch(previewJs, /原图加载中…/);
   assert.match(previewJs, /window\.ppLoadOriginal\s*=/);
   assert.match(previewJs, /window\.__ppCancelProgress\s*=/);
   assert.match(previewJs, /原图加载失败，请重试/);
