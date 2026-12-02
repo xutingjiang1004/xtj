@@ -33,6 +33,19 @@ test('2. 余额异常结构安全降级为空数组', () => {
   assert.deepEqual(balance.normalizeBalance({}), { is_available: false, balance_infos: [] });
 });
 
+// 2026-12-02 部署后回归：BYOK 余额路由 404。锁定路由路径 + 裸挂载方式，防止再次挂错前缀。
+test('2b. 余额路由完整路径 + 裸挂载（避免 /api 前缀二次叠加导致 404）', () => {
+  const balanceSrc = fs.readFileSync(require('path').join(__dirname, '../render-api/deepseek-balance.js'), 'utf8');
+  const serverSrc = fs.readFileSync(require('path').join(__dirname, '../render-api/server.js'), 'utf8');
+  // 管理后台：API_BASE=origin，路由须为 /admin/deepseek/balance
+  assert.match(balanceSrc, /router\.get\(['"]\/admin\/deepseek\/balance['"]/, '管理后台余额路由应为 /admin/deepseek/balance');
+  // 小猫 AI：API_BASE=origin+/api/agent，路由须为完整路径 /api/agent/deepseek/balance
+  assert.match(balanceSrc, /router\.post\(['"]\/api\/agent\/deepseek\/balance['"]/, 'BYOK 余额路由应为完整路径 /api/agent/deepseek/balance');
+  // 必须裸挂载 app.use(router)，不能加 /api 前缀（否则 /admin/... 与 /api/agent/... 双双 404）
+  assert.match(serverSrc, /app\.use\(require\(['"]\.\/deepseek-balance['"]\)\.createDeepSeekBalance\(/, 'server.js 必须裸挂载 deepseek-balance router');
+  assert.doesNotMatch(serverSrc, /app\.use\(['"]\/api['"]\s*,\s*require\(['"]\.\/deepseek-balance['"]\)/, 'server.js 不得用 /api 前缀挂载 deepseek-balance router');
+});
+
 // ---------- 模块二：模型元数据 ----------
 test('3. 官方 /models 元数据被完整保留（server.js extractDeepSeekModels）', () => {
   const src = fs.readFileSync('render-api/server.js', 'utf8');

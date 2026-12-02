@@ -28529,8 +28529,11 @@ const aiFilesAdminAuth = function (req, res, next) {
 };
 app.use('/api/agent/files', require('./deepseek-files').createDeepSeekFiles({ express, guestAiAuth, rateLimit, adminAuth: aiFilesAdminAuth }));
 // ★ 2026-12-02（用户要求）：DeepSeek 官方余额查询。
-//   管理员查站点 Key（GET /api/admin/deepseek/balance，45s 缓存），登录用户查自己的 BYOK Key
+//   管理员查站点 Key（GET /admin/deepseek/balance，45s 缓存），登录用户查自己的 BYOK Key
 //   （POST /api/agent/deepseek/balance，Key 仅内存转发、不落盘不打日志）。
+//   注意：router 内已使用完整路径 /admin/deepseek/balance 与 /api/agent/deepseek/balance，
+//   必须裸挂载 app.use(router)：管理后台 API_BASE=origin、小猫 AI API_BASE=origin+'/api/agent'。
+//   若加 /api 前缀，会让 /admin/... 变 404，并让 /api/agent/... 二次前缀而 404。
 app.use(require('./deepseek-balance').createDeepSeekBalance({
   express, authenticateUser, adminAuth: aiFilesAdminAuth, rateLimit
 }));

@@ -104,7 +104,9 @@ function createDeepSeekBalance({
   });
 
   // BYOK 用户：用自己配置的 Key 查询个人余额。必须登录 + 限流。
-  router.post('/agent/deepseek/balance', authenticateUser, rateLimit(60000, 6), express.json({ limit: '8kb' }), function (req, res) {
+  // 注意：小猫 AI 前端 API_BASE = origin + '/api/agent'，故此处用完整路径 /api/agent/...；
+  // 管理后台 API_BASE = origin，故上方用 /admin/...。两条路由由 app.use(router) 裸挂载。
+  router.post('/api/agent/deepseek/balance', authenticateUser, rateLimit(60000, 6), express.json({ limit: '8kb' }), function (req, res) {
     res.setHeader('Cache-Control', 'no-store');
     const key = String((req.body && req.body.api_key) || '').trim();
     if (!key || key.length > KEY_MAX || !/^sk-[A-Za-z0-9_-]{6,}$/.test(key)) {
