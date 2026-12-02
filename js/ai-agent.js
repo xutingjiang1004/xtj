@@ -16805,6 +16805,22 @@ function showChatMessages() {
     var panelClosing = false;
     var closeTimer = null;
     var currentPanelPage = 'primary';
+    var _quotaRefreshTimer = null; // 2026-12-02 掉帧修复：动画结束后再拉额度的独立定时器
+    // ★ 2026-12-02 掉帧修复：面板 / 工具弹层开合动画期间，临时关掉输入栏常驻的
+    //   blur(32px) saturate(190%)（css/ai-agent.css 的 .is-panel-morphing）。
+    //   那层毛玻璃是整站最贵的合成开销，morph 逐帧 scale 时会让它每帧重新采样背景，
+    //   与动画抢主线程 -> 用户看到"打开/关闭掉帧、卡顿"。动画结束即移除恢复。
+    var _morphBlurTimer = null;
+    function suspendComposerBlur(ms) {
+      var bar = document.getElementById('aiChatInputBar') || root.querySelector('.ai-chat-input-bar');
+      if (!bar) return;
+      bar.classList.add('is-panel-morphing');
+      if (_morphBlurTimer) clearTimeout(_morphBlurTimer);
+      _morphBlurTimer = setTimeout(function() {
+        bar.classList.remove('is-panel-morphing');
+        _morphBlurTimer = null;
+      }, ms || 380);
+    }
 
     function showPanelPage(page) {
       currentPanelPage = page || 'primary';
@@ -17296,12 +17312,23 @@ function showChatMessages() {
       }
       panelOpen = true;
       panelClosing = false;
+      // 动画期间降级输入栏毛玻璃合成（见上方 2026-12-02 掉帧修复说明）
+      suspendComposerBlur(380);
       showPanelPage('primary');
       updateModelUI();
       updateThinkUI();
       updateSearchStatus();
       renderQuotaUI();
-      fetchAiQuota(true);
+      // ★ 2026-12-02 掉帧修复：不再在开合动画的关键帧里同步发起强制额度刷新。
+      //   原 fetchAiQuota(true) 的网络回调会在 morph 动画期间执行 renderQuotaUI，
+      //   一次性改写多条文本 + 触发进度条 width(420ms) 重排，与动画抢主线程 -> 掉帧。
+      //   面板已有缓存额度可先渲染；真正需要的最新额度挪到动画结束后再拉。
+      //   用独立定时器，不复用 closeTimer（后者负责 is-opening 清理与反向关闭）。
+      if (_quotaRefreshTimer) clearTimeout(_quotaRefreshTimer);
+      _quotaRefreshTimer = setTimeout(function() {
+        try { fetchAiQuota(true); } catch (_) {}
+        _quotaRefreshTimer = null;
+      }, 300);
       positionPanel();
       panelShell.classList.remove('is-closing');
       panelShell.classList.add('is-opening', 'open');
@@ -17331,6 +17358,10 @@ function showChatMessages() {
       if (!panelOpen && !panelClosing) return;
       if (!panelOpen && panelClosing && animate !== false) return;
       closeSelectPopup();
+      // ★ 2026-12-02 掉帧修复：关闭同样有 morph 动画，降级输入栏毛玻璃；
+      //   并取消打开时挂起的额度刷新，避免面板关闭后仍有 DOM 更新抢帧。
+      suspendComposerBlur(300);
+      if (_quotaRefreshTimer) { clearTimeout(_quotaRefreshTimer); _quotaRefreshTimer = null; }
       panelClosing = true;
       panelOpen = false;
       panelShell.classList.remove('is-opening', 'open');

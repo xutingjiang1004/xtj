@@ -25841,6 +25841,13 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // ★ 缓存优化：动态内容（天气结果、时间、链接正文）放在 user 之后，破坏的只是尾部一小段缓存
     if (weatherResult) {
       messages.push({ role: 'user', content: weatherResult });
+    } else if (isWeatherQuery && !aborted) {
+      // ★ 2026-12-02 反瞎编兜底：天气查询失败（queryWeather 返回 null）时，必须让模型明确
+      //   知道"本轮没有任何真实天气数据"。此前只靠 system prompt 里的一条通用铁律，
+      //   在长上下文里被稀释，模型仍凭记忆编出具体温度/湿度（用户截图实证：问"福州天气"
+      //   先报 18.4℃/湿度98%，第二次才搜到真实的 20.8℃）。这条紧邻用户问题、优先级更高，
+      //   从源头堵死"没数据也报数字"。查不到就如实说查不到，绝不编造。
+      messages.push({ role: 'system', content: '【实时天气数据缺失·本轮强制约束】用户本次询问天气 / 气温 / 预报等实时信息，但服务端实时天气查询未能返回任何真实数据，你当前手上没有任何可用的真实天气数值。绝对禁止编造或凭记忆说出任何温度、湿度、风速、天气状况、紫外线指数等具体数字或百分比，也不得声称"已查询 / 已联网 / 刚查到 / 这就是本次结果"。必须如实、简短地告诉用户：这次没能获取到实时天气数据，无法给出准确数值，建议开启全网搜索或稍后重试。' });
     }
     if (timeContext) {
       messages.push({ role: 'user', content: timeContext });

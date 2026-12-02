@@ -1422,6 +1422,17 @@ html[data-xtj-motion="off"] .ai-chat-input-bar {
   -webkit-backdrop-filter: blur(8px);
 }
 
+/* ★ 2026-12-02 掉帧修复：加号面板 / 工具弹层开合动画期间，临时关掉底部输入栏常驻的
+   blur(32px) saturate(190%)。这层毛玻璃是整站最贵的一层合成开销，面板 morph 动画
+   （transform scale 逐帧变化）会让它每帧重新采样背景，是用户感知"打开/关闭卡顿、
+   掉帧"的主因。动画一结束由 JS 移除 class 立即恢复毛玻璃观感。
+   只动 filter，不动背景渐变 / 边框 / 阴影，分层感保持不变。 */
+.ai-chat-input-bar.is-panel-morphing,
+.ai-chat-input-bar.is-panel-morphing[style] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 .ai-chat-input-bar.is-file-dragover,
 .dt-input-bar.is-file-dragover {
   box-shadow:
