@@ -5152,6 +5152,12 @@
             var html = [
                 '<div class="ai-admin-settings">',
 
+                // ★ 2026-12-02：站点 DeepSeek 官方余额（异步加载，失败静默隐藏）
+                '<div class="ai-settings-section" id="aiDeepSeekBalanceSection" style="display:none">',
+                '<h4 style="font-size:14px;font-weight:700;margin:16px 0 10px 0;padding-bottom:6px;border-bottom:1px solid var(--border,rgba(140,196,158,0.25));">DeepSeek 官方余额</h4>',
+                '<div id="aiDeepSeekBalanceBody" style="font-size:13px;line-height:1.7;color:var(--text-muted)"></div>',
+                '</div>',
+
                 // ---- 模块1: 基础信息 ----
                 '<div class="ai-settings-section">',
                 '<h4 style="font-size:14px;font-weight:700;margin:16px 0 10px 0;padding-bottom:6px;border-bottom:1px solid var(--border,rgba(140,196,158,0.25));">基础信息</h4>',
@@ -5333,6 +5339,24 @@
             ].join('\n');
             if (_aiGen !== _aiAdminSubTabGeneration) return; // ★ 过期请求丢弃
             content.innerHTML = html;
+
+            // ★ 2026-12-02：异步加载站点 DeepSeek 余额，失败静默隐藏（不打断设置页）。
+            (function loadBalance() {
+                var sec = document.getElementById('aiDeepSeekBalanceSection');
+                var body = document.getElementById('aiDeepSeekBalanceBody');
+                if (!sec || !body) return;
+                var sig = typeof _getAiAdminSignal === 'function' ? _getAiAdminSignal() : undefined;
+                apiCall('GET', '/admin/deepseek/balance', null, sig ? { signal: sig } : undefined).then(function(res) {
+                    if (_aiGen !== _aiAdminSubTabGeneration || !body.isConnected) return;
+                    if (!res || !res.ok || !res.balance_infos || !res.balance_infos.length) return;
+                    sec.style.display = '';
+                    var lines = res.balance_infos.map(function(bi) {
+                        return '<div>' + escapeHtml(bi.currency || '') + '：总额 <strong>' + escapeHtml(bi.total_balance || '0') +
+                            '</strong> · 赠金 ' + escapeHtml(bi.granted_balance || '0') + ' · 充值 ' + escapeHtml(bi.topped_up_balance || '0') + '</div>';
+                    });
+                    body.innerHTML = '<div style="margin-bottom:4px">状态：' + (res.is_available ? '<span style="color:var(--primary,#2E9465)">正常</span>' : '<span style="color:#c66">余额不足</span>') + '</div>' + lines.join('') + (res.cached ? '<div style="opacity:.6;font-size:11px;margin-top:4px">（45 秒缓存）</div>' : '');
+                }).catch(function() { /* 静默失败，保持隐藏 */ });
+            })();
 
             // 头像上传
             var uploadBtn = document.getElementById('aiAvatarUploadBtn');

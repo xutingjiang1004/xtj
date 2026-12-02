@@ -113,12 +113,22 @@ async function search(query, count, options = {}) {
   const points = Array.from(String(query || '').trim());
   if (!points.length || points.length > 128) throw new Error('Search query must contain 1–128 characters');
   const body = { query: points.join(''), count: Math.max(1, Math.min(50, Math.floor(count) || 10)), need_content: !!options.need_content };
+  // ★ 2026-12-02：官方 /v1/tools/search 支持 ori_question（用户原始问题，≤128 字符，
+  //   提升查询理解）与 localization（客户端 IP，本地化搜索结果）。均为可选，向后兼容。
+  const ori = Array.from(String(options.ori_question || '').trim());
+  if (ori.length >= 1 && ori.length <= 128) body.ori_question = ori.join('');
+  const localization = String(options.localization || '').trim();
+  if (localization && localization.length <= 128) body.localization = localization;
   const data = await request('search', body, options);
   return { results: (data.results || []).slice(0, body.count).map(row => ({
     title: String(row.title || '').slice(0, 200), url: String(row.url || '').slice(0, 8192),
     snippet: String(row.snippet || '').slice(0, 500), summary: String(row.summary || '').slice(0, 2000),
     content: options.need_content ? String(row.content || '').slice(0, 12000) : '',
-    source: String(row.site_name || 'deepseek').slice(0, 100), published_at: row.date || ''
+    source: String(row.site_name || 'deepseek').slice(0, 100), published_at: row.date || '',
+    // ★ 保留官方排序/权威度/站点图标元数据，供前端卡片展示站点图标并按权威度/相关度排序。
+    rerank_score: Number.isFinite(Number(row.rerank_score)) ? Number(row.rerank_score) : null,
+    authority: Number.isFinite(Number(row.authority)) ? Number(row.authority) : null,
+    site_icon: row.site_icon ? String(row.site_icon).slice(0, 2048) : null
   })).filter(row => /^https?:\/\//i.test(row.url)), error: null };
 }
 async function fetchPage(url, options = {}) {

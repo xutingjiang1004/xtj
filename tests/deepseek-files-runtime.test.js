@@ -131,9 +131,12 @@ test('上传成功：purpose 严格排在 file 之前，带 Bearer 鉴权，返�
   assert.equal(call.init.method, 'POST');
   assert.equal(call.init.headers.Authorization, 'Bearer secret');
   const keys = Array.from(call.init.body.keys());
-  assert.deepEqual(keys, ['purpose', 'file']);   // 官方硬性要求
+  // 官方硬性要求：purpose 在 file 之前；2026-12-02 新增 expires_after（防文件永久堆积）。
+  assert.deepEqual(keys, ['purpose', 'file', 'expires_after[anchor]', 'expires_after[seconds]']);
   assert.equal(call.init.body.get('purpose'), 'rich_layout_recognition');
   assert.equal(call.init.body.get('file').name, 'report.pdf');
+  assert.equal(call.init.body.get('expires_after[anchor]'), 'created_at');
+  assert.equal(call.init.body.get('expires_after[seconds]'), '2592000');
   await s.close();
 });
 

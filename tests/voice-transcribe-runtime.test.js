@@ -20,19 +20,28 @@ const audio = { method: 'POST', headers: { 'x-user': 'alice', 'content-type': 'a
 
 test('settings: off without a key, Groq large model by default, own variables win over the chat ones', () => {
   assert.equal(settings({}).enabled, false);
-  assert.deepEqual(settings({ VOICE_TRANSCRIPTION_API_KEY: 'k' }), { key: 'k', url: 'https://api.groq.com/openai/v1/audio/transcriptions', model: 'whisper-large-v3-turbo', enabled: true });
+  const s = settings({ VOICE_TRANSCRIPTION_API_KEY: 'k' });
+  assert.equal(s.key, 'k');
+  assert.equal(s.url, 'https://api.groq.com/openai/v1/audio/transcriptions');
+  assert.equal(s.model, 'whisper-large-v3-turbo');
+  assert.equal(s.enabled, true);
+  assert.equal(s.groqEnabled, true);
+  assert.equal(s.deepseekEnabled, false);
   const legacy = settings({ CHAT_TRANSCRIPTION_API_KEY: 'c', CHAT_TRANSCRIPTION_URL: 'https://example.test/v1/audio/transcriptions', CHAT_TRANSCRIPTION_MODEL: 'm' });
   assert.equal(legacy.url, 'https://example.test/v1/audio/transcriptions'); assert.equal(legacy.model, 'm');
   assert.equal(settings({ VOICE_TRANSCRIPTION_API_KEY: 'k', CHAT_TRANSCRIPTION_URL: 'https://example.test/x' }).url, 'https://api.groq.com/openai/v1/audio/transcriptions');
   assert.equal(settings({ VOICE_TRANSCRIPTION_API_KEY: 'k', VOICE_TRANSCRIPTION_URL: 'http://insecure.test' }).enabled, false);
+  // 2026-12-02：配置了 DEEPSEEK_API_KEY 时可用 DeepSeek 官方 ASR 通道。
+  assert.equal(settings({ DEEPSEEK_API_KEY: 'sk-x' }).deepseekEnabled, true);
+  assert.equal(settings({ DEEPSEEK_API_KEY: 'sk-x', VOICE_TRANSCRIPTION_PROVIDER: 'groq' }).deepseekEnabled, false);
   const line = describeConfig({ VOICE_TRANSCRIPTION_API_KEY: 'super-secret-value' });
-  assert.match(line, /^\[VOICE-CONFIG\] key=set host=api\.groq\.com model=whisper-large-v3-turbo enabled=true$/);
+  assert.match(line, /^\[VOICE-CONFIG\] provider=auto deepseek=off groq_key=set host=api\.groq\.com model=whisper-large-v3-turbo enabled=true$/);
   assert.ok(!line.includes('super-secret-value'));
 });
 
 test('unconfigured: status says unavailable and uploads get a clear 503 without calling anything', async t => {
   const s = await start({}, () => { throw new Error('must not be called'); }); t.after(s.close);
-  assert.deepEqual(await (await fetch(s.base + '/status', { headers: { 'x-user': 'alice' } })).json(), { ok: true, available: false });
+  assert.deepEqual(await (await fetch(s.base + '/status', { headers: { 'x-user': 'alice' } })).json(), { ok: true, available: false, provider: 'none' });
   const r = await fetch(s.base, audio);
   assert.equal(r.status, 503); assert.equal((await r.json()).code, 'transcription_unconfigured');
   assert.equal(s.calls.length, 0);
@@ -43,7 +52,7 @@ test('configured: the recording is forwarded once with the model, a simplified-C
   const s = await start({ VOICE_TRANSCRIPTION_API_KEY: 'k-123' }, async () => new Response(JSON.stringify({ text: '  今天学习\n present perfect  ' }), { status: 200 })); t.after(s.close);
   assert.equal((await (await fetch(s.base + '/status', { headers: { 'x-user': 'alice' } })).json()).available, true);
   const r = await fetch(s.base, audio);
-  assert.deepEqual(await r.json(), { ok: true, text: '今天学习 present perfect' });
+  assert.deepEqual(await r.json(), { ok: true, text: '今天学习 present perfect', provider: 'groq', duration_ms: 0 });
   assert.equal(r.headers.get('cache-control'), 'no-store');
   const call = s.calls[0];
   assert.equal(call.url, 'https://api.groq.com/openai/v1/audio/transcriptions');
@@ -52,6 +61,25 @@ test('configured: the recording is forwarded once with the model, a simplified-C
   assert.match(call.init.body.get('prompt'), /简体中文/);
   const file = call.init.body.get('file');
   assert.equal(file.name, 'voice.webm'); assert.equal(file.type, 'audio/webm'); assert.equal(file.size, 15);
+});
+
+test('2026-12-02: WAV 录音走 DeepSeek 官方 ASR，WebM 回退 Groq', async t => {
+  const s = await start({ DEEPSEEK_API_KEY: 'sk-ds', VOICE_TRANSCRIPTION_API_KEY: 'k-groq' }, async () => new Response(JSON.stringify({ text: '你好世界', duration_ms: 3200 }), { status: 200 })); t.after(s.close);
+  // WAV → DeepSeek
+  const wav = { method: 'POST', headers: { 'x-user': 'alice', 'content-type': 'audio/wav' }, body: Buffer.from('RIFFfake-wav-bytes') };
+  const r1 = await fetch(s.base, wav);
+  const d1 = await r1.json();
+  assert.equal(d1.text, '你好世界');
+  assert.equal(d1.provider, 'deepseek');
+  assert.equal(d1.duration_ms, 3200);
+  assert.equal(s.calls[0].url, require('../render-api/voice-transcribe').DEEPSEEK_ASR_URL);
+  assert.equal(s.calls[0].init.headers.Authorization, 'Bearer sk-ds');
+  assert.equal(s.calls[0].init.body.get('file').name, 'voice.wav');
+  // WebM → Groq 回退
+  const r2 = await fetch(s.base, audio);
+  const d2 = await r2.json();
+  assert.equal(d2.provider, 'groq');
+  assert.match(s.calls[1].url, /api\.groq\.com/);
 });
 
 test('bad input and upstream trouble map to clear, retryable answers', async t => {
@@ -68,7 +96,7 @@ test('bad input and upstream trouble map to clear, retryable answers', async t =
   let r = await fetch(s.base, audio); assert.equal(r.status, 429); assert.equal((await r.json()).code, 'transcription_busy');
   mode = 'down'; r = await fetch(s.base, audio); assert.equal(r.status, 502); assert.equal((await r.json()).retryable, true);
   mode = 'hang'; r = await fetch(s.base, audio); assert.equal(r.status, 504); assert.equal((await r.json()).code, 'transcription_timeout');
-  mode = 'garbage'; r = await fetch(s.base, audio); assert.deepEqual(await r.json(), { ok: true, text: '' });
+  mode = 'garbage'; r = await fetch(s.base, audio); assert.deepEqual(await r.json(), { ok: true, text: '', provider: 'groq', duration_ms: 0 });
 });
 
 test('transcript cleaning drops control characters, model tags and silence boilerplate', () => {

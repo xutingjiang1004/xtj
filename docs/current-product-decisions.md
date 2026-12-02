@@ -2,6 +2,18 @@
 
 本文件记录用户本轮明确确认的方向。维护时先核对本文件和 CHANGELOG.md，历史实现不能用作恢复已退役功能的依据。
 
+## 2026-12-02 DeepSeek 官方全家桶 API 接入（用户明确要求，覆盖下方旧描述）
+
+维护须知——以下为当前生效决定，勿按旧实现恢复：
+
+1. **余额**：站点余额走 `/api/admin/deepseek/balance`（管理员、45s 缓存），BYOK 个人余额走 `/api/agent/deepseek/balance`（登录+限流，Key 只内存转发、不落盘不打日志）。模块 `render-api/deepseek-balance.js`。
+2. **模型元数据**：`server.js` 的 `deepseekModelCatalog.metadataById` 是官方 `/models` 完整元数据的唯一来源，`config.model.probe.metadata` 下发前端；模型选择器应优先用它（显示名/是否支持图片/思考档位/上下文窗口），静态列表仅兜底。能力检测对 deepseek 优先读 `/models`，不再默认发收费视觉/推理探针。
+3. **TTS**：官方 `format=wav` 流式直传（不再拼 WAV 头）；音色仅 `stella`(女)/`tide`(男)，默认 stella；用户音色存 localStorage `xtj_ai_tts_voice`（按账号 scope）；文本上限 9000 计费字符。400 `Content Exists Risk` 要给明确提示、不自动重试。
+4. **ASR/OCR**：DeepSeek 官方 ASR/OCR 为优先通道，Groq / OCR.space 为回退。WebM/M4A 录音 DeepSeek 不支持（仅 WAV/Ogg Opus），必须回退 Groq。OCR 输出必须清洗 `<｜ref｜>/<｜box｜>` 坐标标记后才展示。开关：`DEEPSEEK_ASR_ENABLED`、`DEEPSEEK_OCR_ENABLED`、`VOICE_TRANSCRIPTION_PROVIDER`、`DEEPSEEK_OCR_PURPOSE`。
+5. **会话标题 + 安全**：`title:{enabled:true}` 官方免费，**仅首轮新对话开启**，拿到标题后停止开启；标题经 SSE `type:'title'` 推前端，不发额外付费摘要请求。`safety_check:{level:'high'}` 常规对外对话默认开启（400 自动降级保留）。拒答（content_filter/refusal）经 SSE `type:'refusal'` 推前端，前端**清空并替换**已流式文本。`safety_tokens` 计入用量。`latest_reminder` 只用于 Chat Completions（Responses 不支持）。解析逻辑集中在 `render-api/deepseek-chat-extras.js`。
+6. **Files/Search**：上传文件必须带 `expires_after`（默认 30 天，防账号配额堆积），purpose 可在纯文本/图文混排间选；文件巡检走管理员路由。Search 透传 `ori_question`/`localization`，保留站点图标与权威度/相关度供排序展示。
+7. **红线不变**：不动 Dock / dock capsule / 移动端 dock bar / 动画；不动游客无限免费；不动签名提交锁；费率翻倍（见上一节）与计费口径不受本节影响。
+
 ## 2026-12-02 小猫 AI 历史会话：点击即显示、条目可点（用户明确要求，覆盖旧的「加载中」交互）
 
 - 用户反馈点「历史对话」拉取列表慢到像卡死、点会话条目进不去继续聊天，明确要求「**点击就应该立马全部给我显示出来**」。

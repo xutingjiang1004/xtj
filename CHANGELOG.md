@@ -1,5 +1,17 @@
 # 更新日志
 
+## 2026-12-02 全面补齐 DeepSeek 官方 API 能力接入（余额/模型元数据/TTS/ASR/OCR/title+安全/Files/Search）
+
+> 依据官方文档 api-docs.deepseek.com（含 2026-11-13 全家桶公告 news261113）逐项接入。所有新能力均有环境变量开关/平滑降级，不破坏现有对话、联网、文件、朗读链路；Dock、游客无限免费、签名提交锁等红线未触碰。
+
+- **API 余额查询（新增）**：`render-api/deepseek-balance.js`。管理员 `GET /api/admin/deepseek/balance`（站点 Key，45s 缓存）；登录用户 `POST /api/agent/deepseek/balance`（BYOK，Key 仅内存转发、不落盘不打日志）。管理后台 AI 设置页展示总额/赠金/充值/可用状态；小猫 AI 自定义 DeepSeek Key 弹窗新增「查询余额」按钮。
+- **模型列表与元数据透传（完善）**：`server.js` 的 `extractDeepSeekModels()` 从只存字符串 ID 改为完整保留官方 `/models` 元数据（id/name/context_window/max_output_tokens/input_modalities/output_modalities/effort{supported_levels,default_level}/api_capabilities），经 `config.model.probe.metadata` 下发前端；`ai-model-capabilities.js` 对 deepseek 渠道优先读 `/models` 零成本确认视觉/思考能力，失败才回退收费探针。
+- **TTS 音色与 WAV 流式（完善）**：`deepseek-tts.js` 改用官方原生 `format=wav` 直接流式透传（去掉全量读 PCM 再拼 44 字节头，降首字延迟与内存峰值）；文本上限 2000→9000 计费字符（官方 10000/64KiB）；完善 400 `Content Exists Risk`/413/429/503/504 错误码透传。前端新增音色切换（stella 海星女声 / tide 暗潮男声），持久化 `xtj_ai_tts_voice`，`serverSpeak()` 携带 `voice`。
+- **官方 ASR + 独立 OCR（新增/替换第三方）**：`voice-transcribe.js` 接入官方 `/v1/tools/asr`（16-bit PCM WAV / Ogg Opus，≤8MiB≤120s；WebM/M4A 自动回退 Groq，`VOICE_TRANSCRIPTION_PROVIDER=deepseek|groq|auto`）；`image-ocr.js` 接入官方 `/v1/tools/ocr` 为优先引擎（purpose 在 file 之前，清洗 `<｜ref｜>/<｜box｜>` 坐标标记），OCR.space 保留备用回退。
+- **Chatbot 配套参数（修复半成品）**：`deepseek-chat-extras.js` 纯函数模块。首轮新对话开启 `title:{enabled:true}`（官方免费）、解析 `response.title`/`delta.title`/`message.title` 经 SSE `type:'title'` 推前端更新会话标题；`safety_check:{level:'high'}` 从「仅联网」扩展到常规对话（400 自动降级保留）；拒答事件（`content_filter`/`refusal`）经 SSE `type:'refusal'` 推前端清空并替换文本；`safety_tokens` 纳入用量统计；Chat Completions 分支插入 `latest_reminder`（Responses 不支持，已隔离）。
+- **Files API + Search API 补全**：`deepseek-files.js` 上传加 `expires_after[anchor]=created_at` + `expires_after[seconds]`（默认 30 天，`DEEPSEEK_FILES_EXPIRES_SECONDS` 可配，范围 3600~2592000），新增 `GET /api/agent/files/list` 与 `/api/agent/files/:fileId/meta` 管理员巡检路由，purpose 可选 `text_recognition`/`rich_layout_recognition`；`deepseek-web.js` 搜索透传 `ori_question`/`localization`，结果保留 `rerank_score`/`authority`/`site_icon`。
+- 新增 17 项回归测试 `tests/deepseek-full-api-2026-12-02.test.js` 并登记 `scripts.test`。
+
 ## 2026-12-02 小猫 AI 历史会话「秒开 + 点得进去」（用户明确要求）
 
 > 用户反馈：「点击历史对话框就应该立马全部给我显示出来」「点半天点击没有反应，一直都点不进去」。**本节覆盖此前「点击后先『加载中』再等网络」的历史会话交互描述**，维护时不要再按旧实现还原。

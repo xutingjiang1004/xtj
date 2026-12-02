@@ -102,6 +102,8 @@ const deepseekWeb = require('./deepseek-web');
 const openRouter = require('./openrouter');
 const aiRequestFeatures = require('./ai-request-features');
 const deepSeekPricing = require('./deepseek-pricing');
+// ★ 2026-12-02：DeepSeek Chatbot 官方配套参数（title/refusal/safety_tokens/latest_reminder）
+const chatExtras = require('./deepseek-chat-extras');
 const { queryWeather, queryWeatherData, formatWeatherText, CITY_COORDS } = require('./weather');
 const { fetchSafeWebPage, assertSafeWebUrl, requestPinnedStream, fetchSafeRaw, fetchSafeBuffer, fetchSafeRedirectBuffer } = require('./web-fetch');
 const { ocrImageBuffer } = require('./image-ocr');
@@ -389,7 +391,10 @@ let deepseekModelCatalog = {
   status: 'idle',
   error: '',
   models: [],
-  availableSet: new Set()
+  availableSet: new Set(),
+  // ★ 2026-12-02：官方 GET /models 返回的完整模型元数据（id -> metadata），
+  //   供前端模型选择器展示显示名/上下文窗口/多模态/思考档位，并供能力检测零成本确认。
+  metadataById: {}
 };
 let deepseekModelProbePromise = null;
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
@@ -434,7 +439,30 @@ function logProviderErrorDetail(tag, status, info) {
 const AI_AGENT_DAILY_LIMIT = parseInt(process.env.AI_AGENT_DAILY_LIMIT || '300', 10) || 300; // 每用户每天 AI 调用次数
 const AI_AGENT_HOURLY_LIMIT = parseInt(process.env.AI_AGENT_HOURLY_LIMIT || '50', 10) || 50; // 每用户每小时 AI 调用次数
 // 文件解析库按需加载，避免服务启动阶段加载大体积解析依赖
-function extractDeepSeekModels(payload) {
+// ★ 2026-12-02：完整保留官方 /models 元数据。官方字段：
+//   id/name/context_window/max_output_tokens/input_modalities/output_modalities/
+//   effort{supported_levels,default_level}/api_capabilities。
+//   返回 { models: string[], metadataById: {} }，同时兼容历史调用方只要字符串数组的场景
+//   （通过第二个参数 legacyOnly=true）。
+function extractModelMetadata(item) {
+  if (!item || typeof item !== 'object') return null;
+  var effort = item.effort && typeof item.effort === 'object' ? item.effort : {};
+  return {
+    id: String(item.id || ''),
+    name: String(item.name || ''),
+    owned_by: String(item.owned_by || ''),
+    context_window: Math.max(0, Number(item.context_window) || 0),
+    max_output_tokens: Math.max(0, Number(item.max_output_tokens) || 0),
+    input_modalities: Array.isArray(item.input_modalities) ? item.input_modalities.map(function(x){return String(x).toLowerCase();}) : [],
+    output_modalities: Array.isArray(item.output_modalities) ? item.output_modalities.map(function(x){return String(x).toLowerCase();}) : [],
+    effort: {
+      supported_levels: Array.isArray(effort.supported_levels) ? effort.supported_levels.map(function(x){return String(x).toLowerCase();}) : [],
+      default_level: String(effort.default_level || '')
+    },
+    api_capabilities: item.api_capabilities && typeof item.api_capabilities === 'object' ? item.api_capabilities : null
+  };
+}
+function extractDeepSeekModels(payload, legacyOnly) {
   var source = [];
   if (Array.isArray(payload)) {
     source = payload;
@@ -445,6 +473,7 @@ function extractDeepSeekModels(payload) {
   }
   var seen = {};
   var models = [];
+  var metadataById = {};
   source.forEach(function(item) {
     var raw = '';
     if (typeof item === 'string') raw = item;
@@ -453,8 +482,11 @@ function extractDeepSeekModels(payload) {
     if (!raw || seen[raw]) return;
     seen[raw] = true;
     models.push(raw);
+    var meta = extractModelMetadata(item);
+    if (meta) { meta.id = raw; metadataById[raw] = meta; }
   });
-  return models;
+  if (legacyOnly) return models;
+  return { models: models, metadataById: metadataById };
 }
 async function refreshDeepSeekModelCatalog(force) {
   if (!DEEPSEEK_API_KEY) {
@@ -466,7 +498,8 @@ async function refreshDeepSeekModelCatalog(force) {
       // provider. The configured preferred name remains visible to diagnostics
       // only.
       models: [],
-      availableSet: new Set()
+      availableSet: new Set(),
+      metadataById: {}
     };
     return deepseekModelCatalog;
   }
@@ -485,7 +518,8 @@ async function refreshDeepSeekModelCatalog(force) {
       });
       var data = null;
       try { data = await resp.json(); } catch (e) { data = null; }
-      var models = extractDeepSeekModels(data);
+      var extracted = extractDeepSeekModels(data);
+      var models = extracted.models;
       if (!resp.ok) {
         throw new Error('HTTP ' + resp.status + (models.length ? ' (' + models.join(', ') + ')' : ''));
       }
@@ -497,7 +531,8 @@ async function refreshDeepSeekModelCatalog(force) {
         status: 'ready',
         error: '',
         models: models,
-        availableSet: new Set(models)
+        availableSet: new Set(models),
+        metadataById: extracted.metadataById
       };
       return deepseekModelCatalog;
     } catch (e) {
@@ -507,7 +542,8 @@ async function refreshDeepSeekModelCatalog(force) {
         status: 'error',
         error: String(e && e.message || 'probe_failed').slice(0, 200),
         models: Array.isArray(prev.models) && prev.models.length ? prev.models : [],
-        availableSet: prev.availableSet instanceof Set ? prev.availableSet : new Set(Array.isArray(prev.models) ? prev.models : [])
+        availableSet: prev.availableSet instanceof Set ? prev.availableSet : new Set(Array.isArray(prev.models) ? prev.models : []),
+        metadataById: prev.metadataById && typeof prev.metadataById === 'object' ? prev.metadataById : {}
       };
       throw e;
     } finally {
@@ -523,6 +559,9 @@ function getDeepSeekProbeSnapshot() {
     status: deepseekModelCatalog.status || 'idle',
     errMsg: deepseekModelCatalog.error || '',
     models: Array.isArray(deepseekModelCatalog.models) ? deepseekModelCatalog.models.slice() : [],
+    // ★ 2026-12-02：完整模型元数据（显示名/上下文/多模态/思考档位），前端模型选择器优先用。
+    metadata: deepseekModelCatalog.metadataById && typeof deepseekModelCatalog.metadataById === 'object'
+      ? JSON.parse(JSON.stringify(deepseekModelCatalog.metadataById)) : {},
     preferred_model: getPreferredDeepSeekModel(DEEPSEEK_MODEL_REASONER)
   };
 }
@@ -8350,6 +8389,21 @@ app.post('/api/comments/ai-reply-retry', rateLimit(60000, 30), authenticateUser,
   }
 });
 
+// ★ 2026-12-02：在最后一条 user 消息前插入 latest_reminder（不得插在 tool_use/tool_result 之间，
+//   也不得重复插入）。官方要求它紧跟 user 消息；格式由 chatExtras.buildLatestReminder 生成。
+function withLatestReminder(msgs, reminder) {
+  if (!Array.isArray(msgs) || !reminder || typeof reminder.content !== 'string') return msgs;
+  var out = msgs.slice();
+  // 已有则先剔除，避免多轮重复。
+  out = out.filter(function(m) { return !(m && m.role === 'latest_reminder'); });
+  var lastUser = -1;
+  for (var i = 0; i < out.length; i++) { if (out[i] && out[i].role === 'user') lastUser = i; }
+  if (lastUser < 0) return msgs;
+  // 上一条不能是 tool（避免插在 tool 结果与 user 之间的非法位置）——实际 user 前通常是 system 或直接开头，安全。
+  out.splice(lastUser, 0, { role: 'latest_reminder', content: reminder.content });
+  return out;
+}
+
 async function callDeepSeek(messages, options) {
   // ★ 网页搜索改造：当 use_responses_api 为 true 时，走 Responses API 路径
   if (options && options.use_responses_api === true) {
@@ -8469,6 +8523,10 @@ async function callDeepSeek(messages, options) {
     var finalModel = model;
     var workingMessages = messages.slice();
     var lastUsage = null;
+    // ★ 2026-12-02：官方配套参数——Chat Completions 分支的标题/拒答/安全 token。
+    var chatTitle = '';
+    var chatRefused = false;
+    var chatSafetyTokens = 0;
     // DeepSeek may occasionally return a partial/malformed tool call (most
     // commonly an omitted id or an incomplete JSON argument string).  Never
     // echo that malformed shape back into the next chat-completions request:
@@ -8858,6 +8916,14 @@ async function callDeepSeek(messages, options) {
       if (options && typeof options.temperature === 'number' && Number.isFinite(options.temperature)) {
         apiBody.temperature = Math.min(Math.max(options.temperature, 0), 2);
       }
+      // ★ 2026-12-02：常规对外对话开启官方基础风控（官方要求 level 仅 low/high）。
+      //   上游若因此返回 400（旧行为），下方错误降级分支照常处理。
+      if (options && options.safety_check !== false) apiBody.safety_check = { level: 'high' };
+      // ★ 2026-12-02：Chat Completions 支持 latest_reminder（Responses 不支持），
+      //   在最后一条 user 消息前插入用户元信息标记，提升上下文缓存命中。
+      if (options && options.latest_reminder) {
+        apiBody.messages = withLatestReminder(workingMessages, options.latest_reminder);
+      }
 
       // === CODE_DEBUG_PROVIDER: 脱敏打印请求细节 ===
       if (DEBUG_PROVIDER) {
@@ -9037,6 +9103,8 @@ async function callDeepSeek(messages, options) {
             // final chunk whose choices array is empty.
             if (sJson.usage) {
               lastUsage = sJson.usage;
+              // ★ 2026-12-02：累计安全审核 token。
+              chatSafetyTokens = Math.max(chatSafetyTokens, chatExtras.extractSafetyTokens(sJson.usage));
               totalUsage.prompt_tokens += sJson.usage.prompt_tokens || 0;
               totalUsage.completion_tokens += sJson.usage.completion_tokens || 0;
               totalUsage.total_tokens += sJson.usage.total_tokens || 0;
@@ -9046,6 +9114,9 @@ async function callDeepSeek(messages, options) {
             if (!sJson.choices || !sJson.choices[0]) continue;
             var sChoice = sJson.choices[0];
             var sDelta = sChoice.delta || {};
+            // ★ 2026-12-02：Chat Completions 拒答（finish_reason=content_filter / delta.refusal）与标题。
+            if (chatExtras.isChatRefusal({ choices: [sChoice] })) chatRefused = true;
+            if (!chatTitle) chatTitle = chatExtras.extractChatTitle({ choices: [sChoice] });
 
             if (typeof sDelta.reasoning_content === 'string' && sDelta.reasoning_content) {
               roundReasoning += sDelta.reasoning_content;
@@ -9103,8 +9174,12 @@ async function callDeepSeek(messages, options) {
         var message = choice.message || {};
         content = typeof message.content === 'string' ? message.content : '';
         toolCalls = normalizeToolCalls(message.tool_calls || [], round);
+        // ★ 2026-12-02：非流式拒答/标题/安全 token。
+        if (chatExtras.isChatRefusal(data)) chatRefused = true;
+        if (!chatTitle) chatTitle = chatExtras.extractChatTitle(data);
         if (data.usage) {
           lastUsage = data.usage;
+          chatSafetyTokens = Math.max(chatSafetyTokens, chatExtras.extractSafetyTokens(data.usage));
           totalUsage.prompt_tokens += data.usage.prompt_tokens || 0;
           totalUsage.completion_tokens += data.usage.completion_tokens || 0;
           totalUsage.total_tokens += data.usage.total_tokens || 0;
@@ -9396,10 +9471,20 @@ async function callDeepSeek(messages, options) {
         prompt_cache_miss_tokens: miss,
 
         // ★ U3: tool_call_rounds 是有 tool_call 的轮数, 即 max(round)+1; 简化用 count 替代
-        tool_call_count: toolCallsInfo.length
+        tool_call_count: toolCallsInfo.length,
+        // ★ 2026-12-02：安全审核 token 纳入统计。
+        safety_tokens: chatSafetyTokens
       };
     }
 
+    // ★ 2026-12-02：Chat Completions 拒答替换正文 + 标题回调。
+    if (chatRefused) {
+      finalContent = chatExtras.REFUSAL_TEXT;
+      try { if (typeof options.onRefusal === 'function') options.onRefusal(chatExtras.REFUSAL_TEXT); } catch (_) {}
+    }
+    if (chatTitle && typeof options.onTitle === 'function') {
+      try { options.onTitle(chatTitle); } catch (_) {}
+    }
     usage = deepSeekPricing.estimate(usage, finalModel);
     return {
       content: finalContent,
@@ -9407,7 +9492,10 @@ async function callDeepSeek(messages, options) {
       usage: usage,
       model: finalModel,
       tool_calls_info: toolCallsInfo,
-      finalMessages: workingMessages
+      finalMessages: workingMessages,
+      // ★ 2026-12-02：供上层下发 title/refusal SSE 事件。
+      title: chatTitle || '',
+      refused: chatRefused === true
     };
   } catch (e) {
     clearTimeout(totalTimer);
@@ -10040,8 +10128,13 @@ async function callDeepSeekViaResponses(messages, options) {
           apiBody.tool_choice = 'auto';
         }
       }
-      if (nativeToolList && options.safety_check) apiBody.safety_check = { level: 'high' };
-      if (nativeToolList && options.title_enabled) apiBody.title = { enabled: true };
+      // ★ 2026-12-02：safety_check 不再只在联网工具开启时下发，常规对外对话也开启基础风控；
+      //   官方 level 仅 low/high，且无需 web 工具（tool_choice 保持 auto/none 即可）。
+      //   上游若因它与其它扩展字段组合返回 400，下面 fetch 循环会自动摘除降级。
+      if (options && options.safety_check !== false) apiBody.safety_check = { level: 'high' };
+      // ★ 2026-12-02：会话标题由官方随答案一并生成（免费、不额外计费），仅首轮开启。
+      //   apiBody.title 与 safety 一起在 400 降级分支被摘除，兜底逻辑不变。
+      if (options && options.title_enabled) apiBody.title = { enabled: true };
       if (workingInstructions) apiBody.instructions = workingInstructions;
       if (useStream) apiBody.stream_options = { include_usage: true };
       // Responses API：reasoning.effort 仅支持 none/low/high/max（无 medium）。
@@ -10225,6 +10318,10 @@ async function callDeepSeekViaResponses(messages, options) {
         var streamDone = false;
         var currentEventType = '';
         var incompleteReason = '';
+        // ★ 2026-12-02：官方配套参数——首轮标题、拒答、安全 token。
+        var extractedTitle = '';
+        var responseRefused = false;
+        var safetyTokens = 0;
 
         try {
         while (!streamDone) {
@@ -10339,6 +10436,12 @@ async function callDeepSeekViaResponses(messages, options) {
               // Responses terminates with a semantic event, not TCP EOF or [DONE].
               streamDone = true;
               if (evtType === 'response.incomplete') incompleteReason = String(sJson.response && sJson.response.incomplete_details && sJson.response.incomplete_details.reason || 'unknown');
+              // ★ 2026-12-02：提取官方标题（免费）、拒答标记、安全审核 token。
+              if (!extractedTitle) extractedTitle = chatExtras.extractResponseTitle(sJson.response || sJson);
+              if (chatExtras.isResponsesRefusal(sJson.response || sJson)) responseRefused = true;
+              if (sJson.response && sJson.response.usage) {
+                safetyTokens = Math.max(safetyTokens, chatExtras.extractSafetyTokens(sJson.response.usage));
+              }
               if (sJson.response && Array.isArray(sJson.response.output)) {
                 sJson.response.output.forEach(function(item, index) {
                   roundOutputCollector.add(item, index);
@@ -10384,7 +10487,13 @@ async function callDeepSeekViaResponses(messages, options) {
           try { var cancellation = reader.cancel(); if (cancellation && cancellation.catch) cancellation.catch(function() {}); } catch (_) {}
           try { reader.releaseLock(); } catch (_) {}
         }
-        if (!streamDone || incompleteReason) {
+        // ★ 2026-12-02：内容安全拒答（content_filter）是合法的安全结束，不再当"未完成"抛错；
+        //   标记 responseRefused 让上层下发明确拒答事件并清空已流式渲染的文本。
+        var refusedByFilter = responseRefused || String(incompleteReason || '').toLowerCase() === 'content_filter';
+        if (refusedByFilter) {
+          try { if (typeof options.onRefusal === 'function') options.onRefusal(chatExtras.REFUSAL_TEXT); } catch (_) {}
+          responseRefused = true;
+        } else if (!streamDone || incompleteReason) {
           var incompleteError = new Error('AI 回复未完成，请重试');
           incompleteError.code = 'PROVIDER_STREAM_INCOMPLETE';
           incompleteError.providerStatus = 200;
@@ -10400,7 +10509,14 @@ async function callDeepSeekViaResponses(messages, options) {
       } else {
         // ===== 非流式 =====
         var data = await resp.json().catch(function() { return {}; });
+        // ★ 2026-12-02：官方配套参数（标题/拒答/安全 token）。
+        if (!extractedTitle) extractedTitle = chatExtras.extractResponseTitle(data);
+        if (chatExtras.isResponsesRefusal(data)) {
+          responseRefused = true;
+          try { if (typeof options.onRefusal === 'function') options.onRefusal(chatExtras.REFUSAL_TEXT); } catch (_) {}
+        }
         if (data.usage) {
+          safetyTokens = Math.max(safetyTokens, chatExtras.extractSafetyTokens(data.usage));
           lastUsage = responsesUsageToInternal(data.usage);
           totalUsage.prompt_tokens += lastUsage.prompt_tokens || 0;
           totalUsage.completion_tokens += lastUsage.completion_tokens || 0;
@@ -10646,8 +10762,17 @@ async function callDeepSeekViaResponses(messages, options) {
         reasoning_tokens: totalUsage.reasoning_tokens || (lastUsage && lastUsage.reasoning_tokens) || 0,
         reasoning_included_in_completion: true,
         prompt_cache_hit_tokens: totalUsage.prompt_cache_hit_tokens,
-        tool_call_count: toolCallsInfo.length
+        tool_call_count: toolCallsInfo.length,
+        // ★ 2026-12-02：安全审核 token 纳入用量统计（官方 safety_tokens）。
+        safety_tokens: safetyTokens
       };
+    }
+
+    // ★ 2026-12-02：拒答时把返回正文替换为统一安全提示（已流式渲染的文本由前端据 refused 事件清空）。
+    if (responseRefused) finalContent = chatExtras.REFUSAL_TEXT;
+    // ★ 2026-12-02：首轮标题通过回调即时推送给上层落库/展示。
+    if (extractedTitle && typeof options.onTitle === 'function') {
+      try { options.onTitle(extractedTitle); } catch (_) {}
     }
 
     usage = deepSeekPricing.estimate(usage, finalModel);
@@ -10656,7 +10781,10 @@ async function callDeepSeekViaResponses(messages, options) {
       reasoning: finalReasoning,
       usage: usage,
       model: finalModel,
-      tool_calls_info: toolCallsInfo
+      tool_calls_info: toolCallsInfo,
+      // ★ 2026-12-02：供上层下发 title/refusal SSE 事件。
+      title: extractedTitle || '',
+      refused: responseRefused === true
     };
   } catch (e) {
     clearTimeout(totalTimer);
@@ -23401,6 +23529,8 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
         use_responses_api: true,
         model: validatedModel,
         thinking_mode: thinkingMode,
+        // ★ 2026-12-02：首轮新对话由官方免费生成会话标题，随响应返回。
+        title_enabled: req.body && req.body.title_enabled === true,
         // ★ 非流式 /chat 路径同样支持工作模式：工作模式挂完整工具集 + 抬高轮数上限，
         //   否则手机端走这条路径时开工作模式依然"没工具可用"。
         tools: workModeEnabled
@@ -23520,6 +23650,9 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
     var deepSeekOptions = {
       model: validatedModel,
       thinking_mode: thinkingMode,
+      // ★ 2026-12-02：Chat Completions 分支（Responses 不支持 latest_reminder，仅此处可用）。
+      latest_reminder: chatExtras.buildLatestReminder({ language: '中文', platform: 'Web' }),
+      title_enabled: req.body && req.body.title_enabled === true,
       // ★ 搜索配额：额度用尽时过滤掉 search_web / tavily_search，避免模型调用第三方 API
       tools: thirdPartySearchOk ? aiToolsForWorkMode() : aiToolsForWorkMode().filter(function(t) {
         var name = t && t.function ? t.function.name : '';
@@ -23655,6 +23788,9 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
       model: usedModel,
       thinking_mode: thinkingMode,
       tool_calls_info: toolCallsInfo,
+      // ★ 2026-12-02：官方会话标题（免费）与安全拒答状态，供前端更新会话列表/清空回复。
+      title: (result && result.title) || '',
+      refused: !!(result && result.refused),
       search_count: searchResultsCollected.length,
       search_query: searchQueriesCollected.length > 0 ? searchQueriesCollected[0] : '',
       remaining: { hour: rl.remainingHour, day: rl.remainingDay },
@@ -25721,9 +25857,19 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
         //   搜索/打开页面/页内查找都由服务端完成，答案里带 url_citation，
         //   比本地 function 工具更接近 App 的联网体验；上游拒绝时自动降级。
         web_tools: (!workModeEnabled && webSearchPref === true) ? ['search', 'read_url'] : null,
-        // 官方文档建议对外服务开启基础风控；若上游因它与 function 工具混用而 400，
-        // Responses 层会自动整体降级，聊天不会失败。
-        safety_check: !workModeEnabled && webSearchPref === true,
+        // ★ 2026-12-02：官方建议对外服务开启基础风控，常规对话也开启（不再只在联网时）。
+        //   若上游因它与其它字段组合返回 400，Responses 层会自动整体降级，聊天不会失败。
+        safety_check: true,
+        // ★ 2026-12-02：会话标题由官方免费随答案生成；前端仅在首轮新对话传 title_enabled。
+        title_enabled: req.body && req.body.title_enabled === true,
+        onTitle: function(title) {
+          if (aborted || !title) return;
+          try { writeSse(res, { type: 'title', title: String(title).slice(0, 120) }); } catch (e) {}
+        },
+        onRefusal: function(text) {
+          if (aborted) return;
+          try { writeSse(res, { type: 'refusal', text: String(text || '').slice(0, 200) }); } catch (e) {}
+        },
         // ★ 2026-11-14：本轮上传的文档以官方 file_id 引用，模型可看版面/图表/OCR；
         //   上游若拒绝 input_file，Responses 层会自动摘掉并退回本地文本解析。
         input_files: collectDeepSeekFileIds(req.body && req.body.attachments, req),
@@ -28382,6 +28528,12 @@ const aiFilesAdminAuth = function (req, res, next) {
   });
 };
 app.use('/api/agent/files', require('./deepseek-files').createDeepSeekFiles({ express, guestAiAuth, rateLimit, adminAuth: aiFilesAdminAuth }));
+// ★ 2026-12-02（用户要求）：DeepSeek 官方余额查询。
+//   管理员查站点 Key（GET /api/admin/deepseek/balance，45s 缓存），登录用户查自己的 BYOK Key
+//   （POST /api/agent/deepseek/balance，Key 仅内存转发、不落盘不打日志）。
+app.use(require('./deepseek-balance').createDeepSeekBalance({
+  express, authenticateUser, adminAuth: aiFilesAdminAuth, rateLimit
+}));
 // ★ 2026-11-14（用户要求：深入研究附件的官方解析 / 混合增强）：模块级单例，
 //   进程内缓存转写结果，同一资料在同一部署实例上重复研究不重复付费。
 //   只在本地「未读出 / 被截断」的非图片文档上触发；任何失败静默回落，不阻断研究。

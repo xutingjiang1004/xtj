@@ -225,9 +225,12 @@
         function clearReqTimer() { if (reqTimer) { clearTimeout(reqTimer); reqTimer = null; } }
         speaking = false; state('正在准备朗读，点击麦克风可打断','speech_wait');
         // 登录用户带令牌（过期会话会被续期）；访客直接用普通 fetch，走 15 天公开窗口。
+        // ★ 2026-12-02：携带用户选择的朗读音色（stella 海星女声 / tide 暗潮男声）。
+        var _voice = 'stella';
+        try { if (typeof options.getVoice === 'function') { var v = options.getVoice(); if (v === 'stella' || v === 'tide') _voice = v; } } catch (_) {}
         var reqInit = {
           method: 'POST', timeoutMs: 60000, background: true, signal: ctrl.signal,
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: chunk })
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: chunk, voice: _voice })
         };
         var ttsRequest = (global.currentUser && typeof global.xtjProtectedFetch === 'function')
           ? global.xtjProtectedFetch('/api/agent/tts', reqInit)

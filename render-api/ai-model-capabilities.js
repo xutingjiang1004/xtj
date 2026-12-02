@@ -29,6 +29,47 @@ function returnedUsage(value, previous) {
   const p=prompt===null?previous&&previous.prompt_tokens||0:prompt,c=completion===null?previous&&previous.completion_tokens||0:completion;
   return {prompt_tokens:p,completion_tokens:c,total_tokens:total===null?p+c:total};
 }
+// ★ 2026-12-02：DeepSeek 渠道优先用官方 GET /models 元数据零成本确认视觉与思考能力，
+//   避免无谓的收费对话探针。返回 null 表示不可用（密钥缺失、网络失败、元数据缺失），
+//   调用方回退原有收费探针链路。official /models 的字段见 api-docs.deepseek.com/api/list-models。
+async function probeDeepSeekModelMetadata(config, deps = {}) {
+  if (config.provider !== 'deepseek') return null;
+  const key = String(config.api_key || '').trim();
+  if (!key) return null;
+  const fetchImpl = deps.fetchImpl || fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const resp = await fetchImpl('https://api.deepseek.com/models', {
+      headers: { Authorization: 'Bearer ' + key }, signal: controller.signal
+    });
+    if (!resp.ok) return null;
+    const payload = await resp.json().catch(() => null);
+    const data = payload && Array.isArray(payload.data) ? payload.data : [];
+    const target = String(config.model || '').trim().toLowerCase();
+    const match = data.find(m => m && String(m.id || '').trim().toLowerCase() === target) || null;
+    if (!match) return null;
+    const input = Array.isArray(match.input_modalities) ? match.input_modalities.map(x => String(x).toLowerCase()) : [];
+    const effort = match.effort && Array.isArray(match.effort.supported_levels) ? match.effort.supported_levels.map(x => String(x).toLowerCase()) : [];
+    return {
+      via_metadata: true,
+      id: String(match.id || ''),
+      name: String(match.name || ''),
+      context_window: Number(match.context_window) || 0,
+      max_output_tokens: Number(match.max_output_tokens) || 0,
+      vision: input.indexOf('image') >= 0,
+      reasoning: effort.length > 0,
+      effort_levels: effort,
+      default_effort: String((match.effort && match.effort.default_level) || ''),
+      api_capabilities: match.api_capabilities || null
+    };
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function probeCapabilities(config, deps = {}) {
   const safeUrl = deps.safeUrl || assertSafeWebUrl, transport = deps.transport || requestPinnedJson;
   const safe = await safeUrl(String(config.base_url || '').trim() || ENDPOINTS[config.provider]);
@@ -65,6 +106,8 @@ async function probeCapabilities(config, deps = {}) {
       return true;
     } catch (error) { results.push({name,status:'failed',category:openRouter.isError(error) ? error.code : 'network',detail:openRouter.isError(error) ? error.message : '连接失败、超时或测试已取消'}); return false; }
   }
+  // ★ 2026-12-02：deepseek 渠道先读官方 /models 元数据（零成本）确认 vision/reasoning。
+  const meta = await probeDeepSeekModelMetadata(config, deps);
   const connected = await probe('chat', {}, data => !!(data && data.choices && data.choices[0] && typeof data.choices[0].message?.content === 'string' && data.choices[0].message.content.trim()));
   if (connected && results[0].status === 'passed') {
     await probe('tools', { tools:[{type:'function',function:{name:'xtj_model_test',description:'连通性测试，不执行任何动作',parameters:{type:'object',properties:{answer:{type:'string',enum:['OK']}},required:['answer'],additionalProperties:false}}}],
@@ -72,15 +115,21 @@ async function probeCapabilities(config, deps = {}) {
       const calls = data?.choices?.[0]?.message?.tool_calls;
       return Array.isArray(calls) && calls.some(call => { try { return call.function?.name === 'xtj_model_test' && JSON.parse(call.function.arguments).answer === 'OK'; } catch (_) { return false; } });
     });
-    await probe('vision', { messages:[{role:'user',content:[{type:'text',text:'这个纯色图片是什么颜色？只回复颜色。'},{type:'image_url',image_url:{url:RED_IMAGE}}]}] }, data => /红|\bred\b|#ff0000/i.test(String(data?.choices?.[0]?.message?.content || '')));
-    const reasonParams = config.provider === 'openrouter' ? {reasoning:{effort:'low'}} : config.provider === 'qwen' ? {enable_thinking:true,thinking_budget:128} : {reasoning_effort:'low'};
-    await probe('reasoning', {...reasonParams,max_tokens:512}, data => !!(data?.choices?.[0]?.message?.reasoning_content || data?.choices?.[0]?.message?.reasoning || Number(data?.usage?.completion_tokens_details?.reasoning_tokens) > 0));
+    if (meta) {
+      // 元数据可用：vision/reasoning 直接标记通过，不再发收费探针图片/推理请求。
+      results.push({name:'vision',status:meta.vision?'passed':'unconfirmed',via_metadata:true,detail:meta.vision?'官方 /models 声明支持图片输入':'官方 /models 未声明图片输入'});
+      results.push({name:'reasoning',status:meta.reasoning?'passed':'unconfirmed',via_metadata:true,detail:meta.reasoning?'官方 /models 声明支持思考档位：'+meta.effort_levels.join('/'):'官方 /models 未声明思考档位'});
+    } else {
+      await probe('vision', { messages:[{role:'user',content:[{type:'text',text:'这个纯色图片是什么颜色？只回复颜色。'},{type:'image_url',image_url:{url:RED_IMAGE}}]}] }, data => /红|\bred\b|#ff0000/i.test(String(data?.choices?.[0]?.message?.content || '')));
+      const reasonParams = config.provider === 'openrouter' ? {reasoning:{effort:'low'}} : config.provider === 'qwen' ? {enable_thinking:true,thinking_budget:128} : {reasoning_effort:'low'};
+      await probe('reasoning', {...reasonParams,max_tokens:512}, data => !!(data?.choices?.[0]?.message?.reasoning_content || data?.choices?.[0]?.message?.reasoning || Number(data?.usage?.completion_tokens_details?.reasoning_tokens) > 0));
+    }
     await probe('streaming', {stream:true,stream_options:{include_usage:true}}, (_, body) => {
       const packets = body.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => { try { return JSON.parse(line.slice(5)); } catch (_) { return null; } });
       return packets.some(packet => packet?.choices?.[0]?.delta?.content) && (body.includes('data: [DONE]') || packets.some(packet => packet?.choices?.[0]?.finish_reason));
     });
   } else ['tools','vision','reasoning','streaming'].forEach(name => results.push({name,status:'unconfirmed',detail:'基础对话未通过，未继续发送能力测试'}));
-  return { results, usage, tested_at:new Date().toISOString(), model:config.model };
+  return { results, usage, tested_at:new Date().toISOString(), model:config.model, ...(meta ? { model_metadata: meta } : {}) };
 }
 function installModelCapabilities(app, deps) {
   app.post('/api/agent/models/check', deps.authenticateUser, deps.rateLimit(60000,2), deps.rateLimit(3600000,20), deps.resolveReference || ((req,res,next)=>next()), async (req,res) => {
@@ -115,4 +164,4 @@ function installModelCapabilities(app, deps) {
     }
   });
 }
-module.exports = { probeCapabilities, installModelCapabilities, thinkingParameters };
+module.exports = { probeCapabilities, probeDeepSeekModelMetadata, installModelCapabilities, thinkingParameters };

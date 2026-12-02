@@ -11893,7 +11893,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var _ctxCap = sendSettings.contextManaged?256:sendSettings.thinkMax ? CONTEXT_LIMIT_MAX : CONTEXT_LIMIT_NORMAL;
       var _ctxChars = sendSettings.contextManaged?32000:sendSettings.thinkMax ? MSG_MAX_CHARS_MAX : MSG_MAX_CHARS_NORMAL;
       var hl = buildAiConversationHistory(_ctxCap, _ctxChars, userMsg, attachmentPayload,sendSettings.contextManaged);
+      // ★ 2026-12-02：首轮新对话让官方免费生成会话标题（无历史 assistant 回复时）。
+      var _titleFirst = !(hl || []).some(function(m){return m && m.role === 'assistant';});
       fetchBody = JSON.stringify({
+        title_enabled: _titleFirst,
         provider: customCfg.provider,
         conversation_id: S.conversationId,
         api_key: customCfg.api_key,
@@ -11933,7 +11936,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var _bCtxCap = sendSettings.contextManaged?256:sendSettings.thinkMax ? CONTEXT_LIMIT_MAX : CONTEXT_LIMIT_NORMAL;
       var _bCtxChars = sendSettings.contextManaged?32000:sendSettings.thinkMax ? MSG_MAX_CHARS_MAX : MSG_MAX_CHARS_NORMAL;
       var _builtinHist = buildAiConversationHistory(_bCtxCap, _bCtxChars, userMsg, attachmentPayload,sendSettings.contextManaged);
+      // ★ 2026-12-02：首轮新对话让官方免费生成会话标题。
+      var _titleFirstBuiltin = !(_builtinHist || []).some(function(m){return m && m.role === 'assistant';});
       fetchBody = JSON.stringify({
+        title_enabled: _titleFirstBuiltin,
         message: text,
         conversation_id: S.conversationId,
         // ★ 关键修复：携带历史，服务端优先使用（不再强依赖 convId 查库）
@@ -14136,7 +14142,30 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             continue;
           }
           
+          // ★ 2026-12-02：官方首轮会话标题（免费）——本地更新会话列表显示，不发额外付费请求。
+          if (evt.type === 'title') {
+            var _title = typeof evt.title === 'string' ? evt.title.trim().slice(0, 80) : '';
+            var _titleCid = streamConvId || S.conversationId;
+            if (_title && _titleCid) { try { setConversationTitleOverride(_titleCid, _title); } catch (_) {} }
+            continue;
+          }
+          // ★ 2026-12-02：内容安全拒答——清空已流式渲染的文本，替换为统一安全提示。
+          if (evt.type === 'refusal') {
+            var _refuseText = typeof evt.text === 'string' && evt.text.trim() ? evt.text.trim() : '抱歉，这个问题我无法回答，换个话题试试吧。';
+            try { if (contentRenderer) { contentRenderer.stop(); contentRenderer = null; } } catch (_) {}
+            aiContent = _refuseText;
+            doneReceived = true;
+            try {
+              if (assistantBubble) {
+                assistantBubble.textContent = '';
+                assistantBubble.classList.remove('ai-typing');
+                assistantBubble.appendChild(renderMarkdown(_refuseText));
+              }
+            } catch (_) {}
+            continue;
+          }
           if (evt.type === 'content') {
+            if (doneReceived) continue;
             var contentChunk = typeof evt.text === 'string' ? evt.text : '';
             if (!contentChunk) continue;
             // ★ 内容长度上限：防止超长回复/异常流无限累积
@@ -17430,6 +17459,8 @@ function showChatMessages() {
             '<input type="text" id="aiCmLabel" class="ai-invite-code-input ai-cm-input" placeholder="如：我的千问" autocomplete="off" spellcheck="false" maxlength="40" />' +
             '<label class="ai-invite-code-label" for="aiCmApiKey">API Key</label>' +
             '<input type="password" id="aiCmApiKey" class="ai-invite-code-input ai-cm-input" placeholder="sk-…" autocomplete="off" spellcheck="false" />' +
+            '<button type="button" class="ai-invite-modal-btn ai-cm-balance" id="aiCmBalanceBtn" hidden>查询余额</button>' +
+            '<div id="aiCmBalanceBox" class="ai-cm-balance-box" role="status" aria-live="polite"></div>' +
             '<label class="ai-invite-code-label" for="aiCmModel">模型名称（可从候选选择或手动填写）</label>' +
             '<input type="text" id="aiCmModel" class="ai-invite-code-input ai-cm-input" list="aiCmModelList" placeholder="如 qwen-plus" autocomplete="off" spellcheck="false" maxlength="64" />' +
             '<datalist id="aiCmModelList"></datalist>' +
@@ -17466,6 +17497,7 @@ function showChatMessages() {
       var capabilityAbort = null, capabilitySeq = 0;
       var modalOwner = bindAiModalIdentity(modal,function() { capabilitySeq++; if (capabilityAbort) capabilityAbort.abort(); });
       var checkBtn = modal.querySelector('#aiCmCheckBtn'), capabilityBox = modal.querySelector('#aiCmCapabilities');
+      var balanceBtn = modal.querySelector('#aiCmBalanceBtn'), balanceBox = modal.querySelector('#aiCmBalanceBox');
       function testConfig() { var managed = providerSelect.value === 'openrouter',key=apiKeyInput.value.trim(); return {provider:providerSelect.value,model:modelInput.value.trim(),api_key:managed ? undefined : key||undefined,model_uid:managed ? OPENROUTER_MODEL_UID : !key&&editingUid ? editingUid : undefined,config_revision:!key&&editingUid&&findCustomModel(editingUid)?findCustomModel(editingUid).config_revision:undefined,base_url:baseInput.value.trim()}; }
       [providerSelect,modelInput,apiKeyInput,baseInput].forEach(function(field) { field.addEventListener('input', invalidateCapability); field.addEventListener('change', invalidateCapability); });
       function invalidateCapability() { capabilitySeq++; if (capabilityAbort) capabilityAbort.abort(); checkBtn.disabled = false; checkBtn.textContent = '检测模型能力'; capabilityBox.replaceChildren(); }
@@ -17490,6 +17522,30 @@ function showChatMessages() {
         if (modelCapabilityCache.size > 40) modelCapabilityCache.delete(modelCapabilityCache.keys().next().value);
       });
 
+      // ★ 2026-12-02：BYOK 余额查询（Key 仅内存转发，不落盘）。
+      if (balanceBtn) balanceBtn.addEventListener('click', async function() {
+        var key = String(apiKeyInput.value || '').trim();
+        balanceBox.textContent = '';
+        if (!key) { balanceBox.textContent = '请先填写 DeepSeek API Key'; return; }
+        balanceBtn.disabled = true; balanceBtn.textContent = '查询中…';
+        try {
+          var r = await apiRequest('POST', '/deepseek/balance', { api_key: key }, { timeoutMs: 20000 });
+          if (!modalOwner.current()) return;
+          if (!r || !r.ok || !r.data || !r.data.ok) {
+            balanceBox.textContent = describeError(r, '余额查询失败');
+            return;
+          }
+          var infos = (r.data.balance_infos || []).map(function(bi) {
+            return (bi.currency || '') + '：总额 ' + (bi.total_balance || '0') + ' · 赠金 ' + (bi.granted_balance || '0') + ' · 充值 ' + (bi.topped_up_balance || '0');
+          }).join('\n');
+          balanceBox.textContent = (r.data.is_available ? '可正常使用' : '余额不足') + (infos ? '\n' + infos : '');
+        } catch (e) {
+          balanceBox.textContent = '余额查询失败，请稍后重试';
+        } finally {
+          balanceBtn.disabled = false; balanceBtn.textContent = '查询余额';
+        }
+      });
+
       function currentProvider() {
         var key = providerSelect.value;
         for (var i = 0; i < CUSTOM_MODEL_PROVIDERS.length; i++) {
@@ -17506,6 +17562,8 @@ function showChatMessages() {
         var p = currentProvider();
         var isCustom = !!(p && p.key === 'custom');
         var managed = !!(p && p.key === 'openrouter');
+        // ★ 2026-12-02：DeepSeek 自定义 Key 支持查询个人余额。
+        if (balanceBtn) balanceBtn.hidden = !(p && p.key === 'deepseek');
         apiKeyInput.disabled = managed; modelInput.readOnly = managed; baseInput.readOnly = managed; labelInput.disabled = managed;
         var providerNote = modal.querySelector('#aiCmProviderNote');
         providerNote.hidden = !managed;
@@ -18218,6 +18276,13 @@ function showChatMessages() {
     voiceStatus.hidden = true;
     var voiceIcon=el('span',{class:'ai-voice-state-icon','aria-hidden':'true'}),voiceProgress=el('progress',{class:'ai-voice-progress',max:'100','aria-label':'语音模型文件准备进度'});voiceProgress.hidden=true;voiceStatus.appendChild(voiceIcon);voiceStatus.appendChild(voiceProgress);
     var voiceConfirm=el('input',{type:'checkbox','aria-label':'语音发送前确认'});voiceConfirm.checked=scopedStorageGet('xtj_ai_voice_confirm')==='true';var confirmLabel=el('label',{class:'ai-voice-confirm'});confirmLabel.appendChild(voiceConfirm);confirmLabel.appendChild(document.createTextNode('发送前确认'));voiceStatus.appendChild(confirmLabel);voiceConfirm.addEventListener('change',function(){try{localStorage.setItem('xtj_ai_voice_confirm__'+aiStorageScopeName(),String(voiceConfirm.checked));}catch(_){}});
+    // ★ 2026-12-02：朗读音色切换（海星女声 stella / 暗潮男声 tide），持久化到本地。
+    var voiceSelect = el('select',{class:'ai-voice-voice-select','aria-label':'朗读音色'});
+    [['stella','海星·女声'],['tide','暗潮·男声']].forEach(function(pair){var opt=el('option',{value:pair[0],text:pair[1]});voiceSelect.appendChild(opt);});
+    voiceSelect.value = scopedStorageGet('xtj_ai_tts_voice') === 'tide' ? 'tide' : 'stella';
+    voiceSelect.addEventListener('change',function(){scopedStorageSet('xtj_ai_tts_voice',voiceSelect.value);});
+    var voiceVoiceLabel = el('label',{class:'ai-voice-voice'}); voiceVoiceLabel.appendChild(document.createTextNode('音色 ')); voiceVoiceLabel.appendChild(voiceSelect);
+    voiceStatus.appendChild(voiceVoiceLabel);
     var voiceLabel = el('span'), stopVoiceBtn = el('button',{type:'button',class:'ai-msg-act',text:'停止朗读'});
     stopVoiceBtn.hidden = true; voiceStatus.appendChild(voiceLabel); voiceStatus.appendChild(stopVoiceBtn);
     var voiceModeBtn = el('button',{type:'button',class:'ai-panel-row ai-voice-mode',role:'switch','aria-checked':'false','aria-label':'语音对话'});
@@ -18229,6 +18294,8 @@ function showChatMessages() {
       current:function(owner) { return S.active && input.isConnected && voiceLifecycle === S.lifecycleId && customModelIdentityCurrent(owner); },
       draft:function() { return input.value || ''; },
       confirmBeforeSend:function(){return voiceConfirm.checked;},
+      // ★ 2026-12-02：朗读音色（持久化到本地，stella 海星女声 / tide 暗潮男声）。
+      getVoice:function() { var v = scopedStorageGet('xtj_ai_tts_voice'); return v === 'tide' ? 'tide' : 'stella'; },
       onTranscript:function(text) { input.value = text; autoresize(); },
       onSend:function() { doSend(); },
       onInterrupt:function() { if (S.sending) interruptCurrentChat(); },

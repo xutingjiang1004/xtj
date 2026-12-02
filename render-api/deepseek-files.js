@@ -20,6 +20,17 @@ const FILES_URL = 'https://api.deepseek.com/files';
 const MAX_BYTES = 32 * 1024 * 1024;       // 单文件上限（官方 100MiB，这里控制内存与代理超时）
 const BODY_LIMIT = '50mb';                 // base64 约为原始大小的 4/3
 const DEFAULT_TIMEOUT_MS = 120000;         // 上传 + 解析，官方解析上限 120s
+// ★ 2026-12-02：官方 expires_after，避免文件永久堆积触达账号 25GiB / 10,000 文件配额。
+//   官方范围 3600~2592000 秒（1 小时~30 天）；默认 30 天，可通过 env 关闭（设为 0）。
+const DEFAULT_EXPIRES_SECONDS = 30 * 24 * 3600;
+function expiresAfterSeconds(env) {
+  const raw = env && env.DEEPSEEK_FILES_EXPIRES_SECONDS;
+  if (raw == null || raw === '') return DEFAULT_EXPIRES_SECONDS;
+  if (String(raw) === '0' || String(raw).toLowerCase() === 'never') return 0;
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return DEFAULT_EXPIRES_SECONDS;
+  return Math.max(3600, Math.min(2592000, n));
+}
 
 const LAYOUT_EXTS = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx']);
 const USER_DATA_EXTS = new Set([
@@ -110,9 +121,20 @@ function createDeepSeekFiles({
     if (!decoded) return res.status(400).json({ ok: false, code: 'invalid_file_data', error: '文件数据无效或超过 32MB' });
 
     // ★ 官方要求：purpose 必须在 file 之前，否则返回 400。
+    // ★ 2026-12-02：管理员可通过 body.purpose 在纯文本(text_recognition)与图文混排(rich_layout_recognition)
+    //   之间选择；未传时沿用 purposeFor 的扩展名推断。
+    if (LAYOUT_EXTS.has(extOf(filename)) && (body.purpose === 'text_recognition' || body.purpose === 'rich_layout_recognition')) {
+      pick.purpose = body.purpose;
+    }
     const form = new FormData();
     form.append('purpose', pick.purpose);
     form.append('file', new Blob([decoded.buffer], { type: decoded.mime || 'application/octet-stream' }), filename);
+    // 官方 expires_after[anchor]=created_at + expires_after[seconds]，两者必须同时出现。
+    const expires = expiresAfterSeconds(env);
+    if (expires >= 3600 && expires <= 2592000) {
+      form.append('expires_after[anchor]', 'created_at');
+      form.append('expires_after[seconds]', String(expires));
+    }
 
     let resp;
     try {
@@ -161,8 +183,61 @@ function createDeepSeekFiles({
       file_id: fileId,
       purpose: pick.purpose,
       filename,
-      bytes: decoded.buffer.length
+      bytes: decoded.buffer.length,
+      expires_after_seconds: expires >= 3600 ? expires : null
     });
+  });
+
+  // ★ 2026-12-02：管理员文件巡检 —— 列出账号下已解析文件（官方 GET /files）。
+  //   query: limit(1-1000) / after(游标) / order(asc|desc) / purpose。
+  router.get('/list', deleteGuard, rateLimit(60000, 20), async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const s = settings(env);
+    if (!s.enabled) return res.status(503).json({ ok: false, code: 'files_unconfigured', error: '文件解析服务未配置' });
+    const q = new URLSearchParams();
+    const limit = Math.max(1, Math.min(1000, Math.floor(Number(req.query.limit) || 100)));
+    q.set('limit', String(limit));
+    if (req.query.after && /^file-api-[A-Za-z0-9_-]+$/.test(String(req.query.after))) q.set('after', String(req.query.after));
+    if (req.query.order === 'asc' || req.query.order === 'desc') q.set('order', req.query.order);
+    if (['user_data', 'text_recognition', 'rich_layout_recognition'].indexOf(req.query.purpose) >= 0) q.set('purpose', String(req.query.purpose));
+    try {
+      const resp = await fetchImpl(FILES_URL + '?' + q.toString(), {
+        method: 'GET', headers: { Authorization: 'Bearer ' + s.key }, signal: AbortSignal.timeout(15000)
+      });
+      const payload = await resp.json().catch(() => null);
+      if (!resp.ok) return res.status(502).json({ ok: false, code: 'files_list_failed', error: '文件列表查询失败，请稍后重试' });
+      const data = Array.isArray(payload && payload.data) ? payload.data : [];
+      return res.json({
+        ok: true,
+        files: data.map(function (f) {
+          return { id: f.id, filename: f.filename, bytes: f.bytes, purpose: f.purpose, created_at: f.created_at, expires_at: f.expires_at || null };
+        }),
+        first_id: payload.first_id || null,
+        last_id: payload.last_id || null,
+        has_more: payload.has_more === true
+      });
+    } catch (_) {
+      return res.status(502).json({ ok: false, error: '文件列表查询失败，请稍后重试' });
+    }
+  });
+
+  // ★ 2026-12-02：查询单个文件元信息（官方 GET /files/{file_id}）。
+  router.get('/:fileId/meta', deleteGuard, rateLimit(60000, 20), async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const s = settings(env);
+    if (!s.enabled) return res.status(503).json({ ok: false, code: 'files_unconfigured', error: '文件解析服务未配置' });
+    const fileId = String(req.params.fileId || '');
+    if (!/^file-api-[A-Za-z0-9_-]+$/.test(fileId)) return res.status(400).json({ ok: false, error: '文件标识无效' });
+    try {
+      const resp = await fetchImpl(FILES_URL + '/' + encodeURIComponent(fileId), {
+        method: 'GET', headers: { Authorization: 'Bearer ' + s.key }, signal: AbortSignal.timeout(15000)
+      });
+      const payload = await resp.json().catch(() => null);
+      if (!resp.ok) return res.status(502).json({ ok: false, code: 'files_meta_failed', error: '文件信息查询失败' });
+      return res.json({ ok: true, file: { id: payload.id, filename: payload.filename, bytes: payload.bytes, purpose: payload.purpose, created_at: payload.created_at, expires_at: payload.expires_at || null } });
+    } catch (_) {
+      return res.status(502).json({ ok: false, error: '文件信息查询失败' });
+    }
   });
 
   // 运维用：删除某个已解析文件。前端不会主动调用（会话历史里的 file_id 需要长期可用）。
@@ -197,6 +272,8 @@ module.exports = {
   safeFilename,
   decodeDataUrl,
   upstreamMessage,
+  expiresAfterSeconds,
+  DEFAULT_EXPIRES_SECONDS,
   FILES_URL,
   MAX_BYTES,
   BODY_LIMIT

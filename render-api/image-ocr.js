@@ -17,6 +17,69 @@ var OCR_MAX_INPUT_BYTES = 6 * 1024 * 1024;
 var OCR_TIMEOUT_MS = 20000;
 var OCR_TEXT_MAX = 8000;
 
+// ★ 2026-12-02：DeepSeek 官方独立 OCR 优先通道。
+//   POST https://api.deepseek.com/v1/tools/ocr，multipart，purpose 必须排在 file 之前。
+//   逐页识别结果里的 <｜ref｜>/<｜box｜> 坐标标记必须清洗，避免污染纯文本展示。
+//   未配置 DEEPSEEK_API_KEY 或 DEEPSEEK_OCR_ENABLED=false 时自动只用 OCR.space（旧行为）。
+var DEEPSEEK_OCR_URL = 'https://api.deepseek.com/v1/tools/ocr';
+
+function deepseekOcrSettings(env) {
+  env = env || process.env;
+  var key = String(env.DEEPSEEK_API_KEY || '').trim();
+  var enabled = !!key && String(env.DEEPSEEK_OCR_ENABLED || '') !== 'false';
+  var purpose = String(env.DEEPSEEK_OCR_PURPOSE || 'text_recognition');
+  if (purpose !== 'text_recognition' && purpose !== 'rich_layout_recognition') purpose = 'text_recognition';
+  return { key: key, enabled: enabled, purpose: purpose };
+}
+
+/** 清洗官方逐页文本里的 <｜ref｜>xxx<｜/ref｜><｜box｜>[[...]]<｜/box｜> 坐标标记，只留纯文字。 */
+function stripOcrMarkers(text) {
+  return String(text == null ? '' : text)
+    .replace(/<｜box｜>[\s\S]*?<｜\/box｜>/g, '')
+    .replace(/<｜ref｜>([\s\S]*?)<｜\/ref｜>/g, '$1')
+    .replace(/<｜[^｜]*｜>/g, '');
+}
+
+/** 用 fetch + FormData 调官方 OCR，返回 { text, provider, chars, page_count } 或 { error }。 */
+async function deepseekOcr(buffer, mimeType, fileName, deps) {
+  deps = deps || {};
+  var s = deepseekOcrSettings(deps.env);
+  if (!s.enabled) return { text: '', provider: 'none', error: 'DeepSeek OCR 未配置', chars: 0 };
+  var fetchImpl = deps.fetchImpl || fetch;
+  var controller = new AbortController();
+  var timer = setTimeout(function () { controller.abort(); }, deps.timeoutMs || OCR_TIMEOUT_MS);
+  try {
+    var form = new FormData();
+    // 官方硬性要求：purpose 必须在 file 之前。
+    form.append('purpose', s.purpose);
+    form.append('file', new Blob([buffer], { type: mimeType || 'image/jpeg' }), fileName || 'image.jpg');
+    var resp = await fetchImpl(DEEPSEEK_OCR_URL, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + s.key },
+      body: form,
+      signal: controller.signal
+    });
+    var raw = await resp.text();
+    var data = null;
+    try { data = JSON.parse(raw.replace(/^\s+/, '')); } catch (_) {}
+    if (!resp.ok || (data && data.error)) {
+      var msg = data && data.error && data.error.message ? String(data.error.message) : ('HTTP ' + resp.status);
+      return { text: '', provider: 'deepseek', error: 'DeepSeek OCR 失败：' + msg.slice(0, 160), chars: 0 };
+    }
+    var pages = (data && data.pages) || [];
+    var chunks = [];
+    for (var i = 0; i < pages.length; i++) {
+      var t = stripOcrMarkers(pages[i] && pages[i].text);
+      if (t && String(t).trim()) chunks.push(String(t).trim());
+    }
+    var text = normalizeOcrText(chunks.join('\n')).slice(0, OCR_TEXT_MAX);
+    if (!text) return { text: '', provider: 'deepseek', error: '未识别到文字', chars: 0, page_count: pages.length };
+    return { text: text, provider: 'deepseek', chars: text.length, page_count: pages.length, engine: s.purpose, finish_reasons: pages.map(function (p) { return p && p.finish_reason; }) };
+  } catch (e) {
+    return { text: '', provider: 'deepseek', error: (e && e.message) || 'DeepSeek OCR 请求失败', chars: 0 };
+  } finally { clearTimeout(timer); }
+}
+
 /**
  * OCR 常把中文竖排/识别噪点拆成「一字一行」。合并单字行，避免前端卡版式崩坏。
  */
@@ -160,6 +223,14 @@ async function ocrImageBuffer(buffer, mimeType, fileName, deps) {
     workBuf = buffer;
   }
 
+  // ★ 2026-12-02：优先走 DeepSeek 官方 OCR，成功直接返回；失败静默回退 OCR.space。
+  var ds = deepseekOcrSettings(deps.env);
+  if (ds.enabled) {
+    var dsResult = await deepseekOcr(workBuf, mime, fileName || 'image.jpg', { env: deps.env, fetchImpl: deps.fetchImpl });
+    if (dsResult && dsResult.text) return dsResult;
+    // 失败不返回错误，继续走下面的 OCR.space 兜底，保证识别链路不中断。
+  }
+
   var dataUrl = 'data:' + mime + ';base64,' + workBuf.toString('base64');
   var apiKey = String(process.env.OCR_SPACE_API_KEY || process.env.OCRSPACE_API_KEY || '').trim();
   if (!apiKey) {
@@ -232,5 +303,9 @@ async function ocrImageBuffer(buffer, mimeType, fileName, deps) {
 module.exports = {
   ocrImageBuffer: ocrImageBuffer,
   normalizeOcrText: normalizeOcrText,
+  stripOcrMarkers: stripOcrMarkers,
+  deepseekOcr: deepseekOcr,
+  deepseekOcrSettings: deepseekOcrSettings,
+  DEEPSEEK_OCR_URL: DEEPSEEK_OCR_URL,
   OCR_MAX_INPUT_BYTES: OCR_MAX_INPUT_BYTES
 };

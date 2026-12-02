@@ -47,7 +47,9 @@ test('speakableText: 去掉代码块、表格与链接地址，只留可读文�
   assert.ok(text.includes('这里'));
   assert.ok(text.includes('加粗'));
   assert.ok(!/\s{2,}/.test(text));
-  assert.equal(speakableText('字'.repeat(3000)).length, 2000);
+  // 2026-12-02：官方上限放宽到 10000 计费字符，中文按 2 计，默认裁剪 9000 → 4500 字。
+  assert.equal(speakableText('字'.repeat(3000)).length, 3000);
+  assert.equal(speakableText('字'.repeat(6000)).length, 4500);
 });
 
 test('normalizeVoice: 只接受官方音色，其余回落第一个', () => {
@@ -59,26 +61,35 @@ test('normalizeVoice: 只接受官方音色，其余回落第一个', () => {
 
 test('未配置：status 明确不可用，朗读请求直接 503 且不调上游', async t => {
   const s = await start({}, () => { throw new Error('must not be called'); }); t.after(s.close);
-  assert.deepEqual(await (await fetch(s.base + '/status')).json(), { ok: true, available: false, voices: ['stella', 'tide'], sample_rate: 24000 });
+  assert.deepEqual(await (await fetch(s.base + '/status')).json(), { ok: true, available: false, voices: ['stella', 'tide'], sample_rate: 24000, format: 'wav' });
   const r = await fetch(s.base, post({ text: '你好' }));
   assert.equal(r.status, 503); assert.equal((await r.json()).code, 'tts_unconfigured');
   assert.equal(s.calls.length, 0);
 });
 
-test('成功：按官方参数请求 TTS，并把裸 PCM 包成可播放的 WAV 返回', async t => {
-  const pcm = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
-  const s = await start({ DEEPSEEK_API_KEY: 'k-1' }, async () => new Response(pcm, { status: 200 })); t.after(s.close);
+test('成功：按官方 format=wav 请求 TTS，并把上游音频流原样透传（不拼 WAV 头）', async t => {
+  // 上游直接给 WAV（含标准头），代理逐块透传，不再手动拼 44 字节头。
+  const wav = Buffer.concat([Buffer.from('RIFF____WAVEfmt data'), Buffer.from([1, 2, 3, 4, 5, 6, 7, 8])]);
+  const s = await start({ DEEPSEEK_API_KEY: 'k-1' }, async () => new Response(wav, { status: 200 })); t.after(s.close);
   const r = await fetch(s.base, post({ text: '你好 **世界**', voice: 'tide' }));
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('content-type'), 'audio/wav');
   const body = Buffer.from(await r.arrayBuffer());
-  assert.equal(body.length, pcm.length + 44);
+  assert.deepEqual(body, wav);            // 流式透传：字节完全一致
   assert.equal(body.toString('ascii', 0, 4), 'RIFF');
-  assert.deepEqual(body.subarray(44), pcm);
   assert.equal(s.calls.length, 1);
   assert.equal(s.calls[0].url, 'https://api.deepseek.com/v1/tools/tts');
   assert.equal(s.calls[0].init.headers.Authorization, 'Bearer k-1');
-  assert.deepEqual(JSON.parse(s.calls[0].init.body), { text: '你好 世界', voice_id: 'tide', format: 'pcm', filter_markdown: true });
+  assert.deepEqual(JSON.parse(s.calls[0].init.body), { text: '你好 世界', voice_id: 'tide', format: 'wav', filter_markdown: true });
+});
+
+test('400 内容审核：透传为 tts_content_risk，不可重试', async t => {
+  const s = await start({ DEEPSEEK_API_KEY: 'k' }, async () => new Response('Content Exists Risk', { status: 400 })); t.after(s.close);
+  const r = await fetch(s.base, post({ text: '你好' }));
+  assert.equal(r.status, 400);
+  const d = await r.json();
+  assert.equal(d.code, 'tts_content_risk');
+  assert.equal(d.retryable, false);
 });
 
 test('空文本：不请求上游，返回 400', async t => {
