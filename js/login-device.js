@@ -39,6 +39,8 @@
 
     // 精确位置只能由用户主动开启。浏览器会显示系统权限提示；拒绝后不重试或绕过。
     var locationWatchId = null;
+    var locationShareGen = 0;
+    var locationSharePending = false;
     var lastLocationSentAt = 0;
     var lastLocationPoint = null;
     var locationSentForPage = false;
@@ -49,6 +51,8 @@
         }
     }
     function stopLocationSharing(statusText) {
+        locationShareGen++;
+        locationSharePending = false;
         if (locationWatchId !== null && navigator.geolocation) {
             try { navigator.geolocation.clearWatch(locationWatchId); } catch (e) {}
         }
@@ -155,7 +159,8 @@
             setLocationStatus('服务端返回坐标与提交不一致，点击重试');
             return;
         }
-        // 所有验证通过，locationSentForPage已在函数开头设置，无需重复
+        // 所有验证通过，仅在同代会话且未被中途关闭时持久化开启标记
+        if (identity && typeof identity.gen === 'number' && identity.gen !== locationShareGen) return;
         try { window.safeStorage.set('xtj_location_sharing_enabled', '1'); window.safeStorage.set('xtj_location_sharing_owner', identity.owner); } catch (e) {}
         var resolutionStatus = data.resolution_status || 'pending';
         var accuracyText = Math.round(Number(coords.accuracy) || 0) + ' 米';
@@ -177,26 +182,31 @@
         var identity = locationIdentity();
         if (!identity.owner) { setLocationStatus('请先登录后再共享位置'); return; }
         if (!window.isSecureContext || !navigator.geolocation) { stopLocationSharing('当前浏览器不支持安全定位'); return; }
-        if (locationWatchId !== null) return;
+        if (locationWatchId !== null || locationSharePending) return;
+        var myGen = ++locationShareGen;
+        identity.gen = myGen;
+        locationSharePending = true;
         locationSentForPage = false;
         setLocationStatus('正在请求系统定位权限…');
         navigator.geolocation.getCurrentPosition(async function(position) {
-            if (!locationIdentityCurrent(identity)) return;
+            locationSharePending = false;
+            if (myGen !== locationShareGen || !locationIdentityCurrent(identity)) return;
             try { await sendPreciseLocation(position, 'manual', identity); }
-            catch (_) { if (locationIdentityCurrent(identity)) setLocationStatus('位置上传失败，点击重试'); }
-            if (!locationIdentityCurrent(identity)) return;
+            catch (_) { if (myGen === locationShareGen && locationIdentityCurrent(identity)) setLocationStatus('位置上传失败，点击重试'); }
+            if (myGen !== locationShareGen || !locationIdentityCurrent(identity)) return;
             locationWatchId = navigator.geolocation.watchPosition(function(pos) {
-                if (!locationIdentityCurrent(identity)) return;
-                sendPreciseLocation(pos, 'watch_update', identity).catch(function(err) { if (locationIdentityCurrent(identity)) console.warn('[XTJ-LOC]', err); });
+                if (myGen !== locationShareGen || !locationIdentityCurrent(identity)) return;
+                sendPreciseLocation(pos, 'watch_update', identity).catch(function(err) { if (myGen === locationShareGen && locationIdentityCurrent(identity)) console.warn('[XTJ-LOC]', err); });
             }, function(error) {
-                if (!locationIdentityCurrent(identity)) return;
+                if (myGen !== locationShareGen || !locationIdentityCurrent(identity)) return;
                 if (error && error.code === 1) {
                     try { window.safeStorage.remove('xtj_location_sharing_enabled'); window.safeStorage.remove('xtj_location_sharing_owner'); } catch (_) {}
                     stopLocationSharing('定位权限已拒绝');
                 } else setLocationStatus('定位失败，请重试');
             }, { enableHighAccuracy: true, timeout: 30000, maximumAge: 60000 });
         }, function(error) {
-            if (!locationIdentityCurrent(identity)) return;
+            locationSharePending = false;
+            if (myGen !== locationShareGen || !locationIdentityCurrent(identity)) return;
             stopLocationSharing(error && error.code === 1 ? '定位权限已拒绝' : '定位失败，请重试');
         }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
     };

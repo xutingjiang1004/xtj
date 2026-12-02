@@ -23,9 +23,15 @@ function createBodyBudget(options) {
   function middleware(req, res, next) {
     const header = String(req.headers['content-length'] || '');
     const declared = /^\d+$/.test(header) ? Number(header) : NaN;
-    // 没有声明长度（分块传输）时按解析上限预留，不能让它绕过预算。
-    const bytes = Number.isSafeInteger(declared) ? declared : parserLimit;
-    if (bytes <= SMALL_BODY_BYTES) return next();
+    const encoding = String(req.headers['content-encoding'] || '').trim().toLowerCase();
+    const isCompressed = !!encoding && encoding !== 'identity';
+    // 没有声明长度（分块传输）或存在 Content-Encoding 压缩时按保守上界预留，
+    // 防止高压缩比 gzip/br 绕过 <=1MB 免检闸把解压内存打爆。
+    let bytes = Number.isSafeInteger(declared) ? declared : parserLimit;
+    if (isCompressed) {
+      bytes = Number.isSafeInteger(declared) ? Math.min(parserLimit, Math.max(declared * 10, SMALL_BODY_BYTES + 1)) : parserLimit;
+    }
+    if (!isCompressed && bytes <= SMALL_BODY_BYTES) return next();
     if (reserved + bytes > maxBytes) {
       res.set('Retry-After', '5');
       return res.status(429).json({ ok: false, code: 'ai_body_busy', retryable: true, retry_after: 5, error: '服务器正在处理其他大文件请求，请稍后再试' });

@@ -2041,21 +2041,26 @@
   function animatePreviewClose(){
     var root=overlay(),wrap=wrapper();if(!root||!root.classList.contains('active')||motionClosing)return;
     cancelPreviewMotion();cancelNavigation();motionClosing=true;closePhotoInfoInternal(true);
-    // Stop navigation before measuring the current photograph's return target.
-    var track=slideTrack();if(track&&track._ppAnimationCleanup)track._ppAnimationCleanup();
-    syncTrackTransform(0,false);
-    var origin=originForCurrent(),to=origin?motionTransform(origin):'scale(.98)';
-    var from=getComputedStyle(previewImage()).transform;
-    state.scale=1;state.tx=0;state.ty=0;state.rotation=0;applyImageTransform(false);
-    var closeImg=previewImage();if(closeImg)syncPreviewImageFit(closeImg);
-    if(reducedMotion()||!wrap||!wrap.animate){forceClosePhotoPreview();return;}
-    root.classList.add('pp-transition-closing','pp-motion-active');var token=motionEpoch;
-    motionAnimations=[wrap.animate([{transform:from,opacity:1},{transform:to,opacity:.3}],{duration:240,easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'}),root.animate([{opacity:getComputedStyle(root).opacity},{opacity:0}],{duration:240,easing:'ease-in',fill:'forwards'})];
-    // S1(2026-11-06): animation.finished 在动画被取消、页面隐藏或进 bfcache 时会 reject，
-    // 原来的空 catch 会让 overlay 永久停在 pp-transition-closing 半关闭态（全屏遮罩锁死页面）。
-    // 注册一次 520ms 强制收尾兜底；forceClosePhotoPreview 内部会清掉这个定时器。
-    scheduleCloseFallback(520);
-    Promise.all(motionAnimations.map(function(animation){return animation.finished;})).then(function(){if(token===motionEpoch)forceClosePhotoPreview();}).catch(function(){if(motionClosing&&token===motionEpoch)forceClosePhotoPreview();});
+    try {
+      // Stop navigation before measuring the current photograph's return target.
+      var track=slideTrack();if(track&&track._ppAnimationCleanup)track._ppAnimationCleanup();
+      syncTrackTransform(0,false);
+      var origin=originForCurrent(),to=origin?motionTransform(origin):'scale(.98)';
+      var curImg=previewImage();
+      var from=curImg?getComputedStyle(curImg).transform:'none';
+      state.scale=1;state.tx=0;state.ty=0;state.rotation=0;applyImageTransform(false);
+      var closeImg=previewImage();if(closeImg)syncPreviewImageFit(closeImg);
+      if(reducedMotion()||!wrap||!wrap.animate){forceClosePhotoPreview();return;}
+      root.classList.add('pp-transition-closing','pp-motion-active');var token=motionEpoch;
+      motionAnimations=[wrap.animate([{transform:from,opacity:1},{transform:to,opacity:.3}],{duration:240,easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'}),root.animate([{opacity:getComputedStyle(root).opacity},{opacity:0}],{duration:240,easing:'ease-in',fill:'forwards'})];
+      // S1(2026-11-06): animation.finished 在动画被取消、页面隐藏或进 bfcache 时会 reject，
+      // 原来的空 catch 会让 overlay 永久停在 pp-transition-closing 半关闭态（全屏遮罩锁死页面）。
+      // 注册一次 520ms 强制收尾兜底；forceClosePhotoPreview 内部会清掉这个定时器。
+      scheduleCloseFallback(520);
+      Promise.all(motionAnimations.map(function(animation){return animation.finished;})).then(function(){if(token===motionEpoch)forceClosePhotoPreview();}).catch(function(){if(motionClosing&&token===motionEpoch)forceClosePhotoPreview();});
+    } catch (_) {
+      forceClosePhotoPreview();
+    }
   }
 
   window.showPhotoInfo = function () {

@@ -420,7 +420,7 @@ async function fetchSafeWebPage(rawUrl, options) {
   //   （内网/元数据地址）。fetchViaJinaReader 只校验 r.jina.ai 自身、不校验目标 URL，
   //   若不复查，黑名单目标会经公共代理整体绕过 assertSafeWebUrl 的内网判定。
   //   兜底前对目标做与直接路径同等的校验，命中黑名单则保留原始错误。
-  if (options.allowJinaFallback !== false) {
+  if (options.allowJinaFallback !== false && !(directErr && directErr.ssrfBlocked)) {
     if (externalSignal && externalSignal.aborted) throw new Error('请求已取消');
     try {
       await assertSafeWebUrl(current, lookupImpl);
@@ -457,15 +457,39 @@ async function fetchSafeWebPage(rawUrl, options) {
  * 直接抓取（含重定向）的内部实现，被 fetchSafeWebPage 调用。
  * 抽出来是为了让外层能在整体失败后走 Jina 兜底。
  */
+function stripCrossOriginSensitiveHeaders(headers, fromOrigin, toOrigin) {
+  var src = headers && typeof headers === 'object' ? headers : {};
+  if (!fromOrigin || fromOrigin === toOrigin) return src;
+  var out = {};
+  Object.keys(src).forEach(function(k) {
+    var lk = String(k).toLowerCase();
+    if (lk === 'authorization' || lk === 'cookie' || lk === 'proxy-authorization') return;
+    out[k] = src[k];
+  });
+  return out;
+}
+
 async function fetchSafeWebPageDirect(current, options) {
   var lookupImpl = options.lookupImpl || defaultDnsLookup;
   var maxBytes = options.maxBytes || WEB_MAX_BYTES;
   var timeoutMs = options.timeoutMs || WEB_TIMEOUT_MS;
   var externalSignal = options.signal || null;
+  var reqHeaders = options.headers || {};
+  var prevOrigin = '';
 
   for (var redirect = 0; redirect <= WEB_MAX_REDIRECTS; redirect++) {
-    var safeTarget = await assertSafeWebUrl(current, lookupImpl);
+    var safeTarget;
+    try {
+      safeTarget = await assertSafeWebUrl(current, lookupImpl);
+    } catch (safeErr) {
+      if (safeErr && typeof safeErr === 'object') safeErr.ssrfBlocked = true;
+      throw safeErr;
+    }
     var parsed = safeTarget.parsed;
+    if (prevOrigin && parsed.origin !== prevOrigin) {
+      reqHeaders = stripCrossOriginSensitiveHeaders(reqHeaders, prevOrigin, parsed.origin);
+    }
+    prevOrigin = parsed.origin;
     var response;
     try {
       response = await requestPinnedHttps(
@@ -473,7 +497,7 @@ async function fetchSafeWebPageDirect(current, options) {
         safeTarget.addresses,
         maxBytes,
         timeoutMs,
-        options.headers || {},
+        reqHeaders,
         externalSignal
       );
     } catch (err) {
@@ -606,6 +630,8 @@ async function fetchSafeRedirectBuffer(rawUrl, options) {
   var maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : 16 * 1024 * 1024;
   var maxRedirects = Math.min(5, Math.max(0, options.maxRedirects == null ? 3 : Number(options.maxRedirects)));
   var signal = options.signal;
+  var reqHeaders = Object.assign({}, options.headers || {}, { 'Accept-Encoding': 'identity' });
+  var prevOrigin = '';
   for (var hop = 0; hop <= maxRedirects; hop++) {
     if (signal && signal.aborted) throw new Error('请求已取消');
     var safe;
@@ -614,12 +640,16 @@ async function fetchSafeRedirectBuffer(rawUrl, options) {
       if (parsed.protocol !== 'https:') throw new Error('仅支持 HTTPS 图片地址');
       safe = await assertSafeWebUrl(current, options.lookupImpl);
     } catch (error) { error.code = 'IMAGE_UPSTREAM_BLOCKED'; throw error; }
+    if (prevOrigin && safe.parsed.origin !== prevOrigin) {
+      reqHeaders = stripCrossOriginSensitiveHeaders(reqHeaders, prevOrigin, safe.parsed.origin);
+    }
+    prevOrigin = safe.parsed.origin;
     if (signal && signal.aborted) throw new Error('请求已取消');
     var response;
     try {
       response = await requestPinnedHttps(safe.parsed, safe.addresses, maxBytes,
         options.timeoutMs || 45000,
-        Object.assign({}, options.headers || {}, { 'Accept-Encoding': 'identity' }), signal);
+        reqHeaders, signal);
     } catch (error) {
       if (/超过大小限制/.test(error.message || '')) error.code = 'IMAGE_TOO_LARGE';
       throw error;
@@ -799,7 +829,10 @@ function requestPinnedJson(parsedUrl, addresses, opts) {
   if (opts.body !== undefined && opts.body !== null) {
     bodyBuf = Buffer.isBuffer(opts.body) ? opts.body : Buffer.from(String(opts.body), 'utf8');
   }
-  return new Promise(function(resolve, reject) {
+  return new Promise(function(resolveRaw, rejectRaw) {
+    var deadline = null;
+    function resolve(value) { clearTimeout(deadline); resolveRaw(value); }
+    function reject(error) { clearTimeout(deadline); rejectRaw(error); }
     var chunks = [];
     var total = 0;
     var settled = false;
@@ -890,6 +923,14 @@ function requestPinnedJson(parsedUrl, addresses, opts) {
     request.setTimeout(timeoutMs, function() {
       request.destroy(new Error('请求超时'));
     });
+    deadline = setTimeout(function() {
+      if (settled) return;
+      settled = true;
+      cleanupExternalAbort();
+      try { request.destroy(new Error('请求超时')); } catch (_) {}
+      reject(new Error('请求超时'));
+    }, timeoutMs);
+    if (deadline.unref) deadline.unref();
     request.on('error', function(err) {
       if (!settled) {
         settled = true;

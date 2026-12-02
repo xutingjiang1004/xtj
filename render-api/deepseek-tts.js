@@ -106,31 +106,63 @@ function createDeepSeekTts({ express, guestAiAuth, rateLimit, env = process.env,
         signal: controller.signal
       });
       if (!upstream.ok) {
+        try { if (upstream.body && typeof upstream.body.cancel === 'function') upstream.body.cancel().catch(() => {}); } catch (_) {}
         const mapped = upstreamError(upstream.status);
         console.warn('[TTS] upstream status ' + upstream.status);
         return res.status(mapped.status).json({ ok: false, code: mapped.code, error: mapped.error, retryable: upstream.status !== 400 });
       }
-      // 官方 format=wav 直接流式透传：拿到 reader 后逐块写回，首字即达，无全量内存拼接。
-      res.setHeader('Content-Type', 'audio/wav');
-      res.setHeader('Cache-Control', 'no-store');
+      // 官方 format=wav 直接流式透传：拿到首个非空音频块后再写 audio/wav 响应头，
+      // 避免空流或失败时把 JSON 错误体标成 audio/wav；写入遵循背压。
       if (!upstream.body || !upstream.body.getReader) {
         const buf = Buffer.from(await upstream.arrayBuffer());
-        if (!buf.length) return res.status(502).json({ ok: false, code: 'tts_empty', error: '朗读服务没有返回音频' });
+        if (!buf.length) return res.status(502).json({ ok: false, code: 'tts_empty', error: '朗读服务没有返回音频', retryable: true });
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('Cache-Control', 'no-store');
         return res.end(buf);
       }
       const reader = upstream.body.getReader();
       let bytes = 0;
+      let headersWritten = false;
       try {
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          if (value && value.length) { bytes += value.length; res.write(Buffer.from(value)); }
+          if (value && value.length) {
+            if (res.destroyed || res.writableEnded) break;
+            if (!headersWritten) {
+              res.setHeader('Content-Type', 'audio/wav');
+              res.setHeader('Cache-Control', 'no-store');
+              headersWritten = true;
+            }
+            bytes += value.length;
+            const ok = res.write(Buffer.from(value));
+            if (!ok) {
+              await new Promise((resolve) => {
+                const finish = () => {
+                  res.removeListener('drain', finish);
+                  res.removeListener('close', finish);
+                  res.removeListener('error', finish);
+                  resolve();
+                };
+                res.once('drain', finish);
+                res.once('close', finish);
+                res.once('error', finish);
+              });
+              if (res.destroyed || res.writableEnded) break;
+            }
+          }
         }
       } finally {
-        try { reader.cancel(); } catch (_) {}
+        try { Promise.resolve(reader.cancel()).catch(() => {}); } catch (_) {}
       }
-      if (!bytes) return res.destroy(new Error('empty audio'));
-      return res.end();
+      if (!bytes) {
+        if (!res.headersSent && !res.writableEnded) {
+          return res.status(502).json({ ok: false, code: 'tts_empty', error: '朗读服务没有返回音频', retryable: true });
+        }
+        return;
+      }
+      if (!res.destroyed && !res.writableEnded) return res.end();
+      return;
     } catch (error) {
       if (res.headersSent || res.writableEnded) { try { res.destroy(); } catch (_) {} return; }
       const timedOut = controller.signal.aborted;

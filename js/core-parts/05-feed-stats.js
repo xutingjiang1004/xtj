@@ -975,7 +975,7 @@
                     var items = convListEl.querySelectorAll('.chat-list-item[data-chat-user]');
                     for (var ui = 0; ui < items.length; ui++) {
                         if (items[ui].getAttribute('data-chat-user') === otherUser) {
-                            var badge = items[ui].querySelector('.chat-unread-badge, .chat-list-badge');
+                            var badge = items[ui].querySelector('.cli-badge, .chat-unread-badge, .chat-list-badge');
                             var raw = badge ? parseInt(String(badge.textContent || '').replace(/\D+/g, ''), 10) : 0;
                             if (Number.isFinite(raw) && raw > 0) existingUnread = raw;
                             break;

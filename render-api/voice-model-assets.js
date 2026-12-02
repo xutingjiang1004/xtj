@@ -27,8 +27,9 @@ function assetFor(urlPath) {
   const prefix=definition.model+'/resolve/'+definition.revision+'/';
   if(!urlPath.startsWith(prefix))continue;
   const file=urlPath.slice(prefix.length);
-  if(!JSON_FILES.includes(file)&&!definition.weights[file])return null;
-  return {url:'https://huggingface.co/'+prefix+file,key:definition.key+file.replaceAll('/','-'),type:file.endsWith('.json')?'application/json':'application/octet-stream',...(definition.weights[file]||{})};
+  const hasWeight=Object.prototype.hasOwnProperty.call(definition.weights,file);
+  if(!JSON_FILES.includes(file)&&!hasWeight)return null;
+  return {url:'https://huggingface.co/'+prefix+file,key:definition.key+file.replaceAll('/','-'),type:file.endsWith('.json')?'application/json':'application/octet-stream',...(hasWeight?definition.weights[file]:{})};
  }
  if(/^runtime\/ort-wasm-simd-threaded\.jsep\.(mjs|wasm)$/.test(urlPath)) {
   const file=urlPath.slice(8);return {url:RUNTIME+file,key:file,type:file.endsWith('.mjs')?'text/javascript':'application/wasm',sha:file.endsWith('.mjs')?'08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9':'c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39'};
@@ -45,7 +46,7 @@ function createVoiceModelAssets({express,fetchImpl=fetch,cacheDir=path.join(os.t
    const temp=file+'.'+crypto.randomUUID()+'.part';
    try {
     const response=await fetchImpl(asset.url,{signal:AbortSignal.timeout(180000),redirect:'follow'});
-    if(!response.ok||!response.body)throw new Error('model_download_failed');
+    if(!response.ok||!response.body){try{if(response&&response.body&&typeof response.body.cancel==='function')response.body.cancel().catch(()=>{});}catch(_){}throw new Error('model_download_failed');}
     const hash=crypto.createHash('sha256');let size=0;
     const check=new Transform({transform(chunk,encoding,callback){size+=chunk.length;if(size>80*1024*1024)return callback(new Error('model_too_large'));hash.update(chunk);callback(null,chunk);}});
     await pipeline(Readable.fromWeb(response.body),check,fs.createWriteStream(temp,{flags:'wx'}));

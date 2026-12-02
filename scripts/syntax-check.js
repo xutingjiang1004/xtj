@@ -48,17 +48,16 @@ let passed = 0;
 
 for (const file of allFiles) {
   try {
-    // .min.js 单独做非空 + node --check 校验，不参与 ESM 探测
+    // .min.js 做非空 + 语法校验；支持压缩后的 ESM 产物（如 transformers-*.min.js）
     const isMin = /\.min\.js$/.test(file);
     let isEsm = /\.mjs$/.test(file);
-    if (!isEsm && !isMin && !/\.cjs$/.test(file)) {
-      // .js 文件用放宽的正则探测 ESM（import/export 语句），避免假失败
-      isEsm = /^\s*(import|export)\b/m.test(fs.readFileSync(file, 'utf8'));
+    if (!isEsm && !/\.cjs$/.test(file)) {
+      const source = fs.readFileSync(file, 'utf8');
+      if (isMin && !source.length) throw new Error('empty minified file');
+      isEsm = /^\s*(import|export)\b/m.test(source) || (isMin && /(?:^|[\n;{}])\s*export\s*(?:\{|default\b|const\b|let\b|var\b|function\b|class\b|async\b)/.test(source));
     }
-    if (isMin) {
-      if (!fs.statSync(file).size) throw new Error('empty minified file');
-      execFileSync('node', ['--check', file], { stdio: ['pipe', 'ignore', 'pipe'], timeout: 10000 });
-    } else if (isEsm) {
+    if (isMin && !fs.statSync(file).size) throw new Error('empty minified file');
+    if (isEsm) {
       execFileSync('node', ['--check', '--input-type=module', '-'], { input: fs.readFileSync(file), stdio: ['pipe', 'ignore', 'pipe'], timeout: 10000 });
     } else {
       execFileSync('node', ['--check', file], { stdio: ['pipe', 'ignore', 'pipe'], timeout: 10000 });

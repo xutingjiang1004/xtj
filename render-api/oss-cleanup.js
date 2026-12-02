@@ -90,8 +90,16 @@ async function unreferencedElsewhere(supabase, postId, paths) {
   for (const path of paths) {
     try {
       const name = path.slice(path.indexOf('/') + 1);
-      const result = await supabase.from('posts').select('id').neq('id', postId).ilike('content', '%' + name + '%').limit(1);
-      if (result && !result.error && Array.isArray(result.data) && result.data.length === 0) keep.push(path);
+      const variants = Array.from(new Set([name, encodeURIComponent(name)]));
+      let safeToDelete = true;
+      for (const variant of variants) {
+        const result = await supabase.from('posts').select('id').neq('id', postId).ilike('content', '%' + variant + '%').limit(1);
+        if (!result || result.error || !Array.isArray(result.data) || result.data.length > 0) {
+          safeToDelete = false;
+          break;
+        }
+      }
+      if (safeToDelete) keep.push(path);
     } catch (_) { /* 查不清就不删 */ }
   }
   return keep;
@@ -133,9 +141,11 @@ async function referencedElsewhere(supabase, paths, postId) {
   const rows = await supabase.from('posts').select('id,media_url').in('media_url', urls).neq('id', postId).limit(50);
   if (!rows || rows.error) throw (rows && rows.error) || new Error('reference_lookup_failed');
   for (const row of rows.data || []) if (byUrl.has(row.media_url)) referenced.add(byUrl.get(row.media_url));
+  if ((rows.data || []).length >= 50) { paths.forEach(p => referenced.add(p)); return referenced; }
   const attached = await supabase.from('post_attachments').select('post_id,media_url').in('media_url', urls).neq('post_id', postId).limit(50);
   if (!attached || attached.error) throw (attached && attached.error) || new Error('reference_lookup_failed');
   for (const row of attached.data || []) if (byUrl.has(row.media_url)) referenced.add(byUrl.get(row.media_url));
+  if ((attached.data || []).length >= 50) { paths.forEach(p => referenced.add(p)); return referenced; }
   const pending = paths.filter(path => !referenced.has(path));
   if (pending.length) {
     // 内容里的地址是 URL 编码过的（作者名可能含中文），两种写法都要查。
@@ -147,6 +157,7 @@ async function referencedElsewhere(supabase, paths, postId) {
       const text = String(row.content || '');
       for (const path of pending) if (forms(path).some(form => text.includes(form))) referenced.add(path);
     }
+    if ((content.data || []).length >= 50) pending.forEach(p => referenced.add(p));
   }
   return referenced;
 }

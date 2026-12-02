@@ -1025,21 +1025,36 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                         headers: headers
                     });
                     delete fetchOpts.timeoutMs;
-                    delete fetchOpts.authOwner; delete fetchOpts.authEpoch; delete fetchOpts.background;
+                    delete fetchOpts.authOwner; delete fetchOpts.authEpoch; delete fetchOpts.background; delete fetchOpts.skipGlobalAuthFailure;
                     var doFetch = (typeof window.xtjFetch === 'function') ? window.xtjFetch : fetch;
                     var result = await doFetch((window.API_BASE || '') + path, fetchOpts, timeoutMs);
                     if (window.xtjObserveServiceResponse) window.xtjObserveServiceResponse(result);
                     fence.check();
                     return result;
                 }
-                var response = await send(auth.token);
-                if (response.status === 401) {
-                    fence.check();
-                    var renewed = await window.refreshUserToken(true);
-                    fence.check();
-                    if (renewed) response = await send(renewed);
+                async function isWrongPassword401(res) {
+                    if (!res || res.status !== 401 || typeof res.clone !== 'function') return false;
+                    try {
+                        var body = await res.clone().json();
+                        return !!(body && body.code === 'wrong_password');
+                    } catch (_) {
+                        return false;
+                    }
                 }
+                var response = await send(auth.token);
+                var wrongPassword = await isWrongPassword401(response);
                 if (response.status === 401) {
+                    if (!wrongPassword) {
+                        fence.check();
+                        var renewed = await window.refreshUserToken(true);
+                        fence.check();
+                        if (renewed) {
+                            response = await send(renewed);
+                            wrongPassword = await isWrongPassword401(response);
+                        }
+                    }
+                }
+                if (response.status === 401 && !wrongPassword && !options.skipGlobalAuthFailure) {
                     fence.check();
                     window.handleProtectedAuthFailure({ background: !!options.background });
                 }
@@ -1461,14 +1476,19 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                             var _recheck = await refreshUserTokenViaCookie();
                             if (startupAuthEpoch !== _authStateEpoch) return;
                             if (_recheck && _recheck.token) {
-                                _startupAuthVerified = true;
-                                window._xtjAuthState = 'authenticated';
-                                window._xtjCanonicalUser = _recheck.user_name || currentUser;
                                 if (_recheck.user_name && _recheck.user_name !== currentUser) {
-                                    currentUser = _recheck.user_name;
-                                    window.currentUser = currentUser;
-                                    window._lastKnownUser = currentUser;
-                                    writeUserSession(currentUser, { resetLoginAt: false });
+                                    // 二次校验返回了不同账号：绝不静默覆盖 currentUser，直接清理本地状态防止跨账号串台
+                                    clearAllAuthState({ revokeRemote: false, broadcast: false, reason: 'startup_recheck_identity_mismatch' });
+                                    currentUser = '';
+                                    window.currentUser = '';
+                                    window._lastKnownUser = '';
+                                    window._xtjAuthState = 'unauthenticated';
+                                    window._xtjCanonicalUser = '';
+                                    if (typeof initUI === 'function') initUI().catch(function() {});
+                                } else {
+                                    _startupAuthVerified = true;
+                                    window._xtjAuthState = 'authenticated';
+                                    window._xtjCanonicalUser = _recheck.user_name || currentUser;
                                 }
                             } else if (_lastRefreshAuthResult.reason === 'expired' || _lastRefreshAuthResult.reason === 'forbidden') {
                                 // 二次确认仍确证失效：清除幽灵登录

@@ -58,7 +58,11 @@ async function fetchBalance(key, fetchImpl, timeoutMs) {
       signal: controller.signal
     });
     let payload = null;
-    try { payload = await resp.json(); } catch (_) {}
+    try {
+      payload = await resp.json();
+    } catch (_) {
+      try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function () {}); } catch (__) {}
+    }
     if (!resp.ok) {
       const err = new Error(upsteamMessage(resp.status));
       err.http_status = resp.status;
@@ -86,19 +90,23 @@ function createDeepSeekBalance({
     res.setHeader('Cache-Control', 'no-store');
     const s = settings(env);
     if (!s.enabled) return res.status(503).json({ ok: false, code: 'balance_unconfigured', error: '站点余额查询未配置' });
-    const ttl = Math.max(0, Number(cacheMs) || DEFAULT_CACHE_MS);
-    if (cache.value && Date.now() - cache.at < ttl) {
+    const rawTtl = Number(cacheMs);
+    const ttl = Number.isFinite(rawTtl) && rawTtl >= 0 ? rawTtl : DEFAULT_CACHE_MS;
+    if (ttl > 0 && cache.value && Date.now() - cache.at < ttl) {
       return res.json(Object.assign({ ok: true, cached: true }, cache.value));
     }
     fetchBalance(s.siteKey, fetchImpl, timeoutMs).then(function (value) {
-      cache = { at: Date.now(), value: value };
+      if (ttl > 0) cache = { at: Date.now(), value: value };
       return res.json(Object.assign({ ok: true, cached: false }, value));
     }).catch(function (err) {
-      return res.status(err.http_status && err.http_status >= 400 && err.http_status < 600 ? err.http_status : 502).json({
+      // 上游 401/403 不可原样透传为 HTTP 401，否则管理后台前端会把上游 Key 异常误判为管理员登录态失效并死循环踢出。
+      const up = err && err.http_status;
+      const outStatus = up === 429 ? 429 : (up === 503 ? 503 : 502);
+      return res.status(outStatus).json({
         ok: false,
-        code: err.http_status === 429 ? 'balance_busy' : 'balance_failed',
-        error: (err && err.message) || '余额查询失败，请稍后重试',
-        retryable: true
+        code: up === 401 || up === 403 ? 'upstream_auth_failed' : (up === 429 ? 'balance_busy' : 'balance_failed'),
+        error: up ? upsteamMessage(up) : '余额查询失败，请稍后重试',
+        retryable: up !== 401 && up !== 403
       });
     });
   });
@@ -116,11 +124,13 @@ function createDeepSeekBalance({
     fetchBalance(key, fetchImpl, timeoutMs).then(function (value) {
       return res.json(Object.assign({ ok: true }, value));
     }).catch(function (err) {
-      return res.status(err.http_status && err.http_status >= 400 && err.http_status < 600 ? err.http_status : 502).json({
+      const up = err && err.http_status;
+      const outStatus = up && up >= 400 && up < 600 ? up : 502;
+      return res.status(outStatus).json({
         ok: false,
-        code: err.http_status === 401 || err.http_status === 403 ? 'invalid_key' : (err.http_status === 429 ? 'balance_busy' : 'balance_failed'),
-        error: (err && err.message) || '余额查询失败，请稍后重试',
-        retryable: err.http_status !== 401 && err.http_status !== 403
+        code: up === 401 || up === 403 ? 'invalid_key' : (up === 429 ? 'balance_busy' : 'balance_failed'),
+        error: up ? upsteamMessage(up) : '余额查询失败，请稍后重试',
+        retryable: up !== 401 && up !== 403
       });
     });
   });

@@ -18,9 +18,11 @@ test('F-L6: 服务端发出闪图字节时必须强制消费，不靠客户端�
   const openIdx = server.indexOf("router.post('/api/chat/flash/open'");
   assert.ok(openIdx > 0, '找不到 /api/chat/flash/open');
   const openBody = server.slice(openIdx, server.indexOf("router.post('/api/chat/flash/viewed'", openIdx));
-  assert.match(openBody, /res\.once\('finish',\(\)=>\{[\s\S]*?dm_flash_viewed/,
-    'open 必须在 res finish 时调 dm_flash_viewed 强制消费');
-  assert.match(openBody, /claim\.role!=='recipient'/,
+  const consumeIdx = openBody.indexOf("supabase.rpc('dm_flash_viewed'");
+  const sendIdx = openBody.indexOf("res.send(bytes);");
+  assert.ok(consumeIdx > 0 && sendIdx > 0 && consumeIdx < sendIdx,
+    'open 必须在 res.send(bytes) 之前先原子调 dm_flash_viewed 强制消费，杜绝先发图后标记竞态');
+  assert.match(openBody, /claim\.role==='recipient'/,
     '强制消费只针对收件人，发送者预览永不消费');
 });
 

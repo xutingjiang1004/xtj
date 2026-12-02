@@ -141,14 +141,14 @@ function normalizeQuotaPayload(raw) {
   var searchRemaining = searchLimit < 0 ? -1 : Math.max(0, searchLimit - searchUsed);
   var percent = !tokensUnlimited && tokensLimit > 0 ? Math.min(100, Math.round((tokensUsed * 1000) / tokensLimit) / 10) : 0;
   var searchUnlimited = searchLimit < 0;
-  var canSearch = searchUnlimited || searchUsed < searchLimit;
-  var canChat = tokensUnlimited || tokensUsed < tokensLimit;
+  var canSearch = raw.ok === false ? false : (searchUnlimited || searchUsed < searchLimit);
+  var canChat = raw.ok === false ? false : (tokensUnlimited || tokensUsed < tokensLimit);
   // 优先采用服务端 RPC 的权威字段
   if (typeof raw.can_search === 'boolean') canSearch = raw.can_search;
   if (typeof raw.can_chat === 'boolean') canChat = raw.can_chat;
   if (typeof raw.search_unlimited === 'boolean') searchUnlimited = raw.search_unlimited;
   if (typeof raw.tokens_unlimited === 'boolean') tokensUnlimited = raw.tokens_unlimited;
-  return {
+  var out = {
     ok: raw.ok !== false,
     user_name: raw.user_name || null,
     day_key: raw.day_key || null,
@@ -189,6 +189,8 @@ function normalizeQuotaPayload(raw) {
     window_week_reset_at: raw.window_week_reset_at || null,
     exhausted_window: raw.exhausted_window || null
   };
+  if (raw.reason) out.reason = String(raw.reason);
+  return out;
 }
 
 function getTokenQuotaErrorMessage(reason, quota) {
@@ -311,8 +313,10 @@ function createAiQuota(supabase) {
   var missingWindowsTableUntil = 0;
 
   function isMissingRpcError(err) {
+    var code = String((err && err.code) || '').toUpperCase();
+    if (code === '42883' || code === 'PGRST202') return true;
     var m = String(err && err.message || '');
-    return /get_ai_window_quota|consume_ai_window_usage|does not exist|Could not find the function/i.test(m);
+    return /Could not find the function|function\s+[^\n]*does not exist/i.test(m);
   }
   function isMissingSchemaError(err) {
     var m = String(err && err.message || '');
@@ -336,7 +340,7 @@ function createAiQuota(supabase) {
     var limWk = (overrideLimits && overrideLimits.freeWeek) || FREE_WEEK_TOKEN_LIMIT;
     if (Date.now() < missingWindowRpcUntil) {
       if (u) return await getLegacyQuota(u);
-      return normalizeQuotaPayload({ ok: true, subject_key: key, is_guest: true, plan: 'free', is_pro: false, window_5h_used: 0, window_5h_limit: lim5h, window_5h_remaining: lim5h, window_week_used: 0, window_week_limit: limWk, window_week_remaining: limWk, tokens_used: 0, tokens_limit: lim5h, tokens_remaining: lim5h, search_used: 0, search_limit: FREE_SEARCH_LIMIT, search_remaining: FREE_SEARCH_LIMIT, can_chat: true, can_search: true });
+      return normalizeQuotaPayload({ ok: false, reason: 'quota_unavailable', can_chat: false, can_search: false, subject_key: key, is_guest: true });
     }
     try {
       var result = await supabase.rpc('get_ai_window_quota', {
@@ -351,16 +355,16 @@ function createAiQuota(supabase) {
       if (result.error && isMissingRpcError(result.error)) {
         missingWindowRpcUntil = Date.now() + MISSING_RPC_CACHE_MS;
         if (u) return await getLegacyQuota(u);
-        return normalizeQuotaPayload({ ok: true, subject_key: key, is_guest: true, plan: 'free', is_pro: false, window_5h_used: 0, window_5h_limit: lim5h, window_5h_remaining: lim5h, window_week_used: 0, window_week_limit: limWk, window_week_remaining: limWk, tokens_used: 0, tokens_limit: lim5h, tokens_remaining: lim5h, search_used: 0, search_limit: FREE_SEARCH_LIMIT, search_remaining: FREE_SEARCH_LIMIT, can_chat: true, can_search: true });
+        return normalizeQuotaPayload({ ok: false, reason: 'quota_unavailable', can_chat: false, can_search: false, subject_key: key, is_guest: true });
       }
       if (result.error || !result.data) {
         console.error('[AI-QUOTA] window get unavailable:', result.error && result.error.message);
-        return normalizeQuotaPayload({ ok: false, reason: 'quota_unavailable' });
+        return normalizeQuotaPayload({ ok: false, reason: 'quota_unavailable', can_chat: false, can_search: false });
       }
       return normalizeQuotaPayload(result.data);
     } catch (e) {
       console.error('[AI-QUOTA] window get exception:', e && e.message);
-      return normalizeQuotaPayload({ ok: false, reason: 'quota_unavailable' });
+      return normalizeQuotaPayload({ ok: false, reason: 'quota_unavailable', can_chat: false, can_search: false });
     }
   }
 
@@ -564,7 +568,7 @@ function createAiQuota(supabase) {
         });
         if (result.error && isMissingRpcError(result.error)) {
           if (u) return await recordLegacyUsage(u, usage, options, billable, searchCount, prompt, completion, reasoning);
-          return normalizeQuotaPayload({ ok: true, subject_key: key, is_guest: true, can_chat: true, can_search: true });
+          return normalizeQuotaPayload({ ok: false, reason: 'quota_unavailable', subject_key: key, is_guest: true });
         }
         if (result.error || !result.data) {
           console.error('[AI-QUOTA] window consume unavailable:', result.error && result.error.message);

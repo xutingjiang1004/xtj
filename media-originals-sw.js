@@ -109,8 +109,10 @@ function signedKey(request) {
   let url;
   try { url = new URL(request.url); } catch (_) { return null; }
   if (url.protocol !== 'https:' || !/\.supabase\.co$/i.test(url.hostname)) return null;
+  if (!url.searchParams.get('token')) return null;
   const match = url.pathname.match(/^\/storage\/v1\/object\/sign\/([^/]+)\/(.+)$/);
-  return match ? new Request(self.location.origin + '/__xtj_signed__/' + match[1] + '/' + match[2]) : null;
+  if (!match || !/^(?:dm-private|uploads|photo-wall)$/.test(match[1])) return null;
+  return new Request(self.location.origin + '/__xtj_signed__/' + match[1] + '/' + match[2]);
 }
 async function trimSigned(cache) {
   const entries = [];
@@ -129,12 +131,18 @@ async function signedResponse(event, key) {
   const generation = signedGeneration;
   try {
     const cache = await caches.open(SIGNED_CACHE), saved = await cache.match(key);
+    if (generation !== signedGeneration) return new Response('', { status: 401 });
     if (saved && Date.now() - Number(saved.headers.get('X-XTJ-Cached-At')) <= SIGNED_MAX_AGE) return saved;
   } catch (_) {} // Full or disabled storage must not stop pictures from loading.
   if (Date.now() < signedCorsBrokenUntil) return fetch(event.request);
   let response;
   try { response = await fetch(event.request.url, { mode: 'cors', credentials: 'omit' }); }
-  catch (_) { signedCorsBrokenUntil = Date.now() + SIGNED_CORS_COOLDOWN; return fetch(event.request); }
+  catch (err) {
+    if (generation !== signedGeneration) return new Response('', { status: 401 });
+    if (!err || err.name !== 'AbortError') signedCorsBrokenUntil = Date.now() + SIGNED_CORS_COOLDOWN;
+    return fetch(event.request);
+  }
+  if (generation !== signedGeneration) return new Response('', { status: 401 });
   // 请求成功即重置熔断，冷却期内恢复也立即重新启用缓存
   signedCorsBrokenUntil = 0;
   const bytes = Number(response.headers.get('Content-Length'));

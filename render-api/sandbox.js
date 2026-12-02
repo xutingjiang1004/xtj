@@ -39,6 +39,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { Worker } = require('node:worker_threads');
+const SANDBOX_MAX_CONCURRENT = Math.max(1, parseInt(process.env.SANDBOX_MAX_CONCURRENT, 10) || 2);
+const SANDBOX_MAX_QUEUE = Math.max(2, parseInt(process.env.SANDBOX_MAX_QUEUE, 10) || 6);
+let _activeSandboxWorkers = 0;
+const _sandboxWaitQueue = [];
 // ★ 2026-09-26（P0-1）：不再 require('vm')。vm 模块无法提供安全边界
 //   （同进程同 Isolate + 宿主对象原型链逃逸 + 微任务绕过 timeout），
 //   任何"降级到 vm"的路径都已删除，沙箱统一 fail-closed。
@@ -377,12 +382,94 @@ function runInSandbox(code, input, opts) {
   return runInIsolatedVm(src, input, opts);
 }
 
+// ---------------------------------------------------------------------------
+// 异步 Worker 入口（供 HTTP/AI 工具调用使用，不阻塞 Node 主事件循环）
+//   - 在独立 worker_threads 中执行 isolated-vm（含预装库编译），主线程保持响应；
+//   - 并发信号量 + 队列上限防止并发代码执行耗尽 CPU/内存；
+//   - 硬墙钟超时强杀 worker.terminate()，确保超时绝不滞留。
+// ---------------------------------------------------------------------------
+function runInSandboxAsync(code, input, opts) {
+  const src = String(code || '');
+  if (!src.trim()) return Promise.reject(new Error('代码为空'));
+  if (src.length > MAX_CODE_LEN) return Promise.reject(new Error('代码过长（上限 ' + MAX_CODE_LEN + ' 字符）'));
+  if (!ivm) return Promise.reject(sandboxUnavailableError());
+
+  const runOpts = opts && typeof opts === 'object' ? {
+    timeout: opts.timeout ? Number(opts.timeout) : DEFAULT_TIMEOUT_MS,
+    memoryLimitMb: opts.memoryLimitMb ? Number(opts.memoryLimitMb) : DEFAULT_MEMORY_MB
+  } : { timeout: DEFAULT_TIMEOUT_MS, memoryLimitMb: DEFAULT_MEMORY_MB };
+
+  const startTask = () => new Promise((resolve, reject) => {
+    _activeSandboxWorkers++;
+    let settled = false;
+    const worker = new Worker(path.join(__dirname, 'sandbox-worker.js'), {
+      workerData: { code: src, input: input, opts: runOpts },
+      resourceLimits: {
+        maxOldGenerationSizeMb: Math.max(96, (runOpts.memoryLimitMb || DEFAULT_MEMORY_MB) * 3)
+      }
+    });
+    const wallTimeoutMs = Math.max(
+      10000,
+      (runOpts.timeout || DEFAULT_TIMEOUT_MS) + LIB_BOOTSTRAP_TIMEOUT_MS + 2000
+    );
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      _activeSandboxWorkers = Math.max(0, _activeSandboxWorkers - 1);
+      const next = _sandboxWaitQueue.shift();
+      if (next) next();
+      if (err) reject(err);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      try { worker.terminate().catch(() => {}); } catch (_) {}
+      finish(new Error('Script execution timed out'));
+    }, wallTimeoutMs);
+    if (timer.unref) timer.unref();
+
+    worker.once('message', (msg) => {
+      try { worker.terminate().catch(() => {}); } catch (_) {}
+      if (msg && msg.ok) {
+        finish(null, msg.result);
+      } else {
+        const err = new Error((msg && msg.message) || '沙箱执行失败');
+        if (msg && msg.code) err.code = msg.code;
+        if (msg && msg.sandboxUnavailable) err.sandboxUnavailable = true;
+        finish(err);
+      }
+    });
+    worker.once('error', (err) => {
+      try { worker.terminate().catch(() => {}); } catch (_) {}
+      finish(err || new Error('沙箱工作线程异常'));
+    });
+    worker.once('exit', (exitCode) => {
+      if (!settled) {
+        finish(new Error(exitCode === 0 ? '沙箱工作线程未返回结果' : ('沙箱工作线程异常退出 (' + exitCode + ')')));
+      }
+    });
+  });
+
+  if (_activeSandboxWorkers < SANDBOX_MAX_CONCURRENT) {
+    return startTask();
+  }
+  if (_sandboxWaitQueue.length >= SANDBOX_MAX_QUEUE) {
+    return Promise.reject(new Error('代码沙箱当前繁忙，请稍后重试'));
+  }
+  return new Promise((resolve, reject) => {
+    _sandboxWaitQueue.push(() => {
+      startTask().then(resolve, reject);
+    });
+  });
+}
+
 
 // ---------------------------------------------------------------------------
 // 导出
 // ---------------------------------------------------------------------------
 module.exports = {
   runInSandbox: runInSandbox,
+  runInSandboxAsync: runInSandboxAsync,
   listSandboxLibs: listSandboxLibs,
   // 诊断信息（供 /health 或管理端展示）
   sandboxInfo: function () {

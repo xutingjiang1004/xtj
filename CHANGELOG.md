@@ -1,5 +1,28 @@
 # 更新日志
 
+## 2026-12-02 全量安全、计费、并发与前后端深度审计修复
+
+> 逐项核实全部 P0/P1/P2 问题后仅修复 100% 确认真实存在的缺陷（剔除所有误报并保留既有产品契约与红线，包括游客窗口、2× 计费口径、历史会话秒开、OSS 302 跳转、Dock 材质与动画）。
+
+- **安全与权限（P0/P1）**：
+  - `render-api/server.js` + `render-api/deepseek-balance.js` + `js/admin/admin.js`：`aiFilesAdminAuth` 支持有效 `xtj_admin_token` Cookie/Bearer；管理端余额上游 401/403 映射为 HTTP 502，登出清理同步清除 `TAB_KEY`，根治后台 AI Tab 401 踢出死循环；转义设备元数据 XSS。
+  - `supabase/migrations/20261202000000_audit_p0_p1_db_fixes.sql`（已上线应用）：为 `ai_quota_windows`、`ai_scheduled_tasks` 开启 RLS 并撤销 `PUBLIC/anon/authenticated` 权限；补齐 `cancel_ai_user_pro`/`set_ai_user_pro`/`redeem_ai_invite_code`/`consume_ai_window_usage`/`xtj_create_comment`/`chat_list_conversations`/`chat_group_list`/`chat_group_action` 的原子与权限校验及 15 个外键索引。
+  - `render-api/flash-photos.js`：闪照改为先执行原子 `dm_flash_viewed` 消费再 `res.send(bytes)`，关闭先发图后标记竞态。
+  - `render-api/photo-access.js` + `render-api/web-fetch.js` + `render-api/search-providers.js`：分享页链接预览改用 `resolvePublicLinkTarget` + `requestPinnedStream` 消除 DNS Rebinding TOCTOU；SSRF 拦截后不再回退 Jina；跨域重定向剥离鉴权/Cookie；非公开帖 OSS 302 头收紧为 `private, no-store`。
+  - `render-api/document-parser-worker.js`：按 ZIP 规范严格校验 EOCD 注释长度与记录数，拒绝伪装非 ZIP/非 OLE2 的 `docx`/`xlsx`。
+  - `render-api/server.js` + `render-api/author-posts.js` + `js/early-feed.js`：游客 `/api/feed` 与作者帖子分页禁用游标绕过 10 条限制；服务端返回 `viewer_id`，前端核对身份一致后才写本地缓存；Cookie 解析改用 `Object.create(null)` 首个同名键优先。
+  - `render-api/oss-sign.js`、`oss-cleanup.js`、`dm-media.js`、`body-budget.js`、`voice-model-assets.js`、`chat-features.js`、`server.js`：封堵 `posters/` 越权签名、签名配额失败退还、群头像归入 `dm-private`、压缩请求绕过体积上限、原型链键命中、拉黑后反应/已读绕过、头像归属校验与注销跨账号引用误删、举报封禁吊销 refresh token。
+- **AI 核心、计费与稳定性（P0/P1/P2）**：
+  - `render-api/server.js`：补齐 `/api/agent/chat` 缺失的 `guestWindow` 声明；修复 Responses API 跨轮状态变量作用域、400 回退 `tool_choice` 泄漏及 DeepThink 冗余 `noToolBody` 付费请求；修复 `workModeEnabled` 工作模式断搜与空正文漏计费；定时任务增加每用户上限（20）与额度扣减；优雅停机清理定时器并释放空闲连接。
+  - `render-api/ai-file-ownership.js` + `render-api/ai-quota.js` + `render-api/ai-request-features.js` + `render-api/ai-private-data.js`：修复 `setIpResolver` 闭包失效；`isMissingRpcError` 仅按明确缺函数错误码判定且游客缺 RPC 不再 fail-open；同步私有摘要标记为 `**ai_agent_conv_summary**`。
+  - `render-api/sandbox.js` + `render-api/sandbox-worker.js`：新增 Worker 线程异步执行 `runInSandboxAsync`（含并发闸门与硬超时），防止同步沙箱卡死事件循环。
+  - `render-api/deepseek-tts.js` + `sse-write.js` + `static-compress.js` + `deepseek-web.js` + `deepseek-chat-extras.js` + `chat-transcription.js` + `voice-transcribe.js` + `image-ocr.js` + `responses-context.js` + `deepseek-files.js` + `ai-model-capabilities.js` + `research-native-parse.js` + `openrouter.js` + `mail-transport.js`：修复 TTS 提前写 `audio/wav` 头/背压/空流错误响应、SSE 注释预算与收尾刷盘、异步 JSON 压缩与 `Vary` 合并、`Asia/Shanghai` 日期星期、语音转写 CAS 重试持久化及上游响应体释放。
+- **前端、样式、MCP 与工程脚本（P1/P2）**：
+  - `js/ai-agent.js`、`js/ai-core/*`、`js/voice-transcription.js`、`js/media-cache.js`、`media-originals-sw.js`、`js/post-media.js`、`js/login-device.js`：修复拒答事件 `appendChild` 崩溃与残留段/思考节点、深页无搜索跳过 token 预检与竞态关页、切号 `/chat/cancel` 串发、BYOK 余额查询竞态与换行、会话列表后台刷新防吞点击、Markdown 协议相对反斜杠与 `id`/`name` 清理、流式渲染状态重置、位置共享防泄漏。
+  - `js/core-parts/*`、`js/chat-groups.js`、`js/photo-wall/*`、`css/*`、`admin.html`：修复注销密码输错误踢登出、启动二次校验串号、`doLogout` 清理顺序与 `try/finally`、DM 发送 `sameSender` 误落 `catch`、`PATCH mark_read` 失败回滚、群聊重复 `mark_read`、照片墙 `skipMeta`/`photoFetch` 401 重试/预览关闭空指针、暗色主题 `!important` 覆盖与弹窗层级、移除 `admin.html` 多余 `</div>`。
+  - `mcp-servers/*` + `.github/workflows/ci.yml` + `scripts/*`：加固邮件 HTML 循环清理与非回环 STARTTLS、图片输出悬空软链与 SVG 拦截、管理员解封/解禁/解黑高危闸门；CI 补齐全部 15 个 DB 测试；修复 `syntax-check.js` 对 ESM `.min.js` 检测、`check-build-consistency.js` 对 `core-parts` 拼装一致性校验及 `serve-static.js` HTTPS 代理。
+- 新增 14 项回归测试 `tests/audit-fixes-2026-12-02.test.js` 并登记 `scripts.test`。
+
 ## 2026-12-02 全面补齐 DeepSeek 官方 API 能力接入（余额/模型元数据/TTS/ASR/OCR/title+安全/Files/Search）
 
 > 依据官方文档 api-docs.deepseek.com（含 2026-11-13 全家桶公告 news261113）逐项接入。所有新能力均有环境变量开关/平滑降级，不破坏现有对话、联网、文件、朗读链路；Dock、游客无限免费、签名提交锁等红线未触碰。

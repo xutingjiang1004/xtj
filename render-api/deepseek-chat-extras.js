@@ -98,8 +98,12 @@ function extractSafetyTokens(usage) {
  */
 function buildLatestReminder(opts) {
   opts = opts || {};
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : new Date().toISOString().slice(0, 10);
-  const weekday = String(opts.weekday || '').slice(0, 20) || 'Monday';
+  const shanghaiNow = new Date(Date.now() + 8 * 3600000);
+  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const defaultDate = shanghaiNow.toISOString().slice(0, 10);
+  const defaultWeekday = WEEKDAYS[shanghaiNow.getUTCDay()] || 'Monday';
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : defaultDate;
+  const weekday = String(opts.weekday || '').trim().slice(0, 20) || defaultWeekday;
   const location = String(opts.location || '').replace(/,/g, '，').slice(0, 60);
   const platform = opts.platform === 'App' ? 'App' : 'Web';
   const language = String(opts.language || '中文').slice(0, 20);

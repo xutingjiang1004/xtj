@@ -542,10 +542,12 @@
     state.active = newConversation(id);
     var conv = state.active;
     var group = findGroup(id);
+    var didEarlyMarkRead = false;
     if (group && group.unread && document.visibilityState === 'visible') {
       group.unread = 0; group.mentioned = false; renderGroupList();
       if (typeof window.__xtjSetGroupUnread === 'function') window.__xtjSetGroupUnread(groupUnreadTotal());
       flushMarkRead(conv);
+      didEarlyMarkRead = true;
     }
     $('groupStream').innerHTML = '';
     $('groupOlder').hidden = true;
@@ -567,9 +569,9 @@
     $('groupStream').innerHTML = '<div class="grp-loading"><span class="grp-spinner"></span></div>';
     Promise.all([refreshDetail(conv), fetchLatest(conv)]).then(function (results) {
       if (state.active !== conv) return;
-      if (results && results[1]) markRead(conv);
+      if (results && results[1] && !didEarlyMarkRead) markRead(conv);
       if (!view.classList.contains('is-split')) focusInput(true);
-    });
+    }).catch(function () {});
     startPolling();
     try { history.replaceState(history.state, '', location.pathname + location.search); } catch (_) {}
   }

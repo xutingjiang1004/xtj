@@ -2550,10 +2550,19 @@
                     }
                     // 独立清除会话级 manual_unread_at 及 180 条窗口外的未读，不再与 pendingReadUpdates 互斥。
                     if (needConvMarkRead) {
+                        var prevManualUnread = convState.manual_unread_at;
+                        var prevUnreadCount = convState.unread_count;
                         convState.manual_unread_at = null;
                         convState.unread_count = 0;
                         if (typeof window.__xtjClearLocalPeerUnread === 'function') window.__xtjClearLocalPeerUnread(userName);
                         if (typeof window.xtjProtectedFetch === 'function') {
+                            var rollbackConvMarkRead = function() {
+                                if (currentUser !== loadOwner || _authStateEpoch !== loadEpoch) return;
+                                convState.manual_unread_at = prevManualUnread;
+                                convState.unread_count = prevUnreadCount;
+                                scheduleDockChatListRefresh(120);
+                                updateUnreadBadge();
+                            };
                             window.xtjProtectedFetch('/api/chat/social/conversations/' + encodeURIComponent(userName), {
                                 method: 'PATCH',
                                 headers: { 'Content-Type': 'application/json' },
@@ -2562,10 +2571,11 @@
                                 authEpoch: loadEpoch,
                                 background: true,
                                 timeoutMs: 10000
-                            }).then(function() {
+                            }).then(function(res) {
+                                if (!res || !res.ok) { rollbackConvMarkRead(); return; }
                                 if (typeof window.__xtjInvalidateDmListShared === 'function') window.__xtjInvalidateDmListShared();
                                 scheduleDockChatListRefresh(120);
-                            }).catch(function() {});
+                            }).catch(rollbackConvMarkRead);
                         }
                     }
                     if (!pendingReadUpdates.length && !needConvMarkRead) {
@@ -3483,8 +3493,11 @@
                     if (sendFlight) sendFlight.messageId=insertedMessage.id;
                     if (replyDraftSource && _chatReplyDraft === replyDraftSource) clearChatMessageDraft();
                     touchUserSession(false);
-                    try { if (typeof window.queueBehavior === 'function') window.queueBehavior('message_send', '发送消息给 [' + targetUser + ']'); } catch(e) {
-                    if(!sameSender() || flight.controller.signal.aborted){if(localPreviewUrl)URL.revokeObjectURL(localPreviewUrl);return;}}
+                    try { if (typeof window.queueBehavior === 'function') window.queueBehavior('message_send', '发送消息给 [' + targetUser + ']'); } catch(e) {}
+                    if (!sameSender() || flight.controller.signal.aborted) {
+                        if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+                        return;
+                    }
                     // The selected attachment was consumed before awaiting delivery.
                     // A new selection now belongs to the next message.
                     // ★ 2026-09-26（用户反馈"气泡先小、再空、最后变成查看图片按钮"）：

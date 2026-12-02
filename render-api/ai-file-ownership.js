@@ -24,7 +24,7 @@ function createFileOwnership(options) {
   const now = typeof opts.now === 'function' ? opts.now : function () { return Date.now(); };
   const ttlMs = Number(opts.ttlMs) > 0 ? Number(opts.ttlMs) : DEFAULT_TTL_MS;
   const max = Number(opts.max) > 0 ? Number(opts.max) : DEFAULT_MAX;
-  const ipOf = typeof opts.ipOf === 'function' ? opts.ipOf : function (req) {
+  let ipOf = typeof opts.ipOf === 'function' ? opts.ipOf : function (req) {
     return String((req && req.ip) || '');
   };
   // fileId -> { owner, expiresAt }
@@ -120,7 +120,10 @@ function createFileOwnership(options) {
   // 允许启动期把 IP 解析器换成 server.js 的 getRealIp（避免 Render 反代下
   // 裸 req.ip 退化成 10.x 内网导致游客互相串号）。
   function setIpResolver(fn) {
-    if (typeof fn === 'function') opts.ipOf = fn;
+    if (typeof fn === 'function') {
+      opts.ipOf = fn;
+      ipOf = fn;
+    }
   }
 
   return { register, isOwnedBy, drop, forget, stripForeignFileIds, ownerKeyOf, isFileId, size, setIpResolver };

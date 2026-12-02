@@ -43,7 +43,10 @@ async function probeDeepSeekModelMetadata(config, deps = {}) {
     const resp = await fetchImpl('https://api.deepseek.com/models', {
       headers: { Authorization: 'Bearer ' + key }, signal: controller.signal
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (_) {}
+      return null;
+    }
     const payload = await resp.json().catch(() => null);
     const data = payload && Array.isArray(payload.data) ? payload.data : [];
     const target = String(config.model || '').trim().toLowerCase();

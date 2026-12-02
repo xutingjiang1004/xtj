@@ -18,9 +18,8 @@
 
   var BLOCKED_TAGS_RE = /<\s*(\/)?\s*(script|iframe|object|embed|form|input|button|select|textarea|keygen|style|link|meta|base|applet|frame|frameset|ilayer|layer|bgsound|title|head|html|body|svg|math|details|summary|video|audio|source|template|noscript|xmp|plaintext|noembed|noframes)\b/gi;
   var BLOCKED_TAGS_SET = { script:1, iframe:1, object:1, embed:1, form:1, input:1, button:1, select:1, textarea:1, keygen:1, style:1, link:1, meta:1, base:1, applet:1, frame:1, frameset:1, ilayer:1, layer:1, bgsound:1, title:1, head:1, html:1, body:1, svg:1, math:1, details:1, summary:1, video:1, audio:1, source:1, template:1, noscript:1, xmp:1, plaintext:1, noembed:1, noframes:1 };
-  // 事件处理属性 + style + srcdoc/formaction（防全屏钓鱼与零点击 XSS）；首组捕获保留边界字符；
-  // 未引号属性值放开 /、=、&，防止 onerror=/**/alert(1)// 等绕过。
-  var BLOCKED_ATTRS_RE = /(^|[\s"'>\/])(?:on[a-z0-9_]*|style|srcdoc|formaction)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+)/gi;
+  // 事件处理属性 + style + srcdoc/formaction + id/name（防 DOM Clobbering / 全屏钓鱼 / XSS）；
+  var BLOCKED_ATTRS_RE = /(^|[\s"'>\/])(?:on[a-z0-9_]*|style|srcdoc|formaction|id|name)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+)/gi;
   // 实体编码的事件属性名（onerror → &#111;nerror）
   var BLOCKED_ATTRS_ENTITY_RE = /(^|[\s"'>\/])((?:&#x?[0-9a-f]+;)+)[a-z0-9_]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+)/gi;
 
@@ -99,12 +98,13 @@
   }
   function passthroughUrlValue(rawVal, allowDataImage) {
     var decoded = decodeHtmlEntities(rawVal).replace(/[\x00-\x1f\x7f\s]+/g, '');
-    if (/^\/\//.test(decoded)) return '#';
+    // Reject protocol-relative & backslash-prefixed URLs (//, \\, /\, \/) which browsers normalize to external hosts.
+    if (/^[\/\\]{2}/.test(decoded) || decoded.indexOf('\\') === 0) return '#';
     var protocol = '';
     try { protocol = new URL(decoded, safeOrigin()).protocol.toLowerCase(); } catch (e) { protocol = ''; }
     if (protocol === 'http:' || protocol === 'https:' || protocol === 'mailto:') return decoded;
     if (protocol === 'data:' && allowDataImage && /^data:image\/(?!svg\b)/i.test(decoded)) return decoded;
-    if (/^(\/(?!\/)|\.\/|\.\.\/|#|\?)/.test(decoded)) return decoded;
+    if (/^(\/(?![\/\\])|\.\/|\.\.\/|#|\?)/.test(decoded)) return decoded;
     return '#';
   }
   function walkPassthrough(node, out, unmaskRe) {
@@ -181,7 +181,7 @@
         for (var ai = 0; ai < attrs.length; ai++) {
           var attrName = String(attrs[ai].name || '').toLowerCase();
           var attrVal = String(attrs[ai].value == null ? '' : attrs[ai].value);
-          if (!/^[a-z][a-z0-9:-]*$/i.test(attrName) || /^(?:on[a-z0-9_]*|style|srcdoc|formaction)$/i.test(attrName)) {
+          if (!/^[a-z][a-z0-9:-]*$/i.test(attrName) || /^(?:on[a-z0-9_]*|style|srcdoc|formaction|id|name)$/i.test(attrName)) {
             n.removeAttribute(attrs[ai].name);
             continue;
           }
@@ -205,12 +205,12 @@
     s = s.replace(/(href|src|action|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi, function (match, attr, dq, sq, unq) {
       var rawVal = dq !== undefined ? dq : (sq !== undefined ? sq : (unq || ''));
       var decoded = decodeHtmlEntities(rawVal).replace(/[\x00-\x1f\x7f\s]+/g, '');
-      if (/^\/\//.test(decoded)) return attr + '="#"';
+      if (/^[\/\\]{2}/.test(decoded) || decoded.indexOf('\\') === 0) return attr + '="#"';
       var protocol = '';
       try { protocol = new URL(decoded, safeOrigin()).protocol.toLowerCase(); } catch (e) { protocol = ''; }
       if (protocol === 'http:' || protocol === 'https:' || protocol === 'mailto:') return match;
       if (attr.toLowerCase() === 'src' && protocol === 'data:' && /^data:image\/(?!svg\b)/i.test(decoded)) return match;
-      if (/^(\/(?!\/)|\.\/|\.\.\/|#|\?)/.test(decoded)) return match;
+      if (/^(\/(?![\/\\])|\.\/|\.\.\/|#|\?)/.test(decoded)) return match;
       return attr + '="#"';
     });
     return s;
@@ -276,12 +276,12 @@
   /// 5. Links: [text](url)
     function safeHref(rawUrl, allowDataImage) {
       var u = decodeHtmlEntities(rawUrl).replace(/[\x00-\x1f\x7f\s]+/g, '');
-      if (/^\/\//.test(u)) return { ok: false, url: '#' };
+      if (/^[\/\\]{2}/.test(u) || u.indexOf('\\') === 0) return { ok: false, url: '#' };
       var protocol = '';
       try { protocol = new URL(u, safeOrigin()).protocol.toLowerCase(); } catch (e) { protocol = ''; }
       if (protocol === 'http:' || protocol === 'https:' || protocol === 'mailto:') return { ok: true, url: u };
       if (allowDataImage && protocol === 'data:' && /^data:image\/(?!svg\b)/i.test(u)) return { ok: true, url: u };
-      if (/^(\/(?!\/)|\.\/|\.\.\/|#|\?)/.test(u)) return { ok: true, url: u };
+      if (/^(\/(?![\/\\])|\.\/|\.\.\/|#|\?)/.test(u)) return { ok: true, url: u };
       return { ok: false, url: '#' };
     }
     // 6. Images: ![alt](url)

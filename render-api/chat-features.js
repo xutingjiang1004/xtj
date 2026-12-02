@@ -119,10 +119,29 @@ function createChatFeatures(options) {
       res.status(reply ? 200 : 404).json(reply ? { ok: true, reply_to: reply } : { ok: false });
     } catch (e) { fail(res, e); }
   });
+  function rejectIfRestricted(req, res) {
+    if (req.userRestrictions && req.userRestrictions.is_blacklisted) {
+      res.status(403).json({ ok: false, error: '当前账号已被限制操作' });
+      return true;
+    }
+    return false;
+  }
+  async function rejectIfCannotInteract(req, res, peer) {
+    if (rejectIfRestricted(req, res)) return true;
+    if (typeof options.canSend === 'function') {
+      const perm = await options.canSend(req.userName, peer);
+      if (!perm || !perm.ok) {
+        res.status(403).json({ ok: false, error: '当前无法与该用户互动' });
+        return true;
+      }
+    }
+    return false;
+  }
   router.post('/messages/edit', async (req, res) => {
     const peer = name(req.body.peer), id = String(req.body.message_id || ''), text = String(req.body.text || '').replace(/\0/g, '').trim();
     if (!peer || !UUID.test(id) || !text || text.length > 500) return res.status(400).json({ ok: false });
     try {
+      if (await rejectIfCannotInteract(req, res, peer)) return;
       const ctx = await context(req.userName, peer), m = ctx && await visible(ctx, id);
       if (!m || m.sender_name_snapshot !== req.userName || m.message_type !== 'text' || (m.payload&&m.payload.flash)) return res.status(404).json({ ok: false });
       if (!Number.isFinite(Date.parse(m.sent_at)) || Date.now() - Date.parse(m.sent_at) > 900000) return res.status(409).json({ ok: false, error: '超过 15 分钟，无法编辑' });
@@ -166,11 +185,14 @@ function createChatFeatures(options) {
     const peer = name(req.body.peer), id = String(req.body.message_id || ''), emoji = String(req.body.emoji || '');
     if (!peer || !UUID.test(id) || (emoji && !EMOJI.has(emoji))) return res.status(400).json({ ok: false });
     try {
+      if (await rejectIfCannotInteract(req, res, peer)) return;
       const ctx = await context(req.userName, peer), m = ctx && await visible(ctx, id);
       if (!m) return res.status(404).json({ ok: false });
-      await data(emoji ? supabase.from('chat_message_reactions').upsert({ message_id: id, user_id: ctx.actorId, emoji, updated_at: new Date().toISOString() }, { onConflict: 'message_id,user_id' })
-        : supabase.from('chat_message_reactions').delete().eq('message_id', id).eq('user_id', ctx.actorId));
-      publish(req.userName, peer, 'reaction', id); res.json({ ok: true });
+      // Always key reactions by canonical chat_messages.id (m.id), never raw legacy_post_id.
+      const canonicalId = m.id;
+      await data(emoji ? supabase.from('chat_message_reactions').upsert({ message_id: canonicalId, user_id: ctx.actorId, emoji, updated_at: new Date().toISOString() }, { onConflict: 'message_id,user_id' })
+        : supabase.from('chat_message_reactions').delete().eq('message_id', canonicalId).eq('user_id', ctx.actorId));
+      publish(req.userName, peer, 'reaction', canonicalId); res.json({ ok: true });
     } catch (e) { fail(res, e); }
   });
   router.get('/friends/mutual', async (req, res) => {
@@ -185,6 +207,7 @@ function createChatFeatures(options) {
   // can attach its result; updating the legacy projection invokes the existing
   // canonical-message trigger, preserving both readers' normal message flow.
   router.post('/messages/transcript', async (req, res) => {
+    if (rejectIfRestricted(req, res)) return;
     const peer = name(req.body.peer), id = String(req.body.message_id || '');
     const text = typeof req.body.text === 'string' ? req.body.text.replace(/\0/g, '').trim() : '';
     if (!peer || !UUID.test(id) || !text || text.length > 5000) return res.status(400).json({ ok: false });
@@ -214,6 +237,7 @@ function createChatFeatures(options) {
   });
   router.get('/transcription/capabilities', (req, res) => res.json({ ok: true, enabled: true, mode: 'device', server_enabled: transcription.enabled }));
   router.post('/messages/transcribe', async (req, res) => {
+    if (rejectIfRestricted(req, res)) return;
     const peer = name(req.body.peer), id = String(req.body.message_id || '');
     if (!peer || !UUID.test(id)) return res.status(400).json({ ok: false });
     if (!transcription.enabled) return res.status(503).json({ ok: false, code: 'transcription_unavailable', error: '服务器语音转写尚未配置' });

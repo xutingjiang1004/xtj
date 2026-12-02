@@ -1031,21 +1031,36 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                         headers: headers
                     });
                     delete fetchOpts.timeoutMs;
-                    delete fetchOpts.authOwner; delete fetchOpts.authEpoch; delete fetchOpts.background;
+                    delete fetchOpts.authOwner; delete fetchOpts.authEpoch; delete fetchOpts.background; delete fetchOpts.skipGlobalAuthFailure;
                     var doFetch = (typeof window.xtjFetch === 'function') ? window.xtjFetch : fetch;
                     var result = await doFetch((window.API_BASE || '') + path, fetchOpts, timeoutMs);
                     if (window.xtjObserveServiceResponse) window.xtjObserveServiceResponse(result);
                     fence.check();
                     return result;
                 }
-                var response = await send(auth.token);
-                if (response.status === 401) {
-                    fence.check();
-                    var renewed = await window.refreshUserToken(true);
-                    fence.check();
-                    if (renewed) response = await send(renewed);
+                async function isWrongPassword401(res) {
+                    if (!res || res.status !== 401 || typeof res.clone !== 'function') return false;
+                    try {
+                        var body = await res.clone().json();
+                        return !!(body && body.code === 'wrong_password');
+                    } catch (_) {
+                        return false;
+                    }
                 }
+                var response = await send(auth.token);
+                var wrongPassword = await isWrongPassword401(response);
                 if (response.status === 401) {
+                    if (!wrongPassword) {
+                        fence.check();
+                        var renewed = await window.refreshUserToken(true);
+                        fence.check();
+                        if (renewed) {
+                            response = await send(renewed);
+                            wrongPassword = await isWrongPassword401(response);
+                        }
+                    }
+                }
+                if (response.status === 401 && !wrongPassword && !options.skipGlobalAuthFailure) {
                     fence.check();
                     window.handleProtectedAuthFailure({ background: !!options.background });
                 }
@@ -1467,14 +1482,19 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                             var _recheck = await refreshUserTokenViaCookie();
                             if (startupAuthEpoch !== _authStateEpoch) return;
                             if (_recheck && _recheck.token) {
-                                _startupAuthVerified = true;
-                                window._xtjAuthState = 'authenticated';
-                                window._xtjCanonicalUser = _recheck.user_name || currentUser;
                                 if (_recheck.user_name && _recheck.user_name !== currentUser) {
-                                    currentUser = _recheck.user_name;
-                                    window.currentUser = currentUser;
-                                    window._lastKnownUser = currentUser;
-                                    writeUserSession(currentUser, { resetLoginAt: false });
+                                    // 二次校验返回了不同账号：绝不静默覆盖 currentUser，直接清理本地状态防止跨账号串台
+                                    clearAllAuthState({ revokeRemote: false, broadcast: false, reason: 'startup_recheck_identity_mismatch' });
+                                    currentUser = '';
+                                    window.currentUser = '';
+                                    window._lastKnownUser = '';
+                                    window._xtjAuthState = 'unauthenticated';
+                                    window._xtjCanonicalUser = '';
+                                    if (typeof initUI === 'function') initUI().catch(function() {});
+                                } else {
+                                    _startupAuthVerified = true;
+                                    window._xtjAuthState = 'authenticated';
+                                    window._xtjCanonicalUser = _recheck.user_name || currentUser;
                                 }
                             } else if (_lastRefreshAuthResult.reason === 'expired' || _lastRefreshAuthResult.reason === 'forbidden') {
                                 // 二次确认仍确证失效：清除幽灵登录
@@ -4135,7 +4155,7 @@ function isAdmin() {
             window.doLogout = async function () {
                 if (_isLoggingOut) return;
                 _isLoggingOut = true;
-
+                try {
                 try { if (typeof window.xtjStopLocationSharing === 'function') window.xtjStopLocationSharing('位置共享已关闭'); } catch (e) {}
 
                 var savedToken = '';
@@ -4144,6 +4164,7 @@ function isAdmin() {
                 try { savedUser = currentUser || window.currentUser || ''; } catch (e) {}
 
                 // Send revocation with the saved credentials, while clearing the local UI immediately.
+                try { clearPendingRefreshRequest(); } catch (e) {}
                 _authStateEpoch++;
                 var logoutAbortCtl = typeof AbortController === 'function' ? new AbortController() : null;
                 var logoutTimeoutTimer = logoutAbortCtl ? setTimeout(function(){ logoutAbortCtl.abort(); }, 8000) : null;
@@ -4191,6 +4212,35 @@ function isAdmin() {
                     try { var b = document.getElementById(badgeId); if (b) { b.textContent = ''; b.style.display = 'none'; b.classList.remove('show'); } } catch (_) {}
                 });
 
+                // Clear credentials & user identity BEFORE aborting AI/background tasks so cleanup sees clean guest state
+                try { if (typeof window.clearAiHistoryCacheForUser === 'function') window.clearAiHistoryCacheForUser(); } catch(e) {}
+                try { _lastRefreshUser = ''; } catch (e) {}
+                window.__xtjServerIsAdmin = false;
+                window.__xtjServerIsAdminOwner = '';
+                clearUserToken();
+                lastUserSessionWriteAt = 0;
+                currentUser = '';
+                window.currentUser = '';
+                window._lastKnownUser = '';
+                window._xtjCanonicalUser = '';
+                window._xtjAuthState = 'unauthenticated';
+                try {
+                    userRestrictions = { is_banned: false, is_blacklisted: false, is_muted: false };
+                } catch (e) {}
+                try {
+                    profileActivityState.requestGeneration++;
+                    profileActivityState.likes = [];
+                    profileActivityState.comments = [];
+                    profileActivityState.reports = [];
+                    profileActivityState.posts = {};
+                    profileActivityState.totals = { posts: 0, likes: 0, comments: 0, reports: 0 };
+                    profileActivityState.modalKind = '';
+                    profileActivityState.loadedUser = '';
+                    profileActivityState.loading = false;
+                    profileActivityState.loadingUser = '';
+                    profileActivityState.lastLoadedAt = 0;
+                } catch (e) {}
+
                 try {
                     if (typeof window.__xtjAbortAiRequests === 'function') window.__xtjAbortAiRequests();
                 } catch (e) {}
@@ -4208,14 +4258,11 @@ function isAdmin() {
                 window.__likesSubEpoch = (window.__likesSubEpoch || 0) + 1;
                 try { if (annRealtime) { sb.removeChannel(annRealtime); annRealtime = null; } } catch (e) {}
 
-                clearUserToken();
-                lastUserSessionWriteAt = 0;
                 try { sessionStorage.removeItem('xtj_pw_hash'); } catch(e) {}
                 try { window.safeStorage.remove('xtj_pw_hash'); } catch(e) {}
                 try { window.safeStorage.remove('xtj_user'); } catch(e) {}
                 try { window.safeStorage.remove(USER_SESSION_KEY); } catch(e) {}
                 try { sessionStorage.removeItem('xtj_user'); } catch(e) {}
-                try { if (typeof window.clearAiHistoryCacheForUser === 'function') window.clearAiHistoryCacheForUser(); } catch(e) {}
                 try { window.safeStorage.remove('xtj_ai_history'); } catch(e) {}
                 try { sessionStorage.removeItem('xtj_ai_history'); } catch(e) {}
                 try { window.safeStorage.remove('xtj_profile_cache'); } catch(e) {}
@@ -4223,15 +4270,12 @@ function isAdmin() {
                 try { avatarCache = {}; } catch(e) {}
                 try { window.safeStorage.remove(AVATAR_CACHE_KEY); } catch(e) {}
 
-                currentUser = '';
-                window.currentUser = '';
                 try { if (typeof window.xtjClearOriginalMediaCache === 'function') window.xtjClearOriginalMediaCache(); } catch(e) {}
                 try { if (typeof window.__xtjResetDmUidHash === 'function') window.__xtjResetDmUidHash(); } catch(e) {}
                 try { if (window.__xtjResetPhotoWallAccess) window.__xtjResetPhotoWallAccess(); } catch(e) {}
                 try { if (window.__xtjResetPostState) window.__xtjResetPostState(); } catch(e) {}
                 try { if (window.__xtjResetDmNotifications) window.__xtjResetDmNotifications(); } catch(e) {}
                 try { if (typeof window.__xtjResetDmBroadcast === 'function') window.__xtjResetDmBroadcast(); } catch(e) {}
-                window._lastKnownUser = '';
                 window.currentUserInfoSnapshot = null;
                 _chatCache = {};
                 // ★ 2026-09-25 修复（审计 H-4）：连渲染态一起清。只清内存缓存不够——
@@ -4245,7 +4289,6 @@ function isAdmin() {
                 try { _dockChatListRenderSignature = ''; } catch(e) {}
                 try { _chatRenderSignature = {}; } catch(e) {}
                 window.dockChatListCacheTime = 0;
-                window._xtjAuthState = 'unauthenticated';
                 // L11 修复：登出时断开浏览量 Observer 并清空跨会话缓存，避免单页长开内存缓慢增长
                 try { if (typeof window.__xtjCleanupObservers === 'function') window.__xtjCleanupObservers(); } catch(e) {}
                 try { if (typeof window.viewTracked === 'object' && window.viewTracked.clear) window.viewTracked.clear(); } catch(e) {}
@@ -4301,7 +4344,9 @@ function isAdmin() {
                 initialLoad(true).catch(function() {});
                 await logoutRequest;
                 if (window.__xtjLogoutPending === logoutRequest) window.__xtjLogoutPending = null;
-                _isLoggingOut = false;
+                } finally {
+                    _isLoggingOut = false;
+                }
             };
 
             // 处理"我的"页面卡片点击
@@ -14860,7 +14905,7 @@ function renderProfileActivityList(kind) {
                     var items = convListEl.querySelectorAll('.chat-list-item[data-chat-user]');
                     for (var ui = 0; ui < items.length; ui++) {
                         if (items[ui].getAttribute('data-chat-user') === otherUser) {
-                            var badge = items[ui].querySelector('.chat-unread-badge, .chat-list-badge');
+                            var badge = items[ui].querySelector('.cli-badge, .chat-unread-badge, .chat-list-badge');
                             var raw = badge ? parseInt(String(badge.textContent || '').replace(/\D+/g, ''), 10) : 0;
                             if (Number.isFinite(raw) && raw > 0) existingUnread = raw;
                             break;
@@ -18295,10 +18340,19 @@ function renderProfileActivityList(kind) {
                     }
                     // 独立清除会话级 manual_unread_at 及 180 条窗口外的未读，不再与 pendingReadUpdates 互斥。
                     if (needConvMarkRead) {
+                        var prevManualUnread = convState.manual_unread_at;
+                        var prevUnreadCount = convState.unread_count;
                         convState.manual_unread_at = null;
                         convState.unread_count = 0;
                         if (typeof window.__xtjClearLocalPeerUnread === 'function') window.__xtjClearLocalPeerUnread(userName);
                         if (typeof window.xtjProtectedFetch === 'function') {
+                            var rollbackConvMarkRead = function() {
+                                if (currentUser !== loadOwner || _authStateEpoch !== loadEpoch) return;
+                                convState.manual_unread_at = prevManualUnread;
+                                convState.unread_count = prevUnreadCount;
+                                scheduleDockChatListRefresh(120);
+                                updateUnreadBadge();
+                            };
                             window.xtjProtectedFetch('/api/chat/social/conversations/' + encodeURIComponent(userName), {
                                 method: 'PATCH',
                                 headers: { 'Content-Type': 'application/json' },
@@ -18307,10 +18361,11 @@ function renderProfileActivityList(kind) {
                                 authEpoch: loadEpoch,
                                 background: true,
                                 timeoutMs: 10000
-                            }).then(function() {
+                            }).then(function(res) {
+                                if (!res || !res.ok) { rollbackConvMarkRead(); return; }
                                 if (typeof window.__xtjInvalidateDmListShared === 'function') window.__xtjInvalidateDmListShared();
                                 scheduleDockChatListRefresh(120);
-                            }).catch(function() {});
+                            }).catch(rollbackConvMarkRead);
                         }
                     }
                     if (!pendingReadUpdates.length && !needConvMarkRead) {
@@ -19228,8 +19283,11 @@ function renderProfileActivityList(kind) {
                     if (sendFlight) sendFlight.messageId=insertedMessage.id;
                     if (replyDraftSource && _chatReplyDraft === replyDraftSource) clearChatMessageDraft();
                     touchUserSession(false);
-                    try { if (typeof window.queueBehavior === 'function') window.queueBehavior('message_send', '发送消息给 [' + targetUser + ']'); } catch(e) {
-                    if(!sameSender() || flight.controller.signal.aborted){if(localPreviewUrl)URL.revokeObjectURL(localPreviewUrl);return;}}
+                    try { if (typeof window.queueBehavior === 'function') window.queueBehavior('message_send', '发送消息给 [' + targetUser + ']'); } catch(e) {}
+                    if (!sameSender() || flight.controller.signal.aborted) {
+                        if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+                        return;
+                    }
                     // The selected attachment was consumed before awaiting delivery.
                     // A new selection now belongs to the next message.
                     // ★ 2026-09-26（用户反馈"气泡先小、再空、最后变成查看图片按钮"）：
@@ -26216,6 +26274,8 @@ function renderProfileActivityList(kind) {
                         var owner = postInfoCache && postInfoCache[String(event.media_url)] && postInfoCache[String(event.media_url)].user_name;
                         return owner ? String(owner) === me : false;
                     });
+                } else {
+                    statViewEvents = [];
                 }
                 var postsCountEl = document.getElementById('sPosts');
                 var viewsCountEl = document.getElementById('sViews');
@@ -26229,17 +26289,29 @@ function renderProfileActivityList(kind) {
                 //   回填一次，于是 hasUsableStatCache() 立刻为真，
                 //   ensureStatDataLoaded(false) 永远短路 —— 服务端统计（含浏览记录、
                 //   精确 likes/comments 计数）在常规路径上从不请求，"总浏览"恒为 0。
-                if (fromServer === true) statCacheTime = Date.now();
+                if (fromServer === true) {
+                    statCacheTime = Date.now();
+                    statCacheOwner = String(window.currentUser || '');
+                    statCacheEpoch = typeof _authStateEpoch === 'number' ? _authStateEpoch : 0;
+                }
             }
 
             var statRequestId = 0;
             var statDataPromise = null;
+            var statDataOwner = '';
+            var statDataEpoch = 0;
+            var statCacheOwner = '';
+            var statCacheEpoch = 0;
 
             function hasUsableStatCache() {
-                return statCacheTime > 0 && (Date.now() - statCacheTime < STAT_CACHE_DURATION);
+                var curOwner = String(window.currentUser || '');
+                var curEpoch = typeof _authStateEpoch === 'number' ? _authStateEpoch : 0;
+                return statCacheTime > 0 && statCacheOwner === curOwner && statCacheEpoch === curEpoch && (Date.now() - statCacheTime < STAT_CACHE_DURATION);
             }
 
             async function ensureStatDataLoaded(force) {
+                var reqOwner = String(window.currentUser || '');
+                var reqEpoch = typeof _authStateEpoch === 'number' ? _authStateEpoch : 0;
                 if (!force && hasUsableStatCache()) {
                     return {
                         posts: statAllPosts,
@@ -26248,16 +26320,26 @@ function renderProfileActivityList(kind) {
                         view_events: statViewEvents
                     };
                 }
-                if (!force && statDataPromise) return statDataPromise;
-                statDataPromise = fetchStatSnapshotWithTimeout(5000).then(function(snapshot) {
+                if (!force && statDataPromise && statDataOwner === reqOwner && statDataEpoch === reqEpoch) return statDataPromise;
+                var reqPromise = fetchStatSnapshotWithTimeout(5000).then(function(snapshot) {
+                    var curOwner = String(window.currentUser || '');
+                    var curEpoch = typeof _authStateEpoch === 'number' ? _authStateEpoch : 0;
+                    if (curOwner !== reqOwner || curEpoch !== reqEpoch) return null;
                     if (snapshot) {
                         applyStatSnapshot(snapshot.posts, snapshot.comments, snapshot.likes, snapshot.view_events, true);
                     }
                     return snapshot;
                 }).finally(function() {
-                    statDataPromise = null;
+                    if (statDataPromise === reqPromise) {
+                        statDataPromise = null;
+                        statDataOwner = '';
+                        statDataEpoch = 0;
+                    }
                 });
-                return statDataPromise;
+                statDataPromise = reqPromise;
+                statDataOwner = reqOwner;
+                statDataEpoch = reqEpoch;
+                return reqPromise;
             }
 
             function syncHeaderModalBodyLock() {

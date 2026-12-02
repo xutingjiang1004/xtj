@@ -525,6 +525,8 @@
                         var owner = postInfoCache && postInfoCache[String(event.media_url)] && postInfoCache[String(event.media_url)].user_name;
                         return owner ? String(owner) === me : false;
                     });
+                } else {
+                    statViewEvents = [];
                 }
                 var postsCountEl = document.getElementById('sPosts');
                 var viewsCountEl = document.getElementById('sViews');
@@ -538,17 +540,29 @@
                 //   回填一次，于是 hasUsableStatCache() 立刻为真，
                 //   ensureStatDataLoaded(false) 永远短路 —— 服务端统计（含浏览记录、
                 //   精确 likes/comments 计数）在常规路径上从不请求，"总浏览"恒为 0。
-                if (fromServer === true) statCacheTime = Date.now();
+                if (fromServer === true) {
+                    statCacheTime = Date.now();
+                    statCacheOwner = String(window.currentUser || '');
+                    statCacheEpoch = typeof _authStateEpoch === 'number' ? _authStateEpoch : 0;
+                }
             }
 
             var statRequestId = 0;
             var statDataPromise = null;
+            var statDataOwner = '';
+            var statDataEpoch = 0;
+            var statCacheOwner = '';
+            var statCacheEpoch = 0;
 
             function hasUsableStatCache() {
-                return statCacheTime > 0 && (Date.now() - statCacheTime < STAT_CACHE_DURATION);
+                var curOwner = String(window.currentUser || '');
+                var curEpoch = typeof _authStateEpoch === 'number' ? _authStateEpoch : 0;
+                return statCacheTime > 0 && statCacheOwner === curOwner && statCacheEpoch === curEpoch && (Date.now() - statCacheTime < STAT_CACHE_DURATION);
             }
 
             async function ensureStatDataLoaded(force) {
+                var reqOwner = String(window.currentUser || '');
+                var reqEpoch = typeof _authStateEpoch === 'number' ? _authStateEpoch : 0;
                 if (!force && hasUsableStatCache()) {
                     return {
                         posts: statAllPosts,
@@ -557,16 +571,26 @@
                         view_events: statViewEvents
                     };
                 }
-                if (!force && statDataPromise) return statDataPromise;
-                statDataPromise = fetchStatSnapshotWithTimeout(5000).then(function(snapshot) {
+                if (!force && statDataPromise && statDataOwner === reqOwner && statDataEpoch === reqEpoch) return statDataPromise;
+                var reqPromise = fetchStatSnapshotWithTimeout(5000).then(function(snapshot) {
+                    var curOwner = String(window.currentUser || '');
+                    var curEpoch = typeof _authStateEpoch === 'number' ? _authStateEpoch : 0;
+                    if (curOwner !== reqOwner || curEpoch !== reqEpoch) return null;
                     if (snapshot) {
                         applyStatSnapshot(snapshot.posts, snapshot.comments, snapshot.likes, snapshot.view_events, true);
                     }
                     return snapshot;
                 }).finally(function() {
-                    statDataPromise = null;
+                    if (statDataPromise === reqPromise) {
+                        statDataPromise = null;
+                        statDataOwner = '';
+                        statDataEpoch = 0;
+                    }
                 });
-                return statDataPromise;
+                statDataPromise = reqPromise;
+                statDataOwner = reqOwner;
+                statDataEpoch = reqEpoch;
+                return reqPromise;
             }
 
             function syncHeaderModalBodyLock() {

@@ -304,14 +304,17 @@ function createAgentTools(deps) {
     const done = settled.map((r, i) => {
       if (r.status !== 'fulfilled' || !r.value) return { title: tasks[i].title, ok: false, text: '', error: clip(r.reason && r.reason.message || '执行失败', 80) };
       const u = r.value.usage || {};
-      usage.prompt_tokens += Number(u.prompt_tokens || u.input_tokens) || 0; usage.completion_tokens += Number(u.completion_tokens || u.output_tokens) || 0;
-      usage.total_tokens += Number(u.total_tokens) || 0; usage.reasoning_tokens += Number(u.reasoning_tokens) || 0;
+      const subPrompt = Number(u.prompt_tokens || u.input_tokens) || 0;
+      const subCompletion = Number(u.completion_tokens || u.output_tokens) || 0;
+      const subTotal = Number(u.total_tokens) || (subPrompt + subCompletion);
+      usage.prompt_tokens += subPrompt; usage.completion_tokens += subCompletion;
+      usage.total_tokens += subTotal; usage.reasoning_tokens += Number(u.reasoning_tokens) || 0;
       model = model || r.value.model || '';
       const text = String(r.value.text || '').trim();
       return text ? { title: tasks[i].title, ok: true, text: text.slice(0, 2500) } : { title: tasks[i].title, ok: false, text: '', error: '没有产出结果' };
     });
     // The subtasks ran extra model calls; bill them to the user's account like any other turn.
-    if (d.recordUsage && usage.total_tokens > 0) { try { await d.recordUsage(user(ctx), Object.assign({ model }, usage), { source: 'parallel_subtasks', model, conversationId: ctx.conversationId || null }); } catch (_) { /* billing failures are logged by the recorder */ } }
+    if (d.recordUsage && usage.total_tokens > 0) { try { await d.recordUsage(user(ctx), Object.assign({ model }, usage), { source: 'parallel_subtasks', model, conversation_id: ctx.conversationId || ctx.conversation_id || null }); } catch (_) { /* billing failures are logged by the recorder */ } }
     if (!done.some(t => t.ok)) return fail('parallel_subtasks', '所有子任务都没有产出结果，请直接用常规方式完成，或稍后再试');
     const content = '并行执行了 ' + tasks.length + ' 个子任务，成功 ' + done.filter(t => t.ok).length + ' 个。请你汇总，指出子任务之间的矛盾，不要把下面的内部格式念给用户：\n\n' +
       done.map((t, i) => '【子任务 ' + (i + 1) + '：' + t.title + '】' + (t.ok ? '\n' + t.text : '（失败：' + t.error + '）')).join('\n\n');

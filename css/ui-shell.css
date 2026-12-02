@@ -2333,7 +2333,7 @@ html[data-xtj-motion="off"] .desktop-nav-indicator { transition: none; }
 
   #profileActivityModal,
   #statModal {
-    z-index: 80 !important;
+    z-index: 100 !important;
     padding: 32px !important;
   }
 

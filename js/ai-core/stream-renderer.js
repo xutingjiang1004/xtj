@@ -326,7 +326,7 @@
       if (tag === 'p') return base.slice(0, -4) + extra.slice(3, -4) + '</p>';
       return null;
     }
-    function plainSuffix(text) { return !!text && text.indexOf('\n') < 0 && !/[*`#\[\]|<>]/.test(text); }
+    function plainSuffix(text) { return !!text && text.indexOf('\n') < 0 && !/[*_`#\[\]|<>]/.test(text); }
     function renderTail(tail) {
       if (!tail) return '';
       if (tail.length < 240 || /```|\||<|>/.test(tail) || /\n[ \t]*\n/.test(tail)) return render(tail);
@@ -394,8 +394,9 @@
         var block = tail.slice(committed, match.index);
         if (/```|\||<|>|^[ \t]*(?:[-*+] |\d+\. )/m.test(block)) break;
         var rest = block.replace(/`[^`\n]*`/g, '').replace(/!?\[[^\]\n]*\]\([^\)\n]*\)/g, '')
-          .replace(/\*\*[^*]+\*\*/g, '').replace(/\*[^*]+\*/g, '');
-        if (/[`*\[\]]/.test(rest)) break;
+          .replace(/\*\*[^*]+\*\*/g, '').replace(/\*[^*]+\*/g, '')
+          .replace(/__[^_]+__/g, '').replace(/_[^_]+_/g, '');
+        if (/[`*_[\]]/.test(rest)) break;
         var html = blockCache.get(block);
         if (html === undefined) {
           html = renderRich(block);
@@ -743,13 +744,19 @@
         paused = false;
         pending = '';
         rendered = '';
+        prefix = '';
+        markup = '';
+        cacheVerified = false;
+        cacheDisabled = false;
+        blockCache.clear();
+        tailAccel.reset();
         pendingFirstReceivedAt = pendingLastReceivedAt = 0;
         lastParagraphBoundary = -1;
         plainMarkdownMode = !options.plainStream;
         plainMarkdownParagraph = plainMarkdownTextNode = null;
         plainTextBuffer = '';
         removeCursor();
-        if (targetEl) { delete targetEl.__xtjStreamHtml; targetEl.replaceChildren(); }
+        if (targetEl) { delete targetEl.__xtjStreamHtml; targetEl.classList.remove('ai-empty-fallback'); targetEl.replaceChildren(); }
         plainTextNode = null;
         if (streamClass && targetEl) targetEl.classList.remove(streamClass);
       }

@@ -170,6 +170,7 @@ function createResearchNativeParse(options) {
         signal: combo.signal
       });
       if (!resp.ok) {
+        try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (_) {}
         // 部分上游版本不认 max_output_tokens；去掉该字段再试一次，仍失败就静默放弃。
         if (resp.status === 400 && !retryWithoutMaxTokens) return transcribeOne(fileId, externalSignal, true);
         return '';

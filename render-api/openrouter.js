@@ -138,8 +138,8 @@ function requestsOpenRouter(req, env = process.env, now = Date.now()) {
 // 会被降级成游客：个人自定义模型失效、额度不记账、封禁状态被绕过）。
 function hasCredentials(req) {
   try {
-    const auth = String(req.headers && req.headers.authorization || '');
-    return auth.startsWith('Bearer ') && auth.slice(7).trim().length > 0;
+    const auth = String(req.headers && req.headers.authorization || '').trim();
+    return /^bearer\s+\S+/i.test(auth);
   } catch (_) {}
   return false;
 }

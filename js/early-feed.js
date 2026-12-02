@@ -339,10 +339,19 @@
   }
   function writeFeedCache(data) {
     try {
-      var raw = JSON.stringify({ t: Date.now(), user: state.bootUser, data: data });
+      // ★ 2026-12-02（P0 跨账号缓存隔离）：仅当服务端显式返回的 viewer_id 与本地 bootUser 一致时
+      //   才写入该用户命名空间缓存；若 Cookie 鉴权身份与本地状态不一致，立刻清缓存拒写，
+      //   防止将他人的私密/好友可见帖子写入游客或另一账号的本地缓存。
+      var expectedUser = String(state.bootUser || '').trim();
+      if (data && typeof data.viewer_id === 'string' && String(data.viewer_id).trim() !== expectedUser) {
+        localStorage.removeItem(FEED_CACHE_KEY);
+        return false;
+      }
+      var raw = JSON.stringify({ t: Date.now(), user: expectedUser, data: data });
       if (raw.length <= FEED_CACHE_MAX_CHARS) localStorage.setItem(FEED_CACHE_KEY, raw);
       else localStorage.removeItem(FEED_CACHE_KEY);
-    } catch (_) {}
+      return true;
+    } catch (_) { return false; }
   }
   // E-H4: 写操作（删帖/置顶/改可见性/发布）成功后 core 只清 v8 缓存，
   // v1（7 天）不受影响，下次回访服务器慢时旧帖子会再画出来。
@@ -432,6 +441,10 @@
           clearTimeout(timer);
           if (!sameBootViewer()) return;
           if (!json || !json.ok) throw new Error((json && json.error) || 'feed_not_ok');
+          if (typeof json.viewer_id === 'string' && String(json.viewer_id).trim() !== String(state.bootUser || '').trim()) {
+            try { localStorage.removeItem(FEED_CACHE_KEY); } catch (_) {}
+            return;
+          }
           writeFeedCache(json);
           if (servedStale) {
             servedStale = false;

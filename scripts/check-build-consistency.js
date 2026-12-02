@@ -73,6 +73,50 @@ function parseSrcFingerprint(minContent) {
   return m ? m[1].toLowerCase() : null;
 }
 
+// ─── 0. 检查 js/core-parts/* -> js/core.js 拼装一致性 ────────
+console.log('\n=== 0. core-parts -> js/core.js 拼装一致性检查 ===');
+const coreManifestPath = path.join(ROOT, 'js', 'core-parts', 'MANIFEST.json');
+const coreOutPath = path.join(ROOT, 'js', 'core.js');
+if (fileExists(coreManifestPath)) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(coreManifestPath, 'utf8'));
+    const chunks = [[
+      '/**',
+      ' * AUTO-ASSEMBLED from js/core-parts (see MANIFEST.json).',
+      ' * Edit the part files, then run: node scripts/assemble-core.js',
+      ' * Runtime also loads js/core-utils.min.js before this file.',
+      ' */',
+      ''
+    ].join('\n')];
+    let missingPart = false;
+    (manifest.parts || []).forEach(function (rel) {
+      const full = path.join(ROOT, rel);
+      if (!fileExists(full)) {
+        error('Missing core part listed in MANIFEST.json: ' + rel);
+        missingPart = true;
+      } else {
+        chunks.push(fs.readFileSync(full, 'utf8').replace(/\s+$/, '') + '\n');
+      }
+    });
+    if (!missingPart) {
+      let expectedCore = chunks.join('\n');
+      if (!expectedCore.endsWith('\n')) expectedCore += '\n';
+      if (!fileExists(coreOutPath)) {
+        error('js/core.js not found (run node scripts/assemble-core.js)');
+      } else {
+        const actualCore = fs.readFileSync(coreOutPath, 'utf8');
+        if (lfNormalize(actualCore) !== lfNormalize(expectedCore)) {
+          error('js/core.js is out of sync with js/core-parts/* (run node scripts/assemble-core.js or npm run build)');
+        } else {
+          console.log('  OK: js/core.js matches assembled js/core-parts/*');
+        }
+      }
+    }
+  } catch (eManifest) {
+    error('Failed to verify js/core-parts/MANIFEST.json: ' + eManifest.message);
+  }
+}
+
 // ─── 1. 检查源码 → 产物内容指纹 ──────────────────────────────
 console.log('\n=== 1. 源码 vs 产物指纹检查 ===');
 for (const [src, min] of Object.entries(SOURCE_TO_MIN)) {

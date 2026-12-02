@@ -1356,6 +1356,7 @@ html.xtj-reduce-motion .ai-rail-beat.is-open .ai-rail-reason {
 .ai-checkpoint-row button { margin-right: 9px; min-height: 32px; }
 .ai-cm-check { margin-top: 12px; min-height: 36px; }
 .ai-cm-capabilities { color: var(--ai-text, #223130); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.ai-cm-balance-box { white-space: pre-line; margin-top: 8px; font-size: 12px; line-height: 1.6; color: var(--ai-text, #223130); overflow-wrap: anywhere; }
 .ai-cm-capabilities ul { list-style: none; margin: 8px 0; padding: 8px 10px; border-radius: 12px; background: rgba(214, 241, 225, .25); }
 .ai-cm-capabilities li { padding: 4px 0; }
 .ai-cm-capabilities [data-status="passed"] { color: #176743; }
@@ -1371,7 +1372,7 @@ html.xtj-reduce-motion .ai-rail-beat.is-open .ai-rail-reason {
   .ai-voice-status, .ai-checkpoints, .ai-cm-capabilities ul { animation: none; }
 }
 html[data-xtj-motion="off"] .ai-voice-status, html[data-xtj-motion="off"] .ai-checkpoints, html[data-xtj-motion="off"] .ai-cm-capabilities ul { animation: none; }
-[data-theme="dark"] .ai-checkpoints, [data-theme="dark"] .ai-cm-capabilities { color: #edf2ef; }
+[data-theme="dark"] .ai-checkpoints, [data-theme="dark"] .ai-cm-capabilities, [data-theme="dark"] .ai-cm-balance-box { color: #edf2ef; }
 [data-theme="dark"] .ai-checkpoint-note, [data-theme="dark"] .ai-checkpoint-row small, [data-theme="dark"] .ai-voice-status { color: #b6d0c3; }
 [data-theme="dark"] .ai-cm-capabilities [data-status="passed"], [data-theme="dark"] .ai-voice-mode[aria-checked="true"] .ai-panel-row-value { color: #a4dbc0; }
 

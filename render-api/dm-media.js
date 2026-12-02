@@ -44,7 +44,7 @@ function validateDmMediaKind(kind, mimeType) {
   return { ok: true, kind: normalizedKind, mimeType: normalizedMime, actorPrefix: MEDIA_KINDS[normalizedKind], mimePrefix: prefix };
 }
 
-function dmStorageBucket(path) { return /^chat\/[a-f0-9]{12}_private_/.test(String(path || '')) ? 'dm-private' : 'uploads'; }
+function dmStorageBucket(path) { return /^chat\/(?:[a-f0-9]{12}_private_|grp_avatar_)/.test(String(path || '')) ? 'dm-private' : 'uploads'; }
 
 async function verifyStorageObject(supabase, storagePath, expected) {
   const parsed = validateDmStoragePath(storagePath);

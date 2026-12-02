@@ -48,7 +48,12 @@
       try { if (ttsAbort) ttsAbort.abort(); } catch (_) {}
       ttsAbort = null;
       if (ttsAudio) {
-        try { ttsAudio.onplaying = ttsAudio.onended = ttsAudio.onerror = null; ttsAudio.pause(); } catch (_) {}
+        try {
+          ttsAudio.onplaying = ttsAudio.onended = ttsAudio.onerror = null;
+          ttsAudio.pause();
+          ttsAudio.removeAttribute('src');
+          if (typeof ttsAudio.load === 'function') ttsAudio.load();
+        } catch (_) {}
         ttsAudio = null;
       }
       if (ttsUrl) { try { global.URL.revokeObjectURL(ttsUrl); } catch (_) {} ttsUrl = ''; }
@@ -214,6 +219,9 @@
       if (!global.fetch || !global.Audio || !global.URL) return false;
       var parts = text.match(/[\s\S]{1,600}(?:[。！？\n]|$)|[\s\S]{1,600}/g) || [text];
       var index = 0, started = false;
+      // 整段朗读锁定一次音色，避免切换音色设置时后半段突兀变声。
+      var _voice = 'stella';
+      try { if (typeof options.getVoice === 'function') { var v = options.getVoice(); if (v === 'stella' || v === 'tide') _voice = v; } } catch (_) {}
       function finish() { if (!speechCurrent()) return; speaking = false; state(); if (enabled && autoContinue) void listen(); }
       function playNext() {
         if (!speechCurrent()) return;
@@ -225,9 +233,6 @@
         function clearReqTimer() { if (reqTimer) { clearTimeout(reqTimer); reqTimer = null; } }
         speaking = false; state('正在准备朗读，点击麦克风可打断','speech_wait');
         // 登录用户带令牌（过期会话会被续期）；访客直接用普通 fetch，走 15 天公开窗口。
-        // ★ 2026-12-02：携带用户选择的朗读音色（stella 海星女声 / tide 暗潮男声）。
-        var _voice = 'stella';
-        try { if (typeof options.getVoice === 'function') { var v = options.getVoice(); if (v === 'stella' || v === 'tide') _voice = v; } } catch (_) {}
         var reqInit = {
           method: 'POST', timeoutMs: 60000, background: true, signal: ctrl.signal,
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: chunk, voice: _voice })
@@ -237,9 +242,12 @@
           : global.fetch('/api/agent/tts', reqInit);
         ttsRequest.then(function(response) {
           if (!response.ok) {
-            var err = new Error('tts unavailable');
-            err.httpStatus = response.status;
-            throw err;
+            return response.json().catch(function() { return null; }).then(function(payload) {
+              var err = new Error('tts unavailable');
+              err.httpStatus = response.status;
+              err.code = payload && payload.code ? String(payload.code) : '';
+              throw err;
+            });
           }
           return response.blob();
         }).then(function(blob) {
@@ -252,7 +260,12 @@
           ttsAudio = audio;
           var settled = false;
           function cleanupAudio() {
-            try { audio.onplaying = audio.onended = audio.onerror = null; } catch (_) {}
+            try {
+              audio.onplaying = audio.onended = audio.onerror = null;
+              audio.pause();
+              audio.removeAttribute('src');
+              if (typeof audio.load === 'function') audio.load();
+            } catch (_) {}
             try { global.URL.revokeObjectURL(url); } catch (_) {}
             if (ttsUrl === url) ttsUrl = '';
             if (ttsAudio === audio) ttsAudio = null;
@@ -287,7 +300,8 @@
           ttsAbort = null;
           if (started) { speaking = false; state(); options.notify('朗读中断，点击回复下的“朗读”可重试'); return; }
           var status = err && Number(err.httpStatus) || 0;
-          if (status === 404 || status === 501 || status === 503) {
+          var errCode = err && err.code ? String(err.code) : '';
+          if (status === 404 || status === 501 || (status === 503 && errCode === 'tts_unconfigured')) {
             ttsUnavailable = true;
             browseSpeak(text, speechToken, speechCurrent, autoContinue);
             return;

@@ -2524,7 +2524,7 @@
 }
 
 /* 举报详情弹窗 */
-.report-detail-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 10000; background: var(--bg-primary); border-radius: 12px; padding: 24px; max-width: 600px; width: 90vw; max-height: 80vh; overflow-y: auto; box-shadow: 0 8px 32px rgba(0,0,0,0.3); }
+.report-detail-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 10000; background: var(--card-bg, #fff); color: var(--text, #1d1d24); border-radius: 12px; padding: 24px; max-width: 600px; width: 90vw; max-height: 80vh; overflow-y: auto; box-shadow: 0 8px 32px rgba(0,0,0,0.3); }
 
 .admin-support { max-width:780px; margin-inline:auto; }
 .admin-support>p { color:var(--text-muted,#7c8c82); line-height:1.8; font-size:14px; }
@@ -2537,7 +2537,7 @@
 .admin-support-disclaimer { font-size:12px; line-height:1.8; color:var(--text-muted,#7c8c82); }
 .admin-nav-toggle { display:none; }
 .admin-record-scope { margin:0 0 12px; color:var(--text-muted); font-size:12px; line-height:1.7; }
-#adminAuditNotice { margin:16px 24px; padding:12px 16px; border:1px solid var(--danger); border-radius:12px; color:var(--text-primary); background:var(--bg-secondary); overflow-wrap:anywhere; }
+#adminAuditNotice { margin:16px 24px; padding:12px 16px; border:1px solid var(--danger); border-radius:12px; color:var(--text, #1d1d24); background:var(--bg, #f5f5f8); overflow-wrap:anywhere; }
 #adminAuditNotice[hidden] { display:none; }
 #confirmModal { z-index:10020; }
 .table-wrap:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
@@ -2547,7 +2547,7 @@
 @media (max-width:640px) {
     .dash-header { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px; padding:12px 16px; }
     .dash-header h1 { margin:0; font-size:18px; }
-    .admin-nav-toggle { display:block; min-height:44px; padding:8px 12px; border:1px solid var(--border); border-radius:10px; color:var(--text-primary); background:var(--bg-secondary); font:inherit; font-size:13px; }
+    .admin-nav-toggle { display:block; min-height:44px; padding:8px 12px; border:1px solid var(--border); border-radius:10px; color:var(--text, #1d1d24); background:var(--bg, #f5f5f8); font:inherit; font-size:13px; }
     .dash-header .dh-right { display:none; grid-column:1/-1; max-height:min(55dvh,420px); overflow:auto; padding:4px 0; }
     .dash-header.admin-nav-open .dh-right { display:flex; }
     .dash-header .dh-right button { flex:1 0 42%; min-height:44px; }

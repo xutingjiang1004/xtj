@@ -245,13 +245,13 @@
   //   （该分支会立即 click()）—— 若为 javascript:/vbscript: 伪协议即为存储型 XSS。
   //   这里在数据源头收口：只放行 http(s)、站内相对路径、blob: 与图片类 data URL。
   function sanitizePhotoWallUrl(raw){
-    var s = String(raw == null ? '' : raw).trim();
-    if (!s) return '';
+    var s = String(raw == null ? '' : raw).replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+    if (!s || /^\\/.test(s)) return '';
     if (/^https?:\/\//i.test(s)) return s;
     if (/^blob:/i.test(s)) return s;
     if (/^data:/i.test(s)) return /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,/i.test(s) ? s : '';
-    if (/^\/\//.test(s)) return '';              // 协议相对 URL（//evil.com）
-    if (/^\/(?!\/)/.test(s)) return s;           // 站内绝对路径
+    if (/^[\/\\]{2}/.test(s)) return '';         // 协议相对 URL（//evil.com 或 /\evil.com）
+    if (/^\/(?![\/\\])/.test(s)) return s;       // 站内绝对路径
     if (/^\.\.?\//.test(s)) return s;            // ./ 或 ../ 相对路径
     if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return ''; // 其余带协议的一律拒绝
     return s;                                    // 无协议的裸相对路径

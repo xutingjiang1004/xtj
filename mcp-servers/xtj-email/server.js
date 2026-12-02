@@ -62,16 +62,23 @@ function isRecipientAllowed(to) {
 
 function sanitizeEmailHtml(input) {
   if (input.length > MAX_EMAIL_HTML_CHARS) throw new Error(`HTML 超过 ${MAX_EMAIL_HTML_CHARS} 字符上限`);
-  // 有意只保留无属性的纯文本排版标签；丢弃 script/style 等危险元素及其内容。
-  return input
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|iframe|object|embed|svg|math|form|video|audio)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<(script|style|iframe|object|embed|svg|math|form|video|audio)\b[^>]*\/?\s*>/gi, "")
-    .replace(/<\/?([a-z][a-z0-9-]*)\b[^>]*>/gi, (tag, name) => {
-      const lower = name.toLowerCase();
-      if (!ALLOWED_HTML_TAGS.has(lower)) return "";
-      return /^<\//.test(tag) ? `</${lower}>` : `<${lower}>`;
-    });
+  // 有意只保留无属性的纯文本排版标签；循环剥离至不动点，防止嵌套注释或拆裂标签绕过。
+  let out = String(input);
+  let prev = "";
+  let iter = 0;
+  while (out !== prev && iter++ < 10) {
+    prev = out;
+    out = out
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<(script|style|iframe|object|embed|svg|math|form|video|audio)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+      .replace(/<(script|style|iframe|object|embed|svg|math|form|video|audio)\b[^>]*\/?\s*>/gi, "")
+      .replace(/<\/?([a-z][a-z0-9-]*)\b[^>]*>/gi, (tag, name) => {
+        const lower = name.toLowerCase();
+        if (!ALLOWED_HTML_TAGS.has(lower)) return "";
+        return /^<\//.test(tag) ? `</${lower}>` : `<${lower}>`;
+      });
+  }
+  return out;
 }
 
 let sendFn = null;
@@ -86,7 +93,18 @@ async function initProvider() {
   } else if (PROVIDER === "smtp") {
     const nodemailer = (await import("nodemailer")).default;
     sendFn = async (o) => {
-      const t = nodemailer.createTransport({ host: process.env.SMTP_HOST, port: parseInt(process.env.SMTP_PORT||"587"), secure: process.env.SMTP_PORT==="465", auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } });
+      const smtpHost = String(process.env.SMTP_HOST || "").trim();
+      const smtpPort = parseInt(process.env.SMTP_PORT || "587", 10);
+      const safePort = Number.isInteger(smtpPort) && smtpPort > 0 && smtpPort <= 65535 ? smtpPort : 587;
+      const isLoopback = smtpHost === "127.0.0.1" || smtpHost === "localhost" || smtpHost === "::1";
+      const secure = safePort === 465;
+      const t = nodemailer.createTransport({
+        host: smtpHost,
+        port: safePort,
+        secure,
+        requireTLS: !secure && !isLoopback,
+        auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+      });
       try {
         await t.verify();
         await t.sendMail({ from: `"${FROM_NAME}" <${FROM_EMAIL}>`, to: o.to, subject: o.subject, text: o.text, html: o.html });

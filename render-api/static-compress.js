@@ -47,6 +47,20 @@ function pickEncoding(headerValue) {
   return '';
 }
 
+function appendVary(res, field) {
+  const existing = res.getHeader('Vary');
+  if (!existing) {
+    res.setHeader('Vary', field);
+    return;
+  }
+  const list = Array.isArray(existing) ? existing.join(', ') : String(existing);
+  const parts = list.split(',').map(s => s.trim()).filter(Boolean);
+  if (!parts.some(p => p.toLowerCase() === field.toLowerCase())) {
+    parts.push(field);
+    res.setHeader('Vary', parts.join(', '));
+  }
+}
+
 function createStaticCompressor(rootDir, options) {
   const opts = options || {};
   const maxEntries = opts.maxEntries || 96;
@@ -98,7 +112,7 @@ function createStaticCompressor(rootDir, options) {
         return next();
       }
       const etag = 'W/"' + stats.size.toString(16) + '-' + Math.floor(stats.mtimeMs).toString(16) + '-' + encoding + '"';
-      res.setHeader('Vary', 'Accept-Encoding');
+      appendVary(res, 'Accept-Encoding');
       res.setHeader('ETag', etag);
       if (absPath.endsWith('.html') || absPath.endsWith('chat-notifications-sw.js')) {
         res.setHeader('Cache-Control', 'no-cache');
@@ -152,7 +166,7 @@ function jsonCompressMiddleware(req, res, next) {
   if (!encoding || req.method === 'HEAD') return next();
   const origJson = res.json;
   res.json = function (body) {
-    if (res.headersSent) return origJson.call(this, body);
+    if (res.headersSent || res._jsonCompressing) return origJson.call(this, body);
     const ct = String(res.getHeader('Content-Type') || '');
     if (ct.includes('text/event-stream') || res.getHeader('Content-Encoding')) {
       return origJson.call(this, body);
@@ -161,20 +175,32 @@ function jsonCompressMiddleware(req, res, next) {
     try { str = JSON.stringify(body); } catch (_) { return origJson.call(this, body); }
     if (!str || str.length < 1536) return origJson.call(this, body);
     const raw = Buffer.from(str, 'utf8');
-    let compressed;
+    res._jsonCompressing = true;
+    const self = this;
+    const finish = function (err, compressed) {
+      res._jsonCompressing = false;
+      if (res.headersSent || res.writableEnded || res.destroyed) return;
+      if (err || !compressed || compressed.length >= raw.length) {
+        origJson.call(self, body);
+        return;
+      }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', encoding);
+      appendVary(res, 'Accept-Encoding');
+      res.setHeader('Content-Length', String(compressed.length));
+      res.end(compressed);
+    };
     try {
-      compressed = encoding === 'br' && typeof zlib.brotliCompressSync === 'function'
-        ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 3 } })
-        : zlib.gzipSync(raw, { level: 5 });
+      if (encoding === 'br' && typeof zlib.brotliCompress === 'function') {
+        zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 3 } }, finish);
+      } else {
+        zlib.gzip(raw, { level: 5 }, finish);
+      }
     } catch (_) {
+      res._jsonCompressing = false;
       return origJson.call(this, body);
     }
-    if (!compressed || compressed.length >= raw.length) return origJson.call(this, body);
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Encoding', encoding);
-    res.setHeader('Vary', 'Accept-Encoding');
-    res.setHeader('Content-Length', String(compressed.length));
-    return res.end(compressed);
+    return this;
   };
   next();
 }

@@ -749,6 +749,8 @@
 
     function clearSession() {
         try { localStorage.removeItem(SESSION_KEY); } catch(e) {}
+        try { localStorage.removeItem(TAB_KEY); } catch(e) {}
+        currentTab = 'ann';
         clearToken();
     }
 
@@ -6402,16 +6404,16 @@
         if (dev.device_meta) {
             var dm = dev.device_meta;
             if (dm.screen) h += '<div style="' + rowStyle + '"><span>屏幕</span><span style="' + valStyle + '">' + escapeHtml(dm.screen) + '</span></div>';
-            if (dm.hardware_concurrency) h += '<div style="' + rowStyle + '"><span>CPU/内存</span><span style="' + valStyle + '">' + dm.hardware_concurrency + '核 / ' + (dm.device_memory_gb || '?') + 'GB</span></div>';
+            if (dm.hardware_concurrency) h += '<div style="' + rowStyle + '"><span>CPU/内存</span><span style="' + valStyle + '">' + escapeHtml(String(dm.hardware_concurrency)) + '核 / ' + escapeHtml(String(dm.device_memory_gb || '?')) + 'GB</span></div>';
             if (dm.battery_info) {
                 var bat = dm.battery_info;
-                h += '<div style="' + rowStyle + '"><span>电量 ' + adminIcons.battery + '</span><span style="' + valStyle + '">' + Math.round((bat.level || 0) * 100) + '% ' + (bat.charging ? '充电中' : '') + '</span></div>';
+                h += '<div style="' + rowStyle + '"><span>电量 ' + adminIcons.battery + '</span><span style="' + valStyle + '">' + Math.round((Number(bat.level) || 0) * 100) + '% ' + (bat.charging ? '充电中' : '') + '</span></div>';
             }
-            if (dm.storage_estimate) h += '<div style="' + rowStyle + '"><span>存储 ' + adminIcons.disk + '</span><span style="' + valStyle + '">' + ((dm.storage_estimate.quota || 0) / 1073741824).toFixed(1) + 'GB</span></div>';
-            if (dm.network) h += '<div style="' + rowStyle + '"><span>网络 ' + adminIcons.wifi + '</span><span style="' + valStyle + '">' + escapeHtml(dm.network.effective_type || '') + ' / ' + (dm.network.downlink_mbps || '?') + 'Mbps</span></div>';
+            if (dm.storage_estimate) h += '<div style="' + rowStyle + '"><span>存储 ' + adminIcons.disk + '</span><span style="' + valStyle + '">' + ((Number(dm.storage_estimate.quota) || 0) / 1073741824).toFixed(1) + 'GB</span></div>';
+            if (dm.network) h += '<div style="' + rowStyle + '"><span>网络 ' + adminIcons.wifi + '</span><span style="' + valStyle + '">' + escapeHtml(dm.network.effective_type || '') + ' / ' + escapeHtml(String(dm.network.downlink_mbps || '?')) + 'Mbps</span></div>';
             if (dm.media_devices) {
                 var md = dm.media_devices;
-                h += '<div style="' + rowStyle + '"><span>媒体设备</span><span style="' + valStyle + '">\ud83c\udf99\ufe0f' + (md.audioinput || 0) + ' \ud83d\udd0a' + (md.audiooutput || 0) + ' \ud83d\udcf7' + (md.videoinput || 0) + '</span></div>';
+                h += '<div style="' + rowStyle + '"><span>媒体设备</span><span style="' + valStyle + '">\ud83c\udf99\ufe0f' + escapeHtml(String(md.audioinput || 0)) + ' \ud83d\udd0a' + escapeHtml(String(md.audiooutput || 0)) + ' \ud83d\udcf7' + escapeHtml(String(md.videoinput || 0)) + '</span></div>';
             }
         }
         h += '</div>';

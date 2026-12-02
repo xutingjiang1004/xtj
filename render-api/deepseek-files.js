@@ -121,9 +121,8 @@ function createDeepSeekFiles({
     if (!decoded) return res.status(400).json({ ok: false, code: 'invalid_file_data', error: '文件数据无效或超过 32MB' });
 
     // ★ 官方要求：purpose 必须在 file 之前，否则返回 400。
-    // ★ 2026-12-02：管理员可通过 body.purpose 在纯文本(text_recognition)与图文混排(rich_layout_recognition)
-    //   之间选择；未传时沿用 purposeFor 的扩展名推断。
-    if (LAYOUT_EXTS.has(extOf(filename)) && (body.purpose === 'text_recognition' || body.purpose === 'rich_layout_recognition')) {
+    //   仅允许已鉴权管理员显式切换 text_recognition/rich_layout_recognition，避免匿名或普通请求篡改计费档位。
+    if (req.adminName && LAYOUT_EXTS.has(extOf(filename)) && (body.purpose === 'text_recognition' || body.purpose === 'rich_layout_recognition')) {
       pick.purpose = body.purpose;
     }
     const form = new FormData();
@@ -205,8 +204,8 @@ function createDeepSeekFiles({
         method: 'GET', headers: { Authorization: 'Bearer ' + s.key }, signal: AbortSignal.timeout(15000)
       });
       const payload = await resp.json().catch(() => null);
-      if (!resp.ok) return res.status(502).json({ ok: false, code: 'files_list_failed', error: '文件列表查询失败，请稍后重试' });
-      const data = Array.isArray(payload && payload.data) ? payload.data : [];
+      if (!resp.ok || !payload || typeof payload !== 'object') return res.status(502).json({ ok: false, code: 'files_list_failed', error: '文件列表查询失败，请稍后重试' });
+      const data = Array.isArray(payload.data) ? payload.data : [];
       return res.json({
         ok: true,
         files: data.map(function (f) {
@@ -233,7 +232,7 @@ function createDeepSeekFiles({
         method: 'GET', headers: { Authorization: 'Bearer ' + s.key }, signal: AbortSignal.timeout(15000)
       });
       const payload = await resp.json().catch(() => null);
-      if (!resp.ok) return res.status(502).json({ ok: false, code: 'files_meta_failed', error: '文件信息查询失败' });
+      if (!resp.ok || !payload || typeof payload !== 'object') return res.status(502).json({ ok: false, code: 'files_meta_failed', error: '文件信息查询失败' });
       return res.json({ ok: true, file: { id: payload.id, filename: payload.filename, bytes: payload.bytes, purpose: payload.purpose, created_at: payload.created_at, expires_at: payload.expires_at || null } });
     } catch (_) {
       return res.status(502).json({ ok: false, error: '文件信息查询失败' });
@@ -256,6 +255,7 @@ function createDeepSeekFiles({
         headers: { Authorization: 'Bearer ' + s.key },
         signal: AbortSignal.timeout(15000)
       });
+      try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (_) {}
       if (resp.ok) fileOwnership.forget(fileId);
       return res.json({ ok: resp.ok, deleted: resp.ok });
     } catch (_) {

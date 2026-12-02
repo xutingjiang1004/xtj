@@ -59,6 +59,12 @@ function createSignQuota(options) {
       row.used += bytes;
       return true;
     },
+    refund(user, bytes) {
+      const row = rows.get(user);
+      if (row && row.resetAt > now()) {
+        row.used = Math.max(0, row.used - Math.max(0, Number(bytes) || 0));
+      }
+    },
     used(user) { const row = rows.get(user); return row && row.resetAt > now() ? row.used : 0; }
   };
 }
@@ -83,11 +89,11 @@ async function verifyPostOssMedia(items, options) {
     const family = String(meta.contentType || '').split('/')[0];
     const svg = /^image\/svg/.test(meta.contentType);
     const typeOk = svg ? false : (item.kind === 'image' ? family === 'image' : family === item.kind);
-    const sizeKnown = meta.size >= 0;
+    const sizeKnown = Number.isFinite(meta.size) && meta.size >= 0;
     const tooBig = sizeKnown && meta.size > MAX_MEDIA_BYTES;
     const mismatch = Number.isSafeInteger(item.size) && sizeKnown && meta.size !== item.size;
     if (!typeOk) { return { ok: false, status: 400, code: 'invalid_media_type', error: '媒体类型无效' }; }
-    if (tooBig || mismatch) { return { ok: false, status: 400, code: 'invalid_attachment_size', error: '文件大小与申报不一致或超过50MB' }; }
+    if (!sizeKnown || tooBig || mismatch) { return { ok: false, status: 400, code: 'invalid_attachment_size', error: '文件大小与申报不一致或超过50MB' }; }
   }
   if (transient) return { ok: false, status: 503, code: 'media_verify_unavailable', error: '媒体校验暂不可用，请重试', retryable: true };
   return { ok: true };
@@ -115,13 +121,15 @@ function installOssSign(app, { authenticateUser, rateLimit, banError, signQuota 
     const path = req.body && req.body.path;
     const contentType = String((req.body && req.body.content_type) || '').toLowerCase();
     if (!validMediaPath(path)) return res.status(400).json({ ok: false, code: 'invalid_media_path' });
-    // 签名时路径命名空间加固：posts/ 主媒体必须落在本人命名空间（前缀规则与
+    // 签名时路径命名空间加固：posts/ 主媒体与 posters/ 封面必须落在本人命名空间（前缀规则与
     // render-api/oss-cleanup.js 的 ownerPrefix、前端 buildStorageUploadPath 的 userPart 一致）。
-    // 缩略图 posts/thumb_* 与 posters/ 是 aux 路径，靠 registerAuxUpload 登记表自带归属、格式固定无用户名，跳过此检查。
+    // 缩略图 posts/thumb_* 无用户名，靠 registerAuxUpload 登记表自带归属。
+    const base = String(req.userName || '').trim().replace(/[^a-zA-Z0-9_\u4e00-\u9fff]/g, '_').slice(0, 32);
+    const prefix = base ? base + '_' : '';
     if (path.startsWith('posts/') && !auxMedia.isAuxPath(path)) {
-      const base = String(req.userName || '').trim().replace(/[^a-zA-Z0-9_\u4e00-\u9fff]/g, '_').slice(0, 32);
-      const prefix = base ? base + '_' : '';
-      if (!path.slice('posts/'.length).startsWith(prefix)) return res.status(400).json({ ok: false, code: 'invalid_media_path' });
+      if (prefix && !path.slice('posts/'.length).startsWith(prefix)) return res.status(400).json({ ok: false, code: 'invalid_media_path' });
+    } else if (path.startsWith('posters/')) {
+      if (prefix && !path.slice('posters/'.length).startsWith(prefix)) return res.status(400).json({ ok: false, code: 'invalid_media_path' });
     }
     if (!TYPE_RE.test(contentType)) return res.status(400).json({ ok: false, code: 'invalid_media_type' });
     if (/^image\/svg/i.test(contentType)) return res.status(400).json({ ok: false, code: 'invalid_media_type' });
@@ -138,12 +146,17 @@ function installOssSign(app, { authenticateUser, rateLimit, banError, signQuota 
     if (supabase && auxMedia.isAuxPath(path)) {
       try {
         const registered = await auxMedia.registerAuxUpload(supabase, String(req.userName || ''), path);
-        if (registered.conflict) return res.status(409).json({ ok: false, code: 'media_path_exists' });
+        if (registered.conflict) {
+          if (typeof signQuota.refund === 'function') signQuota.refund(String(req.userName || ''), size);
+          return res.status(409).json({ ok: false, code: 'media_path_exists' });
+        }
         if (registered.error) {
+          if (typeof signQuota.refund === 'function') signQuota.refund(String(req.userName || ''), size);
           console.warn('[OSS] 缩略图/封面登记失败，拒绝签名:', registered.error && registered.error.message || registered.error);
           return res.status(503).json({ ok: false, code: 'oss_register_failed', retryable: true });
         }
       } catch (error) {
+        if (typeof signQuota.refund === 'function') signQuota.refund(String(req.userName || ''), size);
         console.warn('[OSS] 缩略图/封面登记异常，拒绝签名:', error && error.message || error);
         return res.status(503).json({ ok: false, code: 'oss_register_failed', retryable: true });
       }
@@ -157,6 +170,7 @@ function installOssSign(app, { authenticateUser, rateLimit, banError, signQuota 
       res.set('Cache-Control', 'no-store');
       return res.json({ ok: true, url: signed.url, headers: signed.headers, path: signed.path, expires: signed.expires });
     } catch (_) {
+      if (typeof signQuota.refund === 'function') signQuota.refund(String(req.userName || ''), size);
       return res.status(503).json({ ok: false, code: 'oss_sign_failed', retryable: true });
     }
   });

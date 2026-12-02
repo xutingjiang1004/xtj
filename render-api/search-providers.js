@@ -6,7 +6,7 @@
 
 // 审计 🟡：SEARCH_API_URL 是用户请求触发的服务端出站请求目标，复用 web-fetch 的
 // assertSafeWebUrl（协议 + DNS 解析 + 私有地址校验），与全站 SSRF 防护标准一致。
-const { assertSafeWebUrl } = require('./web-fetch');
+const { assertSafeWebUrl, requestPinnedJson } = require('./web-fetch');
 const deepseekWeb = require('./deepseek-web');
 const { createHash } = require('node:crypto');
 function providerSignal(options, ms) { return options && options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms); }
@@ -230,18 +230,21 @@ async function searchCustomApi(query, maxResults, options) {
   try {
     var parsedUrl = new URL(apiUrl);
     if (parsedUrl.protocol !== 'https:') return { results: [], error: 'CustomApi must use https' };
-    // 审计 🟡：复用 assertSafeWebUrl（DNS 解析 + 私有/内网地址校验），
-    // 替代仅靠 hostname 字符集正则的校验——原实现允许 10.0.0.5 / intranet-host 直连内网
-    try { await assertSafeWebUrl(apiUrl); }
+    // 审计 🟡：复用 assertSafeWebUrl + requestPinnedJson（DNS pin + 禁止重定向），
+    // 消除校验与连接分离的 DNS rebinding TOCTOU 风险。
+    var safeTarget;
+    try { safeTarget = await assertSafeWebUrl(apiUrl); }
     catch (_) { return { results: [], error: 'CustomApi invalid host' }; }
     apiUrl = apiUrl.replace(/\/+$/, '');
-    var url = apiUrl + '/search?q=' + encodeURIComponent(query) + '&format=json&language=zh-CN&safesearch=1&pageno=1&categories=general';
-    var resp = await fetch(url, {
+    var url = new URL(apiUrl + '/search?q=' + encodeURIComponent(query) + '&format=json&language=zh-CN&safesearch=1&pageno=1&categories=general');
+    var resp = await requestPinnedJson(url, safeTarget.addresses, {
+      method: 'GET',
       headers: { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0' },
-      signal: providerSignal(options, 10000)
+      timeoutMs: 10000,
+      signal: options && options.signal ? options.signal : undefined
     });
-    if (!resp.ok) return { results: [], error: 'CustomApi status=' + resp.status };
-    var data = await resp.json();
+    if (resp.status < 200 || resp.status >= 300) return { results: [], error: 'CustomApi status=' + resp.status };
+    var data = JSON.parse(resp.text || '{}');
     var raw = data && data.results;
     if (!Array.isArray(raw) || !raw.length) return { results: [], error: 'CustomApi returned 0 results' };
     var results = raw.map(function(r) {
@@ -269,26 +272,20 @@ async function searchSearxng(query, maxResults, options) {
     'https://searx.raghav.site', 'https://searx.frankfurt.systems',
     'https://searx.foss.family', 'https://searx.tuxcloud.net'
   ];
-  if (process.env.SEARCH_API_URL) {
-    try {
-      var parsedUrl = new URL(process.env.SEARCH_API_URL);
-      if (parsedUrl.protocol !== 'https:') throw new Error('must be https');
-      // 审计 🟡：复用 assertSafeWebUrl（DNS + 私有地址校验），拒绝指向内网的实例
-      await assertSafeWebUrl(process.env.SEARCH_API_URL);
-      var customUrl = process.env.SEARCH_API_URL.replace(/\/+$/, '');
-      if (instances.indexOf(customUrl) < 0) instances.unshift(customUrl);
-    } catch (e) {
-      console.warn('[SEARCH] invalid SEARCH_API_URL, ignored:', e.message);
-    }
-  }
+  // SEARCH_API_URL 已由前置的 Provider 4 (searchCustomApi) 通过 DNS-pinned 请求执行，
+  // 不再重复塞进公共 SearXNG 列表走未 pin 的 fetch。
   var category = /新闻|资讯|报道|快讯|新闻|头条/i.test(query) ? 'news' : 'general';
   var fetchers = instances.map(function(baseUrl) {
     var url = baseUrl + '/search?q=' + encodeURIComponent(query) + '&format=json&language=zh-CN&safesearch=1&categories=' + category + '&pageno=1';
     return fetch(url, {
+      redirect: 'manual',
       headers: { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
       signal: providerSignal(options, 15000)
     }).then(function(r) {
-      if (!r.ok) throw new Error(baseUrl.slice(0, 30) + ' status=' + r.status);
+      if (!r.ok) {
+        try { if (r.body && typeof r.body.cancel === 'function') r.body.cancel().catch(function(){}); } catch (_) {}
+        throw new Error(baseUrl.slice(0, 30) + ' status=' + r.status);
+      }
       return r.json();
     }).then(function(data) {
       var raw = data && data.results;

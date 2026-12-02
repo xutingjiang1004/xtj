@@ -19,30 +19,30 @@ test('Responses 路径按调用方声明追加官方 web 工具，且只写 type
   assert.doesNotMatch(server, /tool_choice\s*=\s*'deepseek_web_search'/);
 });
 
-test('安全审核与标题只在原生联网时下发，避免影响普通 function 工具链路', () => {
-  assert.match(server, /if \(nativeToolList && options\.safety_check\) apiBody\.safety_check = \{ level: 'high' \};/);
-  assert.match(server, /if \(nativeToolList && options\.title_enabled\) apiBody\.title = \{ enabled: true \};/);
+test('安全审核与标题随常规对话下发，并可在上游拒绝时降级摘除', () => {
+  assert.match(server, /if \(options && options\.safety_check !== false\) apiBody\.safety_check = \{ level: 'high' \};/);
+  assert.match(server, /if \(options && options\.title_enabled\) apiBody\.title = \{ enabled: true \};/);
 });
 
-test('上游拒绝 web 工具时整体摘掉扩展字段重试一次，退回原 function 工具', () => {
-  assert.match(server, /resp\.status === 400 && nativeToolList && !nativeDown/);
+test('上游拒绝 web 工具或扩展字段时整体摘掉扩展字段重试一次，退回原 function 工具', () => {
+  assert.match(server, /resp\.status === 400 && \(nativeToolList \|\| apiBody\.safety_check \|\| apiBody\.title\) && !nativeDown/);
   assert.match(server, /\/tool\|safety_check\|title\/i\.test\(_peekTxt\)/);
   assert.match(server, /delete apiBody\.safety_check;\s*\n\s*delete apiBody\.title;/);
-  assert.match(server, /if \(tools && tools\.length\) apiBody\.tools = tools; else delete apiBody\.tools;/);
+  assert.match(server, /delete apiBody\.tools;\s*\n\s*delete apiBody\.tool_choice;/);
   // 降级不能变成无限重试
   assert.match(server, /var nativeDown = false, retried5xx = false, retriedNet = false;/);
   assert.match(server, /_fetchAttempt < 3/);
   // 一旦降级，后续轮次不再尝试原生工具（避免每轮先吃一个 400）
   assert.match(server, /var nativeWebOff = false;/);
-  assert.match(server, /nativeDown = true;\s*\n\s*nativeWebOff = true;/);
+  assert.match(server, /nativeDown = true;\s*\n\s*if \(nativeToolList\) nativeWebOff = true;/);
 });
 
-test('主聊天路由：只在用户打开搜索且非工作模式时启用原生联网，并透传引用来源', () => {
-  assert.match(server, /web_tools: \(!workModeEnabled && webSearchPref === true\) \? \['search', 'read_url'\] : null,/);
-  assert.match(server, /safety_check: !workModeEnabled && webSearchPref === true,/);
+test('主聊天路由：原生联网与 nativeWebActive 同源启用，并透传引用来源', () => {
+  assert.match(server, /web_tools: nativeWebActive \? \['search', 'read_url'\] : null,/);
+  assert.match(server, /safety_check: true,/);
   assert.match(server, /type: 'sources', items: sent\.slice\(0, 8\)/);
   // 原生通道生效时跳过本地强制预搜，否则结果已注入、模型不会去联网
-  assert.match(server, /var nativeWebActive = req\.body && req\.body\.web_search === true && req\.body\.native_web !== false;/);
+  assert.match(server, /var nativeWebActive = useBuiltInSearch && req\.body && req\.body\.web_search === true && req\.body\.native_web !== false;/);
   assert.match(server, /enabled: webSearchEnabled && !nativeWebActive/);
   assert.match(server, /var shouldServerSearch = !nativeWebActive && !workModeEnabled/);
   assert.match(server, /var seenSources = Object\.create\(null\);/);

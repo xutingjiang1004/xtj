@@ -1,6 +1,7 @@
 'use strict';
 
 var http = require('http');
+var https = require('https');
 var fs = require('fs');
 var path = require('path');
 // 本地静态服务使用含回环地址放行的 CSP_LOCAL（生产版 CSP 不放行 localhost）
@@ -89,7 +90,8 @@ var server = http.createServer(function (req, res) {
     var proxyHeaders = Object.assign({}, req.headers);
     delete proxyHeaders.host;
     proxyHeaders['x-forwarded-proto'] = 'http';
-    var proxyReq = http.request(
+    var proxyClient = /^https:/i.test(proxyTarget) ? https : http;
+    var proxyReq = proxyClient.request(
       proxyTarget,
       { method: req.method, headers: proxyHeaders },
       function (proxyRes) {

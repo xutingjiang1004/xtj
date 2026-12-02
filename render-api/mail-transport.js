@@ -26,11 +26,13 @@ function getMailTransporter() {
     return null;
   }
   // 优先使用 465 SSL，如果连接失败在 sendMail 时自动回退到 587
-  mailTransporterPort = process.env.SMTP_PORT || '465';
-  var isSecure = mailTransporterPort === '465';
+  var parsedPort = parseInt(process.env.SMTP_PORT || '465', 10);
+  if (!Number.isFinite(parsedPort) || parsedPort < 1 || parsedPort > 65535) parsedPort = 465;
+  mailTransporterPort = String(parsedPort);
+  var isSecure = parsedPort === 465;
   mailTransporter = nodemailer.createTransport({
     host: 'smtp.gmail.com',
-    port: parseInt(mailTransporterPort, 10),
+    port: parsedPort,
     secure: isSecure,
     auth: { user: GMAIL_USER, pass: GMAIL_APP_PASSWORD },
     connectionTimeout: 15000,

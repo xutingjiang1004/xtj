@@ -102,8 +102,16 @@ function writeSseNow(res, payload, eventName) {
   if (pacer && pacer.push(payload, key, eventName)) return true;
   return writeSseRaw(res, payload, eventName);
 }
+function flushFollowupStream(res) {
+  if (!res || !res._aiFollowupStream) return null;
+  const stream = res._aiFollowupStream;
+  res._aiFollowupStream = null;
+  try { return stream.finish(); } catch (_) { return null; }
+}
 function endSse(res, options = {}) {
   if (!res) return Promise.resolve(false);
+  // 若流未经 done 事件直接结束（如 error / budget timeout），先把 followup 末尾缓冲写出，再 flush pacer。
+  flushFollowupStream(res);
   // 必须先 flush：writeSseRaw 一旦进入 ending 就拒绝写入，排队的尾巴会丢失。
   flushSseText(res);
   if (res._ssePacer) res._ssePacer.dispose(false);
@@ -150,10 +158,18 @@ function writeSseComment(res, text) {
     if (!res || res.writableEnded || res.destroyed || !res.headersSent) return false;
     const state = sseState(res);
     if (state.ending || state.closed) return false;
+    flushSseText(res);
     const data = ': ' + String(text || 'ping').replace(/[\r\n]/g, ' ') + '\n\n';
+    const bytes = Buffer.byteLength(data, 'utf8');
+    if (res._sseBufferBytes + bytes > MAX_SSE_BUFFER_BYTES) {
+      console.warn('[SSE] client backpressure limit exceeded on comment; closing stream');
+      state.finish(false);
+      if (typeof res.destroy === 'function') res.destroy(); else res.end();
+      return false;
+    }
     res._sseLastWriteAt = Date.now();
     res._sseBuffer.push(data);
-    res._sseBufferBytes += Buffer.byteLength(data, 'utf8');
+    res._sseBufferBytes += bytes;
     state.pump();
     return !state.closed;
   } catch (e) { return false; }
@@ -165,20 +181,30 @@ function writeSse(res,payload,eventName){
   if(payload.type==='content'||payload.type==='answer_chunk'){
     const key=typeof payload.text==='string'?'text':typeof payload.chunk==='string'?'chunk':typeof payload.content==='string'?'content':null;
     if(key){
-      // 尾巴（被 followup 流扣住的最后 15 字符）也走同一个队列，保证顺序。
-      if(!res._aiFollowupStream)res._aiFollowupStream=assistantOutput.createFollowupStream(text=>writeSseNow(res,{...payload,[key]:text},eventName));
+      // 每次写入都更新最新帧元信息，不冻结首帧 payload/key 闭包；尾巴仍走同一队列保序。
+      res._aiFollowupFrame = { payload, key, eventName };
+      if(!res._aiFollowupStream){
+        res._aiFollowupStream=assistantOutput.createFollowupStream(text=>{
+          const f = res._aiFollowupFrame || { payload, key, eventName };
+          return writeSseNow(res,{...f.payload,[f.key]:text},f.eventName);
+        });
+      }
       res._aiFollowupStream.push(payload[key]);return true;
     }
   }
   if(payload.type==='done'){
     // 先同步写完已排队的正文，finish() 释放的尾巴才会接在正文之后。
     flushSseText(res);
-    const parsed=res._aiFollowupStream?res._aiFollowupStream.finish(typeof payload.content==='string'?payload.content:undefined):assistantOutput.splitFollowups(payload.content||'');
+    const stream = res._aiFollowupStream;
+    res._aiFollowupStream = null;
+    const parsed=stream?stream.finish(typeof payload.content==='string'?payload.content:undefined):assistantOutput.splitFollowups(payload.content||'');
     payload={...payload,content:parsed.text};
     if(typeof payload.sanitized_content==='string')payload.sanitized_content=assistantOutput.splitFollowups(payload.sanitized_content).text;
     payload.followups=payload.complete!==false&&parsed.text.trim()
       ? assistantOutput.normalizeFollowups([payload.followups,parsed.followups,res._aiFollowups].find(value=>Array.isArray(value)&&value.length),res._aiFollowupQuestion)
       : [];
+  } else if (payload.type === 'error' || payload.type === 'refusal') {
+    flushFollowupStream(res);
   }
   return writeSseNow(res,payload,eventName);
 }

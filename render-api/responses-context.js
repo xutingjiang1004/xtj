@@ -73,13 +73,21 @@ function createOutputCollector() {
 // Replay actual model output in protocol order. Inserting a synthetic assistant
 // message before a reasoning item creates a new assistant turn, so its tool calls
 // no longer have the original reasoning context required by the provider.
+function cloneCompactItem(item) {
+  const copy = JSON.parse(JSON.stringify(item));
+  if (copy && Array.isArray(copy.content)) {
+    copy.content = copy.content.filter(Boolean);
+  }
+  return copy;
+}
+
 function replayOutput(output, reasoning, calls, content, useThinking) {
   const result = [], usedReasoning = new Set(), usedCalls = new Set();
   function addReasoning(raw) {
     if (!useThinking) return;
     const item = reasoning.find(value => raw.id && value.id === raw.id) || reasoning.find(value => !usedReasoning.has(value)) || raw;
     if (usedReasoning.has(item)) return;
-    usedReasoning.add(item); result.push(JSON.parse(JSON.stringify(item)));
+    usedReasoning.add(item); result.push(cloneCompactItem(item));
   }
   function addCall(raw) {
     const call = calls.find(value => raw.call_id && value.id === raw.call_id || raw.id && value.itemId === raw.id) || calls.find(value => !usedCalls.has(value));
@@ -90,11 +98,11 @@ function replayOutput(output, reasoning, calls, content, useThinking) {
   for (const item of output) {
     if (item.type === 'reasoning') addReasoning(item);
     else if (item.type === 'function_call') addCall(item);
-    else if (item.type === 'message' && item.role === 'assistant' && (Array.isArray(item.content) ? item.content.some(part => part && (typeof part.text === 'string' ? part.text.trim() : !['output_text','input_text'].includes(part.type))) : String(item.content || '').trim())) result.push(JSON.parse(JSON.stringify(item)));
+    else if (item.type === 'message' && item.role === 'assistant' && (Array.isArray(item.content) ? item.content.some(part => part && (typeof part.text === 'string' ? part.text.trim() : !['output_text','input_text'].includes(part.type))) : String(item.content || '').trim())) result.push(cloneCompactItem(item));
   }
   // Delta-only reasoning has no output_item snapshot on some compatible streams.
   const missing = useThinking ? reasoning.filter(item => !usedReasoning.has(item)) : [];
-  if (missing.length) result.unshift(...missing.map(item => JSON.parse(JSON.stringify(item))));
+  if (missing.length) result.unshift(...missing.map(cloneCompactItem));
   if (!result.some(item => item.type === 'message') && content && String(content).trim()) {
     const firstCall = result.findIndex(item => item.type === 'function_call');
     result.splice(firstCall < 0 ? result.length : firstCall,0,{type:'message',role:'assistant',content:String(content)});

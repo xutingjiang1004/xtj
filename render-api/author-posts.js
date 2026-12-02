@@ -32,8 +32,9 @@ function createAuthorPosts({ express, supabase, optionalAuth, rateLimit, looksLi
       const profile = require('./profile-settings').publicProfile(settings);
       if (!canSeePrivate && (settings.timeline_visible === false || (!req.userName && settings.guests_allowed === false))) return res.json({ok:true,author,profile:{timeline_visible:false},posts:[],has_more:false,next_cursor:null,restricted:true});
       // 作者开放了「允许他人查看」+「允许未登录访客查看」：访客仍只拿到 3 条，
-      // 页面上用一条分隔线提示登录后查看全部。
+      // 忽略任何游标参数，避免访客手动传 before_at/before_id 绕过 3 条预览上限。
       const guestPreview = !canSeePrivate && !req.userName;
+      if (guestPreview) cursor = null;
       const pageLimit = guestPreview ? Math.min(limit, GUEST_PREVIEW_COUNT) : limit;
       // Fill bounded pages past legacy telemetry. Preserve PostgreSQL's fractional
       // seconds in the cursor; Date.toISOString() would lose microseconds.

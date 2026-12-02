@@ -37,6 +37,19 @@ function safeResolve(inputPath, { output = false } = {}) {
   if (output) {
     const parentReal = fs.realpathSync(path.dirname(resolved));
     if (!isWithin(root, parentReal)) throw new Error("路径越权：输出目录符号链接指向允许目录之外");
+    try {
+      const lstat = fs.lstatSync(resolved);
+      if (lstat.isSymbolicLink()) {
+        const linkTarget = path.resolve(path.dirname(resolved), fs.readlinkSync(resolved));
+        const targetParent = path.dirname(linkTarget);
+        const targetParentReal = fs.existsSync(targetParent) ? fs.realpathSync(targetParent) : targetParent;
+        if (!isWithin(root, linkTarget) || !isWithin(root, targetParentReal)) {
+          throw new Error("路径越权：输出符号链接指向允许目录之外");
+        }
+      }
+    } catch (err) {
+      if (!err || err.code !== "ENOENT") throw err;
+    }
     if (fs.existsSync(resolved) && !isWithin(root, fs.realpathSync(resolved))) {
       throw new Error("路径越权：输出符号链接指向允许目录之外");
     }
@@ -180,7 +193,10 @@ server.tool("image_batch_optimize", "批量优化目录图片（最多 50 张、
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`目录不存在: ${dir}`);
   const g = args.glob||"*.{jpg,jpeg,png,webp}";
   const braceMatch = g.match(/\{([^}]+)\}/);
-  const exts = braceMatch ? braceMatch[1].split(",").map(s => "." + s.trim().toLowerCase()) : [path.extname(g).toLowerCase()];
+  const rawExts = braceMatch ? braceMatch[1].split(",").map(s => "." + s.trim().toLowerCase()) : [path.extname(g).toLowerCase()];
+  const ALLOWED_BATCH_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp", ".avif", ".tiff", ".gif"]);
+  const exts = rawExts.filter(ext => ALLOWED_BATCH_EXTS.has(ext));
+  if (!exts.length) throw new Error(`不支持的批量图片扩展名过滤: ${g}`);
   const files = fs.readdirSync(dir).filter(f => exts.includes(path.extname(f).toLowerCase()) && fs.lstatSync(path.join(dir, f)).isFile());
   if (!files.length) return { content: [{ type: "text", text: `⚠️ 未找到匹配图片 (${g})` }] };
   if (files.length > MAX_BATCH_FILES) throw new Error(`批量匹配 ${files.length} 张，单次上限 ${MAX_BATCH_FILES} 张`);

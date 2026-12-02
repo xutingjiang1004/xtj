@@ -55,24 +55,26 @@ function createFlashPhotos({express,supabase,sharp,authenticateUser,verifyToken,
    key=Buffer.from(claim.key,'base64');delete claim.key;
    const blob=await checked(store().download(claim.path));bytes=unseal(Buffer.from(await blob.arrayBuffer()),key,claim.iv,claim.tag);
    // Retain the sender's encrypted original. Only the recipient receipt consumes access.
-   // 单次查看修复：图片字节一旦由服务端发出（finish），就由服务端强制标记消费，
-   // 不再依赖客户端回调 /viewed，堵住「不调 /viewed 或主动 /release 后反复 /open」的绕过。
-   // delivered 只在 res.send(bytes) 成功后置位：catch 分支（打开失败 / 走 dm_flash_release）
-   // 的 unavailable 响应同样触发 finish，此时绝不消费；sender 预览永不消费。
-   let delivered=false;
+   // 单次查看修复：图片字节下载并解密成功之后、res.send(bytes) 发出之前，
+   // 先由服务端以原子 SQL 调 dm_flash_viewed 标记消费，不再依赖客户端回调 /viewed，
+   // 彻底堵住「发图后连接中断或并发 /release 反复 /open」的竞态绕过。
+   // 若此前下载/解密失败会直接进 catch 走 dm_flash_release 释放占用；sender 预览永不消费。
+   let consumedResult=null;
+   if(claim.role==='recipient'){
+    consumedResult=await checked(supabase.rpc('dm_flash_viewed',{p_actor:req.userName,p_message:message,p_view:view}));
+    if(!consumedResult||!consumedResult.ok){
+     return res.status(consumedResult&&consumedResult.code==='flash_expired'?410:409).json({ok:false,code:(consumedResult&&consumedResult.code)||'flash_expired',error:'闪图已失效'});
+    }
+   }
    const erase=()=>bytes.fill(0);
    res.set('Content-Type',claim.mime);res.set('X-Flash-Role',claim.role);res.set('X-Flash-Duration',claim.role==='sender'?'0':'3000');res.set('X-Content-Type-Options','nosniff');
    res.once('finish',erase);res.once('close',erase);
-   res.once('finish',()=>{
-    if(!delivered||!claim||claim.role!=='recipient')return;
-    void checked(supabase.rpc('dm_flash_viewed',{p_actor:req.userName,p_message:message,p_view:view})).then(result=>{
-     if(!result||!result.ok||result.idempotent||!notifyConsumed)return;
-     void checked(supabase.from('posts').select('user_name,media_url').eq('id',message).maybeSingle())
-      .then(row=>{if(row)notifyConsumed(row.user_name,row.media_url);})
-      .catch(()=>console.warn('[flash] state notification will refresh on polling'));
-    }).catch(()=>console.warn('[flash] server-side consume will refresh on polling'));
-   });
-   res.send(bytes);delivered=true;
+   res.send(bytes);
+   if(claim.role==='recipient'&&consumedResult&&consumedResult.ok&&!consumedResult.idempotent&&notifyConsumed){
+    void checked(supabase.from('posts').select('user_name,media_url').eq('id',message).maybeSingle())
+     .then(row=>{if(row)notifyConsumed(row.user_name,row.media_url);})
+     .catch(()=>console.warn('[flash] state notification will refresh on polling'));
+   }
   }catch(_){if(claim&&claim.role==='recipient')await checked(supabase.rpc('dm_flash_release',{p_actor:req.userName,p_message:message,p_view:view})).catch(()=>{});unavailable(res);}
   finally{if(key)key.fill(0);if(bytes&&(res.writableFinished||res.destroyed))bytes.fill(0);}
  });

@@ -202,14 +202,17 @@ app.use(deepseekWeb.middleware);
 const supabaseAvailability = require('./supabase-availability').createSupabaseAvailability();
 app.use(supabaseAvailability.middleware);
 
-// 简单 cookie 解析中间件
+// 简单 cookie 解析中间件（无原型对象 + 首个同名 Cookie 优先，防止原型污染与重复 Cookie 覆盖）
 app.use((req, res, next) => {
-  req.cookies = {};
+  req.cookies = Object.create(null);
   var cookieHeader = req.headers.cookie || '';
   cookieHeader.split(';').forEach(function(pair) {
     var idx = pair.indexOf('=');
     if (idx > 0) {
-      req.cookies[pair.slice(0, idx).trim()] = pair.slice(idx + 1).trim();
+      var k = pair.slice(0, idx).trim();
+      if (k && !(k in req.cookies)) {
+        req.cookies[k] = pair.slice(idx + 1).trim();
+      }
     }
   });
   next();
@@ -2284,7 +2287,7 @@ async function executeToolCallInner(toolCall, context) {
         try { var maybe = JSON.parse(sandboxInput); sandboxInput = maybe; } catch (eI) { /* 保持字符串 */ }
       }
       try {
-        var outText = runInSandbox(codeStr, sandboxInput);
+        var outText = await sandboxModule.runInSandboxAsync(codeStr, sandboxInput);
         return {
           tool_name: name,
           content: '【沙箱执行结果】\n' + outText,
@@ -4253,10 +4256,12 @@ async function finishStream(res, opt) {
   var totalMs = typeof opt.startTime === 'number' ? Date.now() - opt.startTime : 0;
   try { console.log('[SRV-DONE] hasContent:', hasContent, 'content_len:', content.length, 'reasoning_len:', reasoning.length, 'filtered:', contentWasFiltered, 'total_ms:', totalMs); } catch(_) {}
 
-  // 精确扣减 token（输入 + 思考 + 输出）与搜索次数
+  // 精确扣减 token（输入 + 思考 + 输出）与搜索次数：
+  // 即使正文为空（如深度思考或工具轮次中途中断），只要已有真实用量仍须计费。
   var doneUsage = opt.usage && typeof opt.usage === 'object' && Object.keys(opt.usage).length ? opt.usage : null;
+  var hasBillableUsage = !!(doneUsage && (Number(doneUsage.total_tokens) > 0 || Number(doneUsage.prompt_tokens) > 0 || Number(doneUsage.completion_tokens) > 0));
   var quotaAfter = null;
-  if (hasContent && (opt.quotaCtx || opt.userName)) {
+  if ((hasContent || hasBillableUsage) && (opt.quotaCtx || opt.userName)) {
     try {
       var searchHits = 0;
       // F-1: 优先使用 handler 传入的请求级真实搜索 API 调用次数，
@@ -8916,9 +8921,9 @@ async function callDeepSeek(messages, options) {
       if (options && typeof options.temperature === 'number' && Number.isFinite(options.temperature)) {
         apiBody.temperature = Math.min(Math.max(options.temperature, 0), 2);
       }
-      // ★ 2026-12-02：常规对外对话开启官方基础风控（官方要求 level 仅 low/high）。
-      //   上游若因此返回 400（旧行为），下方错误降级分支照常处理。
+      // ★ 2026-12-02：常规对外对话开启官方基础风控与首轮免费标题（官方要求 level 仅 low/high）。
       if (options && options.safety_check !== false) apiBody.safety_check = { level: 'high' };
+      if (options && options.title_enabled) apiBody.title = { enabled: true };
       // ★ 2026-12-02：Chat Completions 支持 latest_reminder（Responses 不支持），
       //   在最后一条 user 消息前插入用户元信息标记，提升上下文缓存命中。
       if (options && options.latest_reminder) {
@@ -8952,6 +8957,25 @@ async function callDeepSeek(messages, options) {
         body: JSON.stringify(apiBody),
         signal: controller.signal
       });
+      if (resp && resp.status === 400 && (apiBody.safety_check || apiBody.title || (options && options.latest_reminder))) {
+        var _chatPeek = '';
+        try { _chatPeek = await resp.clone().text(); } catch (_) {}
+        if (/safety_check|title|latest_reminder/i.test(_chatPeek)) {
+          try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
+          delete apiBody.safety_check;
+          delete apiBody.title;
+          apiBody.messages = workingMessages;
+          resp = await fetch(DEEPSEEK_API_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + DEEPSEEK_API_KEY
+            },
+            body: JSON.stringify(apiBody),
+            signal: controller.signal
+          });
+        }
+      }
 
       if (!resp.ok) {
         var errTxt = '';
@@ -9152,7 +9176,7 @@ async function callDeepSeek(messages, options) {
           }
           if (rd.done) break;
         }
-        try { reader.cancel(); } catch (e) {}
+        try { Promise.resolve(reader.cancel()).catch(function() {}); } catch (e) {}
 
         // 收集流式积累的 tool_calls
         var stcKeys = Object.keys(streamToolCallMap).sort(function(a,b) { return parseInt(a)-parseInt(b); });
@@ -9309,7 +9333,7 @@ async function callDeepSeek(messages, options) {
     // 如果循环结束还有 tool_calls（达到 maxToolRounds），最后内容可能为空
     // ★ O 修复 Bug 5: 不再用最后一轮的 content（可能是 planning 文本或 []），
     //   强制再调一次 DeepSeek（不带 tools），让它基于已有 context 给出最终答案
-    if (!finalContent) {
+    if (!finalContent && !chatRefused && !(options && options.skip_no_tool_followup)) {
       if (workingMessages.length > 0) {
         try {
           var noToolBody = {
@@ -10078,6 +10102,11 @@ async function callDeepSeekViaResponses(messages, options) {
     // 一旦确认被拒，本轮后续工具轮次都不再携带文件引用。
     var nativeFilesOff = false;
     var workingInstructions = instructions;
+    // ★ 2026-12-02（P0 状态提升）：置于工具轮循环与流式/非流式分支之外，
+    //   避免非流式分支引用未定义变量导致 safetyTokens=NaN 或多轮重置。
+    var extractedTitle = '';
+    var responseRefused = false;
+    var safetyTokens = 0;
     for (var round = 0; round < maxToolRounds; round++) {
       onProgress();
       // ★ 修复（run_code 连续调用"没有返回结果"）：
@@ -10170,18 +10199,24 @@ async function callDeepSeekViaResponses(messages, options) {
             body: JSON.stringify(apiBody),
             signal: controller.signal
           });
-          // ★ 2026-11-14：原生 web 工具/安全审核被拒时不要直接失败——把扩展字段整体摘掉，
-          //   退回调用方原本的 function 工具链路再试一次（用户感知为"搜索稍弱但能答"）。
-          if (resp && resp.status === 400 && nativeToolList && !nativeDown) {
+          // ★ 2026-11-14 / 2026-12-02：原生 web 工具 / safety_check / title 被拒时整体摘除扩展字段降级重试，
+          //   解耦对 nativeToolList 的强依赖，并在无 function tools 时一并清除 tool_choice。
+          if (resp && resp.status === 400 && (nativeToolList || apiBody.safety_check || apiBody.title) && !nativeDown) {
             var _peekTxt = '';
             try { _peekTxt = await resp.clone().text(); } catch (_) {}
             if (/tool|safety_check|title/i.test(_peekTxt)) {
               nativeDown = true;
-              nativeWebOff = true;
+              if (nativeToolList) nativeWebOff = true;
               console.warn('[RESPONSES] native web tools rejected, retrying without them, round', round);
+              try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
               delete apiBody.safety_check;
               delete apiBody.title;
-              if (tools && tools.length) apiBody.tools = tools; else delete apiBody.tools;
+              if (tools && tools.length) {
+                apiBody.tools = tools;
+              } else {
+                delete apiBody.tools;
+                delete apiBody.tool_choice;
+              }
               continue;
             }
           }
@@ -10318,10 +10353,6 @@ async function callDeepSeekViaResponses(messages, options) {
         var streamDone = false;
         var currentEventType = '';
         var incompleteReason = '';
-        // ★ 2026-12-02：官方配套参数——首轮标题、拒答、安全 token。
-        var extractedTitle = '';
-        var responseRefused = false;
-        var safetyTokens = 0;
 
         try {
         while (!streamDone) {
@@ -10440,7 +10471,7 @@ async function callDeepSeekViaResponses(messages, options) {
               if (!extractedTitle) extractedTitle = chatExtras.extractResponseTitle(sJson.response || sJson);
               if (chatExtras.isResponsesRefusal(sJson.response || sJson)) responseRefused = true;
               if (sJson.response && sJson.response.usage) {
-                safetyTokens = Math.max(safetyTokens, chatExtras.extractSafetyTokens(sJson.response.usage));
+                safetyTokens += chatExtras.extractSafetyTokens(sJson.response.usage);
               }
               if (sJson.response && Array.isArray(sJson.response.output)) {
                 sJson.response.output.forEach(function(item, index) {
@@ -10516,7 +10547,7 @@ async function callDeepSeekViaResponses(messages, options) {
           try { if (typeof options.onRefusal === 'function') options.onRefusal(chatExtras.REFUSAL_TEXT); } catch (_) {}
         }
         if (data.usage) {
-          safetyTokens = Math.max(safetyTokens, chatExtras.extractSafetyTokens(data.usage));
+          safetyTokens += chatExtras.extractSafetyTokens(data.usage);
           lastUsage = responsesUsageToInternal(data.usage);
           totalUsage.prompt_tokens += lastUsage.prompt_tokens || 0;
           totalUsage.completion_tokens += lastUsage.completion_tokens || 0;
@@ -11596,6 +11627,7 @@ async function runDeepThinkWorker(opts) {
     workerUsageAgg.completion_tokens += Math.max(0, Number(u.completion_tokens) || Number(u.output_tokens) || 0);
     workerUsageAgg.total_tokens += Math.max(0, Number(u.total_tokens) || 0);
     workerUsageAgg.reasoning_tokens += Math.max(0, Number(u.reasoning_tokens) || Number(u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens) || Number(u.output_tokens_details && u.output_tokens_details.reasoning_tokens) || 0);
+    deepSeekPricing.accumulate(workerUsageAgg, u);
   }
 
   var searchHint = needSearch
@@ -11643,7 +11675,8 @@ async function runDeepThinkWorker(opts) {
         model: opts.model || getPreferredDeepSeekModel(DEEPSEEK_MODEL_REASONER),
         thinking_mode: thinkingMode,
         max_tokens: 8192,
-        max_tool_rounds: 1
+        max_tool_rounds: 1,
+        skip_no_tool_followup: true
       };
       if (needSearch) {
         // ★ 2026-09-13：同主链路，工具可见性不因配额裁剪。
@@ -11761,11 +11794,16 @@ function verifyGuestCookie(raw) {
   try { return crypto.timingSafeEqual(Buffer.from(sig, 'hex'), Buffer.from(expected, 'hex')) ? id : ''; } catch (_) { return ''; }
 }
 function parseCookieMap(h) {
-  var m = {};
+  var m = Object.create(null);
   if (!h || typeof h !== 'string') return m;
   h.split(';').forEach(function(p) {
     var eq = p.indexOf('=');
-    if (eq > 0) m[p.slice(0, eq).trim()] = decodeURIComponent(p.slice(eq + 1).trim());
+    if (eq > 0) {
+      var k = p.slice(0, eq).trim();
+      if (!k || (k in m)) return;
+      var rawVal = p.slice(eq + 1).trim();
+      try { m[k] = decodeURIComponent(rawVal); } catch (_) { m[k] = rawVal; }
+    }
   });
   return m;
 }
@@ -13036,7 +13074,7 @@ app.use('/api/user/ai-memory', require('./ai-memory').createAiMemoryRouter({ exp
 app.use('/api/user/export', require('./personal-export').createPersonalExport({ express, supabase, authenticateUser, rateLimit, privateStorage: dmPrivateStorage }));
 app.use(require('./location-history').createLocationHistory({express,supabase,verifyToken,authenticateUser,rateLimit,audit:logAdminAudit}));
 app.use(require('./browser-context').createBrowserContext({express,supabase,authenticateUser,rateLimit}));
-const chatFeatures = createChatFeatures({ express, supabase, authenticateUser, rateLimit, publishChatEvent, privateStorage: dmPrivateStorage });
+const chatFeatures = createChatFeatures({ express, supabase, authenticateUser, rateLimit, publishChatEvent, privateStorage: dmPrivateStorage, canSend: (actor, peer) => assertCanSendDirectMessage(supabase, actor, peer, ADMIN_USERNAME) });
 app.use('/api/chat', chatFeatures.router);
 app.use(require('./author-support').createAuthorSupport({ express, supabase, sharp, authenticateUser,
   verifyToken, rateLimit, adminName:ADMIN_USERNAME }));
@@ -16025,18 +16063,18 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
     var guestLimited = !req.userName;
     var from = page * limit;
     if (guestLimited) {
-      if (from >= GUEST_FEED_LIMIT) return res.json({ ok: true, posts: [], comments: [], likes: [], page: page, limit: limit,
+      if (from >= GUEST_FEED_LIMIT) return res.json({ ok: true, viewer_id: '', posts: [], comments: [], likes: [], page: page, limit: limit,
         next_offset: from, next_cursor: null, endReached: true, guest_limited: true, login_required: true, total_post_count: null });
       limit = Math.max(1, Math.min(limit, GUEST_FEED_LIMIT - from));
     }
-    var cursorCreatedAt = String(req.query.cursor_created_at || '');
-    var cursorId = String(req.query.cursor_id || '');
+    var cursorCreatedAt = guestLimited ? '' : String(req.query.cursor_created_at || '');
+    var cursorId = guestLimited ? '' : String(req.query.cursor_id || '');
     var cursorTimestampValid = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(cursorCreatedAt) && Number.isFinite(Date.parse(cursorCreatedAt));
-    var cursorMode = !!(cursorTimestampValid && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cursorId));
+    var cursorMode = !guestLimited && !!(cursorTimestampValid && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cursorId));
     var requestedOffset = cursorMode ? Math.max(0, parseInt(req.query.offset, 10) || from) : from;
     // 游标分页时 offset 由前端带回，这里再兜一次：访客超过 10 条直接停。
     if (guestLimited && requestedOffset >= GUEST_FEED_LIMIT) {
-      return res.json({ ok: true, posts: [], comments: [], likes: [], page: page, limit: limit,
+      return res.json({ ok: true, viewer_id: '', posts: [], comments: [], likes: [], page: page, limit: limit,
         next_offset: requestedOffset, next_cursor: null, endReached: true, guest_limited: true, login_required: true, total_post_count: null });
     }
 
@@ -16219,6 +16257,7 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
 
     return res.json({
       ok: true,
+      viewer_id: req.userName || '',
       posts: posts,
       comments: comments,
       likes: likes,
@@ -16229,7 +16268,7 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
       // that filtered count would move the next request backwards and repeat
       // rows forever. Advance by the number actually consumed from storage.
       next_offset: requestedOffset + scannedCount,
-      next_cursor: nextCursor,
+      next_cursor: guestLimited ? null : nextCursor,
       endReached: guestLimited ? true : endReached,
       guest_limited: guestLimited,
       login_required: guestLimited,
@@ -16459,17 +16498,19 @@ app.post('/api/avatar', authenticateUser, rateLimit(60000, 10), async (req, res)
     //   并发的第二次更新穿透。task 内统一返回 { status, error, code } 由外层写响应，
     //   避免回调里直接 res.* 造成"同一请求两次响应"。
     var outcome = await runAvatarUpdateSerialized(userName, async function() {
-      if (!hasUserPrefix) {
-        var claimed = await supabase.from('posts')
-          .select('id, user_name')
-          .eq('media_type', '__avatar__')
-          .eq('media_url', mediaUrl)
-          .neq('user_name', userName)
-          .limit(1)
-          .maybeSingle();
-        if (claimed && claimed.data) {
-          return { status: 403, error: '该头像已被其他用户使用', code: 'avatar_not_owned' };
-        }
+      // 始终校验数据库归属，防止不同用户名清洗后前缀碰撞（如 a_b 与 a）绕过占用检查
+      var claimed = await supabase.from('posts')
+        .select('id, user_name')
+        .eq('media_type', '__avatar__')
+        .eq('media_url', mediaUrl)
+        .neq('user_name', userName)
+        .limit(1)
+        .maybeSingle();
+      if (claimed && claimed.error) {
+        return { status: 503, error: '头像归属校验暂时不可用，请稍后重试', code: 'avatar_verify_unavailable' };
+      }
+      if (claimed && claimed.data) {
+        return { status: 403, error: '该头像已被其他用户使用', code: 'avatar_not_owned' };
       }
       var insertRes = await supabase.from('posts').insert([{
         user_name: userName,
@@ -18373,6 +18414,7 @@ async function deactivateAccount(userName, actor) {
     var avatarRows = await supabase.from('posts').select('id, media_url').eq('user_name', userName).eq('media_type', '__avatar__').limit(500);
     if (!avatarRows || avatarRows.error) return reply(500, { error: '注销部分完成：读取头像失败，请重试', code: 'delete_user_partial', partial: partialDeleted });
     var avatarPaths = [];
+    var avatarUrlByPath = Object.create(null);
     (avatarRows.data || []).forEach(function(row) {
       var raw = String(row.media_url || '').trim(), candidate = raw;
       if (/^https?:\/\//i.test(raw)) {
@@ -18382,13 +18424,28 @@ async function deactivateAccount(userName, actor) {
         } catch (_) { candidate = ''; }
       }
       candidate = String(candidate).replace(/^\/+/, '');
-      if (/^avatars\/[^\\]+$/.test(candidate) && candidate.indexOf('..') < 0 && avatarPaths.indexOf(candidate) < 0) avatarPaths.push(candidate);
+      if (/^avatars\/[^\\]+$/.test(candidate) && candidate.indexOf('..') < 0 && avatarPaths.indexOf(candidate) < 0) {
+        avatarPaths.push(candidate);
+        avatarUrlByPath[candidate] = raw;
+      }
     });
     if (avatarPaths.length) {
-      var avatarCleanup;
-      try { avatarCleanup = await removeStorageWithQueue(supabase, { bucket: 'uploads', paths: avatarPaths, photoId: 'account_avatar_' + userName, lastError: 'account_deactivate_cleanup' }); }
-      catch (_) { avatarCleanup = null; }
-      if (!avatarCleanup || !avatarCleanup.ok) return reply(503, { error: '注销部分完成：头像文件清理未确认，请重试', code: 'delete_user_partial', partial: partialDeleted });
+      // 删除存储文件前核对是否有其他账号的头像记录仍指向同一文件，防止误删他人头像。
+      var safeAvatarPaths = [];
+      for (var apIdx = 0; apIdx < avatarPaths.length; apIdx++) {
+        var apPath = avatarPaths[apIdx];
+        var apRaw = avatarUrlByPath[apPath];
+        var apRefs = await supabase.from('posts').select('id').eq('media_type', '__avatar__').neq('user_name', userName)
+          .in('media_url', apRaw && apRaw !== apPath ? [apRaw, apPath] : [apPath]).limit(1);
+        if (!apRefs || apRefs.error) return reply(503, { error: '注销部分完成：头像引用检查未确认，请重试', code: 'delete_user_partial', partial: partialDeleted });
+        if (!apRefs.data || !apRefs.data.length) safeAvatarPaths.push(apPath);
+      }
+      if (safeAvatarPaths.length) {
+        var avatarCleanup;
+        try { avatarCleanup = await removeStorageWithQueue(supabase, { bucket: 'uploads', paths: safeAvatarPaths, photoId: 'account_avatar_' + userName, lastError: 'account_deactivate_cleanup' }); }
+        catch (_) { avatarCleanup = null; }
+        if (!avatarCleanup || !avatarCleanup.ok) return reply(503, { error: '注销部分完成：头像文件清理未确认，请重试', code: 'delete_user_partial', partial: partialDeleted });
+      }
     }
     var delAvatars = await supabase.from('posts').delete({ count: 'exact' }).eq('user_name', userName).eq('media_type', '__avatar__');
     if (!delAvatars || delAvatars.error) return reply(500, { error: '注销部分完成：清理头像记录失败，请重试', code: 'delete_user_partial', partial: partialDeleted });
@@ -18726,11 +18783,11 @@ app.post('/admin/report/:id/ban-user', verifyToken, securityRateLimit(60000, 30)
       expiresAt = new Date(Date.now() + durNum * 3600000).toISOString();
     }
 
-    // 检查是否已有封禁记录
-    const { data: existing, error: banReadError } = await supabase.from('bans').select('id, is_active').eq('user_name', targetUser).order('banned_at', { ascending: false }).limit(1);
+    // 检查是否已有有效封禁记录（必须带 expires_at 用 moderationRecordIsLive 判定，避免已过期封禁阻塞新封禁）
+    const { data: existing, error: banReadError } = await supabase.from('bans').select('id, is_active, expires_at').eq('user_name', targetUser).order('banned_at', { ascending: false }).limit(1);
     if (banReadError) throw banReadError;
     if (existing && existing.length) {
-      const activeBan = existing.find(b => b.is_active);
+      const activeBan = existing.find(moderationRecordIsLive);
       if (activeBan) {
         // 已经封禁，只更新举报状态
         c.status = 'actioned';
@@ -18765,6 +18822,7 @@ app.post('/admin/report/:id/ban-user', verifyToken, securityRateLimit(60000, 30)
       }]);
       if (insErr) return sendAdminDbFailure(res,insErr);
     }
+    try { await revokeAllUserRefreshTokens(targetUser); } catch (_) {}
 
     // 标记举报已处理
     const banMsg = banType === 'permanent' ? '用户已被永久封禁' : `用户已被封禁${durNum}小时`;
@@ -18812,7 +18870,7 @@ app.post('/api/report', rateLimit(60000, 5), authenticateUser, async (req, res) 
   //   管理员按 target_user 封禁时就封错了人。这里服务端反查帖子归属并要求一致。
   //   只在 target_type=post 且 target_id 是合法 UUID 时校验；照片墙对象用 media_url
   //   无法按 id 反查，保持原有行为。
-  if (targetUserVal && String(target_type) === 'post' &&
+  if (targetUserVal && (String(target_type) === 'post' || String(target_type) === 'photo') &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(target_id))) {
     var { data: targetPostRec, error: targetPostErr } = await supabase.from('posts')
       .select('user_name').eq('id', String(target_id)).maybeSingle();
@@ -21204,6 +21262,13 @@ async function runScheduledTask(task) {
   }
   var stPrompt = String(task.prompt || '').trim().slice(0, 4000);
   if (!stPrompt) throw new Error('任务提示词为空');
+  // 登录非管理员用户的定时任务受账号配额约束并计量，防止借自动化无限刷额度。
+  if (!stIsGuest && stOwner && stOwner !== ADMIN_USERNAME) {
+    var stGate = await enforceAiChatAccess(stOwner, { needSearch: false, promptChars: stPrompt.length });
+    if (!stGate || !stGate.allowed) {
+      throw new Error(getAiQuotaErrorMessage((stGate && stGate.reason) || 'token_limit_5h'));
+    }
+  }
   var stTz = String(task.timezone || 'Asia/Shanghai');
   var stNowText = new Date().toLocaleString('zh-CN', { timeZone: stTz, hour12: false });
 
@@ -21260,6 +21325,21 @@ async function runScheduledTask(task) {
   });
   var stSummary = String(stReport || '').trim();
   if (!stSummary) throw new Error('模型未返回内容');
+  if (!stIsGuest && stOwner && stOwner !== ADMIN_USERNAME) {
+    try {
+      await recordAiTurnUsage(stOwner, {}, {
+        model: DEEPSEEK_MODEL_REASONER,
+        source: 'scheduled_task',
+        conversation_id: task.conversation_id || null,
+        message: stPrompt,
+        content: stSummary,
+        search_count: stQueries.length,
+        did_search: stQueries.length > 0
+      });
+    } catch (eStQuota) {
+      console.warn('[SCHEDULER] 配额计量失败:', eStQuota && eStQuota.message);
+    }
+  }
 
   // ④ 写回会话：游客不落库（只回写任务行摘要），登录用户写两条 posts 便于历史查看
   if (stIsGuest) {
@@ -23328,7 +23408,7 @@ require('./ai-conversation-features').install(app,{db:supabase,authenticateUser,
 // AI 接口的大请求体解析（附件走 base64，上限 80MB）：先过全局内存预算，避免多账号并发把实例内存打满。
 const aiLargeJson = require('./body-budget').withBodyBudget(express.json({ limit: '80mb' }));
 // ★ 2026-11-14：附件复用上传/清空路由同步支持游客（窗口外 guestAiAuth 自动回落登录）
-const aiRequestMiddleware = aiRequestFeatures.install(app,{ authenticateUser, guestAiAuth, rateLimit, writeSse, getAiConfig, jsonMiddleware:aiLargeJson });
+const aiRequestMiddleware = aiRequestFeatures.install(app,{ authenticateUser, guestAiAuth, rateLimit, writeSse, getAiConfig, getRealIp, jsonMiddleware:aiLargeJson });
 
 // ★ 2026-11-13 限时开放 15 天：游客改用 guestAiAuth（窗口外自动回落登录鉴权），到期自动失效
 app.post('/api/agent/chat/cancel', guestAiAuth, async (req, res) => {
@@ -23369,6 +23449,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
   //   防止凭猜到的 file_id 引用全站共享账号下他人上传的私有文档。
   aiFileOwnership.stripForeignFileIds(req.body, req);
   // ★ 2026-11-13 限时开放 15 天：窗口内游客不限额度、不查账号级额度 RPC、不写 posts/不记账；到期自动失效
+  var guestWindow = !!(req.guestAi && guestAiPublicWindowOpen());
   var quotaCtx = resolveQuotaContext(req, res);
   var aborted = false;
   // 客户端断开时 abort 底层 DeepSeek 调用，避免请求结束后仍占用 3-5 分钟资源
@@ -25611,10 +25692,6 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     //   false → 优先模型内置搜索；需要时仍可借助第三方作补充（不禁止）
     var allowSearch = adminSearchAllowed;
     var webSearchPref = req.body && req.body.web_search;
-    // ★ 2026-11-14：搜索开关打开时交给官方 web 工具，不再先跑一遍本地强制预搜；
-    //   否则搜索结果已被注入上下文，模型根本不需要联网，原生工具永远用不上。
-    //   调用方显式传 native_web:false 可回到旧链路（排查/回滚用）。
-    var nativeWebActive = req.body && req.body.web_search === true && req.body.native_web !== false;
     // 主动预搜：开开关，或消息有搜索/时效意图；图片 OCR 默认不预搜
     var proactiveSearch = allowSearch && !blockAutoSearchForOcr && (webSearchPref === true || explicitSearchIntent || liveInfoIntent);
     // 第三方搜索日额度（免费默认 10 次）；用尽后仅保留模型内置 web_search。
@@ -25792,10 +25869,13 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     var thirdPartySearchOk = thirdPartySearchOkEarly;
     var useTavilyCluster = thirdPartySearchOk && ((webSearchPref === true) || (webSearchPref === false && proactiveSearch));
     var webSearchEnabled = (webSearchPref === true);
+    var useBuiltInSearch = !_visionEngaged && validatedModel === DEEPSEEK_RESPONSES_MODEL;
+    // ★ 2026-12-02 修复（工作模式断搜）：nativeWebActive 必须与实际下发 web_tools 的条件保持一致，
+    //   避免 workModeEnabled=true 时一边禁掉原生 web_tools 一边又跳过 runRequiredSearch。
+    var nativeWebActive = useBuiltInSearch && req.body && req.body.web_search === true && req.body.native_web !== false;
     await runRequiredSearch({ enabled: webSearchEnabled && !nativeWebActive, text: searchCleanMessage || message, messages: messages, execute: executeToolCall, context: Object.assign(requestSearchCtx(req, userName), { signal: requestAbortCtrl.signal }), write: event => writeSse(res, event), normalizeItems: normalizeToolResultItems });
     if(req.body.context_management===true){var _histStart=1;while(_histStart<messages.length&&messages[_histStart]&&messages[_histStart].role==='system')_histStart++;for(var managedIndex=0;managedIndex<histSlice.length;managedIndex++){messages[_histStart+managedIndex].context_id=histSlice[managedIndex].context_id;messages[_histStart+managedIndex].context_truncated=histSlice[managedIndex].context_truncated;}manageAiContextWindow(messages,histSlice.length,req,res,convId,requestAbortCtrl.signal);}
     if (aborted || res.writableEnded) return safeEnd();
-    var useBuiltInSearch = !_visionEngaged && validatedModel === DEEPSEEK_RESPONSES_MODEL;
     try {
       console.log('[AGENT-STREAM] route=%s model=%s web_search=%s proactive=%s thirdPartyOk=%s',
         useBuiltInSearch ? 'responses' : 'chat_completions',
@@ -25853,10 +25933,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
         thinking_mode: thinkingMode,
         tools: responsesTools,
         tool_choice: 'auto',
-        // ★ 2026-11-14（用户要求）：搜索开关打开时改用 DeepSeek 原生 web 工具——
-        //   搜索/打开页面/页内查找都由服务端完成，答案里带 url_citation，
-        //   比本地 function 工具更接近 App 的联网体验；上游拒绝时自动降级。
-        web_tools: (!workModeEnabled && webSearchPref === true) ? ['search', 'read_url'] : null,
+        // ★ 2026-11-14 / 2026-12-02：搜索开关打开且走 Responses 路径时启用 DeepSeek 原生 web 工具，
+        //   与 nativeWebActive 同源，避免 workModeEnabled=true 时两边同时跳过搜索；上游拒绝时自动降级。
+        web_tools: nativeWebActive ? ['search', 'read_url'] : null,
         // ★ 2026-12-02：官方建议对外服务开启基础风控，常规对话也开启（不再只在联网时）。
         //   若上游因它与其它字段组合返回 400，Responses 层会自动整体降级，聊天不会失败。
         safety_check: true,
@@ -28520,12 +28599,38 @@ app.use('/api/agent/tts', require('./deepseek-tts').createDeepSeekTts({ express,
 //   该接口前端零调用（注释自称「运维用」），原先挂 guestAiAuth 让任意游客可删
 //   全站共享账号下的文件；现只有管理员本人上传的文件可被删除。
 const aiFilesAdminAuth = function (req, res, next) {
-  return authenticateUser(req, res, function () {
-    if (req.userName !== ADMIN_USERNAME) {
-      return res.status(403).json({ ok: false, error: '需要管理员账号' });
+  (async function () {
+    // ★ 2026-12-02（P0 后台 AI Tab 401 死循环修复）：
+    //   管理后台使用 xtj_admin_token Cookie（或管理员 Bearer token）鉴权，不再强制依赖
+    //   前端用户态 xtj_access_token；同时保留前端管理员 xtj_access_token 兜底兼容。
+    if (!(await waitForRevocationState(res))) return;
+    var adminTok = _getTokenFromRequest(req);
+    if (!adminTok && req.cookies && req.cookies.xtj_admin_token) {
+      adminTok = req.cookies.xtj_admin_token;
     }
-    return next();
-  });
+    if (adminTok && !isTokenRevoked(adminTok)) {
+      var adminPayload = verifySignedToken(adminTok);
+      if (adminPayload && adminPayload.user === ADMIN_USERNAME && !adminPayload.type) {
+        req.adminToken = adminTok;
+        req.adminName = adminPayload.user || adminPayload.user_name || ADMIN_USERNAME;
+        req.userName = ADMIN_USERNAME;
+        return next();
+      }
+      var adminSession = adminTokens.get(adminTok);
+      if (adminSession && Date.now() <= adminSession.expiresAt) {
+        req.adminToken = adminTok;
+        req.adminName = adminSession.userName || ADMIN_USERNAME;
+        req.userName = ADMIN_USERNAME;
+        return next();
+      }
+    }
+    return authenticateUser(req, res, function () {
+      if (req.userName !== ADMIN_USERNAME) {
+        return res.status(403).json({ ok: false, error: '需要管理员账号' });
+      }
+      return next();
+    });
+  })().catch(next);
 };
 app.use('/api/agent/files', require('./deepseek-files').createDeepSeekFiles({ express, guestAiAuth, rateLimit, adminAuth: aiFilesAdminAuth }));
 // ★ 2026-12-02（用户要求）：DeepSeek 官方余额查询。
@@ -29309,8 +29414,9 @@ app.get('/api/agent/drafts', guestAiAuth, guestAwareRateLimit(rateLimit(60000, 2
 // ===================== 定时任务 API（★ 2026-11-14 用户要求） =====================
 // 前端「自动化」面板用：列表 / 创建 / 启停 / 删除 / 立即试跑一次。
 // 鉴权用 guestAiAuth：15 天窗口内游客可用（任务在窗口外自动停用），窗口外回落登录。
+var MAX_SCHEDULED_TASKS_PER_USER = 20;
 function scheduledOwnerOf(req) {
-  if (req.guestAi && guestAiPublicWindowOpen()) return 'guest:' + String(req.ip || 'unknown');
+  if (req.guestAi && guestAiPublicWindowOpen()) return 'guest:' + String(getRealIp(req) || 'unknown');
   return req.userName || '';
 }
 function scheduledTaskPayload(row) {
@@ -29339,6 +29445,10 @@ app.post('/api/agent/scheduled-tasks', guestAiAuth, guestAwareRateLimit(rateLimi
   try {
     var stOwner = scheduledOwnerOf(req);
     if (!stOwner) return res.status(401).json({ ok: false, error: '请登录后再创建定时任务' });
+    var stCountRes = await supabase.from('ai_scheduled_tasks').select('id', { count: 'exact', head: true }).eq('owner_name', stOwner);
+    if (stCountRes && !stCountRes.error && Number(stCountRes.count || 0) >= MAX_SCHEDULED_TASKS_PER_USER) {
+      return res.status(429).json({ ok: false, code: 'scheduled_task_limit', error: '每个账号最多创建 ' + MAX_SCHEDULED_TASKS_PER_USER + ' 个定时任务，请先删除旧任务' });
+    }
     var stRow;
     try { stRow = aiScheduler.normalizeTaskInput(Object.assign({}, req.body || {}, { owner_name: stOwner }), new Date()); }
     catch (eNorm) { return res.status(400).json({ ok: false, error: eNorm.message }); }
@@ -30440,12 +30550,19 @@ function gracefulShutdown(code) {
     console.error('[FATAL] 优雅关闭超时，强制退出');
     process.exit(code);
   }, 5000);
+  if (forceTimer && typeof forceTimer.unref === 'function') forceTimer.unref();
+  try { if (aiTaskScheduler && typeof aiTaskScheduler.stop === 'function') aiTaskScheduler.stop(); } catch (_) {}
+  try { if (dmUnreadNotifyTimer) { clearInterval(dmUnreadNotifyTimer); dmUnreadNotifyTimer = null; } } catch (_) {}
+  try { if (_storageCleanupTimer) { clearInterval(_storageCleanupTimer); _storageCleanupTimer = null; } } catch (_) {}
+  try { if (chatFeatures && chatFeatures.transcription && typeof chatFeatures.transcription.stop === 'function') chatFeatures.transcription.stop(); } catch (_) {}
+  try { if (flashPhotos && typeof flashPhotos.stop === 'function') flashPhotos.stop(); } catch (_) {}
   try {
     if (_httpServer && typeof _httpServer.close === 'function') {
       _httpServer.close(function() {
         console.error('[FATAL] HTTP 服务已关闭，进程退出');
         process.exit(code);
       });
+      if (typeof _httpServer.closeIdleConnections === 'function') _httpServer.closeIdleConnections();
     } else {
       process.exit(code);
     }

@@ -28,16 +28,20 @@
       var list = meta && Array.isArray(meta.thumbs) ? meta.thumbs : null;
       if (!list) return '';
       var value = list[position];
-      return typeof value === 'string' && value ? value : '';
+      if (typeof value !== 'string') return '';
+      var trimmed = value.trim();
+      return /^(?:https?:\/\/|\/(?!\/))/i.test(trimmed) ? trimmed : '';
     } catch (_) { return ''; }
   }
   function getPostMediaItems(post) {
     post = post || {};
     var list = Array.isArray(post.media_items) ? post.media_items : post.attachments;
     if (Array.isArray(list) && list.length) {
-      return list.filter(function(item) { return item && typeof item.media_url === 'string' && item.media_url; })
-        .map(function(item, index) {
-          var position = Number.isInteger(item.position) ? item.position : index;
+      return list.map(function(item, origIndex) { return { item: item, origIndex: origIndex }; })
+        .filter(function(entry) { return entry.item && typeof entry.item.media_url === 'string' && entry.item.media_url; })
+        .map(function(entry) {
+          var item = entry.item;
+          var position = Number.isInteger(item.position) ? item.position : entry.origIndex;
           var display = mediaUrl(post, item.media_url, position);
           var thumb = storedThumb(post, position);
           return Object.assign({}, item, { width: item.width || (!item.id && (post.media_width || post.width || (post._contentMeta && post._contentMeta.w))) || null,

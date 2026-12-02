@@ -102,10 +102,28 @@
     // Transmitting original bytes retains the existing ten minute upload limit.
     var timeout = /\/api\/photo\/upload(?:\?|$)/.test(url) ? 10 * 60 * 1000 : PHOTO_UPLOAD_TIMEOUT_MS;
     var timer = setTimeout(abort, timeout);
-    function dispose(){ clearTimeout(timer); if (signal) signal.removeEventListener('abort', abort); }
+    var disposed = false;
+    function dispose(){
+      if (disposed) return;
+      disposed = true;
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', abort);
+    }
+    var baseOpts = Object.assign({ credentials: 'include' }, options, { signal: controller.signal });
+    delete baseOpts.authIdentity;
     try {
-      var response = await fetch(url, Object.assign({}, options, {signal:controller.signal}));
+      var response = await fetch(url, baseOpts);
       assertPhotoIdentity(identity);
+      if (response.status === 401 && typeof window.refreshUserToken === 'function') {
+        var renewed = await window.refreshUserToken(true).catch(function(){ return ''; });
+        assertPhotoIdentity(identity);
+        if (renewed) {
+          try { if (response.body) response.body.cancel().catch(function(){}); } catch (_) {}
+          var retryHeaders = Object.assign({}, baseOpts.headers || {}, { Authorization: 'Bearer ' + renewed });
+          response = await fetch(url, Object.assign({}, baseOpts, { headers: retryHeaders }));
+          assertPhotoIdentity(identity);
+        }
+      }
       return { ok:response.ok, status:response.status, headers:response.headers,
         dispose: dispose,
         json:async function(){
@@ -390,10 +408,10 @@
           lowFreqQueue.push(entry);
           continue; // 不加入 remaining
         }
+        // 每个 uploadId 同时只能有一个 reconcile 请求（有并发请求时保留记录，不消耗重试次数）
+        if (_reconcileLocks[entry.uploadId]) { remaining.push(entry); continue; }
         entry.lastQueriedAt = now;
         entry.retryCount = (entry.retryCount || 0) + 1;
-        // 每个 uploadId 同时只能有一个 reconcile 请求（有并发请求时保留记录，不丢弃）
-        if (_reconcileLocks[entry.uploadId]) { remaining.push(entry); continue; }
         var reconcileToken = 'reconcile_' + Date.now() + '_' + Math.random().toString(36).slice(2);
         _reconcileLocks[entry.uploadId] = reconcileToken;
 
@@ -979,9 +997,10 @@
     updateSelectedPhotos();
     if (skipMeta) {
       if (skipped && skipped.length) {
+        skipMeta.style.display = '';
         skipMeta.hidden = false;
         skipMeta.textContent = '跳过 ' + skipped.length + ' 个：' + skipped.slice(0, 3).map(function(s){ return (s.file && s.file.name ? s.file.name : '文件') + '（' + s.reason + '）'; }).join('；') + (skipped.length > 3 ? '…' : '');
-      } else { skipMeta.hidden = true; skipMeta.textContent = ''; }
+      } else { skipMeta.style.display = 'none'; skipMeta.hidden = true; skipMeta.textContent = ''; }
     }
     sheet.classList.add('active');
     sheet.inert = false;

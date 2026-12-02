@@ -329,7 +329,11 @@ server.tool("admin_ban_user", `封禁用户（永久操作需 confirm_permanent=
   return { content: [{ type: "text", text: `✅ ${args.user_name} 已被${t}` }] };
 });
 
-server.tool("admin_unban_user", "解除封禁", { id: z.string() }, async ({ id }) => {
+server.tool("admin_unban_user", `解除封禁。${HIGH_RISK_NOTICE}`, { id: z.string(), confirm: z.boolean() }, async ({ id, confirm }) => {
+  assertHighRiskWritesEnabled();
+  if (!confirm) {
+    return { content: [{ type: "text", text: `⚠️ 高危操作！将解除封禁记录 ${id}。请在参数中传入 confirm=true 确认。` }] };
+  }
   await ensureLoggedIn();
   await apiRequest("PUT", `/admin/ban/${encodeURIComponent(id)}/lift`);
   logAudit('unban_user', { banId: id });
@@ -363,7 +367,11 @@ server.tool("admin_mute_user", `禁言用户（永久操作需 confirm_permanent
   return { content: [{ type: "text", text: `✅ ${args.user_name} 已被${t}` }] };
 });
 
-server.tool("admin_unmute_user", "解除禁言", { id: z.string() }, async ({ id }) => {
+server.tool("admin_unmute_user", `解除禁言。${HIGH_RISK_NOTICE}`, { id: z.string(), confirm: z.boolean() }, async ({ id, confirm }) => {
+  assertHighRiskWritesEnabled();
+  if (!confirm) {
+    return { content: [{ type: "text", text: `⚠️ 高危操作！将解除禁言记录 ${id}。请在参数中传入 confirm=true 确认。` }] };
+  }
   await ensureLoggedIn();
   await apiRequest("PUT", `/admin/mute/${encodeURIComponent(id)}/lift`);
   logAudit('unmute_user', { muteId: id });
@@ -396,7 +404,11 @@ server.tool("admin_add_blacklist", `加入黑名单（永久操作需 confirm_pe
   return { content: [{ type: "text", text: `✅ ${args.user_name} 已加入黑名单` }] };
 });
 
-server.tool("admin_lift_blacklist", "解除黑名单", { id: z.string() }, async ({ id }) => {
+server.tool("admin_lift_blacklist", `解除黑名单。${HIGH_RISK_NOTICE}`, { id: z.string(), confirm: z.boolean() }, async ({ id, confirm }) => {
+  assertHighRiskWritesEnabled();
+  if (!confirm) {
+    return { content: [{ type: "text", text: `⚠️ 高危操作！将解除黑名单记录 ${id}。请在参数中传入 confirm=true 确认。` }] };
+  }
   await ensureLoggedIn();
   await apiRequest("PUT", `/admin/blacklist/${encodeURIComponent(id)}/lift`);
   logAudit('lift_blacklist', { blacklistId: id });

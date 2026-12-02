@@ -964,6 +964,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         S._quotaFetchFailed = true;
         if (typeof S._renderQuotaUI === 'function') { try { S._renderQuotaUI(); } catch (_) {} }
       } catch (e) {
+        if (!customModelIdentityCurrent(quotaOwner) || reqSeq < (S._quotaSeq || 0)) return S.quota;
         // ★ 第二轮修复（额-3）：网络/请求异常同样记失败。
         S._quotaFetchFailed = true;
         if (typeof S._renderQuotaUI === 'function') { try { S._renderQuotaUI(); } catch (_) {} }
@@ -1051,9 +1052,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     // 「已用完」而拦截，导致兑换无限额邀请码后仍提示额度不足。改为以 can_chat 为主，
     // 仅在非无限时再判 remaining<=0。
     var _tokUnlimited = q.tokens_unlimited === true || Number(q.tokens_limit) === -1;
+    var _weekUnlimited = _tokUnlimited || Number(q.window_week_limit) === -1 || q.window_week_remaining === -1;
     // skipTokenCheck：BYOK 自带 Key 的模型跳过 token 额度拦截（含 week 窗口）；
-    // 同时把 exhausted_window==='week' 收进 !_tokUnlimited 保护内，避免无限额度被误拦。
-    if (!skipTokenCheck && (!_tokUnlimited && (q.exhausted_window === 'week' || (typeof q.window_week_remaining === 'number' && q.window_week_remaining <= 0)))) { return { ok: false, reason: 'token_limit_week', message: '本周 AI 额度已用完（周一 00:00 重置），开通 Pro 可获得 10 倍额度' }; } if (!skipTokenCheck && (q.can_chat === false || (!_tokUnlimited && typeof q.tokens_remaining === 'number' && q.tokens_remaining <= 0))) { var _cd = ''; if (q.window_5h_reset_at) { var _diffMs = Math.max(0, new Date(q.window_5h_reset_at).getTime() - Date.now()); var _mins = Math.ceil(_diffMs / 60000); if (_mins > 0) { var _h = Math.floor(_mins / 60), _m = _mins % 60; _cd = _h > 0 ? (_m > 0 ? _h + ' 小时 ' + _m + ' 分钟' : _h + ' 小时') : (_m + ' 分钟'); } } return { ok: false, reason: 'token_limit_5h', message: _cd ? '5 小时 AI 额度已用完（约 ' + _cd + ' 后恢复），开通 Pro 可获得 10 倍额度' : '5 小时 AI 额度已用完，开通 Pro 可获得 10 倍额度' }; }
+    // 同时把 exhausted_window==='week' 收进 !_weekUnlimited 保护内，避免无限额度被误拦。
+    if (!skipTokenCheck && (!_weekUnlimited && (q.exhausted_window === 'week' || (typeof q.window_week_remaining === 'number' && q.window_week_remaining <= 0)))) { return { ok: false, reason: 'token_limit_week', message: '本周 AI 额度已用完（周一 00:00 重置），开通 Pro 可获得 10 倍额度' }; } if (!skipTokenCheck && (q.can_chat === false || (!_tokUnlimited && typeof q.tokens_remaining === 'number' && q.tokens_remaining <= 0))) { var _cd = ''; if (q.window_5h_reset_at) { var _diffMs = Math.max(0, new Date(q.window_5h_reset_at).getTime() - Date.now()); var _mins = Math.ceil(_diffMs / 60000); if (_mins > 0) { var _h = Math.floor(_mins / 60), _m = _mins % 60; _cd = _h > 0 ? (_m > 0 ? _h + ' 小时 ' + _m + ' 分钟' : _h + ' 小时') : (_m + ' 分钟'); } } return { ok: false, reason: 'token_limit_5h', message: _cd ? '5 小时 AI 额度已用完（约 ' + _cd + ' 后恢复），开通 Pro 可获得 10 倍额度' : '5 小时 AI 额度已用完，开通 Pro 可获得 10 倍额度' }; }
     if (S.webSearchEnabled && searchQuotaExhausted(q)) {
       return { ok: false, reason: 'search_limit', message: '今日网页搜索次数已达上限，开通 Pro 可无限搜索' };
     }
@@ -3213,12 +3215,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   async function ensureConfig() {
     // The protected AI configuration is not a prerequisite for public browsing.
     // Guests use the existing entry copy without refreshing or clearing login state.
-    if (!readUserName()) return {
+    var fallbackConfig = {
       name:'小猫', avatar:'🐈', description:'AI 智能体',
       welcome_message:'我是小猫，徐旭泽的毒舌 AI 分身。有什么问题直接问，别绕弯子。'
     };
+    if (!readUserName()) return fallbackConfig;
+    var cfgOwner = customModelIdentity();
     var now = Date.now();
-    if (S.config && now - S.configFetchedAt < CONFIG_CACHE_TTL) {
+    if (S.config && S._configOwner === cfgOwner && now - S.configFetchedAt < CONFIG_CACHE_TTL) {
       if (S._lastConfigVersion && S.config.config_version !== S._lastConfigVersion) {
         S.configFetchedAt = 0;
         S.config = null;
@@ -3226,25 +3230,40 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         return S.config;
       }
     }
-    var r = await apiRequest('GET', '/config', null, { background:true });
-    if (r.ok && r.data && r.data.config) {
-      S.config = r.data.config;
-      S.serviceStatus = 'ready';
-      S.serviceStatusDetail = '';
-      S.configFetchedAt = now;
-      S._lastConfigVersion = r.data.config.config_version || 0;
-      return S.config;
-    }
-    S.serviceStatus = r && (r.status === 0 || r.error_code === 'timeout') ? 'offline' : 'degraded';
-    S.serviceStatusDetail = describeError(r, 'AI 配置暂不可用', { background:true });
-    S.config = S.config || {
-      name: '小猫',
-      avatar: '🐈',
-      description: '服务暂不可用，请稍后重试',
-      welcome_message: '我是小猫，徐旭泽的毒舌 AI 分身。有什么问题直接问，别绕弯子。'
-    };
-    updateAiStatus();
-    return S.config;
+    if (S._configInflight && S._configInflightOwner === cfgOwner) return S._configInflight;
+    var inflight = (async function() {
+      try {
+        var r = await apiRequest('GET', '/config', null, { background:true });
+        if (!customModelIdentityCurrent(cfgOwner)) return S.config || fallbackConfig;
+        if (r.ok && r.data && r.data.config) {
+          S.config = r.data.config;
+          S._configOwner = cfgOwner;
+          S.serviceStatus = 'ready';
+          S.serviceStatusDetail = '';
+          S.configFetchedAt = Date.now();
+          S._lastConfigVersion = r.data.config.config_version || 0;
+          return S.config;
+        }
+        S.serviceStatus = r && (r.status === 0 || r.error_code === 'timeout') ? 'offline' : 'degraded';
+        S.serviceStatusDetail = describeError(r, 'AI 配置暂不可用', { background:true });
+        S.config = S.config || {
+          name: '小猫',
+          avatar: '🐈',
+          description: '服务暂不可用，请稍后重试',
+          welcome_message: '我是小猫，徐旭泽的毒舌 AI 分身。有什么问题直接问，别绕弯子。'
+        };
+        updateAiStatus();
+        return S.config;
+      } finally {
+        if (S._configInflight === inflight) {
+          S._configInflight = null;
+          S._configInflightOwner = '';
+        }
+      }
+    })();
+    S._configInflight = inflight;
+    S._configInflightOwner = cfgOwner;
+    return inflight;
   }
 
   // 后台「访客用户可使用AI」开关（公开只读接口，不触发登录刷新）。
@@ -7501,7 +7520,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   }
 
   // 取消深入研究（convId 可选，二级页面使用 S.dtConversationId）
-  function cancelDeepThink(convId) {
+  function cancelDeepThink(convId, opts) {
+    var skipServerCancel = !!(opts && opts.skipServerCancel);
     var dtPanel = document.getElementById('panelDeepThink');
     var isDeepPageCancel = arguments.length > 0 || !!(dtPanel && dtPanel.classList.contains('active') && !dtPanel.classList.contains('hidden'));
     var cancelIdentity = customModelIdentity();
@@ -7549,27 +7569,29 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var dtPauseBtn = document.getElementById('dtPauseBtn');
     if (dtPauseBtn) { dtPauseBtn.style.display = 'none'; dtPauseBtn.textContent = '停止'; }
     if (!isDeepPageCancel && S.pauseBtnEl) { S.pauseBtnEl.style.display = 'none'; S.pauseBtnEl.textContent = '停止'; }
-    // Fire-and-forget cancel to server.
-    try {
-      var tokenPromise = typeof window.ensureUserToken === 'function'
-        ? Promise.resolve(window.ensureUserToken()).catch(function() { return ''; })
-        : Promise.resolve('');
-      tokenPromise.then(function(token) {
-        if (!customModelIdentityCurrent(cancelIdentity)) return;
-        // ★ 修复：去掉 _dtSendSeq !== cancelSeq 守卫 —— 覆盖发送时先 cancel() 再
-        //   同步 _dtSendSeq++，导致该守卫恒成立、/chat/cancel 永远发不出去。
-        //   仅保留账号身份校验即可，取消请求本身由 conversation_id 定位，安全。
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers.Authorization = 'Bearer ' + token;
-        return fetch(API_BASE + '/chat/cancel', {
-          method: 'POST',
-          headers: headers,
-          credentials: 'include',
-          body: JSON.stringify({ conversation_id: targetConversationId })
-        });
-      }).catch(function() {});
-    } catch (e) {}
-    notify('已取消思考');
+    // Fire-and-forget cancel to server (skipped during account reset/logout so we never send cancel under a new account's token).
+    if (!skipServerCancel) {
+      try {
+        var tokenPromise = typeof window.ensureUserToken === 'function'
+          ? Promise.resolve(window.ensureUserToken()).catch(function() { return ''; })
+          : Promise.resolve('');
+        tokenPromise.then(function(token) {
+          if (!customModelIdentityCurrent(cancelIdentity)) return;
+          // ★ 修复：去掉 _dtSendSeq !== cancelSeq 守卫 —— 覆盖发送时先 cancel() 再
+          //   同步 _dtSendSeq++，导致该守卫恒成立、/chat/cancel 永远发不出去。
+          //   仅保留账号身份校验即可，取消请求本身由 conversation_id 定位，安全。
+          var headers = { 'Content-Type': 'application/json' };
+          if (token) headers.Authorization = 'Bearer ' + token;
+          return fetch(API_BASE + '/chat/cancel', {
+            method: 'POST',
+            headers: headers,
+            credentials: 'include',
+            body: JSON.stringify({ conversation_id: targetConversationId })
+          });
+        }).catch(function() {});
+      } catch (e) {}
+      notify('已取消思考');
+    }
   }
 
   async function ensureUserAuthOrNotify(options) {
@@ -9494,9 +9516,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
     try {
       var authOk = await ensureUserAuthOrNotify();
+      if (!currentPage()) return;
       // ★ 修复：面板已在上文显示，鉴权失败若直接 return 会留下全空白空壳界面
       if (!authOk) { try { closeDeepThinkPage(); } catch (eAuthClose) {} return; }
-      if (!currentPage()) return;
 
       // 已有会话 → 如果消息区不为空且不是页面刷新，直接显示缓存内容
       if (reuseHistory && S.dtConversationId && msgs.children.length > 0 && !msgs.querySelector('.dt-empty, .dt-loading, .dt-history-error')) {
@@ -9584,13 +9606,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   }
 
   function closeDeepThinkPage() {
+    var opts = arguments[0];
     // ★ 修复：关闭面板时若仍有在途研究流/进度卡，复用 cancelDeepThink 置终态、
     //   清看门狗/清理定时器并通知后端 /chat/cancel —— 否则同会话重开命中
     //   reuseHistory 会展示永久卡在「深入研究中」的僵尸卡。
     try {
       if (S._dtSending || S.deepThinkProgressCard || S._dtAbortController) {
         var dtConvAtClose = S.dtConversationId || '';
-        cancelDeepThink(dtConvAtClose);
+        cancelDeepThink(dtConvAtClose, opts);
       }
     } catch (eCloseCancel) {}
     _dtFileSelectionSeq += 1;
@@ -9727,15 +9750,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       S._dtCurrentReqId = null;
     }
 
-    // ★ 深页发送同样受每日第三方搜索次数限制；校验在 await 后重新确认请求仍有效。
-    if (S.webSearchEnabled && !sendOptions.checkpointId) {
+    // ★ 深页发送同时受 token 额度与每日第三方搜索次数限制；校验在 await 后重新确认请求仍有效。
+    if (!sendOptions.checkpointId && (!dtCustomConfig || S.webSearchEnabled)) {
       try {
         if (!S.quota || (Date.now() - S.quotaFetchedAt) > 120000) {
           await fetchAiQuota(true);
         }
       } catch (eQ) {}
       if (!isCurrentDeepSend()) return;
-      // BYOK 研究模型跳过 token 额度；此处仅校验本站联网搜索次数
+      // BYOK 研究模型跳过 token 额度；内置模型校验 token + 搜索，BYOK 仅校验本站联网搜索次数
       var qGateDT = canSendWithQuota({ skipTokenCheck: !!dtCustomConfig });
       if (!qGateDT.ok) {
         notify(qGateDT.message || '今日额度已用完');
@@ -11969,6 +11992,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       });
       if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || !S.active || controller.signal.aborted) {
         if (resp && resp.body) { try { resp.body.cancel().catch(function() {}); } catch (_) {} }
+        if (!S.active) abandonInactiveSend();
+        else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
         return;
       }
 
@@ -11982,11 +12007,21 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (resp && resp.status === 401 && typeof window.refreshUserToken === 'function') {
         var _refreshed = false;
         try { _refreshed = await window.refreshUserToken(true); } catch (eRefresh) {}
-        if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || controller.signal.aborted) return;
+        if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || !S.active || controller.signal.aborted) {
+          if (resp && resp.body) { try { resp.body.cancel().catch(function() {}); } catch (_) {} }
+          if (!S.active) abandonInactiveSend();
+          else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
+          return;
+        }
         if (_refreshed) {
           try {
             var _auth2 = await getUserAuthPayload({ forceNoToken: false });
-            if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || controller.signal.aborted) return;
+            if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || !S.active || controller.signal.aborted) {
+              if (resp && resp.body) { try { resp.body.cancel().catch(function() {}); } catch (_) {} }
+              if (!S.active) abandonInactiveSend();
+              else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
+              return;
+            }
             var _resp2 = await aiFeatureFetch(url, {
               method: 'POST',
               headers: withOpenRouterHint((_auth2 && _auth2.headers) || {}, isCustomModel ? customCfg : null),
@@ -12001,7 +12036,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             // 重发本身失败（网络/中断）：保留原始 401 响应走下方统一错误分支
           }
         }
-        if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || controller.signal.aborted) return;
+        if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || !S.active || controller.signal.aborted) {
+          if (resp && resp.body) { try { resp.body.cancel().catch(function() {}); } catch (_) {} }
+          if (!S.active) abandonInactiveSend();
+          else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
+          return;
+        }
         if (!resp.ok && resp.status === 401) {
           try { if (typeof window.handleProtectedAuthFailure === 'function') window.handleProtectedAuthFailure(); } catch (eAuthFail) {}
         }
@@ -12044,7 +12084,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           responseMessage = classified.message;
           errorCode = classified.code;
         }
-        if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity))) return;
+        if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity))) {
+          abandonStaleSend();
+          return;
+        }
         if (sharedCtrl) {
           sharedCtrl.error('http_' + (resp.status || 0));
           if (telemetry) { telemetry.finalize('error', { code: errorCode, phase: 'http_response', message: responseMessage }); }
@@ -14149,17 +14192,26 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             if (_title && _titleCid) { try { setConversationTitleOverride(_titleCid, _title); } catch (_) {} }
             continue;
           }
-          // ★ 2026-12-02：内容安全拒答——清空已流式渲染的文本，替换为统一安全提示。
+          // ★ 2026-12-02：内容安全拒答——清空已流式渲染的正文/封存段/思考节点，替换为统一安全提示。
           if (evt.type === 'refusal') {
             var _refuseText = typeof evt.text === 'string' && evt.text.trim() ? evt.text.trim() : '抱歉，这个问题我无法回答，换个话题试试吧。';
             try { if (contentRenderer) { contentRenderer.stop(); contentRenderer = null; } } catch (_) {}
+            try { if (reasoningRenderer) { reasoningRenderer.stop(); reasoningRenderer = null; } } catch (_) {}
+            try { if (thinkingTimer) thinkingTimer.stop(); } catch (_) {}
+            sealedContents.length = 0;
+            aiReasoning = '';
             aiContent = _refuseText;
             doneReceived = true;
             try {
+              if (assistantNode) {
+                assistantNode.querySelectorAll('.ai-content-segment, .ai-thinking, .ai-process-timeline, .ai-process-rail').forEach(function(n) {
+                  if (n && n.parentNode) n.parentNode.removeChild(n);
+                });
+              }
               if (assistantBubble) {
-                assistantBubble.textContent = '';
-                assistantBubble.classList.remove('ai-typing');
-                assistantBubble.appendChild(renderMarkdown(_refuseText));
+                assistantBubble.style.display = 'block';
+                assistantBubble.classList.remove('ai-typing', 'ai-reply-pending', 'ai-typing-bubble');
+                assistantBubble.innerHTML = renderMarkdown(_refuseText);
               }
             } catch (_) {}
             continue;
@@ -15003,7 +15055,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     S._historyBusy = true;
     var life = S.lifecycleId, owner = window.currentUser || '', epoch = readAiAuthEpoch();
     function alive() { return life === S.lifecycleId && owner === (window.currentUser || '') && epoch === readAiAuthEpoch(); }
-    function repaint() { if (alive() && conversationListShown() && S.conversationsEl) renderConversationListStyled(S.conversationsEl); }
+    function repaint() {
+      if (!alive() || !conversationListShown() || !S.conversationsEl) return;
+      if (S.conversationsEl._xtjConvFingerprint === conversationListFingerprint()) return;
+      if (S._convListPointerDown) {
+        S._convListPendingRepaint = true;
+        return;
+      }
+      renderConversationListStyled(S.conversationsEl);
+    }
     var extraPages = 0;
     function step(append) {
       return fetchConversations(append).then(function(loaded) {
@@ -15137,7 +15197,38 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     } catch (eShown) { return false; }
   }
 
+  function conversationListFingerprint() {
+    var list = Array.isArray(S.conversations) ? S.conversations : [];
+    var parts = [S.conversationId || '', S.conversationHasMore ? '1' : '0', String(list.length)];
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (!c) continue;
+      parts.push(String(c.conversation_id || '') + ':' + String(c.updated_at || c.created_at || '') + ':' + String(c.title || '') + ':' + String(c.message_count || '') + ':' + String(c.last_message || '').slice(0, 24));
+    }
+    return parts.join('|');
+  }
+
   function renderConversationListStyled(container) {
+    if (!container._xtjPtrGuard) {
+      container._xtjPtrGuard = true;
+      var clearPtr = function() {
+        if (!S._convListPointerDown) return;
+        S._convListPointerDown = false;
+        if (S._convListPendingRepaint) {
+          S._convListPendingRepaint = false;
+          setTimeout(function() {
+            if (conversationListShown() && S.conversationsEl === container && container._xtjConvFingerprint !== conversationListFingerprint()) {
+              renderConversationListStyled(container);
+            }
+          }, 0);
+        }
+      };
+      container.addEventListener('pointerdown', function() { S._convListPointerDown = true; }, true);
+      container.addEventListener('pointerup', clearPtr, true);
+      container.addEventListener('pointercancel', clearPtr, true);
+      container.addEventListener('pointerleave', clearPtr, true);
+    }
+    container._xtjConvFingerprint = conversationListFingerprint();
     container.innerHTML = '';
     var listBar = el('div', { class: 'ai-conv-list-bar' });
     listBar.appendChild(el('strong', { text: '历史会话' }));
@@ -17495,12 +17586,19 @@ function showChatMessages() {
       var editCancelBtn = modal.querySelector('#aiCmEditCancel');
       var titleEl = modal.querySelector('#aiCustomModelTitle');
       var capabilityAbort = null, capabilitySeq = 0;
-      var modalOwner = bindAiModalIdentity(modal,function() { capabilitySeq++; if (capabilityAbort) capabilityAbort.abort(); });
+      var balanceAbort = null, balanceSeq = 0;
       var checkBtn = modal.querySelector('#aiCmCheckBtn'), capabilityBox = modal.querySelector('#aiCmCapabilities');
       var balanceBtn = modal.querySelector('#aiCmBalanceBtn'), balanceBox = modal.querySelector('#aiCmBalanceBox');
+      function resetBalanceUI() {
+        balanceSeq++;
+        if (balanceAbort) { try { balanceAbort.abort(); } catch (_) {} balanceAbort = null; }
+        if (balanceBtn) { balanceBtn.disabled = false; balanceBtn.textContent = '查询余额'; }
+        if (balanceBox) balanceBox.textContent = '';
+      }
+      var modalOwner = bindAiModalIdentity(modal,function() { capabilitySeq++; if (capabilityAbort) capabilityAbort.abort(); resetBalanceUI(); });
       function testConfig() { var managed = providerSelect.value === 'openrouter',key=apiKeyInput.value.trim(); return {provider:providerSelect.value,model:modelInput.value.trim(),api_key:managed ? undefined : key||undefined,model_uid:managed ? OPENROUTER_MODEL_UID : !key&&editingUid ? editingUid : undefined,config_revision:!key&&editingUid&&findCustomModel(editingUid)?findCustomModel(editingUid).config_revision:undefined,base_url:baseInput.value.trim()}; }
       [providerSelect,modelInput,apiKeyInput,baseInput].forEach(function(field) { field.addEventListener('input', invalidateCapability); field.addEventListener('change', invalidateCapability); });
-      function invalidateCapability() { capabilitySeq++; if (capabilityAbort) capabilityAbort.abort(); checkBtn.disabled = false; checkBtn.textContent = '检测模型能力'; capabilityBox.replaceChildren(); }
+      function invalidateCapability() { capabilitySeq++; if (capabilityAbort) capabilityAbort.abort(); checkBtn.disabled = false; checkBtn.textContent = '检测模型能力'; capabilityBox.replaceChildren(); resetBalanceUI(); }
       checkBtn.addEventListener('click', async function() {
         var config = testConfig();
         if (!config.model || !config.api_key && !config.model_uid && config.provider !== 'openrouter' || !config.base_url) { capabilityBox.textContent = '请先填入模型名称、Key 和接口地址。'; return; }
@@ -17525,12 +17623,15 @@ function showChatMessages() {
       // ★ 2026-12-02：BYOK 余额查询（Key 仅内存转发，不落盘）。
       if (balanceBtn) balanceBtn.addEventListener('click', async function() {
         var key = String(apiKeyInput.value || '').trim();
+        if (balanceAbort) { try { balanceAbort.abort(); } catch (_) {} balanceAbort = null; }
+        var seq = ++balanceSeq;
         balanceBox.textContent = '';
         if (!key) { balanceBox.textContent = '请先填写 DeepSeek API Key'; return; }
+        balanceAbort = new AbortController();
         balanceBtn.disabled = true; balanceBtn.textContent = '查询中…';
         try {
-          var r = await apiRequest('POST', '/deepseek/balance', { api_key: key }, { timeoutMs: 20000 });
-          if (!modalOwner.current()) return;
+          var r = await apiRequest('POST', '/deepseek/balance', { api_key: key }, { timeoutMs: 20000, signal: balanceAbort.signal });
+          if (!modalOwner.current() || seq !== balanceSeq || key !== String(apiKeyInput.value || '').trim()) return;
           if (!r || !r.ok || !r.data || !r.data.ok) {
             balanceBox.textContent = describeError(r, '余额查询失败');
             return;
@@ -17540,9 +17641,12 @@ function showChatMessages() {
           }).join('\n');
           balanceBox.textContent = (r.data.is_available ? '可正常使用' : '余额不足') + (infos ? '\n' + infos : '');
         } catch (e) {
+          if (!modalOwner.current() || seq !== balanceSeq) return;
           balanceBox.textContent = '余额查询失败，请稍后重试';
         } finally {
-          balanceBtn.disabled = false; balanceBtn.textContent = '查询余额';
+          if (seq === balanceSeq && balanceBtn) {
+            balanceBtn.disabled = false; balanceBtn.textContent = '查询余额';
+          }
         }
       });
 
@@ -17689,6 +17793,7 @@ function showChatMessages() {
         baseInput.value = m.base_url || '';
         baseInput.dataset.auto = '0';
         syncProviderUI();
+        resetBalanceUI();
         titleEl.textContent = '编辑自定义模型';
         saveBtn.textContent = '保存修改';
         editCancelBtn.style.display = '';
@@ -17709,6 +17814,7 @@ function showChatMessages() {
         baseInput.value = '';
         baseInput.dataset.auto = '1';
         syncProviderUI();
+        resetBalanceUI();
         titleEl.textContent = '添加自定义模型';
         saveBtn.textContent = '保存并使用';
         editCancelBtn.style.display = 'none';
@@ -19150,6 +19256,8 @@ function showChatMessages() {
     serverModelCatalog = []; serverModelIdentity = null;
     // 60 秒同步缓存属于上一个账号：不清掉的话，换账号后 openAiChat 会跳过同步，托管模型目录与新账号的模型、研究模型偏好都要等一分钟。
     S._customModelsSyncedAt = 0;
+    S.config = null; S.configFetchedAt = 0; S._lastConfigVersion = 0; S._configOwner = '';
+    S._configInflight = null; S._configInflightOwner = '';
     // ★ 修复：切号时清除所有残留 BYOK 自定义模型选中态（原仅清理 OpenRouter 特例，
     //   普通自带 Key 的自定义模型会残留到下一账号）。
     if (isCustomModelId(S.selectedModel)) {
@@ -19157,7 +19265,7 @@ function showChatMessages() {
       try { scopedStorageSet('xtj_ai_model', DEFAULT_AI_MODEL); } catch (_) {}
     }
     closeAiChat(true);
-    closeDeepThinkPage();
+    closeDeepThinkPage({ skipServerCancel: true });
     closeSiteSearch();
     S.conversationId = null;
     writeConvId('');

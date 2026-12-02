@@ -22,7 +22,7 @@ function settings(env) {
   const key = String(env.VOICE_TRANSCRIPTION_API_KEY || env.CHAT_TRANSCRIPTION_API_KEY || '').trim();
   const url = String(env.VOICE_TRANSCRIPTION_URL || (env.VOICE_TRANSCRIPTION_API_KEY ? '' : env.CHAT_TRANSCRIPTION_URL) || DEFAULT_URL).trim();
   const model = String(env.VOICE_TRANSCRIPTION_MODEL || (env.VOICE_TRANSCRIPTION_API_KEY ? '' : env.CHAT_TRANSCRIPTION_MODEL) || DEFAULT_MODEL).trim();
-  const groqEnabled = !!key && /^https:\/\//.test(url);
+  const groqEnabled = provider !== 'deepseek' && !!key && /^https:\/\//.test(url);
   return { provider, deepseekKey, deepseekEnabled, key, url, model, groqEnabled, enabled: deepseekEnabled || groqEnabled };
 }
 function describeConfig(env = process.env) {
@@ -95,6 +95,7 @@ function createVoiceTranscribe({ express, authenticateUser, rateLimit, env = pro
             return fetchImpl(s.url, { method: 'POST', headers: { Authorization: 'Bearer ' + s.key }, body: form, signal: controller.signal });
           })();
       if (!upstream.ok) {
+        try { if (upstream.body && typeof upstream.body.cancel === 'function') upstream.body.cancel().catch(() => {}); } catch (_) {}
         const mapped = asrError(upstream.status);
         console.warn('[VOICE] upstream status ' + upstream.status + ' via ' + (useDeepseek ? 'deepseek' : 'groq'));
         return res.status(mapped.status).json({ ok: false, code: mapped.code, error: mapped.error, retryable: upstream.status !== 400 });

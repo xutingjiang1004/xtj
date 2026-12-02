@@ -223,17 +223,19 @@ async function ocrImageBuffer(buffer, mimeType, fileName, deps) {
     workBuf = buffer;
   }
 
-  // ★ 2026-12-02：优先走 DeepSeek 官方 OCR，成功直接返回；失败静默回退 OCR.space。
-  var ds = deepseekOcrSettings(deps.env);
+  // ★ 2026-12-02：优先走 DeepSeek 官方 OCR，成功直接返回；失败时仅在配置了 OCR.space Key 才回退。
+  var envObj = deps.env || process.env;
+  var ds = deepseekOcrSettings(envObj);
+  var dsResult = null;
   if (ds.enabled) {
-    var dsResult = await deepseekOcr(workBuf, mime, fileName || 'image.jpg', { env: deps.env, fetchImpl: deps.fetchImpl });
+    dsResult = await deepseekOcr(workBuf, mime, fileName || 'image.jpg', { env: envObj, fetchImpl: deps.fetchImpl });
     if (dsResult && dsResult.text) return dsResult;
-    // 失败不返回错误，继续走下面的 OCR.space 兜底，保证识别链路不中断。
   }
 
   var dataUrl = 'data:' + mime + ';base64,' + workBuf.toString('base64');
-  var apiKey = String(process.env.OCR_SPACE_API_KEY || process.env.OCRSPACE_API_KEY || '').trim();
+  var apiKey = String(envObj.OCR_SPACE_API_KEY || envObj.OCRSPACE_API_KEY || '').trim();
   if (!apiKey) {
+    if (dsResult) return dsResult;
     return { text: '', provider: 'none', error: 'OCR 服务未配置（未设置 OCR_SPACE_API_KEY）', chars: 0 };
   }
 

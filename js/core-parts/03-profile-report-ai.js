@@ -539,7 +539,7 @@
             window.doLogout = async function () {
                 if (_isLoggingOut) return;
                 _isLoggingOut = true;
-
+                try {
                 try { if (typeof window.xtjStopLocationSharing === 'function') window.xtjStopLocationSharing('位置共享已关闭'); } catch (e) {}
 
                 var savedToken = '';
@@ -548,6 +548,7 @@
                 try { savedUser = currentUser || window.currentUser || ''; } catch (e) {}
 
                 // Send revocation with the saved credentials, while clearing the local UI immediately.
+                try { clearPendingRefreshRequest(); } catch (e) {}
                 _authStateEpoch++;
                 var logoutAbortCtl = typeof AbortController === 'function' ? new AbortController() : null;
                 var logoutTimeoutTimer = logoutAbortCtl ? setTimeout(function(){ logoutAbortCtl.abort(); }, 8000) : null;
@@ -595,6 +596,35 @@
                     try { var b = document.getElementById(badgeId); if (b) { b.textContent = ''; b.style.display = 'none'; b.classList.remove('show'); } } catch (_) {}
                 });
 
+                // Clear credentials & user identity BEFORE aborting AI/background tasks so cleanup sees clean guest state
+                try { if (typeof window.clearAiHistoryCacheForUser === 'function') window.clearAiHistoryCacheForUser(); } catch(e) {}
+                try { _lastRefreshUser = ''; } catch (e) {}
+                window.__xtjServerIsAdmin = false;
+                window.__xtjServerIsAdminOwner = '';
+                clearUserToken();
+                lastUserSessionWriteAt = 0;
+                currentUser = '';
+                window.currentUser = '';
+                window._lastKnownUser = '';
+                window._xtjCanonicalUser = '';
+                window._xtjAuthState = 'unauthenticated';
+                try {
+                    userRestrictions = { is_banned: false, is_blacklisted: false, is_muted: false };
+                } catch (e) {}
+                try {
+                    profileActivityState.requestGeneration++;
+                    profileActivityState.likes = [];
+                    profileActivityState.comments = [];
+                    profileActivityState.reports = [];
+                    profileActivityState.posts = {};
+                    profileActivityState.totals = { posts: 0, likes: 0, comments: 0, reports: 0 };
+                    profileActivityState.modalKind = '';
+                    profileActivityState.loadedUser = '';
+                    profileActivityState.loading = false;
+                    profileActivityState.loadingUser = '';
+                    profileActivityState.lastLoadedAt = 0;
+                } catch (e) {}
+
                 try {
                     if (typeof window.__xtjAbortAiRequests === 'function') window.__xtjAbortAiRequests();
                 } catch (e) {}
@@ -612,14 +642,11 @@
                 window.__likesSubEpoch = (window.__likesSubEpoch || 0) + 1;
                 try { if (annRealtime) { sb.removeChannel(annRealtime); annRealtime = null; } } catch (e) {}
 
-                clearUserToken();
-                lastUserSessionWriteAt = 0;
                 try { sessionStorage.removeItem('xtj_pw_hash'); } catch(e) {}
                 try { window.safeStorage.remove('xtj_pw_hash'); } catch(e) {}
                 try { window.safeStorage.remove('xtj_user'); } catch(e) {}
                 try { window.safeStorage.remove(USER_SESSION_KEY); } catch(e) {}
                 try { sessionStorage.removeItem('xtj_user'); } catch(e) {}
-                try { if (typeof window.clearAiHistoryCacheForUser === 'function') window.clearAiHistoryCacheForUser(); } catch(e) {}
                 try { window.safeStorage.remove('xtj_ai_history'); } catch(e) {}
                 try { sessionStorage.removeItem('xtj_ai_history'); } catch(e) {}
                 try { window.safeStorage.remove('xtj_profile_cache'); } catch(e) {}
@@ -627,15 +654,12 @@
                 try { avatarCache = {}; } catch(e) {}
                 try { window.safeStorage.remove(AVATAR_CACHE_KEY); } catch(e) {}
 
-                currentUser = '';
-                window.currentUser = '';
                 try { if (typeof window.xtjClearOriginalMediaCache === 'function') window.xtjClearOriginalMediaCache(); } catch(e) {}
                 try { if (typeof window.__xtjResetDmUidHash === 'function') window.__xtjResetDmUidHash(); } catch(e) {}
                 try { if (window.__xtjResetPhotoWallAccess) window.__xtjResetPhotoWallAccess(); } catch(e) {}
                 try { if (window.__xtjResetPostState) window.__xtjResetPostState(); } catch(e) {}
                 try { if (window.__xtjResetDmNotifications) window.__xtjResetDmNotifications(); } catch(e) {}
                 try { if (typeof window.__xtjResetDmBroadcast === 'function') window.__xtjResetDmBroadcast(); } catch(e) {}
-                window._lastKnownUser = '';
                 window.currentUserInfoSnapshot = null;
                 _chatCache = {};
                 // ★ 2026-09-25 修复（审计 H-4）：连渲染态一起清。只清内存缓存不够——
@@ -649,7 +673,6 @@
                 try { _dockChatListRenderSignature = ''; } catch(e) {}
                 try { _chatRenderSignature = {}; } catch(e) {}
                 window.dockChatListCacheTime = 0;
-                window._xtjAuthState = 'unauthenticated';
                 // L11 修复：登出时断开浏览量 Observer 并清空跨会话缓存，避免单页长开内存缓慢增长
                 try { if (typeof window.__xtjCleanupObservers === 'function') window.__xtjCleanupObservers(); } catch(e) {}
                 try { if (typeof window.viewTracked === 'object' && window.viewTracked.clear) window.viewTracked.clear(); } catch(e) {}
@@ -705,7 +728,9 @@
                 initialLoad(true).catch(function() {});
                 await logoutRequest;
                 if (window.__xtjLogoutPending === logoutRequest) window.__xtjLogoutPending = null;
-                _isLoggingOut = false;
+                } finally {
+                    _isLoggingOut = false;
+                }
             };
 
             // 处理"我的"页面卡片点击

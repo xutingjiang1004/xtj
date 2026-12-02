@@ -126,9 +126,9 @@ async function search(query, count, options = {}) {
     content: options.need_content ? String(row.content || '').slice(0, 12000) : '',
     source: String(row.site_name || 'deepseek').slice(0, 100), published_at: row.date || '',
     // ★ 保留官方排序/权威度/站点图标元数据，供前端卡片展示站点图标并按权威度/相关度排序。
-    rerank_score: Number.isFinite(Number(row.rerank_score)) ? Number(row.rerank_score) : null,
-    authority: Number.isFinite(Number(row.authority)) ? Number(row.authority) : null,
-    site_icon: row.site_icon ? String(row.site_icon).slice(0, 2048) : null
+    rerank_score: (row.rerank_score !== null && row.rerank_score !== undefined && row.rerank_score !== '' && typeof row.rerank_score !== 'boolean' && Number.isFinite(Number(row.rerank_score))) ? Number(row.rerank_score) : null,
+    authority: (row.authority !== null && row.authority !== undefined && row.authority !== '' && typeof row.authority !== 'boolean' && Number.isFinite(Number(row.authority))) ? Number(row.authority) : null,
+    site_icon: (typeof row.site_icon === 'string' && /^https?:\/\//i.test(row.site_icon.trim())) ? row.site_icon.trim().slice(0, 2048) : null
   })).filter(row => /^https?:\/\//i.test(row.url)), error: null };
 }
 async function fetchPage(url, options = {}) {

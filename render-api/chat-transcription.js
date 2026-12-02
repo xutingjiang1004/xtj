@@ -49,20 +49,26 @@ function createChatTranscription({ supabase, publishChatEvent, env = process.env
     if (!message || message.withdrawn_at || message.message_type !== 'audio') throw new Error('message_unavailable');
     const post = await result(supabase.from('posts').select('id,content,user_name,media_url').eq('id', message.legacy_post_id).eq('media_type', '__dm__').maybeSingle());
     if (!post) throw new Error('message_unavailable');
-    const registry = await result(supabase.from('dm_media_uploads').select('storage_path,mime_type,size_bytes').eq('message_id', post.id).eq('kind', 'audio').eq('status', 'attached').maybeSingle());
-    if (!registry || registry.size_bytes > 24 * 1024 * 1024) throw new Error('audio_unavailable');
-    // Never fetch a URL supplied by the message/client. Download only its registry object.
-    const blob = await result(supabase.storage.from(dmStorageBucket(registry.storage_path)).download(registry.storage_path));
-    if (!blob || !blob.size || blob.size > 24 * 1024 * 1024) throw new Error('audio_unavailable');
-    const form = new FormData();
-    form.append('model', env.CHAT_TRANSCRIPTION_MODEL || 'whisper-1');
-    const ext = /webm/.test(registry.mime_type) ? 'webm' : /ogg/.test(registry.mime_type) ? 'ogg' : /wav/.test(registry.mime_type) ? 'wav' : /mpeg/.test(registry.mime_type) ? 'mp3' : 'm4a';
-    form.append('file', blob, 'voice.' + ext); form.append('response_format', 'json');
-    const response = await fetchImpl(endpoint, { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form, signal: AbortSignal.timeout(90000) });
-    if (!response.ok) throw new Error('provider_error');
-    const output = await response.json();
-    const transcript = String(output.text || '').replace(/\0/g, '').trim().slice(0, 5000);
-    if (!transcript) throw new Error('empty_transcript');
+    let transcript = String(job && job.transcript || '').replace(/\0/g, '').trim().slice(0, 5000);
+    if (!transcript) {
+      const registry = await result(supabase.from('dm_media_uploads').select('storage_path,mime_type,size_bytes').eq('message_id', post.id).eq('kind', 'audio').eq('status', 'attached').maybeSingle());
+      if (!registry || registry.size_bytes > 24 * 1024 * 1024) throw new Error('audio_unavailable');
+      // Never fetch a URL supplied by the message/client. Download only its registry object.
+      const blob = await result(supabase.storage.from(dmStorageBucket(registry.storage_path)).download(registry.storage_path));
+      if (!blob || !blob.size || blob.size > 24 * 1024 * 1024) throw new Error('audio_unavailable');
+      const form = new FormData();
+      form.append('model', env.CHAT_TRANSCRIPTION_MODEL || 'whisper-1');
+      const ext = /webm/.test(registry.mime_type) ? 'webm' : /ogg/.test(registry.mime_type) ? 'ogg' : /wav/.test(registry.mime_type) ? 'wav' : /mpeg/.test(registry.mime_type) ? 'mp3' : 'm4a';
+      form.append('file', blob, 'voice.' + ext); form.append('response_format', 'json');
+      const response = await fetchImpl(endpoint, { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form, signal: AbortSignal.timeout(90000) });
+      if (!response.ok) {
+        try { if (response.body && typeof response.body.cancel === 'function') response.body.cancel().catch(() => {}); } catch (_) {}
+        throw new Error('provider_error');
+      }
+      const output = await response.json();
+      transcript = String(output.text || '').replace(/\0/g, '').trim().slice(0, 5000);
+      if (!transcript) throw new Error('empty_transcript');
+    }
     // Re-read after the remote request: withdrawal/read receipts may have changed.
     for (let attempt = 0; attempt < 3; attempt++) {
       const current = await result(supabase.from('posts').select('content').eq('id', post.id).eq('media_type', '__dm__').maybeSingle());
@@ -80,6 +86,10 @@ function createChatTranscription({ supabase, publishChatEvent, env = process.env
         return;
       }
     }
+    // Persist the paid transcript before throwing write_conflict so queue retries never pay upstream twice.
+    try {
+      await result(supabase.from('chat_transcription_jobs').update({ transcript }).eq('message_id', job.message_id).eq('lease_token', job.lease_token));
+    } catch (_) {}
     throw new Error('write_conflict');
   }
   async function tick() {

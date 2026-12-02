@@ -9,7 +9,7 @@ function failure(code, message, status=400) { return Object.assign(Error(message
 function current() { return requests.getStore(); }
 function ownerOf(req) { if(!req.userName || !req.accountId)throw failure('auth_required','请先登录',401);return String(req.accountId); }
 function createAttachmentStore(options={}) {
-  const rows=new Map(),now=options.now||Date.now,maxBytes=options.maxBytes||64*1024*1024,ownerBytes=options.ownerBytes||54*1024*1024,ttl=options.ttl||20*60*1000;
+  const rows=new Map(),now=options.now||Date.now,maxBytes=options.maxBytes||64*1024*1024,ownerBytes=options.ownerBytes||20*1024*1024,ttl=options.ttl||20*60*1000;
   let bytes=0;
   function remove(key){const row=rows.get(key);if(row){bytes-=row.bytes;rows.delete(key);}}
   function prune(){for(const [key,row] of rows)if(row.expires<=now())remove(key);}
@@ -60,12 +60,21 @@ function search(task){
 }
 const NETWORK_TOOLS=new Set(['search_web','tavily_search','search_social','get_weather','get_exchange_rate','get_stock_quote','read_web_page','read_document','web_extract','read_zip','image_info','image_process','page_meta','extract_links','search_posts','search_comments','search_photos','search_dm_messages','search_ai_history','search_users','search_everything'].concat(require('./ai-knowledge-tools').NETWORK_TOOL_NAMES,['verify_claims','parallel_subtasks','my_activity_summary','photo_timeline','inspect_site_content','my_site_overview']));
 function guardTool(name){if(NETWORK_TOOLS.has(name))assertNetwork();}
+function resolveGuestOwner(req, deps) {
+  const cookieId = String((req && req.cookies && req.cookies.xtj_guest_id) || '').trim();
+  if (cookieId && cookieId.length <= 128) return 'guest-id:' + cookieId;
+  let ip = '';
+  try {
+    ip = typeof (deps && deps.getRealIp) === 'function' ? String(deps.getRealIp(req) || '') : String((req && req.ip) || '');
+  } catch (_) { ip = String((req && req.ip) || ''); }
+  return 'guest:' + (ip.trim() || 'unknown');
+}
 function makeMiddleware(deps={}){
   const cache=deps.store||store;
   return async function(req,res,next){
     let scope,timer;
     try{
-      const body=req.body||{},owner=req.guestAi?('guest:'+String(req.ip||'')):ownerOf(req);
+      const body=req.body||{},owner=req.guestAi?resolveGuestOwner(req,deps):ownerOf(req);
       const config=deps.getAiConfig?await deps.getAiConfig():{};
       // Only administrator settings control limits. Ignore retired client values,
       // including old local-storage preferences and hand-crafted request bodies.
@@ -122,7 +131,7 @@ function install(app,deps){
   // ★ 2026-11-14（用户要求：游客也能发照片/文件）：附件复用上传/清空在窗口内允许游客，
   //   窗口外 guestAiAuth 自动回落 authenticateUser；游客 owner 与中间件一致按 IP 隔离。
   const attachAuth=deps.guestAiAuth||deps.authenticateUser;
-  const ownerOfRequest=(req)=>req.guestAi?('guest:'+String(req.ip||'')):ownerOf(req);
+  const ownerOfRequest=(req)=>req.guestAi?resolveGuestOwner(req,deps):ownerOf(req);
   app.post('/api/agent/attachments',attachAuth,deps.rateLimit(60000,30),json,(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     try{res.json({ok:true,...store.add(ownerOfRequest(req),String(req.body.conversation_id||''),req.body.attachment||{})});}

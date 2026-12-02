@@ -101,6 +101,17 @@
             var url = new URL('voice-transcription-worker.mjs', scriptUrl);
             url.search = new URL(scriptUrl).search;
             worker = new Worker(url, { type: 'module' });
+            var idleWorker = worker;
+            var onIdleCrash = function () {
+                if (worker === idleWorker) {
+                    try { idleWorker.terminate(); } catch (_) {}
+                    worker = null;
+                }
+            };
+            if (typeof idleWorker.addEventListener === 'function') {
+                idleWorker.addEventListener('error', onIdleCrash);
+                idleWorker.addEventListener('messageerror', onIdleCrash);
+            }
         }
         return new Promise(function (resolve, reject) {
             var currentWorker = worker;

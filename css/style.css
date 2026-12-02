@@ -13590,6 +13590,56 @@ body.ios-chat-keyboard-open .chat-input-area {
   font-weight: 700 !important;
 }
 
+[data-theme="dark"] #statModal .stat-hero {
+  background: rgba(24, 28, 38, 0.9) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32) !important;
+}
+[data-theme="dark"] #statModal .stat-record-entry,
+[data-theme="dark"] #statModal .stat-view-item,
+[data-theme="dark"] #statRecordsModal .stat-record-entry {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  background: rgba(26, 30, 42, 0.86) !important;
+}
+[data-theme="dark"] #statModal .stat-record-entry:hover,
+[data-theme="dark"] #statModal .stat-view-item:hover,
+[data-theme="dark"] #statRecordsModal .stat-record-entry:hover {
+  background: rgba(34, 40, 54, 0.94) !important;
+}
+[data-theme="dark"] #profileActivityModal .stat-row-title,
+[data-theme="dark"] #statModal .stat-row-title,
+[data-theme="dark"] #statRecordsModal .stat-row-title,
+[data-theme="dark"] #profileActivityModal .stat-record-summary,
+[data-theme="dark"] #statModal .stat-record-summary,
+[data-theme="dark"] #statRecordsModal .stat-record-summary {
+  color: #eef2f6 !important;
+  -webkit-text-fill-color: #eef2f6 !important;
+}
+[data-theme="dark"] #profileActivityModal .stat-row-copy,
+[data-theme="dark"] #statModal .stat-row-copy,
+[data-theme="dark"] #statRecordsModal .stat-row-copy {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #dce3ec !important;
+}
+[data-theme="dark"] #profileActivityModal .stat-record-note,
+[data-theme="dark"] #profileActivityModal .stat-record-note:first-child,
+[data-theme="dark"] #profileActivityModal .stat-row-time,
+[data-theme="dark"] #profileActivityModal .profile-activity-empty,
+[data-theme="dark"] #statModal .stat-record-note,
+[data-theme="dark"] #statModal .stat-record-note:first-child,
+[data-theme="dark"] #statRecordsModal .stat-record-note,
+[data-theme="dark"] #statRecordsModal .stat-record-note:first-child {
+  color: #cbd5e1 !important;
+  -webkit-text-fill-color: #cbd5e1 !important;
+}
+[data-theme="dark"] #profileActivityModal .stat-record-note strong,
+[data-theme="dark"] #statModal .stat-record-note strong,
+[data-theme="dark"] #statRecordsModal .stat-record-note strong {
+  color: #9ae6c5 !important;
+  -webkit-text-fill-color: #9ae6c5 !important;
+}
+
 #profileActivityModal .stat-row-media,
 #statModal .stat-row-media,
 #statRecordsModal .stat-row-media {
@@ -17883,6 +17933,11 @@ html.perf-lite .profile-detail-info-item {
 [data-theme="dark"] #postVisibilityModal .post-vis-picker-head,
 [data-theme="dark"] #postVisibilityModal .post-vis-empty {
   color: #8c95a6;
+}
+[data-theme="dark"] #postVisibilityModal .post-vis-retry {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  color: #eef1f7 !important;
 }
 [data-theme="dark"] #postVisibilityModal .post-vis-close {
   background: rgba(255, 255, 255, 0.08) !important;

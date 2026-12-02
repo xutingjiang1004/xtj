@@ -3,18 +3,28 @@ const { parentPort, workerData } = require('node:worker_threads');
 const zlib = require('node:zlib');
 const MAX_TEXT = 200000;
 function validateOfficeZip(buffer) {
-  // A ZIP may have a prepended stub (self-extracting / polyglot), so byte 0 is
-  // not a reliable "is ZIP" test. Locate the EOCD first; only fall back to the
-  // legacy-XLS path when no valid central directory can be found.
-  const looksZip = buffer.length >= 4 && buffer.readUInt32LE(0) === 0x04034b50;
+  // Locate the ZIP EOCD strictly by signature + comment-length invariant
+  // (i + 22 + commentLen === buffer.length) so trailing/embedded 0x06054b50
+  // bytes cannot spoof the directory pointer.
+  const isOle2 = buffer.length >= 4 && buffer.readUInt32LE(0) === 0xe011cfd0;
   let end = -1;
   for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {
-    if (buffer.readUInt32LE(i) === 0x06054b50) { end = i; break; }
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = buffer.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === buffer.length) { end = i; break; }
+    }
   }
-  if (end < 0) { if (looksZip) throw Error('invalid_zip'); return; }
+  if (end < 0) {
+    // Only legacy binary .xls (OLE2 compound file) is permitted without a ZIP container.
+    if (workerData.kind === 'xlsx' && isOle2) return;
+    throw Error('invalid_zip');
+  }
   const count = buffer.readUInt16LE(end + 10);
+  const cdSize = buffer.readUInt32LE(end + 12);
   let offset = buffer.readUInt32LE(end + 16), total = 0;
+  if (count === 0) throw Error('invalid_zip_directory');
   if (count > 2000 || count === 65535) throw Error('document_expansion_limit');
+  if (offset + cdSize > end) throw Error('invalid_zip_directory');
   try {
     for (let i = 0; i < count; i++) {
       if (offset + 46 > end || buffer.readUInt32LE(offset) !== 0x02014b50) throw Error('invalid_zip_directory');
@@ -33,9 +43,10 @@ function validateOfficeZip(buffer) {
       offset += 46 + buffer.readUInt16LE(offset + 28) + buffer.readUInt16LE(offset + 30) + buffer.readUInt16LE(offset + 32);
     }
   } catch (error) {
-    // No ZIP signature at byte 0: let legacy .xls through; a real ZIP with a
-    // broken central directory is rejected.
-    const isOle2 = buffer.length >= 4 && buffer.readUInt32LE(0) === 0xe011cfd0; const isZipBomb = error && (error.message === 'document_expansion_limit' || error.message === 'invalid_zip_size'); if (workerData.kind === 'xlsx' && isOle2 && !isZipBomb) return;
+    // Only legacy .xls (OLE2 magic) may bypass a false-positive EOCD inside binary data;
+    // zip bombs and non-OLE2 inputs are always rejected.
+    const isZipBomb = error && (error.message === 'document_expansion_limit' || error.message === 'invalid_zip_size');
+    if (workerData.kind === 'xlsx' && isOle2 && !isZipBomb) return;
     throw error;
   }
 }
