@@ -63,9 +63,10 @@ function createAiMemory({ supabase, crypto, logger = console }) {
   // A system message that carries the user's memories into the conversation; null when there is nothing to carry.
   async function contextMessage(context) {
     const who = account(context);
-    if (!who || !(await enabled(who))) return null;
-    const rows = await load(who.accountId, BLOCK_ITEMS);
-    if (!rows || !rows.length) return null;
+    if (!who) return null;
+    // Run the switch check and memory load concurrently (still strictly fail-closed if !isEnabled).
+    const [isEnabled, rows] = await Promise.all([enabled(who), load(who.accountId, BLOCK_ITEMS)]);
+    if (!isEnabled || !rows || !rows.length) return null;
     const lines = [];
     let used = 0;
     for (const row of rows) {
@@ -178,9 +179,9 @@ function createAiMemoryRouter({ express, authenticateUser, rateLimit, memory, su
   router.get('/', async (req, res) => {
     const me = who(req);
     if (!me) return fail(res, 401, '请先登录');
-    const rows = await memory.load(me.accountId, memory.MAX_ITEMS);
+    const [rows, isEnabled] = await Promise.all([memory.load(me.accountId, memory.MAX_ITEMS), memory.enabled(me)]);
     if (rows === null) return fail(res, 503, '记忆暂时无法读取，请稍后重试');
-    res.json({ ok: true, enabled: await memory.enabled(me), limit: memory.MAX_ITEMS, items: rows.map(row => ({ id: row.id, content: memory.clean(row.content), kind: row.kind, updated_at: row.updated_at })) });
+    res.json({ ok: true, enabled: isEnabled, limit: memory.MAX_ITEMS, items: rows.map(row => ({ id: row.id, content: memory.clean(row.content), kind: row.kind, updated_at: row.updated_at })) });
   });
   router.post('/', async (req, res) => {
     const me = who(req);

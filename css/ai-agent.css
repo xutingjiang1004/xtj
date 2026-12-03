@@ -9159,3 +9159,79 @@ html[data-theme="dark"] .ai-msg.assistant .ai-msg-bubble {
   .ai-source-title { max-width: 11em; }
   .ai-sources { gap: 6px; }
 }
+
+/* ★ 2026-12-03：任务模式实时看板（task_plan v2）与交互式画布（render_artifact / Canvas / Muse） */
+.ai-task-board { padding: 12px 14px; border-radius: 16px; border: 1px solid rgba(100, 158, 125, .24); background: rgba(246, 252, 249, .92); }
+.ai-task-board-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ai-task-board-goal { font-size: 13.5px; font-weight: 600; color: #1f3e33; line-height: 1.4; min-width: 0; flex: 1 1 auto; }
+.ai-task-board-head-right { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.ai-task-board-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(45, 157, 112, .12); color: #1f7a55; white-space: nowrap; }
+.ai-task-board-badge.is-complete { background: rgba(16, 185, 129, .18); color: #047857; }
+.ai-task-board-toggle { border: 1px solid rgba(100, 158, 125, .25); background: transparent; color: #4a6f60; border-radius: 8px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.ai-task-board-bar { height: 5px; margin: 9px 0 8px; border-radius: 999px; background: rgba(80, 137, 103, .14); overflow: hidden; }
+.ai-task-board-bar > i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #2d9d70, #55c496); transition: width 240ms ease; }
+.ai-task-board-summary { font-size: 12px; color: #547266; margin-bottom: 8px; line-height: 1.5; }
+.ai-task-board-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ai-task-board.is-collapsed .ai-task-board-steps,
+.ai-task-board.is-collapsed .ai-task-board-summary { display: none; }
+.ai-task-step { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 10px; background: rgba(255, 255, 255, .72); border: 1px solid rgba(100, 158, 125, .12); }
+.ai-task-step-dot { flex: 0 0 18px; width: 18px; height: 18px; margin-top: 1px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 1.5px solid rgba(100, 158, 125, .36); color: #547266; }
+.ai-task-step.is-done .ai-task-step-dot { background: #10b981; border-color: #10b981; color: #fff; }
+.ai-task-step.is-in_progress .ai-task-step-dot { border-color: #2d9d70; color: #2d9d70; animation: aiTaskStepPulse 1.4s ease-in-out infinite; }
+.ai-task-step.is-failed .ai-task-step-dot { background: #ef4444; border-color: #ef4444; color: #fff; }
+.ai-task-step.is-skipped .ai-task-step-dot { background: rgba(148, 163, 184, .25); border-color: rgba(148, 163, 184, .45); color: #64748b; }
+.ai-task-step-copy { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+.ai-task-step-title { font-size: 13px; color: #244338; line-height: 1.45; }
+.ai-task-step.is-done .ai-task-step-title { color: #547266; }
+.ai-task-step-detail { font-size: 11.5px; color: #688579; line-height: 1.4; }
+@keyframes aiTaskStepPulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+
+.ai-rich-check-item { cursor: pointer; user-select: none; }
+.ai-rich-copy-btn { margin-top: 8px; padding: 4px 10px; font-size: 11.5px; border-radius: 8px; border: 1px solid rgba(100, 158, 125, .28); background: rgba(100, 158, 125, .08); color: #2d5a48; cursor: pointer; }
+.ai-rich-copy-btn:hover { background: rgba(100, 158, 125, .16); }
+
+.ai-artifact-card { padding: 12px; border-radius: 16px; border: 1px solid rgba(100, 158, 125, .26); background: rgba(248, 253, 250, .96); }
+.ai-artifact-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.ai-artifact-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.ai-artifact-kind-badge { font-size: 11px; font-weight: 650; padding: 2px 8px; border-radius: 999px; background: rgba(45, 157, 112, .13); color: #1b724f; white-space: nowrap; }
+.ai-artifact-desc { font-size: 12px; color: #567367; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ai-artifact-ops { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.ai-artifact-btn { border: 1px solid rgba(100, 158, 125, .26); background: rgba(255, 255, 255, .82); color: #2b4c40; border-radius: 8px; padding: 4px 9px; font-size: 11.5px; font-weight: 500; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.ai-artifact-btn:hover { background: rgba(100, 158, 125, .14); }
+.ai-artifact-btn.is-active { background: #2d9d70; border-color: #2d9d70; color: #fff; }
+.ai-artifact-stage { border-radius: 12px; overflow: hidden; border: 1px solid rgba(100, 158, 125, .18); background: #fff; }
+.ai-artifact-frame { display: block; width: 100%; border: 0; background: #fff; }
+.ai-artifact-svg-stage { padding: 14px; display: flex; align-items: center; justify-content: center; overflow: auto; max-height: 520px; background: #fff; }
+.ai-artifact-svg-stage svg { max-width: 100%; height: auto; display: block; }
+.ai-artifact-md-stage { padding: 14px 16px; max-height: 480px; overflow-y: auto; font-size: 13.5px; line-height: 1.65; color: #203930; }
+.ai-artifact-code { margin: 0; padding: 12px; border-radius: 12px; max-height: 420px; overflow: auto; background: #10201b; color: #d8efe4; font-size: 12px; line-height: 1.55; white-space: pre; }
+.ai-artifact-modal { position: fixed; inset: 0; z-index: 15000; background: rgba(10, 22, 18, .66); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ai-artifact-modal-box { width: min(1160px, 100%); height: min(88vh, 880px); display: flex; flex-direction: column; border-radius: 18px; background: #f6fcf9; border: 1px solid rgba(120, 175, 150, .3); overflow: hidden; box-shadow: 0 24px 64px rgba(0, 0, 0, .28); }
+.ai-artifact-modal-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-bottom: 1px solid rgba(100, 158, 125, .18); }
+.ai-artifact-modal-title-wrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; color: #1f3e33; }
+.ai-artifact-modal-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: #fff; overflow: auto; }
+.ai-artifact-modal-box .ai-artifact-code { flex: 1 1 auto; max-height: none; border-radius: 0; }
+
+[data-theme="dark"] .ai-task-board { background: rgba(20, 38, 32, .92); border-color: rgba(140, 196, 170, .22); }
+[data-theme="dark"] .ai-task-board-goal { color: #e2f2eb; }
+[data-theme="dark"] .ai-task-board-badge { background: rgba(52, 211, 153, .16); color: #86efac; }
+[data-theme="dark"] .ai-task-board-toggle { color: #a7cbb9; border-color: rgba(140, 196, 170, .26); }
+[data-theme="dark"] .ai-task-board-summary { color: #9ec0b0; }
+[data-theme="dark"] .ai-task-step { background: rgba(255, 255, 255, .04); border-color: rgba(140, 196, 170, .14); }
+[data-theme="dark"] .ai-task-step-title { color: #dceee5; }
+[data-theme="dark"] .ai-task-step-detail { color: #96b7a7; }
+[data-theme="dark"] .ai-rich-copy-btn { color: #b9e0cd; background: rgba(140, 196, 170, .12); border-color: rgba(140, 196, 170, .28); }
+[data-theme="dark"] .ai-artifact-card { background: rgba(19, 36, 31, .95); border-color: rgba(140, 196, 170, .24); }
+[data-theme="dark"] .ai-artifact-kind-badge { background: rgba(52, 211, 153, .16); color: #86efac; }
+[data-theme="dark"] .ai-artifact-desc { color: #9fc0b0; }
+[data-theme="dark"] .ai-artifact-btn { background: rgba(255, 255, 255, .07); color: #d6ebe1; border-color: rgba(140, 196, 170, .24); }
+[data-theme="dark"] .ai-artifact-btn.is-active { background: #2d9d70; border-color: #2d9d70; color: #fff; }
+[data-theme="dark"] .ai-artifact-modal-box { background: #142620; border-color: rgba(140, 196, 170, .26); }
+[data-theme="dark"] .ai-artifact-modal-title-wrap { color: #e2f2eb; }
+[data-theme="dark"] .ai-artifact-md-stage { background: #142620; color: #dceee5; }
+@media (prefers-reduced-motion: reduce) {
+  .ai-task-step.is-in_progress .ai-task-step-dot { animation: none; }
+  .ai-task-board-bar > i { transition: none; }
+}
+html[data-xtj-motion=off] .ai-task-step.is-in_progress .ai-task-step-dot { animation: none; }
+html[data-xtj-motion=off] .ai-task-board-bar > i { transition: none; }

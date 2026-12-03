@@ -1,5 +1,19 @@
 # 更新日志
 
+## 2026-12-03 小猫 AI 回复提速、+ 菜单掉帧根治、深入研究修复与 Agent 能力升级
+
+- **小猫 AI 回复提速与主链路缺陷修复**：
+  - `render-api/server.js`：`callDeepSeek` 取消工具轮整段缓冲（`deferToolRoundContent`），改用流式 DSML/协议前缀守卫 `relayContent`，V4 Pro 与看图对话恢复实时逐字流式推送，同时拦截拆分 DSML；补齐 `callDeepSeek`/`callDeepSeekViaResponses` 跨轮 `chatExtrasOff`/`safetyTitleOff` 持久化且仅首轮请求免费标题；补齐 VM 单测沙箱 `_chatExtras` 兜底修复 23 项基线回归；`/api/agent/chat/stream` 前置并行 `aiMemoryContextMessage` 与 `queryWeather`，收尾并行 `posts.insert` + 额度扣减，补齐 Responses 路径 `linkPrefetch.cards` 下发与 `tool_executor` 取消信号透传。
+  - `render-api/ai-memory.js`：`contextMessage` 与列表读取将 `enabled` 开关与记忆读取并行化（保持 fail-closed）。
+  - `render-api/ai-request-features.js` + `js/ai-agent.js`：普通聊天携带 `tool_routing: 'auto'` 正式启用 `ai-tool-router` 工具定义精简，显著降低日常对话输入 token 体积与首字延迟，同时保持裸 `work_mode: true` 向后兼容。
+- **`+` 加号菜单开合掉帧根治（保留输入栏毛玻璃与即时额度拉取）**：
+  - `js/ai-agent.js` + `css/ai-assistant-features.css`：将 `#aiPlusPanelShell` 移出带 `backdrop-filter: blur(32px) saturate(190%)` 的 `.ai-chat-input-bar` 改挂 `root` 下 `position: fixed; contain: layout style paint`，彻底消除动画每帧迫使父层毛玻璃重采样；滚动下沉到 `.ai-plus-panel-content`、批处理 `positionPanel()` 读写、去掉冗余 `offsetWidth` 与 `cover` DOM 插拔、`closePanel()` 消除 `.open/.is-closing` 来回切换并延迟重置子页、morph 期间异步额度回包借 `xtjMorph.defer` 避开动画中段重排。
+- **深入研究板块缺陷修复与提速**：
+  - `render-api/server.js` + `render-api/research-evidence.js` + `js/ai-agent.js`：`runResearchSubAgent` 接入原生 `web_tools` 与 `tool_executor`，真正回收搜索来源/查询词并推进看板搜索计数；修复 `gapRes` 未走 `researchCallParams` 导致第三方模型异常、并发 worker 断点写竞争（`_frontierSaveChain` 串行队列）及游客研究历史返回 `records` 与前端 `items` 字段不匹配；`enrichSources` 并发从 2 提升至 5、`mini` 档跳过冗余二次总结并收紧 Planner/Synthesizer 推理档位、前置复用 `researchGate.quota` 并并行化断点初始化与配置读取。
+- **Agent 能力升级（对标任务模式与交互画布 / Muse）**：
+  - `render-api/server.js` + `render-api/ai-agent-tools.js` + `render-api/ai-tool-router.js` + `render-api/ai-task-policy.js` + `js/ai-agent.js` + `css/ai-agent.css`：升级 `task_plan` 为带步骤状态/进度条/同 `plan_id` 原地刷新的「实时任务看板」；新增 `render_artifact` 工具与零同源沙箱交互画布（支持 HTML/CSS/JS 小应用、SVG 矢量图、Markdown 文档的预览/源码切换、全屏交互、复制与下载）；为 `rich_card` 清单增加可勾选交互、对比表增加一键复制 Markdown 表格。
+- 新增 6 项回归测试 `tests/cat-ai-speed-jank-research-agent-2026-12-03.test.js` 并更新 `tests/ai-agent-tools-runtime.test.js`。
+
 ## 2026-12-02 全量安全、计费、并发与前后端深度审计修复
 
 > 逐项核实全部 P0/P1/P2 问题后仅修复 100% 确认真实存在的缺陷（剔除所有误报并保留既有产品契约与红线，包括游客窗口、2× 计费口径、历史会话秒开、OSS 302 跳转、Dock 材质与动画）。

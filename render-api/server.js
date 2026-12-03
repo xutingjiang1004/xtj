@@ -1210,12 +1210,31 @@ const AI_TOOLS = [
     type: 'function',
     function: {
       name: 'task_plan',
-      description: '声明任务执行计划。当任务是多步骤的（需要多次搜索/计算/读取后才能完成）时，先调用本工具列出计划步骤，让用户看到执行思路，然后再逐步执行。\n- 简单问题不要调用\n- 调用后需按计划真正执行，不要只列计划不干活',
+      description: '声明或实时更新多步骤任务执行看板（类似任务模式）。复杂任务先调用本工具列出计划并把当前步标为 in_progress；每完成关键阶段再用同一 plan_id 更新步骤状态为 done / failed / skipped，前端会原地刷新进度条与步骤状态。\n- 简单问题不要调用\n- 调用后需按计划真正执行，不要只列计划不干活',
       parameters: {
         type: 'object',
         properties: {
+          plan_id: { type: 'string', description: '可选计划标识（如 "plan_1"）；传同一 plan_id 可原地更新看板进度' },
           goal: { type: 'string', description: '任务目标的一句话概括' },
-          steps: { type: 'array', items: { type: 'string' }, description: '计划步骤列表，如 ["搜索最新政策","对比三个方案","计算成本","给出推荐"]' }
+          summary: { type: 'string', description: '可选：当前阶段进展简述' },
+          steps: {
+            type: 'array',
+            items: {
+              anyOf: [
+                { type: 'string' },
+                {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string', description: '步骤名称' },
+                    status: { type: 'string', enum: ['pending', 'in_progress', 'done', 'failed', 'skipped'], description: '步骤状态，默认 pending' },
+                    detail: { type: 'string', description: '可选：该步产出或说明' }
+                  },
+                  required: ['title']
+                }
+              ]
+            },
+            description: '步骤列表（字符串数组或 {title, status, detail} 对象数组，最多 10 步）'
+          }
         },
         required: ['steps']
       }
@@ -1736,7 +1755,7 @@ function toResponsesFunctionTool(openaiTool) {
 //   与内置 web_search 的潜在重复由 executeToolCall 的配额 gate 与
 //   模型自主选择处理，不会造成双份网络开销。
 // 研究、深度思考的 worker 不需要「给用户的卡片/按钮」「并行子任务」「笔记空间」这类只属于用户自己聊天的工具。
-var AI_WORKER_EXCLUDED_TOOLS = new Set(['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'memory_update', 'my_ai_quota', 'my_site_overview']);
+var AI_WORKER_EXCLUDED_TOOLS = new Set(['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'render_artifact', 'memory_update', 'my_ai_quota', 'my_site_overview']);
 function aiToolsForSearch(includeTavily, forWorker) {
   var filtered = [];
   for (var i = 0; i < AI_TOOLS.length; i++) {
@@ -2596,17 +2615,54 @@ async function executeToolCallInner(toolCall, context) {
       }
     }
     case 'task_plan': {
-      var tpSteps = Array.isArray(args.steps) ? args.steps.slice(0, 8).map(function(s) { return String(s).slice(0, 120); }) : [];
-      if (!tpSteps.length) return { tool_name: name, error: '步骤列表为空' };
-      var tpGoal = String(args.goal || '').slice(0, 200);
+      var VALID_STEP_STATUSES = { pending: 1, in_progress: 1, done: 1, failed: 1, skipped: 1 };
+      var tpPlanId = String(args.plan_id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'default';
+      var tpSummary = String(args.summary || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+      var tpRaw = Array.isArray(args.steps) ? args.steps.slice(0, 10) : [];
+      var tpItems = [];
+      for (var tpi = 0; tpi < tpRaw.length; tpi++) {
+        var rawStep = tpRaw[tpi];
+        if (typeof rawStep === 'string') {
+          var sTitle = rawStep.replace(/\s+/g, ' ').trim().slice(0, 140);
+          if (sTitle) tpItems.push({ title: sTitle, status: 'pending', detail: '' });
+        } else if (rawStep && typeof rawStep === 'object') {
+          var oTitle = String(rawStep.title || rawStep.text || rawStep.step || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+          if (!oTitle) continue;
+          var oStatus = String(rawStep.status || 'pending').trim().toLowerCase();
+          if (!VALID_STEP_STATUSES[oStatus]) oStatus = 'pending';
+          var oDetail = String(rawStep.detail || rawStep.note || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+          tpItems.push({ title: oTitle, status: oStatus, detail: oDetail });
+        }
+      }
+      if (!tpItems.length) return { tool_name: name, error: '步骤列表为空' };
+      var tpDoneCount = tpItems.filter(function(s) { return s.status === 'done' || s.status === 'skipped'; }).length;
+      var tpInProgCount = tpItems.filter(function(s) { return s.status === 'in_progress'; }).length;
+      var tpFailedCount = tpItems.filter(function(s) { return s.status === 'failed'; }).length;
+      var tpPercent = Math.round((tpDoneCount * 100) / tpItems.length);
+      var tpGoal = String(args.goal || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      var tpStepsPlain = tpItems.map(function(s) { return s.title; });
+      var tpStatusGlyph = { done: '[已完成]', in_progress: '[进行中]', failed: '[失败]', skipped: '[已跳过]', pending: '[待执行]' };
       return {
         tool_name: name,
+        plan_id: tpPlanId,
         goal: tpGoal,
-        steps: tpSteps,
-        content: '【执行计划已声明】' + (tpGoal ? '目标：' + tpGoal + '\n' : '') +
-          tpSteps.map(function(s, i) { return (i + 1) + '. ' + s; }).join('\n') +
-          '\n\n请立即按计划逐步执行（继续调用所需工具），不要只列计划。执行完成后整合结果回复用户。',
-        cards: [aiSiteCard('task_plan', '任务计划', { goal: tpGoal, steps: tpSteps })]
+        steps: tpStepsPlain,
+        items: tpItems,
+        progress: { total: tpItems.length, done: tpDoneCount, in_progress: tpInProgCount, failed: tpFailedCount, percent: tpPercent },
+        content: '【任务看板已更新 · ' + tpDoneCount + '/' + tpItems.length + '（' + tpPercent + '%）】' + (tpGoal ? '目标：' + tpGoal + '\n' : '') +
+          (tpSummary ? '进展：' + tpSummary + '\n' : '') +
+          tpItems.map(function(s, i) { return (i + 1) + '. ' + (tpStatusGlyph[s.status] || '[待执行]') + ' ' + s.title + (s.detail ? (' — ' + s.detail) : ''); }).join('\n') +
+          (tpDoneCount >= tpItems.length
+            ? '\n\n所有步骤已收尾，请整合完整结果交付给用户。'
+            : '\n\n请立即按看板推进下一步（继续调用所需工具），关键步骤完成后可用同一 plan_id="' + tpPlanId + '" 更新看板状态。'),
+        cards: [aiSiteCard('task_plan', '任务执行看板', {
+          plan_id: tpPlanId,
+          goal: tpGoal,
+          summary: tpSummary,
+          steps: tpStepsPlain,
+          items: tpItems,
+          progress: { total: tpItems.length, done: tpDoneCount, in_progress: tpInProgCount, failed: tpFailedCount, percent: tpPercent }
+        })]
       };
     }
     case 'save_memory':
@@ -4190,59 +4246,61 @@ async function finishStream(res, opt) {
   var searchMeta = opt.searchMeta || null;
   var thinkingElapsedMs = typeof res._aiThinkingElapsedMs === 'number' ? res._aiThinkingElapsedMs : (opt.reasoningStartedAt > 0 ? Date.now() - opt.reasoningStartedAt : 0);
 
-  // 有内容时尽量保存
+  // 有内容时尽量保存（与额度扣减并行执行，消除流末尾串行等待）
+  var _finishSavePromise = Promise.resolve(false);
   if (hasContent && opt.userName && opt.convId && opt.message) {
-    try {
-      var nowSave = Date.now();
-      var usageToStore = Object.assign({}, opt.usage || {}, {
-        thinking_mode: thinkingMode,
-        model: usedModel,
-        requested_thinking_mode: thinkingMode,
-        applied_thinking_mode: useThinking ? thinkingMode : 'off',
-        // ★ 工作模式标记随 usage 一起落库：刷新/历史回看时前端仍能显示「工作模式」徽标，
-        //   否则用户在历史记录里看不出哪条是工作模式产出的。
-        work_mode: workModeForStream
-      });
-      var seqUser = (opt.streamSeq || 0) + 1;
-      var seqAssistant = (opt.streamSeq || 0) + 2;
-      var userCreatedAt = new Date(nowSave).toISOString();
-      var assistantCreatedAt = new Date(nowSave + 1).toISOString();
-      // ★ A-M2：内部续写请求（continuation）不把模板句存为用户轮次，只存
-      //   续写的助手回复；否则刷新历史会凭空多出一条模板“用户消息”。
-      var isContinuation = opt.continuation === true || res._aiContinuation === true;
-      var _saveRows = [
-        {
+    _finishSavePromise = (async function() {
+      try {
+        var nowSave = Date.now();
+        var usageToStore = Object.assign({}, opt.usage || {}, {
+          thinking_mode: thinkingMode,
+          model: usedModel,
+          requested_thinking_mode: thinkingMode,
+          applied_thinking_mode: useThinking ? thinkingMode : 'off',
+          // ★ 工作模式标记随 usage 一起落库：刷新/历史回看时前端仍能显示「工作模式」徽标，
+          //   否则用户在历史记录里看不出哪条是工作模式产出的。
+          work_mode: workModeForStream
+        });
+        var seqUser = (opt.streamSeq || 0) + 1;
+        var seqAssistant = (opt.streamSeq || 0) + 2;
+        var userCreatedAt = new Date(nowSave).toISOString();
+        var assistantCreatedAt = new Date(nowSave + 1).toISOString();
+        // ★ A-M2：内部续写请求（continuation）不把模板句存为用户轮次，只存
+        //   续写的助手回复；否则刷新历史会凭空多出一条模板“用户消息”。
+        var isContinuation = opt.continuation === true || res._aiContinuation === true;
+        var _saveRows = [
+          {
+            user_name: opt.userName,
+            content: content,
+            media_type: AI_AGENT_MESSAGE_MARKER,
+            media_url: buildMsgMeta('assistant', opt.convId, usageToStore, reasoning, seqAssistant, searchMeta, thinkingElapsedMs, { client_request_id: res._aiClientRequestId, followups: assistantParts.followups,context_memory:res._aiContextMemory,context_budget:res._aiContextBudget, interrupted: !isComplete, site_cards: Array.isArray(opt.siteCards) ? opt.siteCards.slice(0, 8) : [], process_events: getProcessEvents(res) }),
+            actor_key: 'ai_msg_conv_' + opt.convId + '_agent_' + opt.userName + '_' + (nowSave + 1),
+            created_at: assistantCreatedAt
+          }
+        ];
+        if (!isContinuation) _saveRows.unshift({
           user_name: opt.userName,
-          content: content,
+          content: res._aiVisionUrls && res._aiVisionUrls.length ? res._aiVisionRawText : opt.message,
           media_type: AI_AGENT_MESSAGE_MARKER,
-          media_url: buildMsgMeta('assistant', opt.convId, usageToStore, reasoning, seqAssistant, searchMeta, thinkingElapsedMs, { client_request_id: res._aiClientRequestId, followups: assistantParts.followups,context_memory:res._aiContextMemory,context_budget:res._aiContextBudget, interrupted: !isComplete, site_cards: Array.isArray(opt.siteCards) ? opt.siteCards.slice(0, 8) : [], process_events: getProcessEvents(res) }),
-          actor_key: 'ai_msg_conv_' + opt.convId + '_agent_' + opt.userName + '_' + (nowSave + 1),
-          created_at: assistantCreatedAt
+          media_url: buildMsgMeta('user', opt.convId, null, null, seqUser, null, null, { client_request_id: res._aiClientRequestId, vision_urls: res._aiVisionUrls || opt.visionUrls }),
+          actor_key: 'ai_msg_conv_' + opt.convId + '_user_' + opt.userName + '_' + nowSave,
+          created_at: userCreatedAt
+        });
+        var saveResult = await supabase.from('posts').insert(_saveRows);
+        // ★ P2 修复：insert 失败时不再谎报 saved:true——done 事件和会话摘要更新
+        // 都以 saved 为准，未落库必须如实上报。
+        if (saveResult && saveResult.error) {
+          console.error('[AGENT-STREAM] save failed:', saveResult.error && saveResult.error.message, 'userName:', opt.userName, 'convId:', String(opt.convId).slice(0, 8), 'content_len:', content.length, 'reasoning_len:', reasoning.length);
+          return false;
         }
-      ];
-      if (!isContinuation) _saveRows.unshift({
-        user_name: opt.userName,
-        content: res._aiVisionUrls && res._aiVisionUrls.length ? res._aiVisionRawText : opt.message,
-        media_type: AI_AGENT_MESSAGE_MARKER,
-        media_url: buildMsgMeta('user', opt.convId, null, null, seqUser, null, null, { client_request_id: res._aiClientRequestId, vision_urls: res._aiVisionUrls || opt.visionUrls }),
-        actor_key: 'ai_msg_conv_' + opt.convId + '_user_' + opt.userName + '_' + nowSave,
-        created_at: userCreatedAt
-      });
-      var saveResult = await supabase.from('posts').insert(_saveRows);
-      // ★ P2 修复：insert 失败时不再谎报 saved:true——done 事件和会话摘要更新
-      // 都以 saved 为准，未落库必须如实上报。
-      if (saveResult && saveResult.error) {
-        console.error('[AGENT-STREAM] save failed:', saveResult.error && saveResult.error.message, 'userName:', opt.userName, 'convId:', String(opt.convId).slice(0, 8), 'content_len:', content.length, 'reasoning_len:', reasoning.length);
-      } else {
-        saved = true;
+        return true;
+      } catch (saveErr) {
+        console.error('[AGENT-STREAM] save failed:', saveErr && saveErr.message, 'userName:', opt.userName, 'convId:', String(opt.convId).slice(0, 8), 'content_len:', content.length, 'reasoning_len:', reasoning.length);
+        return false;
       }
-    } catch (saveErr) {
-      console.error('[AGENT-STREAM] save failed:', saveErr && saveErr.message, 'userName:', opt.userName, 'convId:', String(opt.convId).slice(0, 8), 'content_len:', content.length, 'reasoning_len:', reasoning.length);
-    }
-  }
-
-  if (!hasContent && opt.userName && opt.convId && opt.message) {
-    saved = await saveInterruptedChatTurn({ db: supabase, userName: opt.userName, convId: opt.convId,
+    })();
+  } else if (!hasContent && opt.userName && opt.convId && opt.message) {
+    _finishSavePromise = saveInterruptedChatTurn({ db: supabase, userName: opt.userName, convId: opt.convId,
       message: opt.message, reasoning, model: usedModel, thinkingMode,
       processEvents: getProcessEvents(res), cards: opt.siteCards, buildMeta: buildMsgMeta,
       marker: AI_AGENT_MESSAGE_MARKER, thinkingElapsedMs, visionUrls: res._aiVisionUrls || opt.visionUrls,
@@ -4252,41 +4310,48 @@ async function finishStream(res, opt) {
       finishReason });
   }
 
-  // 发送 done
-  var totalMs = typeof opt.startTime === 'number' ? Date.now() - opt.startTime : 0;
-  try { console.log('[SRV-DONE] hasContent:', hasContent, 'content_len:', content.length, 'reasoning_len:', reasoning.length, 'filtered:', contentWasFiltered, 'total_ms:', totalMs); } catch(_) {}
-
   // 精确扣减 token（输入 + 思考 + 输出）与搜索次数：
   // 即使正文为空（如深度思考或工具轮次中途中断），只要已有真实用量仍须计费。
   var doneUsage = opt.usage && typeof opt.usage === 'object' && Object.keys(opt.usage).length ? opt.usage : null;
   var hasBillableUsage = !!(doneUsage && (Number(doneUsage.total_tokens) > 0 || Number(doneUsage.prompt_tokens) > 0 || Number(doneUsage.completion_tokens) > 0));
-  var quotaAfter = null;
+  var _finishQuotaPromise = Promise.resolve(null);
   if ((hasContent || hasBillableUsage) && (opt.quotaCtx || opt.userName)) {
-    try {
-      var searchHits = 0;
-      // F-1: 优先使用 handler 传入的请求级真实搜索 API 调用次数，
-      // 否则回退到 searchMeta 的结果条数口径（旧行为）
-      if (typeof opt.searchApiCount === 'number' && opt.searchApiCount >= 0) {
-        searchHits = opt.searchApiCount;
-      } else if (searchMeta && typeof searchMeta.count === 'number' && searchMeta.count > 0) {
-        searchHits = searchMeta.count;
-      } else if (searchMeta && Array.isArray(searchMeta.results) && searchMeta.results.length) {
-        searchHits = 1;
+    _finishQuotaPromise = (async function() {
+      try {
+        var searchHits = 0;
+        // F-1: 优先使用 handler 传入的请求级真实搜索 API 调用次数，
+        // 否则回退到 searchMeta 的结果条数口径（旧行为）
+        if (typeof opt.searchApiCount === 'number' && opt.searchApiCount >= 0) {
+          searchHits = opt.searchApiCount;
+        } else if (searchMeta && typeof searchMeta.count === 'number' && searchMeta.count > 0) {
+          searchHits = searchMeta.count;
+        } else if (searchMeta && Array.isArray(searchMeta.results) && searchMeta.results.length) {
+          searchHits = 1;
+        }
+        var _finishMeta = {
+          conversation_id: opt.convId,
+          model: usedModel,
+          source: 'chat_stream',
+          message: opt.message,
+          content: content,
+          reasoning: reasoning,
+          search_count: searchHits,
+          did_search: searchHits > 0
+        };
+        return opt.quotaCtx ? await recordAiTurnUsageForContext(opt.quotaCtx, doneUsage, _finishMeta) : await recordAiTurnUsage(opt.userName, doneUsage, _finishMeta);
+      } catch (eQuota) {
+        console.error('[AI-QUOTA] finishAgentStream record failed:', eQuota && eQuota.message);
+        return null;
       }
-      var _finishMeta = {
-        conversation_id: opt.convId,
-        model: usedModel,
-        source: 'chat_stream',
-        message: opt.message,
-        content: content,
-        reasoning: reasoning,
-        search_count: searchHits,
-        did_search: searchHits > 0
-      }; quotaAfter = opt.quotaCtx ? await recordAiTurnUsageForContext(opt.quotaCtx, doneUsage, _finishMeta) : await recordAiTurnUsage(opt.userName, doneUsage, _finishMeta);
-    } catch (eQuota) {
-      console.error('[AI-QUOTA] finishAgentStream record failed:', eQuota && eQuota.message);
-    }
+    })();
   }
+  var _finishSettled = await Promise.all([_finishSavePromise, _finishQuotaPromise]);
+  saved = !!_finishSettled[0];
+  var quotaAfter = _finishSettled[1] || null;
+
+  // 发送 done
+  var totalMs = typeof opt.startTime === 'number' ? Date.now() - opt.startTime : 0;
+  try { console.log('[SRV-DONE] hasContent:', hasContent, 'content_len:', content.length, 'reasoning_len:', reasoning.length, 'filtered:', contentWasFiltered, 'total_ms:', totalMs); } catch(_) {}
 
   writeSse(res, {
     type: 'done',
@@ -8529,9 +8594,17 @@ async function callDeepSeek(messages, options) {
     var workingMessages = messages.slice();
     var lastUsage = null;
     // ★ 2026-12-02：官方配套参数——Chat Completions 分支的标题/拒答/安全 token。
+    //   兼容隔离 VM 单测沙箱（未注入 chatExtras / withLatestReminder 时安全兜底）。
+    var _chatExtras = (typeof chatExtras !== 'undefined' && chatExtras) ? chatExtras : {
+      REFUSAL_TEXT: '抱歉，我无法回答这个问题。',
+      extractSafetyTokens: function() { return 0; },
+      isChatRefusal: function() { return false; },
+      extractChatTitle: function() { return ''; }
+    };
     var chatTitle = '';
     var chatRefused = false;
     var chatSafetyTokens = 0;
+    var chatExtrasOff = false;
     // DeepSeek may occasionally return a partial/malformed tool call (most
     // commonly an omitted id or an incomplete JSON argument string).  Never
     // echo that malformed shape back into the next chat-completions request:
@@ -8922,11 +8995,12 @@ async function callDeepSeek(messages, options) {
         apiBody.temperature = Math.min(Math.max(options.temperature, 0), 2);
       }
       // ★ 2026-12-02：常规对外对话开启官方基础风控与首轮免费标题（官方要求 level 仅 low/high）。
-      if (options && options.safety_check !== false) apiBody.safety_check = { level: 'high' };
-      if (options && options.title_enabled) apiBody.title = { enabled: true };
+      //   仅首轮且尚未取得标题时请求 title；若上游 400 拒绝扩展字段则跨轮次记忆 chatExtrasOff，避免每轮多一次 400 往返。
+      if (!chatExtrasOff && options && options.safety_check !== false) apiBody.safety_check = { level: 'high' };
+      if (!chatExtrasOff && round === 0 && !chatTitle && options && options.title_enabled) apiBody.title = { enabled: true };
       // ★ 2026-12-02：Chat Completions 支持 latest_reminder（Responses 不支持），
       //   在最后一条 user 消息前插入用户元信息标记，提升上下文缓存命中。
-      if (options && options.latest_reminder) {
+      if (!chatExtrasOff && options && options.latest_reminder && typeof withLatestReminder === 'function') {
         apiBody.messages = withLatestReminder(workingMessages, options.latest_reminder);
       }
 
@@ -8961,6 +9035,7 @@ async function callDeepSeek(messages, options) {
         var _chatPeek = '';
         try { _chatPeek = await resp.clone().text(); } catch (_) {}
         if (/safety_check|title|latest_reminder/i.test(_chatPeek)) {
+          chatExtrasOff = true;
           try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
           delete apiBody.safety_check;
           delete apiBody.title;
@@ -9054,9 +9129,44 @@ async function callDeepSeek(messages, options) {
       var toolCalls = [];
       var roundReasoning = '';
       var streamToolCallMap = {};
-      // DSML tool frames can be split across SSE chunks. Never stream a
-      // tool-enabled round until the complete content has been classified.
-      var deferToolRoundContent = useTools && hasContentCb;
+      // ★ 2026-12-03 提速：原 deferToolRoundContent 在所有挂工具的轮次整段缓冲直到流结束才吐字，
+      //   导致 V4 Pro 与看图对话首字等待 10-30s。改为与 relayThinking 同源的流式前缀守卫：
+      //   正常正文逐包实时推送，仅暂扣可能被切碎的 DSML / tool_call 协议前缀；一旦命中协议或
+      //   native tool_calls 立即停推，绝不向用户泄漏任何内部协议文本。
+      var pendingContent = '';
+      var contentBlocked = false;
+      var streamedContentLen = 0;
+      function hasContentProtocolRisk(text) {
+        var t = String(text || '');
+        if (!t) return false;
+        if (hasThinkingProtocolRisk(t)) return true;
+        if (/<\s*(?:tool_call|function_calls|invoke\b)/i.test(t)) return true;
+        return false;
+      }
+      function relayContent(chunk, final) {
+        if (!hasContentCb || contentBlocked) return;
+        if (!useTools) {
+          if (chunk) {
+            streamedContentLen += chunk.length;
+            try { options.onContentChunk(chunk); } catch (e) {}
+          }
+          return;
+        }
+        pendingContent += chunk;
+        if (hasContentProtocolRisk(pendingContent)) {
+          contentBlocked = true;
+          pendingContent = '';
+          return;
+        }
+        var prefix = !final && pendingContent.match(/(?:<\/?\s*(?:t(?:o(?:o(?:l(?:_(?:c(?:a(?:l(?:l)?)?)?)?)?)?)?)?|f(?:u(?:n(?:c(?:t(?:i(?:o(?:n(?:_(?:c(?:a(?:l(?:l(?:s)?)?)?)?)?)?)?)?)?)?)?)?)?|i(?:n(?:v(?:o(?:k(?:e)?)?)?)?)?)?|[|\uff5c]\s*(?:D(?:S(?:ML?)?)?)?|D(?:S(?:ML?)?)?)$/i);
+        var end = prefix ? prefix.index : pendingContent.length;
+        var safe = pendingContent.slice(0, end);
+        pendingContent = pendingContent.slice(end);
+        if (safe) {
+          streamedContentLen += safe.length;
+          try { options.onContentChunk(safe); } catch (e) {}
+        }
+      }
       // Publish genuine reasoning immediately, including tool rounds. Retain
       // only a possible split protocol prefix; never expose DSML wire payloads.
       var pendingThinking = '';
@@ -9128,7 +9238,7 @@ async function callDeepSeek(messages, options) {
             if (sJson.usage) {
               lastUsage = sJson.usage;
               // ★ 2026-12-02：累计安全审核 token。
-              chatSafetyTokens = Math.max(chatSafetyTokens, chatExtras.extractSafetyTokens(sJson.usage));
+              chatSafetyTokens = Math.max(chatSafetyTokens, _chatExtras.extractSafetyTokens(sJson.usage));
               totalUsage.prompt_tokens += sJson.usage.prompt_tokens || 0;
               totalUsage.completion_tokens += sJson.usage.completion_tokens || 0;
               totalUsage.total_tokens += sJson.usage.total_tokens || 0;
@@ -9139,22 +9249,24 @@ async function callDeepSeek(messages, options) {
             var sChoice = sJson.choices[0];
             var sDelta = sChoice.delta || {};
             // ★ 2026-12-02：Chat Completions 拒答（finish_reason=content_filter / delta.refusal）与标题。
-            if (chatExtras.isChatRefusal({ choices: [sChoice] })) chatRefused = true;
-            if (!chatTitle) chatTitle = chatExtras.extractChatTitle({ choices: [sChoice] });
+            if (_chatExtras.isChatRefusal({ choices: [sChoice] })) chatRefused = true;
+            if (!chatTitle) chatTitle = _chatExtras.extractChatTitle({ choices: [sChoice] });
 
             if (typeof sDelta.reasoning_content === 'string' && sDelta.reasoning_content) {
               roundReasoning += sDelta.reasoning_content;
               onProgress();
               relayThinking(sDelta.reasoning_content, false);
             }
-            // content chunk → 累积 + V2: 推给 onContentChunk 回调(流式答案)
+            // content chunk → 累积 + 经 DSML 前缀守卫实时推给 onContentChunk
             if (typeof sDelta.content === 'string' && sDelta.content) {
               content += sDelta.content;
               onProgress();
-              try { if (hasContentCb && !deferToolRoundContent) options.onContentChunk(String(sDelta.content)); } catch (e) {}
+              relayContent(String(sDelta.content), false);
             }
             // tool_calls chunk → 累积
             if (Array.isArray(sDelta.tool_calls)) {
+              contentBlocked = true;
+              pendingContent = '';
               onProgress();
               for (var st=0; st < sDelta.tool_calls.length; st++) {
                 var stc = sDelta.tool_calls[st];
@@ -9199,11 +9311,11 @@ async function callDeepSeek(messages, options) {
         content = typeof message.content === 'string' ? message.content : '';
         toolCalls = normalizeToolCalls(message.tool_calls || [], round);
         // ★ 2026-12-02：非流式拒答/标题/安全 token。
-        if (chatExtras.isChatRefusal(data)) chatRefused = true;
-        if (!chatTitle) chatTitle = chatExtras.extractChatTitle(data);
+        if (_chatExtras.isChatRefusal(data)) chatRefused = true;
+        if (!chatTitle) chatTitle = _chatExtras.extractChatTitle(data);
         if (data.usage) {
           lastUsage = data.usage;
-          chatSafetyTokens = Math.max(chatSafetyTokens, chatExtras.extractSafetyTokens(data.usage));
+          chatSafetyTokens = Math.max(chatSafetyTokens, _chatExtras.extractSafetyTokens(data.usage));
           totalUsage.prompt_tokens += data.usage.prompt_tokens || 0;
           totalUsage.completion_tokens += data.usage.completion_tokens || 0;
           totalUsage.total_tokens += data.usage.total_tokens || 0;
@@ -9259,10 +9371,17 @@ async function callDeepSeek(messages, options) {
           }
         } else {
           finalContent = content;
-          // ★ 修复：defer 模式下最终内容必须完整推送给 onContentChunk（原代码 slice(0,4000)
-          // 截断，>4000 字符的回答流式显示残缺；断线/异常路径下状态只保存前 4000 字符导致
-          // 内容永久丢失）。流式下发按需切分，此处推送完整内容。
-          try { if (deferToolRoundContent && hasContentCb && content) options.onContentChunk(content); } catch (e) {}
+          // 补发流式守卫暂扣的尾部或非流式整段正文（绝不重复、绝不截断）。
+          if (hasContentCb && content) {
+            if (useStream) {
+              relayContent('', true);
+              if (streamedContentLen < content.length) {
+                try { options.onContentChunk(content.slice(streamedContentLen)); } catch (e) {}
+              }
+            } else {
+              try { options.onContentChunk(content); } catch (e) {}
+            }
+          }
         }
         break;
       }
@@ -9503,8 +9622,8 @@ async function callDeepSeek(messages, options) {
 
     // ★ 2026-12-02：Chat Completions 拒答替换正文 + 标题回调。
     if (chatRefused) {
-      finalContent = chatExtras.REFUSAL_TEXT;
-      try { if (typeof options.onRefusal === 'function') options.onRefusal(chatExtras.REFUSAL_TEXT); } catch (_) {}
+      finalContent = _chatExtras.REFUSAL_TEXT;
+      try { if (typeof options.onRefusal === 'function') options.onRefusal(_chatExtras.REFUSAL_TEXT); } catch (_) {}
     }
     if (chatTitle && typeof options.onTitle === 'function') {
       try { options.onTitle(chatTitle); } catch (_) {}
@@ -10104,9 +10223,17 @@ async function callDeepSeekViaResponses(messages, options) {
     var workingInstructions = instructions;
     // ★ 2026-12-02（P0 状态提升）：置于工具轮循环与流式/非流式分支之外，
     //   避免非流式分支引用未定义变量导致 safetyTokens=NaN 或多轮重置。
+    //   兼容隔离 VM 单测沙箱（未注入 chatExtras 时安全兜底）。
+    var _chatExtras = (typeof chatExtras !== 'undefined' && chatExtras) ? chatExtras : {
+      REFUSAL_TEXT: '抱歉，我无法回答这个问题。',
+      extractSafetyTokens: function() { return 0; },
+      isResponsesRefusal: function() { return false; },
+      extractResponseTitle: function() { return ''; }
+    };
     var extractedTitle = '';
     var responseRefused = false;
     var safetyTokens = 0;
+    var safetyTitleOff = false;
     for (var round = 0; round < maxToolRounds; round++) {
       onProgress();
       // ★ 修复（run_code 连续调用"没有返回结果"）：
@@ -10159,11 +10286,10 @@ async function callDeepSeekViaResponses(messages, options) {
       }
       // ★ 2026-12-02：safety_check 不再只在联网工具开启时下发，常规对外对话也开启基础风控；
       //   官方 level 仅 low/high，且无需 web 工具（tool_choice 保持 auto/none 即可）。
-      //   上游若因它与其它扩展字段组合返回 400，下面 fetch 循环会自动摘除降级。
-      if (options && options.safety_check !== false) apiBody.safety_check = { level: 'high' };
-      // ★ 2026-12-02：会话标题由官方随答案一并生成（免费、不额外计费），仅首轮开启。
-      //   apiBody.title 与 safety 一起在 400 降级分支被摘除，兜底逻辑不变。
-      if (options && options.title_enabled) apiBody.title = { enabled: true };
+      //   上游若因它与其它扩展字段组合返回 400，下面 fetch 循环会自动摘除降级并跨轮记忆 safetyTitleOff。
+      if (!safetyTitleOff && options && options.safety_check !== false) apiBody.safety_check = { level: 'high' };
+      // ★ 2026-12-02：会话标题由官方随答案一并生成（免费、不额外计费），仅首轮尚未获取标题时开启。
+      if (!safetyTitleOff && round === 0 && !extractedTitle && options && options.title_enabled) apiBody.title = { enabled: true };
       if (workingInstructions) apiBody.instructions = workingInstructions;
       if (useStream) apiBody.stream_options = { include_usage: true };
       // Responses API：reasoning.effort 仅支持 none/low/high/max（无 medium）。
@@ -10207,6 +10333,7 @@ async function callDeepSeekViaResponses(messages, options) {
             if (/tool|safety_check|title/i.test(_peekTxt)) {
               nativeDown = true;
               if (nativeToolList) nativeWebOff = true;
+              if (apiBody.safety_check || apiBody.title) safetyTitleOff = true;
               console.warn('[RESPONSES] native web tools rejected, retrying without them, round', round);
               try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
               delete apiBody.safety_check;
@@ -10468,10 +10595,10 @@ async function callDeepSeekViaResponses(messages, options) {
               streamDone = true;
               if (evtType === 'response.incomplete') incompleteReason = String(sJson.response && sJson.response.incomplete_details && sJson.response.incomplete_details.reason || 'unknown');
               // ★ 2026-12-02：提取官方标题（免费）、拒答标记、安全审核 token。
-              if (!extractedTitle) extractedTitle = chatExtras.extractResponseTitle(sJson.response || sJson);
-              if (chatExtras.isResponsesRefusal(sJson.response || sJson)) responseRefused = true;
+              if (!extractedTitle) extractedTitle = _chatExtras.extractResponseTitle(sJson.response || sJson);
+              if (_chatExtras.isResponsesRefusal(sJson.response || sJson)) responseRefused = true;
               if (sJson.response && sJson.response.usage) {
-                safetyTokens += chatExtras.extractSafetyTokens(sJson.response.usage);
+                safetyTokens += _chatExtras.extractSafetyTokens(sJson.response.usage);
               }
               if (sJson.response && Array.isArray(sJson.response.output)) {
                 sJson.response.output.forEach(function(item, index) {
@@ -10522,7 +10649,7 @@ async function callDeepSeekViaResponses(messages, options) {
         //   标记 responseRefused 让上层下发明确拒答事件并清空已流式渲染的文本。
         var refusedByFilter = responseRefused || String(incompleteReason || '').toLowerCase() === 'content_filter';
         if (refusedByFilter) {
-          try { if (typeof options.onRefusal === 'function') options.onRefusal(chatExtras.REFUSAL_TEXT); } catch (_) {}
+          try { if (typeof options.onRefusal === 'function') options.onRefusal(_chatExtras.REFUSAL_TEXT); } catch (_) {}
           responseRefused = true;
         } else if (!streamDone || incompleteReason) {
           var incompleteError = new Error('AI 回复未完成，请重试');
@@ -10541,13 +10668,13 @@ async function callDeepSeekViaResponses(messages, options) {
         // ===== 非流式 =====
         var data = await resp.json().catch(function() { return {}; });
         // ★ 2026-12-02：官方配套参数（标题/拒答/安全 token）。
-        if (!extractedTitle) extractedTitle = chatExtras.extractResponseTitle(data);
-        if (chatExtras.isResponsesRefusal(data)) {
+        if (!extractedTitle) extractedTitle = _chatExtras.extractResponseTitle(data);
+        if (_chatExtras.isResponsesRefusal(data)) {
           responseRefused = true;
-          try { if (typeof options.onRefusal === 'function') options.onRefusal(chatExtras.REFUSAL_TEXT); } catch (_) {}
+          try { if (typeof options.onRefusal === 'function') options.onRefusal(_chatExtras.REFUSAL_TEXT); } catch (_) {}
         }
         if (data.usage) {
-          safetyTokens += chatExtras.extractSafetyTokens(data.usage);
+          safetyTokens += _chatExtras.extractSafetyTokens(data.usage);
           lastUsage = responsesUsageToInternal(data.usage);
           totalUsage.prompt_tokens += lastUsage.prompt_tokens || 0;
           totalUsage.completion_tokens += lastUsage.completion_tokens || 0;
@@ -10800,7 +10927,7 @@ async function callDeepSeekViaResponses(messages, options) {
     }
 
     // ★ 2026-12-02：拒答时把返回正文替换为统一安全提示（已流式渲染的文本由前端据 refused 事件清空）。
-    if (responseRefused) finalContent = chatExtras.REFUSAL_TEXT;
+    if (responseRefused) finalContent = _chatExtras.REFUSAL_TEXT;
     // ★ 2026-12-02：首轮标题通过回调即时推送给上层落库/展示。
     if (extractedTitle && typeof options.onTitle === 'function') {
       try { options.onTitle(extractedTitle); } catch (_) {}
@@ -25530,6 +25657,13 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       allowVision: _visionEligibleEarly,
       skipDb: !!req.guestAi
     });
+    // ★ 2026-12-03 首帧提速：长期记忆与天气查询互不依赖 config/ctx/附件，与额度校验同步并行发起，
+    //   消除原本在 config/ctx 之后的串行 DB + 外部 API 瀑布（单轮节省 300ms~2500ms）。
+    var memoryPromise = aiMemoryContextMessage(requestSearchCtx(req, req.userName || '')).catch(function() { return null; });
+    var _rawWeatherMatch = /天气|温度|下雨|降雨|刮风|风速|湿度|气温|穿什么/i.test(String(message || ''));
+    var _earlyWeatherPromise = _rawWeatherMatch
+      ? (T_stage.weather_start = Date.now(), Promise.resolve().then(function() { return queryWeather(message); }).catch(function() { return null; }))
+      : null;
     var quotaPromise =
       /* */
       enforceAiChatAccessForContext(quotaCtx, { needSearch: false, promptChars: String((req.body && req.body.message) || '').length });
@@ -25538,6 +25672,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     attachPromise.catch(function() {});
     configPromise.catch(function() {});
     ctxPromise.catch(function() {});
+    memoryPromise.catch(function() {});
+    if (_earlyWeatherPromise) _earlyWeatherPromise.catch(function() {});
     var rl = await quotaPromise;
     if (!rl.allowed) {
       return terminateWithError({
@@ -25560,12 +25696,13 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     }
     _turnAccepted = true;
 
-    var _parallelPrep = await Promise.all([attachPromise, configPromise, ctxPromise]);
+    var _parallelPrep = await Promise.all([attachPromise, configPromise, ctxPromise, memoryPromise]);
     var _attachStream = unwrapAttachmentExtract(_parallelPrep[0]);
     message = _attachStream.text;
     var attachmentCardsStream = _attachStream.cards || [];
     var config = _parallelPrep[1];
     var ctx = _parallelPrep[2];
+    var _memMsg2 = _parallelPrep[3] || null;
     if (aborted) return safeEnd();
     T_stage.config_ms = Date.now() - T_stage.config_start;
     // 图片 OCR 等附件结果卡尽早推给前端
@@ -25598,7 +25735,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     var messages = [
       { role: 'system', content: corePrompt }
     ];
-    try { var _memMsg2 = await aiMemoryContextMessage(requestSearchCtx(req, req.userName || '')); if (_memMsg2) messages.splice(1, 0, _memMsg2); } catch (_) {}
+    if (_memMsg2) messages.splice(1, 0, _memMsg2);
 
     // 模型选择提前校验：供历史图片「连续追问」判断当前是否视觉可用
     var requestedModel = req.body && req.body.model;
@@ -25804,9 +25941,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     var isWeatherQuery = /天气|温度|下雨|降雨|刮风|风速|湿度|气温|穿什么/i.test(message);
     var weatherResult = null;
     if (isWeatherQuery && !aborted) {
-      T_stage.weather_start = Date.now();
-      weatherResult = await queryWeather(message);
-      T_stage.weather_ms = Date.now() - T_stage.weather_start;
+      if (!_earlyWeatherPromise) T_stage.weather_start = Date.now();
+      weatherResult = _earlyWeatherPromise ? await _earlyWeatherPromise : await queryWeather(message);
+      T_stage.weather_ms = Date.now() - (T_stage.weather_start || Date.now());
     }
 
     // ★ 2026-10-31：每次请求都带上当前日期。以前只有问题里出现「今天/最新/现在」等少数几个词才注入，
@@ -25897,6 +26034,12 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       var responsesUsage = null;
       var responsesToolCallsInfo = [];
       var responsesSiteCards = attachmentCardsStream.slice(0, 32);
+      if (linkPrefetch.cards && linkPrefetch.cards.length) {
+        linkPrefetch.cards.forEach(function(card) {
+          if (responsesSiteCards.length < 32) responsesSiteCards.push(card);
+          try { writeSse(res, { type: 'card', card: card }); } catch (_) {}
+        });
+      }
       var searchResultsCollected = [];
       var searchQueriesCollected = [];
 
@@ -26003,8 +26146,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
             writeSse(res, { type: 'tool_calls', tools: tcs });
           } catch (e) {}
         },
-        tool_executor: async function(toolCall) {
-          var tcResult = await executeToolCall(toolCall, requestSearchCtx(req, userName));
+        tool_executor: async function(toolCall, toolSignal) {
+          var _respToolCtx = Object.assign(requestSearchCtx(req, userName), { signal: toolSignal || (requestAbortCtrl ? requestAbortCtrl.signal : null) });
+          var tcResult = await executeToolCall(toolCall, _respToolCtx);
           // ★ 修复（工作模式时间线永远停在"进行中"）：
           //   此前 Responses 路径只在 /chat/stream 旧路径推 tool_result，
           //   工作模式全程走这里 → 前端步骤条拿不到完成/失败回执，用户看到一堆
@@ -26259,40 +26403,42 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       if (_visionImageUrls.length) {
         _userSaveExtra.vision_urls = _visionImageUrls.slice(0, 10);
       }
+      var _savePromise = Promise.resolve(false);
       if (!req.guestAi) {
-        try {
-          // ★ A-M2：内部续写请求不把模板句存为用户轮次，只存续写的助手回复。
-          var _responsesSaveRows = [
-            {
+        _savePromise = (async function() {
+          try {
+            // ★ A-M2：内部续写请求不把模板句存为用户轮次，只存续写的助手回复。
+            var _responsesSaveRows = [
+              {
+                user_name: userName,
+                content: responsesContent,
+                media_type: AI_AGENT_MESSAGE_MARKER,
+                media_url: buildMsgMeta('assistant', convId, usageToStore, responsesReasoning, 2, searchMetaToStore, res._aiThinkingElapsedMs || 0, { chat_mode: 'normal', web_search: webSearchEnabled, process_events: getProcessEvents(res), site_cards: responsesSiteCards,client_request_id:res._aiClientRequestId,followups:responsesParts.followups,context_memory:res._aiContextMemory,context_budget:res._aiContextBudget }),
+                actor_key: 'ai_msg_conv_' + convId + '_agent_' + userName + '_' + (nowTs + 1)
+              }
+            ];
+            if (res._aiContinuation !== true) _responsesSaveRows.unshift({
               user_name: userName,
-              content: responsesContent,
+              content: message,
               media_type: AI_AGENT_MESSAGE_MARKER,
-              media_url: buildMsgMeta('assistant', convId, usageToStore, responsesReasoning, 2, searchMetaToStore, res._aiThinkingElapsedMs || 0, { chat_mode: 'normal', web_search: webSearchEnabled, process_events: getProcessEvents(res), site_cards: responsesSiteCards,client_request_id:res._aiClientRequestId,followups:responsesParts.followups,context_memory:res._aiContextMemory,context_budget:res._aiContextBudget }),
-              actor_key: 'ai_msg_conv_' + convId + '_agent_' + userName + '_' + (nowTs + 1)
+              media_url: buildMsgMeta('user', convId, null, null, 1, null, 0, _userSaveExtra),
+              actor_key: 'ai_msg_conv_' + convId + '_user_' + userName + '_' + nowTs
+            });
+            var _responsesSaveResult = await supabase.from('posts').insert(_responsesSaveRows);
+            if (_responsesSaveResult && _responsesSaveResult.error) {
+              console.error('[AGENT-STREAM] save failed:', _responsesSaveResult.error && _responsesSaveResult.error.message, 'userName:', userName, 'convId:', String(convId).slice(0, 8));
+              return false;
             }
-          ];
-          if (res._aiContinuation !== true) _responsesSaveRows.unshift({
-            user_name: userName,
-            content: message,
-            media_type: AI_AGENT_MESSAGE_MARKER,
-            media_url: buildMsgMeta('user', convId, null, null, 1, null, 0, _userSaveExtra),
-            actor_key: 'ai_msg_conv_' + convId + '_user_' + userName + '_' + nowTs
-          });
-          var _responsesSaveResult = await supabase.from('posts').insert(_responsesSaveRows);
-          if (_responsesSaveResult && _responsesSaveResult.error) {
-            console.error('[AGENT-STREAM] save failed:', _responsesSaveResult.error && _responsesSaveResult.error.message, 'userName:', userName, 'convId:', String(convId).slice(0, 8));
-          } else {
-            _responsesSaved = true;
+            return true;
+          } catch (e) {
+            console.error('[AGENT-STREAM] save messages failed:', e.message);
+            return false;
           }
-        } catch (e) {
-          console.error('[AGENT-STREAM] save messages failed:', e.message);
-        }
+        })();
       }
-
-      var responsesQuota = null;
-      if (true) {
+      var _quotaRecordPromise = (async function() {
         try {
-          responsesQuota = await recordAiTurnUsageForContext(quotaCtx, responsesUsage, {
+          return await recordAiTurnUsageForContext(quotaCtx, responsesUsage, {
             conversation_id: convId,
             model: usedModel,
             source: 'chat_stream_responses',
@@ -26304,8 +26450,12 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
           });
         } catch (eRq) {
           console.error('[AI-QUOTA] responses path record failed:', eRq && eRq.message);
+          return null;
         }
-      }
+      })();
+      var _settledResponsesEnd = await Promise.all([_savePromise, _quotaRecordPromise]);
+      _responsesSaved = !!_settledResponsesEnd[0];
+      var responsesQuota = _settledResponsesEnd[1] || null;
       // thinking-only 轮次没有 content 结算点，这里补结算，避免下发 0。
       settleThinkingElapsed(res);
       writeSse(res, {
@@ -27867,34 +28017,55 @@ async function runResearchSubAgent(opts) {
     subUsage.reasoning_tokens += Number(u.reasoning_tokens) || 0;
   }
 
-  // 阶段一：海量联网检索，多源收集资料（thinking 必须 off 才能挂内置 web_search）
+  // 阶段一：联网检索，多源收集资料（thinking 必须 off 才能挂内置 web_search）
   var searchSystem = sharedPrefix + '\n\n---\n\n你是 XTJ 深入研究模式派出的 [' + agent.role + '] 调研员。\n' +
     '研究任务: ' + agent.task_description + '\n' +
-    '请围绕该方向主动联网检索，从多个不同角度/关键词收集尽可能多的资料（政策、数据、案例、观点、争议都要覆盖）。\n' +
+    '请围绕该方向主动联网检索，从多个不同角度/关键词收集资料（政策、数据、案例、观点、争议都要覆盖）。\n' +
     '要求:\n' +
-    '1. 至少发起 5-8 次不同角度的联网搜索，不要只搜一次\n' +
-    '2. 重点收集可验证的事实、数据、时间、出处，而非泛泛而谈\n' +
-    '3. 留意并记录相互矛盾或存疑的信息\n' +
-    '4. 检索完成后，用中文整理你收集到的核心资料要点（只呈现实料，先不下结论）';
+    (deep
+      ? '1. 发起 3-6 次不同角度的联网搜索，可在一轮内并行调用多个不同关键词加快检索\n' +
+        '2. 重点收集可验证的事实、数据、时间、出处，而非泛泛而谈\n' +
+        '3. 留意并记录相互矛盾或存疑的信息\n' +
+        '4. 检索完成后，用中文整理你收集到的核心资料要点（只呈现实料，先不下结论）'
+      : '1. 发起 2-3 次精准、不同角度的联网搜索（可并行调用），快速获取权威一手资料\n' +
+        '2. 重点收集可验证的事实、数据、时间、出处\n' +
+        '3. 检索完成后，直接用中文输出 200-400 字简要分析，结构：【结论】→【依据】→【不确定点】');
   var searchMessages = [
     { role: 'system', content: searchSystem },
     { role: 'user', content: '用户研究主题: ' + originalMessage + '\n你的子方向: ' + agent.task_description + String(opts.documentContext||'') + '\n\n请开始联网检索并整理资料。' }
   ];
   var rawMaterial = '';
   var searchCount = 0;
+  var subSearchCtx = { userName: opts.userName || '', searchConsumed: 0, signal: subAbortCtrl.signal };
+  function addCollectedSource(item) {
+    if (!item || !item.url || sources.length >= 100) return;
+    var u = String(item.url).trim();
+    if (!/^https?:\/\//i.test(u)) return;
+    if (sources.some(function(existing) { return existing.url === u; })) return;
+    sources.push({
+      url: u,
+      title: String(item.title || u).slice(0, 300),
+      snippet: String(item.snippet || item.summary || '').slice(0, 1500),
+      content: item.content ? String(item.content).slice(0, 50000) : undefined,
+      published_at: item.published_at || '',
+      source: item.source || 'web'
+    });
+  }
   try {
     var r1 = await callDeepSeekViaResponses(searchMessages, {
       thinking_mode: 'off', model:subModel,
-      // The search phase is explicitly instructed to search; without tools the
-      // model could only answer from memory and onSearchStatus never fired.
+      // ★ 2026-12-03 修复：同时启用 DeepSeek 原生 web_tools（Flash 路径）与自定义 tool_executor，
+      //   确保 search_web / tavily_search / read_web_page / web_extract 产出的真实来源链接与
+      //   检索次数全部回收到 sources[] 与看板计数中，不再丢失来源列表。
+      web_tools: subModel === DEEPSEEK_RESPONSES_MODEL ? ['search', 'read_url'] : null,
       tools: aiToolsForSearch(true, true),
       _userName: opts.userName || '',
-      max_tokens: 6000,
-      max_tool_rounds: 8,
-      total_timeout_ms: 420000, // 海量多轮检索阶段放宽到 7 分钟
+      max_tokens: deep ? 6000 : 2400,
+      max_tool_rounds: deep ? 6 : 4,
+      total_timeout_ms: deep ? 420000 : 180000,
       signal: subAbortCtrl.signal,
       onContentChunk: function (c) { rawMaterial += c; },
-      onSources:function(items){items.forEach(function(item){if(sources.length<100&&!sources.some(function(existing){return existing.url===item.url;}))sources.push(item);});},
+      onSources: function(items) { (Array.isArray(items) ? items : []).forEach(addCollectedSource); },
       onToolCall: function (list) {
         (Array.isArray(list) ? list : []).slice(0, 8).forEach(function (t) {
           var args = {};
@@ -27904,6 +28075,40 @@ async function runResearchSubAgent(opts) {
           else if (name === 'read_web_page' && args.url) onActivity({ kind: 'read', url: String(args.url), role: agent.role });
         });
       },
+      tool_executor: async function(toolCall, toolSignal) {
+        var callCtx = Object.assign({}, subSearchCtx, { signal: toolSignal || subAbortCtrl.signal });
+        var tcRes = await executeToolCall(toolCall, callCtx);
+        subSearchCtx.searchConsumed = Math.max(subSearchCtx.searchConsumed || 0, callCtx.searchConsumed || 0);
+        try {
+          var tName = (tcRes && tcRes.tool_name) || (toolCall && toolCall.function && toolCall.function.name) || '';
+          var tArgs = {};
+          try { tArgs = JSON.parse((toolCall && toolCall.function && toolCall.function.arguments) || '{}'); } catch (_) {}
+          if ((tName === 'search_web' || tName === 'tavily_search' || tName === 'search_papers' || tName === 'news_gdelt') && tcRes && !tcRes.error) {
+            searchCount++;
+            onSearch();
+            if (tArgs.query && queries.indexOf(String(tArgs.query)) < 0) queries.push(String(tArgs.query).slice(0, 120));
+            var parsedList = null;
+            if (Array.isArray(tcRes.results)) parsedList = tcRes.results;
+            else if (typeof tcRes.content === 'string' && tcRes.content.trim().charAt(0) === '[') {
+              try { parsedList = JSON.parse(tcRes.content); } catch (_) { parsedList = null; }
+            }
+            if (Array.isArray(parsedList)) {
+              parsedList.slice(0, 12).forEach(addCollectedSource);
+              parsedList.slice(0, 3).forEach(function(item) {
+                if (item && item.url) onActivity({ kind: 'read', url: item.url, title: item.title || '', role: agent.role });
+              });
+            }
+          } else if ((tName === 'read_web_page' || tName === 'web_extract') && tcRes && !tcRes.error && tArgs.url) {
+            addCollectedSource({
+              url: tArgs.url,
+              title: tcRes.title || tArgs.url,
+              content: typeof tcRes.content === 'string' ? tcRes.content : '',
+              snippet: typeof tcRes.content === 'string' ? tcRes.content.slice(0, 600) : ''
+            });
+          }
+        } catch (_) {}
+        return tcRes;
+      },
       onSearchStatus: function (s) { if (s === 'completed') { searchCount++; onSearch(); } }
     });
     if (!rawMaterial && r1 && r1.content) rawMaterial = r1.content;
@@ -27912,17 +28117,19 @@ async function runResearchSubAgent(opts) {
     console.error('[SELF-RESEARCH] sub-agent search failed:', agent.role, e && e.message);
   }
 
-  // 快速模式：阶段一资料即收束为简要结论，不再二次思考
+  // 快速模式：阶段一已直接产出结构化简要结论时跳过二次重写调用，大幅降低 mini 档耗时与开销
   if (!deep) {
     var quick = '';
-    try {
-      var rq = await callDeepSeekViaResponses([
-        { role: 'system', content: sharedPrefix + '\n\n你是 [' + agent.role + '] 调研员，基于已收集资料给出简要结论（200-400 字，结构：【结论】→【依据】→【不确定点】）。' },
-        { role: 'user', content: '已收集资料要点:\n' + (rawMaterial || '(无)').slice(0, 4000) + '\n\n请给出简要分析。' }
-      ], { thinking_mode: 'off', model:subModel, max_tokens: 1200, signal: subAbortCtrl.signal, onContentChunk: function (c) { quick += c; } });
-      if (!quick && rq && rq.content) quick = rq.content;
-      addSubUsage(rq && rq.usage);
-    } catch (e) { console.error('[SELF-RESEARCH] sub-agent quick failed:', agent.role, e && e.message); }
+    if (!rawMaterial || rawMaterial.trim().length < 80) {
+      try {
+        var rq = await callDeepSeekViaResponses([
+          { role: 'system', content: sharedPrefix + '\n\n你是 [' + agent.role + '] 调研员，基于已收集资料给出简要结论（200-400 字，结构：【结论】→【依据】→【不确定点】）。' },
+          { role: 'user', content: '已收集资料要点:\n' + (rawMaterial || '(无)').slice(0, 4000) + '\n\n请给出简要分析。' }
+        ], { thinking_mode: 'off', model:subModel, max_tokens: 1200, signal: subAbortCtrl.signal, onContentChunk: function (c) { quick += c; } });
+        if (!quick && rq && rq.content) quick = rq.content;
+        addSubUsage(rq && rq.usage);
+      } catch (e) { console.error('[SELF-RESEARCH] sub-agent quick failed:', agent.role, e && e.message); }
+    }
     subAbortCleanup();
     return {
       content: (quick && quick.trim()) ? quick : rawMaterial,
@@ -28111,15 +28318,21 @@ async function runSelfResearchFlow(opts) {
   var frontier = opts.checkpointState || { version: 1, request: {}, workers: [] };
   var previousSearchCount = Number(frontier.search_count) || 0;
   var checkpointWrite = opts.onCheckpoint || async function() {};
-  async function saveFrontier(stage) {
-    frontier.stage=stage;frontier.thinking_log=processLog.snapshot();frontier.search_count=previousSearchCount+searchCountTotal;
-    if(board)frontier.board_usage=board.snapshot().usage;
-    try { await checkpointWrite(frontier); if(board&&opts.onCheckpoint)board.saved('checkpoint','saved'); }
-    catch(error) {
-      if(error&&/checkpoint_(?:not_found|lease_lost|identity_changed)/.test(error.code||'')){cancelToken.cancelled=true;cancelToken.discarded=true;flowAbortCtrl.abort();}
-      if(board)board.saved('checkpoint','failed');
-      sseSend({type:'research_stage',stage:'checkpoint_failed',message:cancelToken.discarded?'研究已删除或已被其他设备接续，本次已停止。':'这一步的断点尚未保存，可继续研究；离开前请复制结果，恢复时可能需重做此步。'});
-    }
+  var _frontierSaveChain = Promise.resolve();
+  function saveFrontier(stage) {
+    // 串行化并发子智能体的断点写入，避免多个 worker 同时落盘触发 checkpoint lease 冲突。
+    var runSave = async function() {
+      frontier.stage=stage;frontier.thinking_log=processLog.snapshot();frontier.search_count=previousSearchCount+searchCountTotal;
+      if(board)frontier.board_usage=board.snapshot().usage;
+      try { await checkpointWrite(frontier); if(board&&opts.onCheckpoint)board.saved('checkpoint','saved'); }
+      catch(error) {
+        if(error&&/checkpoint_(?:not_found|lease_lost|identity_changed)/.test(error.code||'')){cancelToken.cancelled=true;cancelToken.discarded=true;flowAbortCtrl.abort();}
+        if(board)board.saved('checkpoint','failed');
+        sseSend({type:'research_stage',stage:'checkpoint_failed',message:cancelToken.discarded?'研究已删除或已被其他设备接续，本次已停止。':'这一步的断点尚未保存，可继续研究；离开前请复制结果，恢复时可能需重做此步。'});
+      }
+    };
+    _frontierSaveChain = _frontierSaveChain.then(runSave, runSave);
+    return _frontierSaveChain;
   }
 
   // ★ 2026-09-24 新增（课题④「研究报告可选模型」）：
@@ -28329,7 +28542,7 @@ async function runSelfResearchFlow(opts) {
         { role: 'user', content: '研究主题: ' + researchQuery + documentContext + '\n\n请输出规划 JSON。' }
       ],
       researchCallParams({
-        thinking_mode: 'high',
+        thinking_mode: 'low',
         max_tokens: 4096,
         response_format: { type: 'json_object' },
         onThinkingChunk: function(chunk) { emitThinking('总指挥 · 研究规划',chunk); },
@@ -28434,8 +28647,9 @@ async function runSelfResearchFlow(opts) {
             '规则：只列真正影响结论可靠性的缺口；最多 2 个；若材料已足够，返回 {"gaps":[]}。' },
           { role: 'user', content: '研究主题: ' + researchQuery + '\n\n已有材料摘要:\n' + gapDigest.slice(0, 6000) + '\n\n请输出缺口 JSON。' }
         ],
-        // ★ M38 审计修复：传入流程级 abort signal
-        { onThinkingChunk:function(chunk){emitThinking('总指挥 · 查漏补缺',chunk);}, thinking_mode: 'high', max_tokens: 1500, response_format: { type: 'json_object' }, model: activeResearchModel, signal: flowAbortCtrl.signal }
+        // ★ 2026-12-03 修复：统一走 researchCallParams，避免自定义/OpenRouter 模型因原生 response_format/thinking_mode 报错；
+        //   JSON 缺口检查用 low 思考即可，显著减少无谓等待。
+        researchCallParams({ onThinkingChunk:function(chunk){emitThinking('总指挥 · 查漏补缺',chunk);}, thinking_mode: 'low', max_tokens: 1500, response_format: { type: 'json_object' }, signal: flowAbortCtrl.signal })
       );
       accumulateResearchUsage(gapRes && gapRes.usage);
       var gapPlan = null;
@@ -28563,8 +28777,8 @@ async function runSelfResearchFlow(opts) {
       });
     } else {
       synthRes = await callDeepSeekViaResponses(synthMessages, {
-        thinking_mode: 'high',
-        max_tokens: 16384,
+        thinking_mode: deepMode ? 'high' : 'low',
+        max_tokens: deepMode ? 16384 : 8192,
         total_timeout_ms: 600000, // 长报告 + high 思考，放宽到 10 分钟
         model: activeResearchModel,
         signal: synthAbort.signal,
@@ -28801,7 +29015,19 @@ app.post('/api/agent/research/stream', guestAiAuth, aiChatConcurrencyGate, guest
     }
     // ★ 配额绕过修复：深入研究前强制过第三方搜索配额 gate（空 userName 也拒绝，不再默认放行）
     // ★ 2026-11-13 限时开放 15 天：窗口内游客不限搜索额度，跳过会拒绝空用户名（no_user）的 measureSearchQuota；到期自动失效
-    var researchSearchGate = guestWindow ? { allowed: true, reason: null, quota: null } : await measureSearchQuota(userName);
+    // ★ 2026-12-03 提速：若 enforceAiChatAccess 已带回权威 quota 快照且不需要重复查库，直接复用避免二次串行 RPC。
+    var researchSearchGate;
+    if (guestWindow) {
+      researchSearchGate = { allowed: true, reason: null, quota: null };
+    } else if (researchGate && researchGate.quota && typeof researchGate.quota.can_search === 'boolean') {
+      researchSearchGate = {
+        allowed: researchGate.quota.search_unlimited === true || researchGate.quota.can_search === true,
+        reason: researchGate.quota.can_search === false ? 'search_limit' : null,
+        quota: researchGate.quota
+      };
+    } else {
+      researchSearchGate = await measureSearchQuota(userName);
+    }
     if (remainingSearch && !researchSearchGate.allowed) {
       var researchSearchMsg = researchSearchGate.reason === 'search_limit' ? '今日搜索次数已达上限' : getAiQuotaErrorMessage(researchSearchGate.reason || 'search_limit');
       writeSse(res, {
@@ -28947,11 +29173,13 @@ app.post('/api/agent/research/stream', guestAiAuth, aiChatConcurrencyGate, guest
     // ★ 自托管多智能体深度研究：主agent(大哥) 收任务 → 派 1-5 子agent 并行调研 → 主agent 汇总
     //   完全不依赖 Tavily 编排/搜索；子agent 使用 DeepSeek 内置 web_search。事件契约与旧代理一致。
     // ★ 2026-11-13 限时开放 15 天：窗口内游客跳过 researchCheckpoints.begin（不写 DB 断点）；到期自动失效
-    if (!guestWindow && !checkpointJob && req.body && req.body.checkpoint === true) {
-      checkpointJob = await researchCheckpoints.begin({userName:userName,accountId:req.accountId}, {query:query, model:model, research_model:researchModel, mode:mode, rewrite:rewrite, refresh:true, conversation_id:convId,web_search:allowResearchSearch,documents:documents,document_fingerprint:documentFingerprint});
-    }
+    var _cpBeginPromise = (!guestWindow && !checkpointJob && req.body && req.body.checkpoint === true)
+      ? researchCheckpoints.begin({userName:userName,accountId:req.accountId}, {query:query, model:model, research_model:researchModel, mode:mode, rewrite:rewrite, refresh:true, conversation_id:convId,web_search:allowResearchSearch,documents:documents,document_fingerprint:documentFingerprint})
+      : Promise.resolve(checkpointJob);
+    var _researchInitRes = await Promise.all([_cpBeginPromise, getAiConfig()]);
+    checkpointJob = _researchInitRes[0];
     if (checkpointJob) writeSse(res, {type:'research_checkpoint', checkpoint_id:checkpointJob.id, conversation_id:convId, resumed:checkpointJob.resumed});
-    var config = await getAiConfig();
+    var config = _researchInitRes[1];
     var selfResult;
     try {
       selfResult = await runSelfResearchFlow({
@@ -29099,7 +29327,7 @@ app.post('/api/agent/research/stream', guestAiAuth, aiChatConcurrencyGate, guest
 app.get('/api/agent/research/history', guestAiAuth, guestAwareRateLimit(rateLimit(60000, 30)), async (req, res) => {
   // ★ 2026-11-13 限时开放 15 天：窗口内游客无账号研究历史，跳过 list_ai_research_records RPC（不查库）；到期自动失效
   if (req.guestAi && guestAiPublicWindowOpen()) {
-    return res.json({ ok: true, records: [], has_more: false, next_cursor: null });
+    return res.json({ ok: true, items: [], records: [], has_more: false, next_cursor: null });
   }
   try {
     var limit = Math.min(Math.max(parseInt(req.query && req.query.limit, 10) || 10, 1), 50);

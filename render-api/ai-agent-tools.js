@@ -6,9 +6,9 @@
 // run with fakes and the server decides quotas, billing and models.
 const crypto = require('node:crypto');
 
-const TOOL_NAMES = ['my_activity_summary', 'photo_timeline', 'my_ai_quota', 'inspect_site_content', 'my_site_overview', 'site_navigate', 'deep_research', 'parallel_subtasks', 'verify_claims', 'self_check', 'workspace_files', 'render_card'];
+const TOOL_NAMES = ['my_activity_summary', 'photo_timeline', 'my_ai_quota', 'inspect_site_content', 'my_site_overview', 'site_navigate', 'deep_research', 'parallel_subtasks', 'verify_claims', 'self_check', 'workspace_files', 'render_card', 'render_artifact'];
 // Tools that only make sense in the user's own chat: research workers and subtasks never get them.
-const META_TOOL_NAMES = ['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'memory_update', 'save_memory', 'list_memories', 'forget_memory', 'ask_user', 'my_ai_quota', 'my_site_overview'];
+const META_TOOL_NAMES = ['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'render_artifact', 'memory_update', 'save_memory', 'list_memories', 'forget_memory', 'ask_user', 'my_ai_quota', 'my_site_overview'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAGES = { home: '首页', photos: '照片墙', chat: '私信', profile: '我的', quota: '我的 AI 额度', compose: '发帖编辑框' };
 
@@ -59,7 +59,14 @@ const TOOL_DEFS = [
     columns: { type: 'array', items: { type: 'string' }, description: 'compare：列名，2 到 6 个' },
     rows: { type: 'array', items: { type: 'array', items: { type: 'string' } }, description: 'compare：每行与列对应，最多 12 行' },
     items: { type: 'array', description: 'timeline: {time,title,detail}；checklist: {text,done}；stats: {label,value,note}', items: { type: 'object' } }
-  }, ['variant', 'title'])
+  }, ['variant', 'title']),
+  tool('render_artifact', '生成可实时预览与交互的画布作品（类似 Gemini Canvas / Muse）：支持自包含 HTML/CSS/JS 小应用、SVG 矢量图/架构图或 Markdown 文档。', {
+    title: str('作品标题，最多 80 字'),
+    kind: str('作品类型：html=可交互网页/小工具/计算器/游戏/演示页，svg=矢量图/流程图/架构图/海报，markdown=长文档/方案书', { enum: ['html', 'svg', 'markdown'] }),
+    code: str('完整可运行源码（HTML/CSS/JS 须内联自包含，不依赖外链 CDN；最多 120000 字符）'),
+    description: str('一句话说明作品亮点或交互用法，可空'),
+    height: int('预览区高度（像素，220 到 720，默认 420）', 220, 720)
+  }, ['title', 'kind', 'code'])
 ];
 
 function clip(value, max) {
@@ -454,7 +461,31 @@ function createAgentTools(deps) {
     return { tool_name: 'render_card', content: '卡片「' + title + '」已展示给用户。正文里不要再重复卡片里的内容，只补充结论或建议。', cards: [makeCard('rich_card', title, data)] };
   }
 
-  const handlers = { my_activity_summary, photo_timeline, my_ai_quota, inspect_site_content, my_site_overview, site_navigate, deep_research, parallel_subtasks, verify_claims, self_check, workspace_files, render_card };
+  // ---- interactive canvas / artifact preview (HTML / SVG / Markdown) ----
+  async function render_artifact(args) {
+    const title = clip(args.title, 80);
+    const kind = String(args.kind || '').trim().toLowerCase();
+    const description = clip(args.description, 200);
+    if (!title) return fail('render_artifact', '请提供作品标题');
+    if (!['html', 'svg', 'markdown'].includes(kind)) return fail('render_artifact', 'kind 必须是 html、svg 或 markdown');
+    let code = String(args.code == null ? '' : args.code).replace(/\u0000/g, '').trim();
+    if (!code) return fail('render_artifact', '作品内容不能为空');
+    if (code.length > 120000) return fail('render_artifact', '作品源码过长（最多 120000 字符），请精简后重试');
+    if (kind === 'html') {
+      // Strip <base> tags to prevent relative-URL hijacking inside sandboxed srcdoc.
+      code = code.replace(/<base\b[^>]*>/gi, '');
+    } else if (kind === 'svg') {
+      if (!/<svg\b[\s\S]*<\/svg>/i.test(code)) return fail('render_artifact', 'svg 类型必须包含完整的 <svg>...</svg> 根元素');
+    }
+    const height = Number.isInteger(args.height) ? Math.min(720, Math.max(220, args.height)) : 420;
+    return {
+      tool_name: 'render_artifact',
+      content: '交互画布「' + title + '」（' + kind.toUpperCase() + '，' + code.length + ' 字符）已渲染给用户，支持实时预览、全屏交互、查看源码和下载。请用两三句话简要说明用法或亮点，不要把整份源码再贴一遍到正文里。',
+      cards: [makeCard('artifact', title, { kind, title, description, code, height })]
+    };
+  }
+
+  const handlers = { my_activity_summary, photo_timeline, my_ai_quota, inspect_site_content, my_site_overview, site_navigate, deep_research, parallel_subtasks, verify_claims, self_check, workspace_files, render_card, render_artifact };
   return {
     has: name => Object.prototype.hasOwnProperty.call(handlers, name),
     async execute(name, args, context) {

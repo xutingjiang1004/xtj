@@ -68,9 +68,9 @@ async function enrichSources(rows,{fetchPage,signal,maxPages=10,onProgress}={}){
     if(tasks.length<maxPages)tasks.push(row);
   }
   let index=0,completed=0;
-  await Promise.all([0,1].map(async()=>{while(index<tasks.length&&!(signal&&signal.aborted)){
+  await Promise.all([0,1,2,3,4].map(async()=>{while(index<tasks.length&&!(signal&&signal.aborted)){
     const row=tasks[index++];
-    try {const page=await fetchPage(row.url,{signal,timeoutMs:6000,maxBytes:512*1024,allowJinaFallback:false});if(page&&String(page.content||'').trim()){row.content=String(page.content).slice(0,50000);row.content_complete=page.truncated===false && String(page.content).length<=50000;}else row.content_unavailable=true;}catch(_){row.content_unavailable=true;}
+    try {const page=await fetchPage(row.url,{signal,timeoutMs:4500,maxBytes:512*1024,allowJinaFallback:false});if(page&&String(page.content||'').trim()){row.content=String(page.content).slice(0,50000);row.content_complete=page.truncated===false && String(page.content).length<=50000;}else row.content_unavailable=true;}catch(_){row.content_unavailable=true;}
     completed++;if(onProgress)onProgress({completed,total:tasks.length});
   }}));return enriched;
 }

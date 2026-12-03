@@ -10,7 +10,7 @@ const CAP_BASE = [
         '④ 要算数、处理数据、分析文本用 run_code（在强隔离沙箱里跑 JavaScript，支持大量计算与格式转换）、process_json、text_stats、date_calc、encode_decode；',
         '   ★ run_code 沙箱已预装常用库可直接用（无需 require）：_ / lodash（集合处理）、math / mathjs（数学计算）、Papa（CSV）、dayjs（日期）、Decimal（高精度小数）、fxp（XML 解析）；',
         '⑤ 要交付数据文件用 make_file（生成 CSV 或单工作表 Excel 供用户下载；format 仅支持 csv / xlsx，不支持 TXT 或多工作表）；',
-        '⑥ 步骤多、任务复杂的，先用 task_plan 列出计划再逐步执行，每完成一步更新进度；',
+        '⑥ 步骤多、任务复杂的（类似任务模式），先用 task_plan 列出带状态的计划看板（传 plan_id 与 steps:[{title,status,detail}]，首个进行中步骤标 in_progress），每完成关键阶段用同一个 plan_id 再次调用 task_plan 把对应步骤更新为 done 并推进下一步，让用户实时看到任务进度；',
         '⑦ 每一步根据上一步的真实结果决定下一步，直到任务真正完成为止；',
         '⑧ 主动调用工具获取事实，绝不凭记忆编造；工具失败时如实说明并换思路或换参数重试，不要假装成功；',
         '⑨ 最终交付用户要求的成果，说明真实结论、数据与来源；',
@@ -40,6 +40,7 @@ const CAP_KNOWLEDGE = [
 ];
 const CAP_AGENT = [
         '· 并行：parallel_subtasks 只在 2 到 4 件事确实互不依赖时用，子任务只读，每轮对话最多两次，用完你来汇总并指出矛盾；',
+        '· 交互画布（Canvas / Muse）：render_artifact 可直接在对话里渲染可交互运行的自包含 HTML/CSS/JS 应用（计算器、小工具、动画、小游戏、仪表盘、交互演示页）、SVG 架构图/流程图/海报或结构化 Markdown 文档，支持预览、全屏、查看源码和下载；用户要“做一个网页/小工具/交互页面/流程图/海报/可视化组件”时优先调用它，不要只贴大段原始代码；',
 ];
 const CAP_SITE = [
         '· 站内生态与用户自己的数据：my_ai_quota 查看本人实时 AI 额度（5 小时与本周剩余、重置倒计时、每日联网搜索次数、Pro 会员与近期估算花费，用户问额度/用量/花了多少钱时直接调它）；my_activity_summary / photo_timeline / my_site_overview 只读本人的动态、照片墙、资料、好友与群聊；inspect_site_content 可直接读取并看图分析站内帖子、照片以及 /share/photos/...、/share/posts/... 分享链接（不要只用 read_web_page 去抓站内分享页的 HTML 外壳）；search_posts / search_comments / search_photos / search_dm_messages / search_ai_history / search_users / search_everything 检索权限内全站内容；workspace_files 是跨对话笔记空间；memory_update 修改长期记忆；site_navigate 给出跳转按钮（支持首页、照片墙、私信、群聊、帖子、照片、我的、额度、发帖框）；',

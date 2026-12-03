@@ -29,14 +29,14 @@ const UUID = '22222222-2222-4222-8222-222222222222';
 
 test('definitions are complete: every tool has a definition and a handler, descriptions stay short, meta tools are never offered to workers', () => {
   const t = createAgentTools(deps());
-  assert.equal(TOOL_DEFS.length, 12);
+  assert.equal(TOOL_DEFS.length, 13);
   for (const def of TOOL_DEFS) {
     const name = def.function.name;
     assert.ok(TOOL_NAMES.includes(name) && t.has(name), name);
     for (const r of def.function.parameters.required) assert.ok(def.function.parameters.properties[r], name + ' requires undeclared ' + r);
     assert.ok(def.function.description.length < 150, name + ' description too long: ' + def.function.description.length);
   }
-  for (const name of ['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'memory_update', 'ask_user']) assert.ok(META_TOOL_NAMES.includes(name), name);
+  for (const name of ['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'render_artifact', 'memory_update', 'ask_user']) assert.ok(META_TOOL_NAMES.includes(name), name);
   assert.equal(t.has('constructor'), false);
   assert.deepEqual(dateBound('2026-03', false), '2026-03-01T00:00:00.000Z'); assert.deepEqual(dateBound('2026-12', true), '2027-01-01T00:00:00.000Z');
   assert.deepEqual(dateBound('2026-02-28', true), '2026-03-01T00:00:00.000Z'); assert.equal(dateBound('2026/02', false), null); assert.equal(dateBound('2026-13-01', false), new Date(Date.UTC(2026, 12, 1)).toISOString());
@@ -203,7 +203,7 @@ test('wiring: every new tool is defined, dispatched, guarded for offline mode, t
   const client = fs.readFileSync(path.join(__dirname, '..', 'js', 'ai-agent.js'), 'utf8');
   const knowledge = require('../render-api/ai-knowledge-tools'), features = require('../render-api/ai-request-features');
   const all = knowledge.TOOL_NAMES.concat(TOOL_NAMES, ['memory_update']);
-  assert.equal(all.length, 28);
+  assert.equal(all.length, 29);
   // dispatch happens before the big switch and tolerates the isolated executor used by other tests
   const dispatch = server.indexOf("typeof aiKnowledgeTools !== 'undefined' && aiKnowledgeTools.has(name)");
   assert.ok(dispatch > 0 && dispatch < server.indexOf("  switch (name) {\n    case 'search_web'"), 'dispatch must run before the switch');
@@ -219,7 +219,7 @@ test('wiring: every new tool is defined, dispatched, guarded for offline mode, t
   assert.match(server, /source: meta\.source, message: '', content: '', reasoning: '', search_count: 0, did_search: false/);
   assert.match(server, /max_tokens: 1800, max_tool_rounds: 3, total_timeout_ms: 55000/);
   // research and deep-think workers never receive the user-facing tools
-  assert.match(server, /var AI_WORKER_EXCLUDED_TOOLS = new Set\(\['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'memory_update', 'my_ai_quota', 'my_site_overview'\]\)/);
+  assert.match(server, /var AI_WORKER_EXCLUDED_TOOLS = new Set\(\['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'render_artifact', 'memory_update', 'my_ai_quota', 'my_site_overview'\]\)/);
   assert.equal((server.match(/aiToolsForSearch\(true, true\)/g) || []).length, 3);
   // the UI has a Chinese step name and a finished-state noun for every tool
   const labels = client.slice(client.indexOf('var TOOL_LABELS = {'), client.indexOf('function inProcessRail')), done = client.slice(client.indexOf('var TOOL_DONE_LABELS = {'), client.indexOf('var TOOL_SEARCH_KINDS'));

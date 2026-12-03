@@ -108,7 +108,8 @@ function makeMiddleware(deps={}){
       if(body.network_mode==='off')body.web_search=false;
       if(body.network_mode==='required')body.web_search=true;
       // Ordinary chat only: shrink the definitions of tools this message does not look like it needs (every tool stays visible).
-      if(/^\/api\/agent\/chat(?:\/stream)?$/.test(String(req.path||''))&&!body.work_mode&&!body.deep_think){const router=require('./ai-tool-router');scope.toolRoute=router.stickyRoutes.apply(CID.test(cid)?owner+'|'+cid:'',router.routeBody(body));}
+      // Frontend ordinary chat sets legacy work_mode=true alongside tool_routing:'auto', so honor tool_routing:'auto' while keeping bare work_mode:true unrouted for compatibility.
+      if(/^\/api\/agent\/chat(?:\/stream)?$/.test(String(req.path||''))&&(!body.work_mode||body.tool_routing==='auto')&&!body.deep_think){const router=require('./ai-tool-router');scope.toolRoute=router.stickyRoutes.apply(CID.test(cid)?owner+'|'+cid:'',router.routeBody(body));}
       req.aiRequestScope=scope;
       function cleanup(){if(timer)clearTimeout(timer);res.removeListener('finish',cleanup);res.removeListener('close',cleanup);scope.controller.abort();}
       res.once('finish',cleanup);res.once('close',cleanup);

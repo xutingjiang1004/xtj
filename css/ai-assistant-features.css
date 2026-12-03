@@ -172,10 +172,11 @@
 
 /* One quiet visual language for the conversation menu. */
 #panelAiChat #aiPlusPanelShell {
+  position: fixed; z-index: 40; overflow: hidden; contain: layout style paint;
   border-radius: 22px; border: 1px solid rgba(133,173,151,.25);
   background: #f6fcf9; color: #284b40;
   -webkit-backdrop-filter: none!important; backdrop-filter: none!important;
-  box-shadow: 0 16px 48px rgba(34,75,56,.14), 0 3px 10px rgba(34,75,56,.05), inset 0 1px 0 rgba(255,255,255,.85);
+  box-shadow: 0 12px 32px rgba(34,75,56,.13), 0 2px 8px rgba(34,75,56,.05), inset 0 1px 0 rgba(255,255,255,.85);
   /* 展开/收回由脚本从「+」按钮出发（xtjMorph，只用 transform / opacity）；没有动画时退回一次快速淡入淡出。 */
   clip-path: none; transform: none; animation: none;
   /* ★ 2026-11-14：+ 面板开合加快 20%（morph 主路径由 js 传 speed:0.8），
@@ -189,7 +190,7 @@
 }
 #panelAiChat #aiPlusPanelShell.is-closing { opacity: 0; transform: none; clip-path: none; transition: opacity 96ms ease, visibility 0s 96ms; }
 #panelAiChat #aiPlusPanelShell::before,#panelAiChat #aiPlusPanelShell::after { content: none; }
-#panelAiChat #aiPlusPanelShell .ai-plus-panel-content { padding: 14px; max-height: none; overflow: visible; }
+#panelAiChat #aiPlusPanelShell .ai-plus-panel-content { padding: 14px; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; box-sizing: border-box; }
 #panelAiChat #aiPlusPanelShell .ai-menu-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 12px; font-size: 15px; font-weight: 600; letter-spacing: .04em; }
 #panelAiChat #aiPlusPanelShell .ai-menu-heading svg { width: 27px; height: 27px; fill: none; stroke: #78a68d; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 #panelAiChat #aiPlusPanelShell .ai-panel-page { gap: 10px; }
