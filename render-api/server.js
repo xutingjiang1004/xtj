@@ -26202,6 +26202,37 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       if (!responsesContent) responsesContent = '（AI 没有回复，请稍后再试）';
       if (responsesContent.length > 500000) responsesContent = responsesContent.slice(0, 500000) + '\n…（已截断）';
 
+      // ★ 2026-12-03 反瞎编确定性闸门（Responses 路径 / 含思考模式）：
+      //   软提示词已两次被证伪——queryWeather() 偶发失败返回 null 时，模型在「思考 low」
+      //   下仍凭记忆编出 22.3°C / 湿度70% 等具体数值（用户截图实证）。这里不依赖模型自律：
+      //   天气问题 + 本轮零真实数据（服务端没查到 / 没调工具 / 没搜索结果）+ 回复出现气象数值
+      //   ⇒ 判定编造，撤回并替换为如实提示。复用既有 refusal 事件（前端会清空已流式渲染的
+      //   正文再替换，与内容安全拒答同一通道），前端零改动。任一 grounding 信号为真即放行，
+      //   不误伤正常联网作答。
+      //   ★ 注意：闸门必须在下面落库(26250)与写 done(26280)之前，用替换后的 responsesContent。
+      try {
+        var _wGuard = require('./weather-fabrication-guard');
+        // grounding 信号（任一为真即放行，绝不误伤真实作答）：
+        //   weatherResult        —— 服务端天气 API 查到了真实数据
+        //   responsesToolCallsInfo —— 模型调用了工具（含 get_weather / 搜索）
+        //   searchResultsCollected —— 第三方/Tavily/内置工具结果汇入
+        //   seenSources          —— 内置 web_search 返回了来源 URL
+        var _wGrounded = !!(weatherResult ||
+          (responsesToolCallsInfo && responsesToolCallsInfo.length) ||
+          (searchResultsCollected && searchResultsCollected.length) ||
+          (seenSources && Object.keys(seenSources).length));
+        if (_wGuard.shouldReplaceFabricatedWeather(responsesContent, {
+          isWeatherQuery: isWeatherQuery,
+          hasGrounding: _wGrounded
+        })) {
+          responsesContent = _wGuard.NO_DATA_TEXT;
+          try { writeSse(res, { type: 'refusal', text: _wGuard.NO_DATA_TEXT }); } catch (_wSseErr) {}
+        }
+      } catch (_wGuardErr) {
+        // 闸门自身异常绝不阻断正常回复链路
+        try { console.warn('[WEATHER-GUARD] failed open:', _wGuardErr && _wGuardErr.message); } catch (_) {}
+      }
+
       var nowTs = Date.now();
       var usedModel = validatedModel;
       var usageToStore = Object.assign({}, responsesUsage || {}, {
