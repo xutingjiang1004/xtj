@@ -9235,3 +9235,331 @@ html[data-theme="dark"] .ai-msg.assistant .ai-msg-bubble {
 }
 html[data-xtj-motion=off] .ai-task-step.is-in_progress .ai-task-step-dot { animation: none; }
 html[data-xtj-motion=off] .ai-task-board-bar > i { transition: none; }
+
+
+/* ==========================================================================
+   [PHASE-1-REDESIGN-START] 小猫 AI 第一阶段视觉与布局改版（极简中性风）
+   说明：仅作用于 #aiChatRoot，不修改 js/ai-agent.js 交互与数据流；
+         如需回退，直接 git revert 本次提交即可 100% 还原。
+   ========================================================================== */
+#aiChatRoot.ai-chat-root {
+  --ai-p1-bg: #ffffff;
+  --ai-p1-elev: #ffffff;
+  --ai-p1-soft: #f4f4f5;
+  --ai-p1-hover: #eceef0;
+  --ai-p1-header: rgba(255, 255, 255, 0.88);
+  --ai-p1-ink: #18181b;
+  --ai-p1-ink-2: #3f3f46;
+  --ai-p1-mute: #71717a;
+  --ai-p1-line: rgba(24, 24, 27, 0.09);
+  --ai-p1-line-strong: rgba(24, 24, 27, 0.16);
+  --ai-p1-me-bg: #f4f4f5;
+  --ai-p1-me-ink: #18181b;
+  --ai-p1-acc: #18181b;
+  --ai-p1-acc-ink: #ffffff;
+  --ai-p1-acc-soft: rgba(24, 24, 27, 0.08);
+  --ai-p1-shadow: 0 10px 30px rgba(0, 0, 0, 0.09);
+
+  --ai-surface: var(--ai-p1-elev);
+  --ai-surface-strong: var(--ai-p1-elev);
+  --ai-surface-soft: var(--ai-p1-soft);
+  --ai-border: var(--ai-p1-line);
+  --ai-border-strong: var(--ai-p1-line-strong);
+  --ai-text: var(--ai-p1-ink);
+  --ai-text-muted: var(--ai-p1-mute);
+  --ai-glass-bg: var(--ai-p1-header);
+  --ai-glass-border: var(--ai-p1-line);
+  --ai-glass-shadow: var(--ai-p1-shadow);
+
+  background: var(--ai-p1-bg) !important;
+  color: var(--ai-p1-ink) !important;
+  box-shadow: none !important;
+}
+
+#aiChatRoot.ai-chat-root::before {
+  display: none !important;
+}
+
+[data-theme="dark"] #aiChatRoot.ai-chat-root {
+  --ai-p1-bg: #111113;
+  --ai-p1-elev: #18181b;
+  --ai-p1-soft: #1f1f23;
+  --ai-p1-hover: #27272b;
+  --ai-p1-header: rgba(17, 17, 19, 0.88);
+  --ai-p1-ink: #f4f4f5;
+  --ai-p1-ink-2: #d4d4d8;
+  --ai-p1-mute: #8e8e98;
+  --ai-p1-line: rgba(255, 255, 255, 0.09);
+  --ai-p1-line-strong: rgba(255, 255, 255, 0.16);
+  --ai-p1-me-bg: #242429;
+  --ai-p1-me-ink: #f4f4f5;
+  --ai-p1-acc: #f4f4f5;
+  --ai-p1-acc-ink: #09090b;
+  --ai-p1-acc-soft: rgba(255, 255, 255, 0.11);
+  --ai-p1-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+
+/* 可选柔和薄荷猫皮肤：在 #aiChatRoot 上设 data-ai-skin="mint" 即可切换 */
+[data-ai-skin="mint"] #aiChatRoot.ai-chat-root,
+#aiChatRoot.ai-chat-root[data-ai-skin="mint"] {
+  --ai-p1-me-bg: #e3f4ec;
+  --ai-p1-me-ink: #13392b;
+  --ai-p1-acc: #2a8f68;
+  --ai-p1-acc-ink: #ffffff;
+  --ai-p1-acc-soft: rgba(42, 143, 104, 0.12);
+}
+
+[data-theme="dark"][data-ai-skin="mint"] #aiChatRoot.ai-chat-root,
+[data-theme="dark"] #aiChatRoot.ai-chat-root[data-ai-skin="mint"] {
+  --ai-p1-bg: #0f1312;
+  --ai-p1-elev: #151b19;
+  --ai-p1-soft: #1b2220;
+  --ai-p1-hover: #222b28;
+  --ai-p1-header: rgba(15, 19, 18, 0.88);
+  --ai-p1-me-bg: #1c3f31;
+  --ai-p1-me-ink: #e4f6ee;
+  --ai-p1-acc: #4cc08f;
+  --ai-p1-acc-ink: #06130d;
+  --ai-p1-acc-soft: rgba(76, 192, 143, 0.15);
+}
+
+/* 1. 紧凑毛玻璃顶栏 */
+#aiChatRoot > .ai-chat-header {
+  min-height: 50px !important;
+  padding: 6px 12px !important;
+  gap: 6px !important;
+  background: var(--ai-p1-header) !important;
+  backdrop-filter: blur(14px) saturate(120%);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  border-bottom: 1px solid var(--ai-p1-line) !important;
+  box-shadow: none !important;
+}
+
+#aiChatRoot .ai-chat-header-title {
+  gap: 6px !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+#aiChatRoot .ai-chat-header-title b {
+  font-size: 14.5px !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.01em;
+}
+
+#aiChatRoot .ai-chat-header-cat {
+  width: 20px !important;
+  height: 20px !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+#aiChatRoot .ai-chat-back,
+#aiChatRoot .ai-chat-hist-btn,
+#aiChatRoot .ai-chat-new-btn,
+#aiChatRoot .ai-chat-more-btn,
+#aiChatRoot .ai-study-toggle,
+#aiChatRoot .ai-deep-think-toggle {
+  border-radius: 10px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--ai-p1-ink-2) !important;
+  box-shadow: none !important;
+}
+
+#aiChatRoot .ai-chat-back:hover,
+#aiChatRoot .ai-chat-hist-btn:hover,
+#aiChatRoot .ai-chat-new-btn:hover,
+#aiChatRoot .ai-chat-more-btn:hover,
+#aiChatRoot .ai-study-toggle:hover,
+#aiChatRoot .ai-deep-think-toggle:hover {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+#aiChatRoot .ai-study-toggle[aria-pressed="true"],
+#aiChatRoot .ai-deep-think-toggle.on {
+  background: var(--ai-p1-acc-soft) !important;
+  color: var(--ai-p1-acc) !important;
+  font-weight: 600 !important;
+}
+
+/* 2. 消息流：用户轻气泡 + AI 去气泡全宽阅读流 */
+#aiChatRoot .ai-chat-messages {
+  background: transparent !important;
+}
+
+@media (min-width: 820px) {
+  #aiChatRoot .ai-chat-messages > .ai-msg,
+  #aiChatRoot .ai-chat-messages > .ai-empty-state,
+  #aiChatRoot .ai-chat-messages > .ai-search-status {
+    width: 100%;
+    max-width: 760px;
+    margin-left: auto !important;
+    margin-right: auto !important;
+  }
+}
+
+#aiChatRoot .ai-msg.user .ai-msg-bubble {
+  background: var(--ai-p1-me-bg) !important;
+  color: var(--ai-p1-me-ink) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  border-radius: 18px 18px 6px 18px !important;
+  box-shadow: none !important;
+  padding: 10px 14px !important;
+  line-height: 1.55 !important;
+}
+
+#aiChatRoot .ai-msg.assistant .ai-msg-bubble {
+  color: var(--ai-p1-ink) !important;
+  line-height: 1.68 !important;
+}
+
+#aiChatRoot .ai-msg.assistant .ai-msg-bubble pre {
+  background: var(--ai-p1-soft) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  border-radius: 12px !important;
+}
+
+#aiChatRoot .ai-msg.assistant .ai-msg-bubble table {
+  border-collapse: collapse;
+  border: 1px solid var(--ai-p1-line);
+}
+
+/* 3. 底部胶囊输入栏（保留毛玻璃并保留右侧 48px 上下文环预留区） */
+#aiChatRoot .ai-chat-input-bar {
+  background: var(--ai-p1-header) !important;
+  border-top: 1px solid var(--ai-p1-line) !important;
+  box-shadow: none !important;
+  padding-top: 8px !important;
+  padding-bottom: max(10px, env(safe-area-inset-bottom)) !important;
+}
+
+#aiChatRoot .ai-chat-input-bar::before {
+  display: none !important;
+}
+
+@media (min-width: 820px) {
+  #aiChatRoot .ai-chat-input-bar {
+    padding-left: max(16px, calc((100% - 760px) / 2)) !important;
+    padding-right: max(16px, calc((100% - 760px) / 2)) !important;
+  }
+}
+
+#aiChatRoot .ai-chat-input {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  border-radius: 22px !important;
+  padding-top: 9px !important;
+  padding-bottom: 9px !important;
+  padding-left: 14px !important;
+  box-shadow: none !important;
+}
+
+#aiChatRoot .ai-chat-input:focus {
+  background: var(--ai-p1-elev) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+#aiChatRoot .ai-chat-input::placeholder {
+  color: var(--ai-p1-mute) !important;
+}
+
+#aiChatRoot .ai-plus-btn,
+#aiChatRoot .ai-chat-voice {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink-2) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  border-radius: 50% !important;
+  box-shadow: none !important;
+}
+
+#aiChatRoot .ai-plus-btn:hover,
+#aiChatRoot .ai-chat-voice:hover {
+  background: var(--ai-p1-hover) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+#aiChatRoot .ai-chat-send {
+  background: var(--ai-p1-acc) !important;
+  color: var(--ai-p1-acc-ink) !important;
+  border: 0 !important;
+  border-radius: 99px !important;
+  box-shadow: none !important;
+}
+
+#aiChatRoot .ai-chat-send:disabled {
+  opacity: 0.36 !important;
+}
+
+#aiChatRoot .ai-chat-pause {
+  background: #ef4444 !important;
+  color: #ffffff !important;
+  border: 0 !important;
+  border-radius: 99px !important;
+  box-shadow: none !important;
+}
+
+/* 4. + 对话工具面板与双窗口额度卡 */
+#aiChatRoot .ai-plus-panel-shell {
+  background: var(--ai-p1-elev) !important;
+  border: 1px solid var(--ai-p1-line-strong) !important;
+  border-radius: 20px !important;
+  box-shadow: var(--ai-p1-shadow) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+#aiChatRoot .ai-plus-panel-shell::before,
+#aiChatRoot .ai-plus-panel-shell::after {
+  display: none !important;
+}
+
+#aiChatRoot .ai-quota-card {
+  background: var(--ai-p1-soft) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+}
+
+#aiChatRoot .ai-quota-bar {
+  background: var(--ai-p1-line) !important;
+  border-radius: 99px !important;
+}
+
+#aiChatRoot .ai-quota-bar i {
+  background: var(--ai-p1-acc) !important;
+  border-radius: 99px !important;
+}
+
+#aiChatRoot .ai-panel-group {
+  background: var(--ai-p1-bg) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  border-radius: 14px !important;
+  overflow: hidden;
+  box-shadow: none !important;
+}
+
+#aiChatRoot .ai-panel-row {
+  color: var(--ai-p1-ink) !important;
+  border-top: 1px solid var(--ai-p1-line) !important;
+}
+
+#aiChatRoot .ai-panel-row:first-child {
+  border-top: 0 !important;
+}
+
+#aiChatRoot .ai-panel-row:hover {
+  background: var(--ai-p1-soft) !important;
+}
+
+#aiChatRoot .ai-network-rail {
+  background: var(--ai-p1-soft) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  border-radius: 10px !important;
+}
+
+/* 5. 历史会话列表 */
+#aiChatRoot .ai-conversation-list {
+  background: var(--ai-p1-bg) !important;
+  color: var(--ai-p1-ink) !important;
+}
+/* [PHASE-1-REDESIGN-END] */
