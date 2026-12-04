@@ -15719,32 +15719,6 @@ function showChatMessages() {
     });
     head.appendChild(closeBtn);
     card.appendChild(head);
-    // ★ Phase-3 左侧抽屉：点击遮罩关闭 + 快捷入口（新对话 / 后台任务）
-    shell.addEventListener('click', function(ev) {
-      if (ev.target !== shell) return;
-      var histBtnNow = document.querySelector('.ai-chat-hist-btn');
-      var newBtnNow = document.querySelector('.ai-chat-new-btn');
-      hideConversationListPage();
-      if (histBtnNow) syncAiHeaderButtons(histBtnNow, newBtnNow);
-    });
-    var drawerNav = el('div', { class: 'ai-drawer-quick-nav' });
-    var drawerNewBtn = el('button', { type: 'button', class: 'ai-drawer-nav-btn' });
-    drawerNewBtn.innerHTML = '<span class="ai-drawer-nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span>新对话</span>';
-    drawerNewBtn.addEventListener('click', function() {
-      hideConversationListPage();
-      var nb = root.querySelector('.ai-chat-new-btn');
-      if (nb) nb.click();
-    });
-    var drawerTaskBtn = el('button', { type: 'button', class: 'ai-drawer-nav-btn' });
-    drawerTaskBtn.innerHTML = '<span class="ai-drawer-nav-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg></span><span>后台任务</span><span class="ai-drawer-nav-badge">定时任务</span>';
-    drawerTaskBtn.addEventListener('click', function() {
-      hideConversationListPage();
-      var autoRow = root.querySelector('#aiPlusPanelShell [data-action="automation"]');
-      if (autoRow) autoRow.click();
-    });
-    drawerNav.appendChild(drawerNewBtn);
-    drawerNav.appendChild(drawerTaskBtn);
-    card.appendChild(drawerNav);
     // 把会话列表与提示栏移入浮层卡片（保留原引用，逻辑不变）
     var infoBar = document.getElementById('aiChatHistoryInfo');
     if (infoBar) card.appendChild(infoBar);
@@ -15758,16 +15732,15 @@ function showChatMessages() {
       shell._historyFeatures=history;card.appendChild(history.root);
     }
     card.appendChild(S.conversationsEl);
-    var drawerFoot = el('div', { class: 'ai-drawer-footer' });
-    drawerFoot.innerHTML = '<span class="ai-drawer-av" id="aiDrawerAv">我</span><div class="ai-drawer-acct"><div class="ai-drawer-name" id="aiDrawerName">我的账号</div><div class="ai-drawer-plan" id="aiDrawerPlan">Free 套餐</div></div>';
-    card.appendChild(drawerFoot);
     shell.appendChild(card);
     root.appendChild(shell);
     return shell;
   }
 
   function openConversationListPage() {
+    if (S.messagesEl) S.messagesEl.style.display = 'none';
     var inputBar = document.getElementById('aiChatInputBar');
+    if (inputBar) inputBar.style.display = 'none';
     var infoBar = document.getElementById('aiChatHistoryInfo');
     if (infoBar) infoBar.style.display = '';
     if (S.conversationsEl) {
@@ -15776,15 +15749,6 @@ function showChatMessages() {
       renderConversationListStyled(S.conversationsEl);
     }
     var shell = ensureConversationPageShell();
-    if (shell) {
-      var uname = readUserName() || '游客';
-      var avEl = shell.querySelector('#aiDrawerAv');
-      var nmEl = shell.querySelector('#aiDrawerName');
-      var plEl = shell.querySelector('#aiDrawerPlan');
-      if (avEl) avEl.textContent = uname.slice(0, 1);
-      if (nmEl) nmEl.textContent = uname;
-      if (plEl) plEl.textContent = (S.quota && S.quota.is_pro) ? 'Pro 套餐' : 'Free 套餐';
-    }
     if(shell&&shell._historyFeatures)shell._historyFeatures.reset();
     if (shell && shell.__closeTimer) { clearTimeout(shell.__closeTimer); shell.__closeTimer = null; }
     if (shell) { shell.classList.remove('is-leaving'); shell.inert = false; shell.removeAttribute('aria-hidden'); }
@@ -16256,7 +16220,6 @@ function showChatMessages() {
   function renderAiRoot() {
     var old = document.getElementById('aiChatRoot');
     if (old) {
-      if (typeof S._closeMoreMenu === 'function') { try { S._closeMoreMenu(false); } catch (eOldMore) {} }
       if (S.statusTimer) { try { clearInterval(S.statusTimer); } catch (e) {} S.statusTimer = null; }
       try { old.remove(); } catch (e) {}
     }
@@ -16576,7 +16539,6 @@ function showChatMessages() {
       moreBtn.setAttribute('aria-expanded', 'false');
       if (restoreFocus && moreBtn.isConnected) { try { moreBtn.focus(); } catch (eMoreFocus) {} }
     }
-    S._closeMoreMenu = closeMoreMenu;
     function openMoreMenu() {
       moreMenu.style.top = (header.offsetTop + header.offsetHeight + 6) + 'px';
       moreMenu.hidden = false;
@@ -16780,7 +16742,7 @@ function showChatMessages() {
     }
     // 模型 / 思考行：视觉层 + 透明 select 全行热区
     panelShell.innerHTML =
-      '<div class="ai-plus-panel-content"><div class="ai-sheet-grab" aria-hidden="true"></div>' +
+      '<div class="ai-plus-panel-content">' +
         '<div class="ai-menu-heading"><span>对话工具</span><button type="button" class="ai-menu-close" data-action="close-panel" aria-label="关闭更多选项"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>' +
         '<div class="ai-panel-page is-active" id="aiPanelPrimary" data-page="primary">' +
           '<div class="ai-quota-card is-loading" id="aiQuotaCard" role="status" aria-live="polite">' +
@@ -17234,7 +17196,7 @@ function showChatMessages() {
           if (_lwf) { _lwf.style.width = '0%'; _lwf.classList.remove('is-warn', 'is-danger', 'has-usage'); }
         }
         updateSearchStatus();
-        if (!S._quotaFetchFailed && !S._quotaInflight) { try { fetchAiQuota(false); } catch (eQuotaRetry) {} }
+        try { fetchAiQuota(false); } catch (eQuotaRetry) {}
         return;
       }
       if (card) card.classList.remove('is-loading');
@@ -17593,13 +17555,12 @@ function showChatMessages() {
       updateModelUI();
       updateThinkUI();
       updateSearchStatus();
-      fetchAiQuota(true);
       renderQuotaUI(true);
+      fetchAiQuota(true);
       var btnRect = positionPanel();
       panelShell.style.pointerEvents = '';
       panelShell.classList.remove('is-closing');
       panelShell.classList.add('is-opening', 'open');
-      if (plusScrim) plusScrim.classList.add('open');
       panelShell.inert = false;
       panelShell.setAttribute('aria-hidden', 'false');
       plusBtn.classList.add('active');
@@ -17626,7 +17587,6 @@ function showChatMessages() {
       closeSelectPopup();
       panelClosing = true;
       panelOpen = false;
-      if (plusScrim) plusScrim.classList.remove('open');
       panelShell.inert = true;
       panelShell.style.pointerEvents = 'none';
       panelShell.setAttribute('aria-hidden', 'true');
@@ -18605,7 +18565,6 @@ function showChatMessages() {
       window.visualViewport.addEventListener('scroll', positionSelectPopup, { signal: panelAbortController.signal, passive: true });
     }
 
-    panelAbortController.signal.addEventListener('abort', function() { closeMoreMenu(false); }, { once: true });
     S._panelAbortController = panelAbortController;
     S._panelCleanup = function() {
       closeSelectPopup(true);
@@ -18730,7 +18689,6 @@ function showChatMessages() {
         input.style.height = 'auto';
         input.style.height = Math.min(input.scrollHeight, 120) + 'px';
       } catch (e) {}
-      if (typeof syncComposerDraft === 'function') syncComposerDraft();
       updateInputMetrics();
     }
 
@@ -18994,32 +18952,21 @@ function showChatMessages() {
     });
     bindAiComposerPasteDrop([inputBar, input], acceptAiChatFiles);
 
+    inputBar.appendChild(plusWrap);
     inputBar.appendChild(fileBtn);
     inputBar.appendChild(fileInput);
     inputBar.appendChild(filePreview);
-    var composerPill = el('div', { class: 'ai-composer-pill' });
-    composerPill.appendChild(plusWrap);
     var composerField = el('div',{class:'ai-chat-input-field'});
     composerField.append(input,capacity);
-    composerPill.appendChild(composerField);
-    composerPill.appendChild(voiceBtn);
-    composerPill.appendChild(sendBtn);
-    composerPill.appendChild(pauseBtn);
-    inputBar.appendChild(composerPill);
+    inputBar.appendChild(composerField);
+    inputBar.appendChild(voiceBtn);
+    inputBar.appendChild(sendBtn);
+    inputBar.appendChild(pauseBtn);
     inputBar.appendChild(voiceStatus);
-    function syncComposerDraft() {
-      var has = !!(String(input.value || '').trim() || (_aiChatFiles && _aiChatFiles.length));
-      composerPill.classList.toggle('has-draft', has);
-    }
-    input.addEventListener('input', syncComposerDraft);
-    syncComposerDraft();
     root.appendChild(inputBar);
     // ★ 2026-12-03 掉帧根因修复：把 + 菜单挂到 root 下（脱离 .ai-chat-input-bar 的
     //   backdrop-filter: blur(32px) saturate(190%) 合成层），在完全保留输入栏毛玻璃的前提下，
     //   避免菜单开合缩放时每帧迫使父层毛玻璃重采样。
-    var plusScrim = el('div', { class: 'ai-plus-scrim', 'aria-hidden': 'true' });
-    plusScrim.addEventListener('click', function() { closePanel(false); });
-    root.appendChild(plusScrim);
     root.appendChild(panelShell);
 
     S.resizeTimer = setTimeout(autoresize, 0);
@@ -19042,7 +18989,6 @@ function showChatMessages() {
   // Detach the AI surface for a Dock tab switch without aborting the stream.
   // The request, renderer and DOM stay alive; only visibility changes.
   function hideAiChatForTabSwitch() {
-    if (typeof S._closeMoreMenu === 'function') { try { S._closeMoreMenu(false); } catch (eCloseMore) {} }
     if (S._voiceConversation) { try { S._voiceConversation.setEnabled(false); } catch (_) {} }
     try { closeCopyMenu(); } catch (_) {}
     try { closeAiOwnedModals(); } catch (_) {}

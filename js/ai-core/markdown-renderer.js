@@ -297,7 +297,7 @@
     s = s.replace(/\*\*([^*]+)\*\*/g, function (_, t) { return stashInline('<strong>' + _escapeHtml(t) + '</strong>'); });
     s = s.replace(/__([^_]+)__/g, function (_, t) { return stashInline('<strong>' + _escapeHtml(t) + '</strong>'); });
     s = s.replace(/\*([^*]+)\*/g, function (_, t) { return stashInline('<em>' + _escapeHtml(t) + '</em>'); });
-    s = s.replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, function (_, pre, t) { return pre + stashInline('<em>' + _escapeHtml(t) + '</em>'); });
+    s = s.replace(/_([^_]+)_/g, function (_, t) { return stashInline('<em>' + _escapeHtml(t) + '</em>'); });
 
 
     // 7. Tables: | col1 | col2 |
