@@ -9237,21 +9237,20 @@ html[data-xtj-motion=off] .ai-task-step.is-in_progress .ai-task-step-dot { anima
 html[data-xtj-motion=off] .ai-task-board-bar > i { transition: none; }
 
 /* ==========================================================================
-   [PHASE-1-REDESIGN-START] 小猫 AI 第一阶段视觉与布局改版（极简中性风）
-   说明：仅作用于 #panelAiChat.ai-secondary-panel #aiChatRoot，不改动 js/ai-agent.js；
-         1) 权重严格高于 ui-shell.css 与 ai-assistant-features.css，与加载顺序无关；
-         2) 保留输入框右侧 48px 上下文环预留区、+ 菜单 contain 性能隔离；
-         3) 保留语音录音态 (.listening)、额度预警态 (.is-warn/.is-danger) 与 Pro 徽章色。
+   [PHASE-1-REDESIGN-START] 小猫 AI 第一阶段视觉与布局改版（极简中性风 · 10路审计收口版）
+   说明：仅作用于 #panelAiChat.ai-secondary-panel #aiChatRoot 及挂载于 body 的附属弹层，
+         不改动 js/ai-agent.js；如需回退，直接 git revert 回 45c527a 即可 100% 还原。
    ========================================================================== */
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root {
   --ai-p1-bg: #ffffff;
   --ai-p1-elev: #ffffff;
   --ai-p1-soft: #f4f4f5;
   --ai-p1-hover: #eceef0;
-  --ai-p1-header: rgba(255, 255, 255, 0.92);
+  --ai-p1-header: rgba(255, 255, 255, 0.94);
   --ai-p1-ink: #18181b;
   --ai-p1-ink-2: #3f3f46;
-  --ai-p1-mute: #71717a;
+  --ai-p1-mute: #63636e;
+  --ai-p1-link: #2563eb;
   --ai-p1-line: rgba(24, 24, 27, 0.09);
   --ai-p1-line-strong: rgba(24, 24, 27, 0.16);
   --ai-p1-me-bg: #f4f4f5;
@@ -9289,7 +9288,8 @@ html[data-theme="dark"] body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat
   --ai-p1-header: rgba(17, 17, 19, 0.94);
   --ai-p1-ink: #f4f4f5;
   --ai-p1-ink-2: #d4d4d8;
-  --ai-p1-mute: #8e8e98;
+  --ai-p1-mute: #94949e;
+  --ai-p1-link: #93c5fd;
   --ai-p1-line: rgba(255, 255, 255, 0.09);
   --ai-p1-line-strong: rgba(255, 255, 255, 0.16);
   --ai-p1-me-bg: #242429;
@@ -9324,14 +9324,31 @@ html[data-theme="dark"] body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat
   --ai-p1-acc-soft: rgba(76, 192, 143, 0.15);
 }
 
-/* 1. 紧凑顶栏与更多菜单 */
+/* ---------------- 1. 紧凑顶栏与更多菜单（含窄屏防溢出、iOS PWA 顶部安全区、去除残余圆角框） ---------------- */
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-header {
   min-height: 50px !important;
-  padding: 6px 12px !important;
-  gap: 6px !important;
+  padding: max(6px, env(safe-area-inset-top, 0px)) 6px 6px !important;
+  gap: 3px !important;
   background: var(--ai-p1-header) !important;
+  border: 0 !important;
   border-bottom: 1px solid var(--ai-p1-line) !important;
+  border-radius: 0 !important;
   box-shadow: none !important;
+}
+
+@media (min-width: 768px) {
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-header {
+    padding: 6px 12px !important;
+    gap: 6px !important;
+  }
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-header::before,
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-header::after,
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar::before,
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar::after {
+  display: none !important;
+  content: none !important;
 }
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-chat-header-title {
@@ -9348,6 +9365,9 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-chat-head
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-chat-header-cat {
   width: 20px !important;
   height: 20px !important;
+  flex: 0 0 20px !important;
+  background: transparent !important;
+  border-radius: 0 !important;
   color: var(--ai-p1-ink) !important;
 }
 
@@ -9359,15 +9379,26 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-chat-
   box-shadow: none !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-chat-back, .ai-chat-hist-btn, .ai-chat-new-btn, .ai-chat-more-btn, .ai-study-toggle, .ai-deep-think-toggle):hover {
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-chat-back, .ai-chat-hist-btn, .ai-chat-new-btn, .ai-chat-more-btn, .ai-study-toggle, .ai-deep-think-toggle):not(.disabled):not(:disabled):hover {
   background: var(--ai-p1-soft) !important;
   color: var(--ai-p1-ink) !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-study-toggle[aria-pressed="true"], .ai-deep-think-toggle.on) {
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-study-toggle[aria-pressed="true"], .ai-deep-think-toggle.on):not(.disabled) {
   background: var(--ai-p1-acc-soft) !important;
   color: var(--ai-p1-acc) !important;
   font-weight: 600 !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-deep-think-toggle.disabled {
+  opacity: 0.45 !important;
+  color: var(--ai-p1-mute) !important;
+  cursor: not-allowed !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-chat-back, .ai-chat-hist-btn, .ai-chat-new-btn, .ai-chat-more-btn, .ai-study-toggle, .ai-deep-think-toggle, .ai-chat-send, .ai-chat-pause, .ai-chat-voice):focus-visible {
+  outline: 2px solid var(--ai-p1-line-strong) !important;
+  outline-offset: 2px;
 }
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-more-menu {
@@ -9376,7 +9407,7 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-mo
   box-shadow: var(--ai-p1-shadow) !important;
 }
 
-/* 2. 消息流：用户轻气泡 + AI 去气泡全宽阅读流 */
+/* ---------------- 2. 消息流与富内容（修复用户气泡子元素色、表格圆角、链接/思考/生图/画布深浅对比度） ---------------- */
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-chat-messages {
   background: transparent !important;
 }
@@ -9392,24 +9423,176 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.user 
   line-height: 1.55 !important;
 }
 
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.user .ai-msg-bubble * {
+  color: inherit !important;
+}
+
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.assistant .ai-msg-bubble {
   color: var(--ai-p1-ink) !important;
   line-height: 1.68 !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.assistant .ai-msg-bubble pre {
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg-bubble a {
+  color: var(--ai-p1-link) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg-bubble a.ai-source-link {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink-2) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg-bubble a.ai-source-link:hover {
+  background: var(--ai-p1-hover) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg-bubble pre {
   background: var(--ai-p1-soft) !important;
   color: var(--ai-p1-ink) !important;
   border: 1px solid var(--ai-p1-line) !important;
   border-radius: 12px !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.assistant .ai-msg-bubble table {
-  border-collapse: collapse;
-  border: 1px solid var(--ai-p1-line);
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.user .ai-msg-bubble pre {
+  background: var(--ai-p1-elev) !important;
 }
 
-/* 3. 底部胶囊输入栏（保留右侧 48px 上下文环预留区与语音录音红态） */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.assistant .ai-msg-bubble table {
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.assistant .ai-msg-bubble th {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.assistant .ai-msg-bubble :is(th, td) {
+  border-bottom-color: var(--ai-p1-line) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.assistant .ai-msg-bubble blockquote {
+  border-left-color: var(--ai-p1-line-strong) !important;
+  color: var(--ai-p1-ink-2) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg.assistant .ai-msg-bubble hr {
+  border: 0;
+  border-top: 1px solid var(--ai-p1-line);
+  margin: 12px 0;
+}
+
+/* 思考过程面板：修复深色被 4024 行 !important 压成 3.34:1 的问题 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-thinking .ai-thinking-toggle {
+  color: var(--ai-p1-mute) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-thinking .ai-thinking-toggle:hover {
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-thinking .ai-thinking-caret {
+  color: var(--ai-p1-mute) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-thinking .ai-thinking-body {
+  color: var(--ai-p1-ink-2) !important;
+}
+
+/* 消息操作栏（复制/重试） */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg-actions .ai-msg-act {
+  background: var(--ai-p1-soft) !important;
+  border-color: var(--ai-p1-line) !important;
+  color: var(--ai-p1-ink-2) !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg-actions .ai-msg-act-regen {
+  color: var(--ai-p1-ink) !important;
+  font-weight: 600 !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-msg-actions .ai-msg-act:is(:hover, :focus-visible) {
+  background: var(--ai-p1-hover) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+/* 生图气泡：修复深色零适配导致的 3.33:1 绿标题与刺眼白按钮 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-genimg-card-head {
+  color: var(--ai-p1-ink-2) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-genimg-card-img {
+  border: 1px solid var(--ai-p1-line) !important;
+  box-shadow: var(--ai-p1-shadow) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-genimg-dl, .ai-genimg-copy, .ai-genimg-regen) {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink) !important;
+  border: 1px solid var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-genimg-dl, .ai-genimg-copy, .ai-genimg-regen):hover {
+  background: var(--ai-p1-hover) !important;
+}
+
+/* 任务看板、交互画布、追问与回到底部按钮中性化 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-task-board, .ai-artifact-card) {
+  background: var(--ai-p1-soft) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-task-board-goal, .ai-task-step-title, .ai-artifact-md-stage) {
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-task-board-summary, .ai-task-step-detail, .ai-artifact-desc) {
+  color: var(--ai-p1-mute) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-artifact-btn, .ai-task-board-toggle) {
+  background: var(--ai-p1-elev) !important;
+  color: var(--ai-p1-ink-2) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-artifact-btn.is-active {
+  background: var(--ai-p1-acc) !important;
+  border-color: var(--ai-p1-acc) !important;
+  color: var(--ai-p1-acc-ink) !important;
+}
+
+html[data-theme="dark"] body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-artifact-stage, .ai-artifact-svg-stage, .ai-artifact-md-stage) {
+  background: var(--ai-p1-elev) !important;
+  border-color: var(--ai-p1-line) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root button.ai-followup {
+  color: var(--ai-p1-ink) !important;
+  border-bottom-color: var(--ai-p1-line) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root button.ai-followup:hover {
+  background: var(--ai-p1-soft) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-new-content {
+  background: var(--ai-p1-elev) !important;
+  color: var(--ai-p1-ink) !important;
+  border: 1px solid var(--ai-p1-line-strong) !important;
+  box-shadow: var(--ai-p1-shadow) !important;
+}
+
+/* ---------------- 3. 底部胶囊输入栏（含 iOS 软键盘安全区修复、+ 活跃态、语音态、附件预览与音色控件） ---------------- */
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar {
   background: var(--ai-p1-header) !important;
   border-top: 1px solid var(--ai-p1-line) !important;
@@ -9418,8 +9601,16 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-in
   padding-bottom: max(10px, env(safe-area-inset-bottom)) !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar::before {
-  display: none !important;
+/* 恢复 iOS 软键盘弹起时的底部安全区归零修复，避免多出 34px 死区 */
+html.xtj-ios-viewport.xtj-keyboard-open body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar {
+  padding-bottom: 8px !important;
+}
+
+/* 移动端 dock 模式下外层 .ai-chat-root 已含安全区，避免底部双重叠加 */
+@media (max-width: 767.98px) {
+  html:not(.xtj-keyboard-open) body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root.ai-chat-dock > .ai-chat-input-bar {
+    padding-bottom: 10px !important;
+  }
 }
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-chat-input {
@@ -9442,7 +9633,11 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-in
   color: var(--ai-p1-mute) !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar :is(.ai-plus-btn, .ai-chat-voice:not(.listening)) {
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-chat-input::-webkit-scrollbar-thumb {
+  background: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar :is(.ai-plus-btn:not(.active):not(.ws-on), .ai-chat-voice:not(.listening)) {
   background: var(--ai-p1-soft) !important;
   color: var(--ai-p1-ink-2) !important;
   border: 1px solid var(--ai-p1-line) !important;
@@ -9450,9 +9645,24 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-in
   box-shadow: none !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar :is(.ai-plus-btn, .ai-chat-voice:not(.listening)):hover {
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar :is(.ai-plus-btn:not(.active):not(.ws-on), .ai-chat-voice:not(.listening)):hover {
   background: var(--ai-p1-hover) !important;
   color: var(--ai-p1-ink) !important;
+}
+
+/* 恢复 + 按钮展开态与全网深搜高亮态 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-plus-btn:is(.active, .ws-on),
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-plus-wrap.is-open .ai-plus-btn {
+  background: var(--ai-p1-acc) !important;
+  color: var(--ai-p1-acc-ink) !important;
+  border: 1px solid var(--ai-p1-acc) !important;
+  border-radius: 50% !important;
+  box-shadow: none !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-plus-btn:is(.active, :focus-visible)::after,
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-plus-wrap.is-open .ai-plus-btn::after {
+  box-shadow: 0 0 0 3px var(--ai-p1-acc-soft) !important;
 }
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-chat-voice.listening {
@@ -9481,19 +9691,61 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-in
   color: var(--ai-p1-acc-ink) !important;
 }
 
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-chat-send:not(:disabled):hover {
+  opacity: 0.88;
+}
+
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-chat-send:disabled {
   opacity: 0.36 !important;
 }
 
+/* 停止按钮改为 #dc2626 达到 WCAG AA 4.83:1 */
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-chat-pause {
-  background: #ef4444 !important;
+  background: #dc2626 !important;
   color: #ffffff !important;
   border: 0 !important;
   border-radius: 99px !important;
   box-shadow: none !important;
 }
 
-/* 4. + 对话工具面板与双窗口额度卡（完整去绿底绿字，保留警告/危险/Pro 语义色） */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-chat-pause:hover {
+  background: #b91c1c !important;
+}
+
+/* 附件预览区与语音状态栏中性化 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiChatInputBar > .ai-chat-file-preview {
+  background: var(--ai-p1-soft) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  border-radius: 12px !important;
+  color: var(--ai-p1-ink-2) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiChatInputBar > .ai-chat-file-preview .ai-file-remove {
+  background: var(--ai-p1-hover) !important;
+  color: var(--ai-p1-ink-2) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiChatInputBar > .ai-chat-file-preview .ai-file-remove:hover {
+  background: rgba(220, 38, 38, 0.14) !important;
+  color: #dc2626 !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiChatInputBar > .ai-voice-status {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink-2) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiChatInputBar .ai-voice-voice-select {
+  background: var(--ai-p1-elev);
+  color: var(--ai-p1-ink);
+  border: 1px solid var(--ai-p1-line-strong);
+  border-radius: 8px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+/* ---------------- 4. + 对话工具面板与双窗口额度卡（修复卡片间距/圆角/滑块偏移/交互态返绿） ---------------- */
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell.ai-plus-panel-shell {
   background: var(--ai-p1-elev) !important;
   border: 1px solid var(--ai-p1-line-strong) !important;
@@ -9510,6 +9762,10 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelS
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-menu-heading svg {
   stroke: var(--ai-p1-mute) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-menu-close:hover {
+  background: var(--ai-p1-soft) !important;
 }
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-quota-card {
@@ -9557,19 +9813,26 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelS
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-panel-group + .ai-panel-group {
   border-top-color: var(--ai-p1-line) !important;
+  padding-top: 0 !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-panel-row {
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell button.ai-panel-row {
   color: var(--ai-p1-ink) !important;
   border-top: 1px solid var(--ai-p1-line) !important;
+  border-radius: 0 !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-panel-row:first-child {
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell button.ai-panel-row:first-child {
   border-top: 0 !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-panel-row:hover {
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell button.ai-panel-row:is(:hover, :focus-visible) {
   background: var(--ai-p1-soft) !important;
+  outline-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell button.ai-panel-row:active {
+  background: var(--ai-p1-hover) !important;
 }
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-panel-row-icon {
@@ -9585,10 +9848,16 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelS
   color: var(--ai-p1-mute) !important;
 }
 
+/* 无边框保持 .ai-network-indicator 的 JS 偏移零误差 */
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-network-rail {
   background: var(--ai-p1-soft) !important;
-  border: 1px solid var(--ai-p1-line) !important;
-  border-radius: 10px !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-network-indicator {
+  background: var(--ai-p1-elev) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
 }
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-network-rail button {
@@ -9600,9 +9869,104 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelS
   font-weight: 600 !important;
 }
 
-/* 5. 历史会话列表 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-network-rail button:focus-visible {
+  outline-color: var(--ai-p1-line-strong) !important;
+}
+
+/* ---------------- 5. 历史抽屉外壳、条目与删除悬停态（消除深色上下双色断层与低对比度灰字） ---------------- */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-page-card {
+  background: var(--ai-p1-elev) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-page-head {
+  border-bottom-color: var(--ai-p1-line) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-page-title {
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-page-close {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink-2) !important;
+  border-color: var(--ai-p1-line) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-page-close:hover {
+  background: var(--ai-p1-hover) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conversation-list {
   background: var(--ai-p1-bg) !important;
   color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-item {
+  background: var(--ai-p1-soft) !important;
+  border-color: var(--ai-p1-line) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-item.active {
+  background: var(--ai-p1-acc-soft) !important;
+  background-image: none !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-no-history, .ai-conv-group-title, .ai-conv-time, .ai-conv-meta) {
+  color: var(--ai-p1-mute) !important;
+  opacity: 1 !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-meta .ai-conv-del:hover {
+  background: rgba(220, 38, 38, 0.12) !important;
+  color: #dc2626 !important;
+}
+
+/* ---------------- 6. 挂载于 body 的模型/思考二级弹层（.ai-select-pop）与上下文弹窗（.ai-context-popup） ---------------- */
+html body > .ai-select-pop,
+html body > .ai-context-popup {
+  background: #ffffff !important;
+  color: #18181b !important;
+  border-color: rgba(24, 24, 27, 0.14) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12) !important;
+}
+
+html[data-theme="dark"] body > .ai-select-pop,
+html[data-theme="dark"] body > .ai-context-popup {
+  background: #18181b !important;
+  color: #f4f4f5 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48) !important;
+}
+
+html body > .ai-select-pop .ai-select-opt.is-selected {
+  background: rgba(24, 24, 27, 0.08) !important;
+  color: #18181b !important;
+}
+
+html[data-theme="dark"] body > .ai-select-pop .ai-select-opt.is-selected {
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: #f4f4f5 !important;
+}
+
+html body > .ai-select-pop .ai-thinking-rail {
+  background: #f4f4f5 !important;
+}
+
+html[data-theme="dark"] body > .ai-select-pop .ai-thinking-rail {
+  background: #27272b !important;
+}
+
+html body > .ai-select-pop .ai-thinking-indicator {
+  background: #ffffff !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10) !important;
+}
+
+html[data-theme="dark"] body > .ai-select-pop .ai-thinking-indicator {
+  background: #3f3f46 !important;
 }
 /* [PHASE-1-REDESIGN-END] */
