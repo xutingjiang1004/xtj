@@ -16220,6 +16220,7 @@ function showChatMessages() {
   function renderAiRoot() {
     var old = document.getElementById('aiChatRoot');
     if (old) {
+      if (typeof S._closeMoreMenu === 'function') { try { S._closeMoreMenu(false); } catch (eOldMore) {} }
       if (S.statusTimer) { try { clearInterval(S.statusTimer); } catch (e) {} S.statusTimer = null; }
       try { old.remove(); } catch (e) {}
     }

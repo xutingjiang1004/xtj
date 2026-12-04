@@ -10014,9 +10014,8 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-context-c
 }
 /* [PHASE-1-REDESIGN-END] */
 
-
 /* ==========================================================================
-   [PHASE-2-REDESIGN-START] 小猫 AI 第二阶段视觉统一（学习模式 / 深入研究页 / 窄屏防折行 / 弹窗收口）
+   [PHASE-2-REDESIGN-START] 小猫 AI 第二阶段视觉统一（已核验全部真实 DOM 类名与深色权重）
    ========================================================================== */
 
 /* 1. 窄屏流式期移除语音键与停止键叠加的额外左外边距（已有 gap: 8px），避免 360-375px 折行 */
@@ -10053,9 +10052,10 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-conv-
   color: var(--ai-p1-ink) !important;
 }
 
-/* 4. 学习模式空状态与学习资料弹窗全套中性化（含修复暗色桌面 hover 失效） */
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-hero-icon {
+/* 4. 学习模式空状态与学习资料弹窗全套中性化（已修正真实类名 .ai-study-landing-icon 与纯文字 .ai-study-profile-edit） */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-landing-icon {
   background: var(--ai-p1-soft) !important;
+  background-image: none !important;
   color: var(--ai-p1-ink) !important;
   border: 1px solid var(--ai-p1-line) !important;
   box-shadow: none !important;
@@ -10074,16 +10074,34 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-study
   border-color: var(--ai-p1-line-strong) !important;
 }
 
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-profile-edit {
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--ai-p1-ink-2) !important;
+}
+
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-starter-icon {
   background: var(--ai-p1-elev) !important;
   color: var(--ai-p1-ink) !important;
   border: 1px solid var(--ai-p1-line) !important;
 }
 
-html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-study-profile-edit, .ai-msg-act-study-pdf, .ai-study-quick-btn) {
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-study-starter[data-study-starter="photo"], .ai-study-starter[data-study-starter="words"]) .ai-study-starter-icon {
+  background: var(--ai-p1-acc) !important;
+  color: var(--ai-p1-acc-ink) !important;
+  border-color: var(--ai-p1-acc) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-msg-act-study-pdf, .ai-study-quick-btn) {
   background: var(--ai-p1-elev) !important;
   color: var(--ai-p1-ink) !important;
   border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-study-profile-card, .ai-study-starter, .ai-study-leave):focus-visible,
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-sheet-panel :focus-visible {
+  outline: 2px solid var(--ai-p1-line-strong) !important;
+  outline-offset: 2px;
 }
 
 html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-sheet-panel {
@@ -10151,8 +10169,8 @@ html[data-theme="dark"] body .ai-compare-dialog :is(button, select, textarea) {
   border-color: rgba(255, 255, 255, 0.14) !important;
 }
 
-/* 6. 独立深入研究页 (#panelDeepThink) 全套中性化，消除点进深入研究后跳回旧绿页的割裂 */
-html body #panelDeepThink {
+/* 6. 独立深入研究页 (#panelDeepThink.dock-panel) 全套中性化（严格高于 ui-shell.css 深色权重，已核对真实类名） */
+html body #panelDeepThink.dock-panel {
   --dt-p2-bg: #ffffff;
   --dt-p2-elev: #ffffff;
   --dt-p2-soft: #f4f4f5;
@@ -10170,7 +10188,7 @@ html body #panelDeepThink {
   color: var(--dt-p2-ink) !important;
 }
 
-html[data-theme="dark"] body #panelDeepThink {
+html[data-theme="dark"] body #panelDeepThink.dock-panel {
   --dt-p2-bg: #111113;
   --dt-p2-elev: #18181b;
   --dt-p2-soft: #1f1f23;
@@ -10184,7 +10202,13 @@ html[data-theme="dark"] body #panelDeepThink {
   --dt-p2-acc-ink: #09090b;
 }
 
-html body #panelDeepThink .dt-header {
+html body #panelDeepThink.dock-panel .dt-page {
+  background: var(--dt-p2-bg) !important;
+  background-image: none !important;
+}
+
+html body #panelDeepThink.dock-panel .dt-header,
+html[data-theme="dark"] body #panelDeepThink.dock-panel .dt-header {
   background: var(--dt-p2-bg) !important;
   border: 0 !important;
   border-bottom: 1px solid var(--dt-p2-line) !important;
@@ -10192,21 +10216,39 @@ html body #panelDeepThink .dt-header {
   box-shadow: none !important;
 }
 
-html body #panelDeepThink .dt-header button:hover {
-  background: var(--dt-p2-soft) !important;
+html body #panelDeepThink.dock-panel .dt-header .dt-title,
+html body #panelDeepThink.dock-panel .dt-header .dt-back,
+html body #panelDeepThink.dock-panel .dt-header .dt-research-history-btn,
+html body #panelDeepThink.dock-panel .dt-header #dtNewChatBtn,
+html[data-theme="dark"] body #panelDeepThink.dock-panel .dt-header .dt-title,
+html[data-theme="dark"] body #panelDeepThink.dock-panel .dt-header .dt-back,
+html[data-theme="dark"] body #panelDeepThink.dock-panel .dt-header .dt-research-history-btn,
+html[data-theme="dark"] body #panelDeepThink.dock-panel .dt-header #dtNewChatBtn {
+  color: var(--dt-p2-ink) !important;
 }
 
-html body #panelDeepThink .dt-empty-icon {
+html body #panelDeepThink.dock-panel .dt-header button:hover {
+  background-color: var(--dt-p2-soft) !important;
+}
+
+html body #panelDeepThink.dock-panel .dt-empty-icon {
   background: var(--dt-p2-soft) !important;
   color: var(--dt-p2-ink) !important;
 }
 
-html body #panelDeepThink .dt-empty h2,
-html body #panelDeepThink .dt-empty h3 {
+html body #panelDeepThink.dock-panel .dt-empty-title {
   color: var(--dt-p2-ink) !important;
 }
 
-html body #panelDeepThink .dt-msg.user .dt-msg-bubble {
+html body #panelDeepThink.dock-panel .dt-empty-desc {
+  color: var(--dt-p2-mute) !important;
+}
+
+html body #panelDeepThink.dock-panel .dt-msg.user .dt-msg-label {
+  color: var(--dt-p2-mute) !important;
+}
+
+html body #panelDeepThink.dock-panel .dt-msg.user .dt-msg-content {
   background: var(--dt-p2-soft) !important;
   background-image: none !important;
   color: var(--dt-p2-ink) !important;
@@ -10214,7 +10256,7 @@ html body #panelDeepThink .dt-msg.user .dt-msg-bubble {
   box-shadow: none !important;
 }
 
-html body #panelDeepThink #dtMessages .ai-research-card.ai-rc {
+html body #panelDeepThink.dock-panel #dtMessages .ai-research-card.ai-rc {
   --rc-accent: var(--dt-p2-acc);
   --rc-card: var(--dt-p2-soft);
   --rc-border: var(--dt-p2-line-strong);
@@ -10222,35 +10264,43 @@ html body #panelDeepThink #dtMessages .ai-research-card.ai-rc {
   border-color: var(--dt-p2-line-strong) !important;
 }
 
-html body #panelDeepThink .ai-research-board {
+html body #panelDeepThink.dock-panel .ai-research-board {
   background: var(--dt-p2-soft) !important;
   border-color: var(--dt-p2-line-strong) !important;
   color: var(--dt-p2-ink) !important;
 }
 
-html body #panelDeepThink #dtInput {
+html body #panelDeepThink.dock-panel .dt-input-bar {
+  background: var(--dt-p2-bg) !important;
+  border-top: 1px solid var(--dt-p2-line) !important;
+  box-shadow: none !important;
+}
+
+html body #panelDeepThink.dock-panel #dtInput {
   background: var(--dt-p2-soft) !important;
   color: var(--dt-p2-ink) !important;
   border-color: var(--dt-p2-line) !important;
 }
 
-html body #panelDeepThink #dtSendBtn {
+html body #panelDeepThink.dock-panel #dtSendBtn,
+html[data-theme="dark"] body #panelDeepThink.dock-panel #dtSendBtn {
   background: var(--dt-p2-acc) !important;
   background-image: none !important;
   color: var(--dt-p2-acc-ink) !important;
   border: 0 !important;
   border-radius: 99px !important;
+  box-shadow: none !important;
 }
 
-html body #panelDeepThink #dtFileBtn,
-html body #panelDeepThink .dt-research-options-toggle {
+html body #panelDeepThink.dock-panel #dtFileBtn,
+html body #panelDeepThink.dock-panel .dt-research-options-toggle {
   background: var(--dt-p2-soft) !important;
   color: var(--dt-p2-ink-2) !important;
   border-color: var(--dt-p2-line) !important;
 }
 
-html body #panelDeepThink .dt-research-options-pop,
-html body #panelDeepThink .dt-new-content {
+html body #panelDeepThink.dock-panel .dt-research-options-pop,
+html body #panelDeepThink.dock-panel .dt-new-content {
   background: var(--dt-p2-elev) !important;
   color: var(--dt-p2-ink) !important;
   border: 1px solid var(--dt-p2-line-strong) !important;
