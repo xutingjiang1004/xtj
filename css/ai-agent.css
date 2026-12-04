@@ -9246,7 +9246,7 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root {
   --ai-p1-elev: #ffffff;
   --ai-p1-soft: #f4f4f5;
   --ai-p1-hover: #eceef0;
-  --ai-p1-header: rgba(255, 255, 255, 0.94);
+  --ai-p1-header: #ffffff;
   --ai-p1-ink: #18181b;
   --ai-p1-ink-2: #3f3f46;
   --ai-p1-mute: #63636e;
@@ -9285,7 +9285,7 @@ html[data-theme="dark"] body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat
   --ai-p1-elev: #18181b;
   --ai-p1-soft: #1f1f23;
   --ai-p1-hover: #27272b;
-  --ai-p1-header: rgba(17, 17, 19, 0.94);
+  --ai-p1-header: #111113;
   --ai-p1-ink: #f4f4f5;
   --ai-p1-ink-2: #d4d4d8;
   --ai-p1-mute: #94949e;
@@ -9316,7 +9316,7 @@ html[data-theme="dark"] body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat
   --ai-p1-elev: #151b19;
   --ai-p1-soft: #1b2220;
   --ai-p1-hover: #222b28;
-  --ai-p1-header: rgba(15, 19, 18, 0.94);
+  --ai-p1-header: #0f1312;
   --ai-p1-me-bg: #1c3f31;
   --ai-p1-me-ink: #e4f6ee;
   --ai-p1-acc: #4cc08f;
@@ -9968,5 +9968,48 @@ html body > .ai-select-pop .ai-thinking-indicator {
 
 html[data-theme="dark"] body > .ai-select-pop .ai-thinking-indicator {
   background: #3f3f46 !important;
+}
+
+/* ---------------- 7. 实机截图收口：工具时间轴、重试文字链接与上下文容量环中性化 ---------------- */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-rail-beat::before {
+  background: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-rail-mark,
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-rail-live::before {
+  background: var(--ai-p1-ink-2) !important;
+  box-shadow: 0 0 0 2.5px var(--ai-p1-acc-soft) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-rail-sentence {
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-process-rail .ai-tool-step-label {
+  color: var(--ai-p1-ink-2) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-process-rail .ai-tool-step-detail {
+  color: var(--ai-p1-mute) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root button.ai-tool-step-retry {
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root button.ai-tool-step-retry:hover {
+  color: var(--ai-p1-ink-2) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-context-ring-track {
+  stroke: var(--ai-p1-line) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-context-ring-value {
+  stroke: var(--ai-p1-ink-2) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-context-capacity[data-status=compressed] .ai-context-trigger::after {
+  background: var(--ai-p1-acc) !important;
 }
 /* [PHASE-1-REDESIGN-END] */
