@@ -10013,3 +10013,246 @@ html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-context-c
   background: var(--ai-p1-acc) !important;
 }
 /* [PHASE-1-REDESIGN-END] */
+
+
+/* ==========================================================================
+   [PHASE-2-REDESIGN-START] 小猫 AI 第二阶段视觉统一（学习模式 / 深入研究页 / 窄屏防折行 / 弹窗收口）
+   ========================================================================== */
+
+/* 1. 窄屏流式期移除语音键与停止键叠加的额外左外边距（已有 gap: 8px），避免 360-375px 折行 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar :is(.ai-chat-voice, .ai-chat-pause) {
+  margin-left: 0 !important;
+}
+
+/* 2. iPad / 紧凑工作台 (768-1179.98px) 消除右侧残余 1px 绿线 */
+@media (min-width: 768px) and (max-width: 1179.98px) {
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-messages:has(> .ai-search-status, > .ai-tool-status)::before {
+    display: none !important;
+  }
+}
+
+/* 3. 历史检索区、标签与导出按钮中性化 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-history-features {
+  color: var(--ai-p1-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-history-features :is(input, select, button) {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-conv-study-tag, .ai-conv-export, .ai-conv-more) {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink-2) !important;
+  border: 1px solid var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-conv-export, .ai-conv-more):hover {
+  background: var(--ai-p1-hover) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+/* 4. 学习模式空状态与学习资料弹窗全套中性化（含修复暗色桌面 hover 失效） */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-hero-icon {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  box-shadow: none !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-study-profile-card, .ai-study-starter) {
+  background: var(--ai-p1-soft) !important;
+  background-image: none !important;
+  border: 1px solid var(--ai-p1-line) !important;
+  color: var(--ai-p1-ink) !important;
+  box-shadow: none !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-study-profile-card, .ai-study-starter):hover {
+  background: var(--ai-p1-hover) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-starter-icon {
+  background: var(--ai-p1-elev) !important;
+  color: var(--ai-p1-ink) !important;
+  border: 1px solid var(--ai-p1-line) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root :is(.ai-study-profile-edit, .ai-msg-act-study-pdf, .ai-study-quick-btn) {
+  background: var(--ai-p1-elev) !important;
+  color: var(--ai-p1-ink) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-sheet-panel {
+  background: var(--ai-p1-elev) !important;
+  color: var(--ai-p1-ink) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-sheet :is(input, textarea, select) {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-sheet .ai-study-sheet-cancel {
+  background: var(--ai-p1-soft) !important;
+  color: var(--ai-p1-ink-2) !important;
+  border-color: var(--ai-p1-line-strong) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-sheet .ai-study-sheet-save {
+  background: var(--ai-p1-acc) !important;
+  color: var(--ai-p1-acc-ink) !important;
+  border: 0 !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-study-sheet [role="radio"][aria-checked="true"] {
+  background: var(--ai-p1-acc-soft) !important;
+  border-color: var(--ai-p1-acc) !important;
+  color: var(--ai-p1-ink) !important;
+}
+
+/* 5. 全屏画布弹窗与双模型对比弹窗中性化 */
+html body .ai-artifact-modal-box,
+html body .ai-compare-dialog {
+  background: #ffffff !important;
+  color: #18181b !important;
+  border-color: rgba(24, 24, 27, 0.14) !important;
+}
+
+html[data-theme="dark"] body .ai-artifact-modal-box,
+html[data-theme="dark"] body .ai-compare-dialog {
+  background: #18181b !important;
+  color: #f4f4f5 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+html[data-theme="dark"] body .ai-artifact-modal-stage {
+  background: #111113 !important;
+}
+
+html body .ai-artifact-modal-title-wrap {
+  color: inherit !important;
+}
+
+html body .ai-compare-dialog :is(button, select, textarea) {
+  background: #f4f4f5 !important;
+  color: #18181b !important;
+  border-color: rgba(24, 24, 27, 0.14) !important;
+}
+
+html[data-theme="dark"] body .ai-compare-dialog :is(button, select, textarea) {
+  background: #27272b !important;
+  color: #f4f4f5 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* 6. 独立深入研究页 (#panelDeepThink) 全套中性化，消除点进深入研究后跳回旧绿页的割裂 */
+html body #panelDeepThink {
+  --dt-p2-bg: #ffffff;
+  --dt-p2-elev: #ffffff;
+  --dt-p2-soft: #f4f4f5;
+  --dt-p2-hover: #eceef0;
+  --dt-p2-ink: #18181b;
+  --dt-p2-ink-2: #3f3f46;
+  --dt-p2-mute: #63636e;
+  --dt-p2-line: rgba(24, 24, 27, 0.09);
+  --dt-p2-line-strong: rgba(24, 24, 27, 0.16);
+  --dt-p2-acc: #18181b;
+  --dt-p2-acc-ink: #ffffff;
+
+  background: var(--dt-p2-bg) !important;
+  background-image: none !important;
+  color: var(--dt-p2-ink) !important;
+}
+
+html[data-theme="dark"] body #panelDeepThink {
+  --dt-p2-bg: #111113;
+  --dt-p2-elev: #18181b;
+  --dt-p2-soft: #1f1f23;
+  --dt-p2-hover: #27272b;
+  --dt-p2-ink: #f4f4f5;
+  --dt-p2-ink-2: #d4d4d8;
+  --dt-p2-mute: #94949e;
+  --dt-p2-line: rgba(255, 255, 255, 0.09);
+  --dt-p2-line-strong: rgba(255, 255, 255, 0.16);
+  --dt-p2-acc: #f4f4f5;
+  --dt-p2-acc-ink: #09090b;
+}
+
+html body #panelDeepThink .dt-header {
+  background: var(--dt-p2-bg) !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--dt-p2-line) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+html body #panelDeepThink .dt-header button:hover {
+  background: var(--dt-p2-soft) !important;
+}
+
+html body #panelDeepThink .dt-empty-icon {
+  background: var(--dt-p2-soft) !important;
+  color: var(--dt-p2-ink) !important;
+}
+
+html body #panelDeepThink .dt-empty h2,
+html body #panelDeepThink .dt-empty h3 {
+  color: var(--dt-p2-ink) !important;
+}
+
+html body #panelDeepThink .dt-msg.user .dt-msg-bubble {
+  background: var(--dt-p2-soft) !important;
+  background-image: none !important;
+  color: var(--dt-p2-ink) !important;
+  border: 1px solid var(--dt-p2-line) !important;
+  box-shadow: none !important;
+}
+
+html body #panelDeepThink #dtMessages .ai-research-card.ai-rc {
+  --rc-accent: var(--dt-p2-acc);
+  --rc-card: var(--dt-p2-soft);
+  --rc-border: var(--dt-p2-line-strong);
+  background: var(--dt-p2-soft) !important;
+  border-color: var(--dt-p2-line-strong) !important;
+}
+
+html body #panelDeepThink .ai-research-board {
+  background: var(--dt-p2-soft) !important;
+  border-color: var(--dt-p2-line-strong) !important;
+  color: var(--dt-p2-ink) !important;
+}
+
+html body #panelDeepThink #dtInput {
+  background: var(--dt-p2-soft) !important;
+  color: var(--dt-p2-ink) !important;
+  border-color: var(--dt-p2-line) !important;
+}
+
+html body #panelDeepThink #dtSendBtn {
+  background: var(--dt-p2-acc) !important;
+  background-image: none !important;
+  color: var(--dt-p2-acc-ink) !important;
+  border: 0 !important;
+  border-radius: 99px !important;
+}
+
+html body #panelDeepThink #dtFileBtn,
+html body #panelDeepThink .dt-research-options-toggle {
+  background: var(--dt-p2-soft) !important;
+  color: var(--dt-p2-ink-2) !important;
+  border-color: var(--dt-p2-line) !important;
+}
+
+html body #panelDeepThink .dt-research-options-pop,
+html body #panelDeepThink .dt-new-content {
+  background: var(--dt-p2-elev) !important;
+  color: var(--dt-p2-ink) !important;
+  border: 1px solid var(--dt-p2-line-strong) !important;
+}
+/* [PHASE-2-REDESIGN-END] */

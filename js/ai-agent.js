@@ -16539,6 +16539,7 @@ function showChatMessages() {
       moreBtn.setAttribute('aria-expanded', 'false');
       if (restoreFocus && moreBtn.isConnected) { try { moreBtn.focus(); } catch (eMoreFocus) {} }
     }
+    S._closeMoreMenu = closeMoreMenu;
     function openMoreMenu() {
       moreMenu.style.top = (header.offsetTop + header.offsetHeight + 6) + 'px';
       moreMenu.hidden = false;
@@ -17196,7 +17197,7 @@ function showChatMessages() {
           if (_lwf) { _lwf.style.width = '0%'; _lwf.classList.remove('is-warn', 'is-danger', 'has-usage'); }
         }
         updateSearchStatus();
-        try { fetchAiQuota(false); } catch (eQuotaRetry) {}
+        if (!S._quotaFetchFailed && !S._quotaInflight) { try { fetchAiQuota(false); } catch (eQuotaRetry) {} }
         return;
       }
       if (card) card.classList.remove('is-loading');
@@ -17555,8 +17556,8 @@ function showChatMessages() {
       updateModelUI();
       updateThinkUI();
       updateSearchStatus();
-      renderQuotaUI(true);
       fetchAiQuota(true);
+      renderQuotaUI(true);
       var btnRect = positionPanel();
       panelShell.style.pointerEvents = '';
       panelShell.classList.remove('is-closing');
@@ -18565,6 +18566,7 @@ function showChatMessages() {
       window.visualViewport.addEventListener('scroll', positionSelectPopup, { signal: panelAbortController.signal, passive: true });
     }
 
+    panelAbortController.signal.addEventListener('abort', function() { closeMoreMenu(false); }, { once: true });
     S._panelAbortController = panelAbortController;
     S._panelCleanup = function() {
       closeSelectPopup(true);
@@ -18989,6 +18991,7 @@ function showChatMessages() {
   // Detach the AI surface for a Dock tab switch without aborting the stream.
   // The request, renderer and DOM stay alive; only visibility changes.
   function hideAiChatForTabSwitch() {
+    if (typeof S._closeMoreMenu === 'function') { try { S._closeMoreMenu(false); } catch (eCloseMore) {} }
     if (S._voiceConversation) { try { S._voiceConversation.setEnabled(false); } catch (_) {} }
     try { closeCopyMenu(); } catch (_) {}
     try { closeAiOwnedModals(); } catch (_) {}
