@@ -1,24 +1,382 @@
 /** Shared window utils — loaded before core.js */
 
-// Optional hardware feedback. Safari has no general web vibration API: keep the
-// existing visual interactions there instead of forwarding taps to hidden inputs.
+// Optional hardware feedback.
+// - Android/Chromium: uses navigator.vibrate() with distinct selection/impact/success patterns.
+// - iPhone Safari (iOS 18+ / 26.5+): Apple WebKit never implemented navigator.vibrate(), but
+//   native <input type="checkbox" switch> plays a crisp Taptic Engine tick when toggled by a
+//   real user tap (direct switch or transparent <label> wired to a single rendered native switch).
+//   Global Dock elements are never touched.
 (function () {
     if (window.XTJHaptics) return;
     var key = 'xtj_haptics', preference = null, lastPulse = -Infinity, activeUntil = 0, suspended = false;
+    var lastDirectTapAt = -Infinity, inDirectTapTurn = false;
+    var SWITCH_ID = 'xtj-ios-haptic-switch';
+    var LABEL_ID = 'xtj-ios-haptic-label';
+    var OVERLAY_CLASS = 'xtj-haptic-overlay';
+    var HOST_CLASS = 'xtj-haptic-host';
+    var IOS_NATIVE_SWITCH_SELECTOR = [
+        '#panelProfile .profile-switch input[type="checkbox"]',
+        '#postFilterPanel #postOnlyMine',
+        '.grp-info-row.is-switch input[type="checkbox"]'
+    ].join(',');
+    var IOS_TAP_OVERLAY_SELECTOR = [
+        '.like-btn',
+        '#ppLikeBtn',
+        '.inline-comment-box button.btn-primary',
+        '#commBtn',
+        '#ppCommentSend',
+        '.action-btn[onclick^="openComment("]',
+        '.action-btn.pin',
+        '.comment-reply-btn',
+        '#pubBtn',
+        '.publish-footer .file-label.compose-tool',
+        '#photoUploadBtn',
+        '#pwStartUploadBtn',
+        '#pwUploadReselectBtn',
+        '#pwUploadResultRetry',
+        '#pwAlbumToggle',
+        '#ppDownloadBtn',
+        '#ppOriginalBtn',
+        '#xtjHapticsBtn',
+        '#xtjMediaSaveDataBtn',
+        '#themeToggle',
+        '#postFilterPanel .pfp-seg button',
+        '#delBtn',
+        '#ppConfirmOk',
+        '.post-vis-save',
+        '#aiPlusBtn',
+        '#aiPlusPanelShell .ai-panel-row',
+        '#aiPlusPanelShell .ai-network-rail button[data-network-mode]',
+        '#aiSelectPopup [role="option"]',
+        '#aiChatSendBtn',
+        '#aiChatPauseBtn',
+        '#aiChatVoiceBtn',
+        '#aiChatNewBtn',
+        '.ai-chat-hist-btn',
+        '#dtSendBtn',
+        '#dtPauseBtn',
+        '.ai-dm-drawer-action',
+        '#dockChatSendBtn',
+        '#dockChatImgBtn',
+        '#chatFlashSendBtn',
+        '#groupSendBtn',
+        '.grp-icon-btn[data-grp="image"]',
+        '.chat-reaction-pick',
+        '.chat-reaction-chip'
+    ].join(',');
+    var iosSwitchEl = null, iosLabelEl = null, domObserver = null, motionObserver = null, scanRaf = 0, captureBound = false;
+
     try { preference = localStorage.getItem(key); } catch (_) {}
-    function supported() { return typeof navigator.vibrate === 'function'; }
+
+    function supportsVibrate() {
+        return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+    }
+    function supportsIosSwitch() {
+        if (supportsVibrate()) return false;
+        if (typeof navigator === 'undefined' || typeof document === 'undefined' || typeof document.createElement !== 'function') return false;
+        var ua = String(navigator.userAgent || '');
+        if (!/(iPhone|iPod)/i.test(ua)) return false;
+        var osMatch = ua.match(/OS\s+(\d+)(?:_(\d+))?/i);
+        if (osMatch) {
+            var major = parseInt(osMatch[1], 10);
+            var minor = parseInt(osMatch[2] || '0', 10);
+            return major >= 18 || (major === 17 && minor >= 4);
+        }
+        var verMatch = ua.match(/Version\/(\d+)(?:\.(\d+))?/i);
+        if (verMatch) {
+            var vMajor = parseInt(verMatch[1], 10);
+            var vMinor = parseInt(verMatch[2] || '0', 10);
+            return vMajor >= 18 || (vMajor === 17 && vMinor >= 4);
+        }
+        return false;
+    }
+    function mode() {
+        if (supportsVibrate()) return 'vibrate';
+        if (supportsIosSwitch()) return 'ios-switch';
+        return 'none';
+    }
+    function supported() { return mode() !== 'none'; }
     function enabled() {
         if (!supported() || preference === 'off') return false;
         if (preference === 'on') return true;
         return document.documentElement.getAttribute('data-xtj-motion') !== 'off' &&
             !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     }
+
+    function applyHiddenSwitchStyle(node, isSwitch) {
+        if (!node || !node.style) return;
+        node.style.position = 'fixed';
+        node.style.top = '50%';
+        node.style.left = '0';
+        node.style.width = '1px';
+        node.style.height = '1px';
+        node.style.margin = '0';
+        node.style.padding = '0';
+        node.style.border = '0';
+        node.style.opacity = '0';
+        node.style.pointerEvents = 'none';
+        node.style.zIndex = '-1';
+        if (isSwitch) {
+            node.style.appearance = 'auto';
+            node.style.webkitAppearance = 'auto';
+        }
+    }
+
+    function ensureIosSwitchNodes() {
+        if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return null;
+        if (!iosSwitchEl || !iosSwitchEl.isConnected) {
+            iosSwitchEl = document.getElementById(SWITCH_ID);
+            if (!iosSwitchEl) {
+                iosSwitchEl = document.createElement('input');
+                iosSwitchEl.id = SWITCH_ID;
+                iosSwitchEl.type = 'checkbox';
+                iosSwitchEl.setAttribute('switch', '');
+                iosSwitchEl.tabIndex = -1;
+                iosSwitchEl.setAttribute('aria-hidden', 'true');
+                iosSwitchEl.className = 'xtj-ios-haptic-switch';
+                applyHiddenSwitchStyle(iosSwitchEl, true);
+                var swallow = function(ev) { ev.stopPropagation(); };
+                iosSwitchEl.addEventListener('click', swallow);
+                iosSwitchEl.addEventListener('input', swallow);
+                iosSwitchEl.addEventListener('change', function(ev) {
+                    ev.stopPropagation();
+                    lastPulse = performance.now();
+                    inDirectTapTurn = false;
+                });
+                document.body.appendChild(iosSwitchEl);
+            }
+        }
+        if (!iosLabelEl || !iosLabelEl.isConnected) {
+            iosLabelEl = document.getElementById(LABEL_ID);
+            if (!iosLabelEl) {
+                iosLabelEl = document.createElement('label');
+                iosLabelEl.id = LABEL_ID;
+                iosLabelEl.setAttribute('for', SWITCH_ID);
+                iosLabelEl.tabIndex = -1;
+                iosLabelEl.setAttribute('aria-hidden', 'true');
+                iosLabelEl.className = 'xtj-ios-haptic-label';
+                applyHiddenSwitchStyle(iosLabelEl, false);
+                iosLabelEl.addEventListener('click', function(ev) { ev.stopPropagation(); });
+                document.body.appendChild(iosLabelEl);
+            }
+        }
+        if (!captureBound && typeof document.addEventListener === 'function') {
+            captureBound = true;
+            document.addEventListener('click', function(ev) {
+                if (!ev || !ev.isTrusted || !ev.target) return;
+                var target = ev.target;
+                var isDirect = false;
+                if (target.classList && target.classList.contains(OVERLAY_CLASS)) {
+                    isDirect = true;
+                } else if (target.tagName === 'INPUT' && target.type === 'checkbox' && target.id !== SWITCH_ID && target.hasAttribute('switch')) {
+                    isDirect = true;
+                } else if (typeof target.closest === 'function') {
+                    var lbl = target.closest('label');
+                    if (lbl && lbl.id !== LABEL_ID && typeof lbl.querySelector === 'function' && lbl.querySelector('input[type="checkbox"][switch]')) {
+                        isDirect = true;
+                    }
+                }
+                if (isDirect) {
+                    lastDirectTapAt = performance.now();
+                    if (typeof setTimeout === 'function') {
+                        inDirectTapTurn = true;
+                        setTimeout(function() { inDirectTapTurn = false; }, 0);
+                    }
+                }
+            }, true);
+        }
+        return { sw: iosSwitchEl, label: iosLabelEl };
+    }
+
+    function isDockOrUnsafeHost(el) {
+        if (!el || el.nodeType !== 1) return true;
+        var tag = el.tagName;
+        if (tag === 'LABEL' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+        if (typeof el.closest === 'function') {
+            if (el.closest('label')) return true;
+            if (el.closest('#dockBar, .dock-bar, .desktop-sidebar')) return true;
+        }
+        return false;
+    }
+
+    function findDirectOverlay(el) {
+        if (!el || !el.children) return null;
+        for (var i = 0; i < el.children.length; i++) {
+            var child = el.children[i];
+            if (child && child.classList && child.classList.contains(OVERLAY_CLASS)) return child;
+        }
+        return null;
+    }
+
+    function attach(el, options) {
+        if (mode() !== 'ios-switch') return false;
+        var alwaysOnIos = !!(options && options.alwaysOnIos);
+        if (!alwaysOnIos && !enabled()) return false;
+        if (isDockOrUnsafeHost(el)) return false;
+        if (!ensureIosSwitchNodes()) return false;
+        var existing = findDirectOverlay(el);
+        if (existing) {
+            if (alwaysOnIos) existing.setAttribute('data-xtj-haptic-always', '1');
+            return true;
+        }
+        var ov = document.createElement('label');
+        ov.className = OVERLAY_CLASS;
+        ov.setAttribute('for', SWITCH_ID);
+        ov.setAttribute('aria-hidden', 'true');
+        if (alwaysOnIos) ov.setAttribute('data-xtj-haptic-always', '1');
+        if (el.classList) el.classList.add(HOST_CLASS);
+        el.appendChild(ov);
+        return true;
+    }
+
+    function enhanceSubtree(root) {
+        if (mode() !== 'ios-switch' || !root || typeof root.querySelectorAll !== 'function') return;
+        var isOn = enabled();
+        ensureIosSwitchNodes();
+        if (isOn) {
+            var checkboxes = root.querySelectorAll(IOS_NATIVE_SWITCH_SELECTOR);
+            for (var i = 0; i < checkboxes.length; i++) {
+                var cb = checkboxes[i];
+                if (!cb || (typeof cb.closest === 'function' && cb.closest('#dockBar, .dock-bar, .desktop-sidebar'))) continue;
+                if (!cb.hasAttribute('switch')) cb.setAttribute('switch', '');
+                if (cb.getAttribute('data-xtj-native-switch') !== '1') cb.setAttribute('data-xtj-native-switch', '1');
+            }
+            var targets = root.querySelectorAll(IOS_TAP_OVERLAY_SELECTOR);
+            for (var j = 0; j < targets.length; j++) {
+                var target = targets[j];
+                attach(target, target.id === 'xtjHapticsBtn' ? { alwaysOnIos: true } : null);
+            }
+            if (root.matches && root.matches(IOS_TAP_OVERLAY_SELECTOR)) {
+                attach(root, root.id === 'xtjHapticsBtn' ? { alwaysOnIos: true } : null);
+            }
+        } else {
+            var hapticsBtn = typeof document.getElementById === 'function' ? document.getElementById('xtjHapticsBtn') : null;
+            if (hapticsBtn && !hapticsBtn.disabled) attach(hapticsBtn, { alwaysOnIos: true });
+        }
+    }
+
+    function teardownIosDom(keepAlways) {
+        if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+        var checkboxes = document.querySelectorAll('input[data-xtj-native-switch="1"]');
+        for (var i = 0; i < checkboxes.length; i++) {
+            checkboxes[i].removeAttribute('switch');
+            checkboxes[i].removeAttribute('data-xtj-native-switch');
+        }
+        var selector = keepAlways
+            ? '.' + OVERLAY_CLASS + ':not([data-xtj-haptic-always="1"])'
+            : '.' + OVERLAY_CLASS;
+        var overlays = document.querySelectorAll(selector);
+        for (var j = 0; j < overlays.length; j++) {
+            var ov = overlays[j];
+            var host = ov.parentNode;
+            if (host) {
+                host.removeChild(ov);
+                if (host.classList && !findDirectOverlay(host)) host.classList.remove(HOST_CLASS);
+            }
+        }
+        if (!keepAlways) {
+            if (iosLabelEl && iosLabelEl.parentNode) iosLabelEl.parentNode.removeChild(iosLabelEl);
+            if (iosSwitchEl && iosSwitchEl.parentNode) iosSwitchEl.parentNode.removeChild(iosSwitchEl);
+            iosLabelEl = null;
+            iosSwitchEl = null;
+        }
+    }
+
+    function scheduleScan() {
+        if (scanRaf || mode() !== 'ios-switch' || !enabled()) return;
+        var raf = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame : function(cb) { return setTimeout(cb, 16); };
+        scanRaf = raf(function() {
+            scanRaf = 0;
+            if (mode() === 'ios-switch' && enabled() && document.body) enhanceSubtree(document.body);
+        });
+    }
+
+    function syncIosDom() {
+        var rootEl = document.documentElement;
+        var currentMode = mode();
+        var isOn = currentMode === 'ios-switch' && enabled();
+        if (rootEl && typeof rootEl.setAttribute === 'function') {
+            if (isOn) rootEl.setAttribute('data-xtj-haptics', 'ios-switch');
+            else if (typeof rootEl.removeAttribute === 'function') rootEl.removeAttribute('data-xtj-haptics');
+        }
+        if (currentMode !== 'ios-switch') {
+            if (domObserver) { domObserver.disconnect(); domObserver = null; }
+            teardownIosDom(false);
+            return;
+        }
+        if (!document.body) return;
+        if (isOn) {
+            enhanceSubtree(document.body);
+            if (!domObserver && typeof MutationObserver === 'function') {
+                domObserver = new MutationObserver(function(records) {
+                    for (var i = 0; i < records.length; i++) {
+                        var r = records[i];
+                        if (r.addedNodes && r.addedNodes.length) {
+                            for (var k = 0; k < r.addedNodes.length; k++) {
+                                var n = r.addedNodes[k];
+                                if (n && n.nodeType === 1 && !(n.classList && (n.classList.contains(OVERLAY_CLASS) || n.id === SWITCH_ID || n.id === LABEL_ID))) {
+                                    scheduleScan();
+                                    return;
+                                }
+                            }
+                        }
+                        if (r.removedNodes && r.removedNodes.length) {
+                            for (var m = 0; m < r.removedNodes.length; m++) {
+                                var rem = r.removedNodes[m];
+                                if (rem && rem.nodeType === 1 && rem.classList && rem.classList.contains(OVERLAY_CLASS)) {
+                                    scheduleScan();
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                });
+                domObserver.observe(document.body, { childList: true, subtree: true });
+            }
+        } else {
+            if (domObserver) { domObserver.disconnect(); domObserver = null; }
+            teardownIosDom(true);
+            ensureIosSwitchNodes();
+            var hapticsBtn = typeof document.getElementById === 'function' ? document.getElementById('xtjHapticsBtn') : null;
+            if (hapticsBtn && !hapticsBtn.disabled) attach(hapticsBtn, { alwaysOnIos: true });
+        }
+    }
+
+    function setButtonText(btn, text) {
+        if (!btn) return;
+        var overlay = findDirectOverlay(btn);
+        if (!overlay) { btn.textContent = text; return; }
+        var children = Array.prototype.slice.call(btn.childNodes);
+        for (var i = 0; i < children.length; i++) {
+            if (children[i] !== overlay) btn.removeChild(children[i]);
+        }
+        btn.insertBefore(document.createTextNode(String(text)), overlay);
+    }
+
+    function setButtonHtml(btn, html) {
+        if (!btn) return;
+        var overlay = findDirectOverlay(btn);
+        if (!overlay) { btn.innerHTML = html; return; }
+        var children = Array.prototype.slice.call(btn.childNodes);
+        for (var i = 0; i < children.length; i++) {
+            if (children[i] !== overlay) btn.removeChild(children[i]);
+        }
+        var tmp = document.createElement('template');
+        tmp.innerHTML = String(html);
+        var stale = tmp.content.querySelectorAll('.' + OVERLAY_CLASS);
+        for (var j = 0; j < stale.length; j++) {
+            if (stale[j].parentNode) stale[j].parentNode.removeChild(stale[j]);
+        }
+        btn.insertBefore(tmp.content, overlay);
+    }
+
     function stop() {
-        if (activeUntil > performance.now() && supported()) {
+        if (activeUntil > performance.now() && supportsVibrate()) {
             try { navigator.vibrate(0); } catch (_) {}
         }
         activeUntil = 0;
     }
+
     function play(kind) {
         if (!enabled() || suspended || document.hidden ||
             navigator.userActivation && !navigator.userActivation.hasBeenActive) return false;
@@ -30,29 +388,86 @@
         var now = performance.now();
         // Never queue delayed pulses or restart the motor on every drag frame.
         if (now - lastPulse < 80) return false;
-        try {
-            if (!navigator.vibrate(pattern)) return false;
-            lastPulse = now;
-            activeUntil = now + (Array.isArray(pattern) ? pattern.reduce(function(sum, ms) { return sum + ms; }, 0) : pattern);
-            return true;
-        } catch (_) { return false; }
+        if (supportsVibrate()) {
+            try {
+                if (!navigator.vibrate(pattern)) return false;
+                lastPulse = now;
+                activeUntil = now + (Array.isArray(pattern) ? pattern.reduce(function(sum, ms) { return sum + ms; }, 0) : pattern);
+                return true;
+            } catch (_) { return false; }
+        }
+        if (supportsIosSwitch()) {
+            // Direct tap on an overlay <label> or native [switch] already fires Taptic Engine natively.
+            if (inDirectTapTurn || now - lastDirectTapAt < 80) {
+                lastPulse = now;
+                return false;
+            }
+            var nodes = ensureIosSwitchNodes();
+            if (!nodes || !nodes.label) return false;
+            try {
+                nodes.label.click();
+                lastPulse = now;
+                activeUntil = now + 20;
+                return true;
+            } catch (_) { return false; }
+        }
+        return false;
     }
+
     function setEnabled(value) {
         preference = value ? 'on' : 'off';
         try { localStorage.setItem(key, preference); } catch (_) {}
         if (!value) stop();
+        syncIosDom();
         window.dispatchEvent(new Event('xtj-haptics-change'));
     }
+
     window.addEventListener('storage', function(event) {
         if (event.key !== key && event.key !== null) return;
         preference = event.key === null ? null : event.newValue;
         if (!enabled()) stop();
+        syncIosDom();
         window.dispatchEvent(new Event('xtj-haptics-change'));
     });
     window.addEventListener('pagehide', function() { suspended = true; stop(); });
-    window.addEventListener('pageshow', function() { suspended = false; });
+    window.addEventListener('pageshow', function() { suspended = false; syncIosDom(); });
     document.addEventListener('visibilitychange', function() { if (document.hidden) stop(); });
-    window.XTJHaptics = { supported: supported, enabled: enabled, setEnabled: setEnabled, play: play, stop: stop };
+
+    if (typeof window.matchMedia === 'function') {
+        try {
+            var rmQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+            if (rmQuery && typeof rmQuery.addEventListener === 'function') {
+                rmQuery.addEventListener('change', syncIosDom);
+            }
+        } catch (_) {}
+    }
+    if (typeof MutationObserver === 'function' && document.documentElement && typeof document.documentElement.getAttribute === 'function' && document.documentElement.nodeType === 1) {
+        try {
+            motionObserver = new MutationObserver(syncIosDom);
+            motionObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-xtj-motion'] });
+        } catch (_) {}
+    }
+    if (typeof document.addEventListener === 'function') {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', syncIosDom, { once: true });
+        } else {
+            syncIosDom();
+        }
+    }
+
+    window.XTJHaptics = {
+        supported: supported,
+        mode: mode,
+        enabled: enabled,
+        setEnabled: setEnabled,
+        play: play,
+        stop: stop,
+        attach: attach,
+        refresh: function(root) { enhanceSubtree(root || document.body); },
+        sync: syncIosDom,
+        setButtonText: setButtonText,
+        setButtonHtml: setButtonHtml
+    };
 }());
 
 window.safeStorage = {

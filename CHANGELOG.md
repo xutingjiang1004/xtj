@@ -1,5 +1,32 @@
 # 更新日志
 
+## 2026-12-04 小猫 AI 实机体验完善与工具链稳定性修复（输入框/防缩放/思考排版/+ 菜单/回复弹出动画/深入研究/联网工具）
+
+- **顶底栏防透字、输入框去内框与防误缩放（`css/style.css`、`css/ui-shell.css`、`css/ai-assistant-features.css`、`css/ai-agent.css`、`js/ai-agent.js`）**：
+  - 顶栏与底部输入栏改为实底背景加柔和边缘遮罩，彻底消除聊天内容透到 `小猫` 标题后方及从输入框下方空隙露出的问题；手机端移除输入栏与 `#aiChatRoot` 叠加的重复安全区空隙；修复深色模式下 legacy 玻璃规则覆盖 `<textarea>` 形成内嵌深色方框的缺陷。
+  - 全站声明 `-webkit-text-size-adjust: 100%`，手机端小猫 AI / 深入研究 / 抽屉搜索输入框锁定 `16px` 根治 iOS Safari 聚焦自动放大，并在 `#panelAiChat` / `#panelDeepThink` 范围拦截 `gesturestart` 防止误双指缩放（不触碰全局 `document.body` 及照片查看器）。
+  - `.ai-thinking-panel` 补齐 `grid-template-columns: minmax(0, 1fr)`、横向裁切与 `13px` 稳定字号，根治思考过程长文本撑宽溢出右边缘及触发 iOS 字号膨胀；工具时间轴补齐左侧安全留白，防止报错三角图标在左缘被裁切。
+- **`+` 菜单布局与开合动画、回复弹出动画（`js/ai-agent.js`、`css/ai-assistant-features.css`）**：
+  - `+` 面板改为顶部固定标题区（`.ai-dm-sheet-head`：抓手条 + 居中「添加到对话」+ 对齐圆底关闭按钮）+ 独立滚动内容区 + 紧凑行高 + 「模型与更多」分区标签，不再把「学习模式」截断在卡片底边。
+  - 手机端 `+` 面板改用原地轻弹入/弹收弹簧动画（首次打开先提交初始态确保首次点击即有平滑动效，关闭定时器 190ms 与 180ms 退场过渡对齐），彻底消除滑穿底部 Dock 及收起跳变。
+  - 为用户发送气泡与小猫 AI 回复气泡增加 Muse / Dots / GrokBot 风格弹簧弹出动画（助手气泡仅在首次呈现正文时触发一次，不影响逐字流式与减少动态效果设置）。
+- **深入研究可用性与联网工具修复（`js/ai-agent.js`、`render-api/search-providers.js`、`render-api/web-fetch.js`、`render-api/ai-knowledge-tools.js`、`render-api/server.js`）**：
+  - `sendOnce` 补齐 `credentials: 'include'` 与 JSON POST 空对象体 `{}`；深入研究打开/新建/删后重建在 `/chat/new` 遇到非 401 瞬时失败时自动回退本地同格式合法会话号，不再卡在「新研究创建失败，请重试」。
+  - `searchBingHtml` 改优解析 `<h2><a>`、自动解包 `bing.com/ck/a` 重定向并解码 HTML 实体，Bing HTML 异常或空结果时自动回退 Google/Bing News RSS；`searchWeb` 为 DeepSeek 自动截断 128 字符查询、放宽总预算至 20s 且不再把全源故障结果缓存 3 分钟；`news_gdelt` 遇 429/异常自动切换 RSS 新闻源（全失败时仍保留原错误语义）；`web-fetch.js` 为 `requestPinnedHttps` 补齐限额 `gzip/deflate/br` 解压并不再把临时 DNS 失败误标为 SSRF 拦截；`read_web_page` 收紧分段超时保证多级兜底稳定落入 45s 时限内。
+- **测试与验证**：新增 `tests/cat-ai-polish-and-tools-2026-12-04.test.js`（已登记至 `scripts.test`）覆盖前端样式/动画/防缩放/深入研究与后端工具链；全局 Dock 与桌面侧栏零改动。
+
+## 2026-12-04 全站操作震动反馈升级（支持 iPhone Safari 18+/26.5+ 原生开关触感与全链路补齐）
+
+- **iPhone Safari 原生触感引擎（`js/core-utils.js`、`css/ui-shell.css`）**：
+  - `window.XTJHaptics` 升级为双模式（`mode(): 'vibrate' | 'ios-switch' | 'none'`）：安卓/Chromium 继续使用 `navigator.vibrate()`，iPhone Safari（iOS 17.4+/18+/26.5+）启用 WebKit 原生 `<input type="checkbox" switch>` 触感通道；桌面端与旧版 iOS 保持 `none`（「暂不支持」）。
+  - 针对设置页隐私/提醒、筛选「只看我的」、群聊设置等原生 `<input type="checkbox">` 开关动态启用 `switch` 属性（保留原生 `appearance: auto` 与 1×1 `opacity: 0; pointer-events: none`）；针对点赞、评论发送、发布帖子/照片、上传文件、设置开关、主题切换、小猫 AI `+` 面板/模型/思考程度/联网滑轨/上传/发送、聊天发送等按钮，仅在 iOS 开启态挂载透明 `<label class="xtj-haptic-overlay" for="xtj-ios-haptic-switch">`，由用户真实点按触发单一原生开关（兼容 iOS 26.5+ 屏蔽脚本 `.click()` 限制且不影响列表滚动）。
+  - 通过 `inDirectTapTurn` 防止慢点击处理器重复触发；通过 `setButtonText`/`setButtonHtml` 与 `js/post-publish-progress.js` 原地保活遮罩，避免「发送中..」「发布中」「删除中..」「已开启」切文案时断开 `<label>` 激活；全局 Dock 与桌面侧栏完全零触碰。
+- **交互细节修复与全链路补齐（`js/ux-features.js`、`js/profile-settings.js`、`js/theme-toggle.js`、`js/ai-agent.js`、`js/core-parts/04-posts-interactions.js`、`js/core-parts/06-chat-and-nav.js`、`js/photo-wall/story.js`、`js/photo-wall/upload-ui.js`、`js/chat-groups.js`、`index.html`）**：
+  - 「我的 → 操作震动」开关在 iPhone Safari 启用：关闭时 `preventDefault()` 保持静音并即时撤除所有遮罩与 `[switch]`，开启时立刻触发一声原生触感确认；
+  - 补齐行内/照片评论成功、私聊/闪图/群聊发送成功、设置页所有开关与减少原图预加载、主题切换、发帖/照片墙/聊天/小猫 AI 上传文件、小猫 AI 学习模式/深入研究/画布等触感反馈；
+  - 修复 `#aiSelectPopup` 选项、`#aiPlusBtn` 与 `#themeToggle` 多余 `preventDefault()` / `pointerdown` 抢占 `setPointerCapture` 及瞬时移除节点导致 WebKit 拦截触感激活的问题，空内容/无效点击/重复选中当前项均保持静音。
+- **测试与验证**：扩展 `tests/haptics-runtime.test.js` 与 `tests/haptics-browser.test.js` 覆盖 iPhone Safari `ios-switch` 全流程（并经 Linux Playwright WebKit `iPhone OS 26_5` 实测 `isTrusted: true` 开关激活；物理 iPhone 真机马达手感待用户真机验收）。
+
 ## 2026-12-04 小猫 AI 界面改版（Dots + Muse 薄荷版落地）
 
 - **顶栏与左侧抽屉（`js/ai-agent.js`、`css/ui-shell.css`、`css/ai-assistant-features.css`）**：

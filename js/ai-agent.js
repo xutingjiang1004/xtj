@@ -2971,6 +2971,18 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     return { token: token, headers: headers, body: body, query: {}, userName: un };
   }
 
+  function genLocalConvId() {
+    var ts = Date.now().toString(36).toUpperCase();
+    var rnd = '';
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        rnd = crypto.randomUUID().split('-').slice(0, 2).join('').toUpperCase();
+      }
+    } catch (_) {}
+    if (!rnd) rnd = Math.random().toString(36).slice(2, 10).toUpperCase().replace(/[^A-Z0-9]/g, 'X');
+    return ts + '-' + (rnd.length >= 6 ? rnd : (rnd + 'ABCDEF').slice(0, 6));
+  }
+
   async function sendOnce(method, path, body, options) {
     options = options || {};
     var url = API_BASE + path;
@@ -2981,7 +2993,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       // Check before the network mutation, rather than only after its response.
       if (!currentRequest()) return { ok: false, status: 0, error_code: 'aborted' };
       var headers = auth.headers;
-      var opts = { method: method, headers: headers };
+      var opts = { method: method, headers: headers, credentials: 'include' };
       var requestController = typeof AbortController === 'function' ? new AbortController() : null;
       var requestTimer = null;
       var externalSignal = options.signal || (options.abortController && options.abortController.signal) || null;
@@ -3025,6 +3037,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           if (Object.prototype.hasOwnProperty.call(auth.body, ak) && merged[ak] === undefined) merged[ak] = auth.body[ak];
         }
         if (Object.keys(merged).length) opts.body = JSON.stringify(merged);
+        else if (headers && headers['Content-Type'] === 'application/json') opts.body = '{}';
       }
 
       var resp;
@@ -9493,6 +9506,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     var panel = document.getElementById('panelDeepThink');
     if (!panel) return;
+    if (!panel.__xtjZoomGuard) {
+      panel.__xtjZoomGuard = true;
+      try { panel.addEventListener('gesturestart', function(ev) { ev.preventDefault(); }, { passive: false }); } catch (_) {}
+    }
     if (document.documentElement.classList.contains('xtj-ios-viewport')) {
       var appContainer = document.querySelector('.app-container');
       if (appContainer && panel.parentNode !== appContainer) appContainer.appendChild(panel);
@@ -9567,20 +9584,24 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           msgs.appendChild(historyRetry);
         }
       } else {
-        // 首次打开，创建新会话
+        // 首次打开，创建新会话（/chat/new 仅生成会话号；若网络短暂波动则本地生成同格式 ID，确保深入研究直接可用）
         resetDeepThinkPageEmpty();
         var createdResearchId = '';
+        var createRes = null;
         try {
-          var r = await apiRequest('POST', '/chat/new', null);
+          createRes = await apiRequest('POST', '/chat/new', {});
           if (!currentPage()) return;
-          if (r && r.ok && r.data && r.data.conversation_id) createdResearchId = r.data.conversation_id;
+          if (createRes && createRes.ok && createRes.data && createRes.data.conversation_id) createdResearchId = createRes.data.conversation_id;
         } catch (e) {}
         if (!currentPage()) return;
+        if (!createdResearchId && (!createRes || createRes.status !== 401)) {
+          createdResearchId = genLocalConvId();
+        }
         if (createdResearchId) {
           S.dtConversationId = createdResearchId;
           saveDtConvId();
         } else {
-          msgs.replaceChildren(el('div', { class: 'dt-history-error', text: '新研究创建失败，请重试' }));
+          msgs.replaceChildren(el('div', { class: 'dt-history-error', text: '登录已失效，请重新登录后使用深入研究' }));
           var createRetry = el('button', { type: 'button', class: 'ai-history-retry', text: '重新创建' });
           createRetry.addEventListener('click', function() { msgs.replaceChildren(); openDeepThinkPage(); });
           msgs.appendChild(createRetry);
@@ -10361,9 +10382,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         owner === (window.currentUser || '') && epoch === readAiAuthEpoch(); }
       newBtn.disabled = true;
       try {
-        var r = await apiRequest('POST', '/chat/new', null);
+        var r = await apiRequest('POST', '/chat/new', {});
         if (!current()) return;
-        if (r && r.ok && r.data && r.data.conversation_id) {
+        var nextDtId = (r && r.ok && r.data && r.data.conversation_id)
+          ? r.data.conversation_id
+          : ((!r || r.status !== 401) ? genLocalConvId() : '');
+        if (nextDtId) {
         // A new research conversation must not inherit a pending attachment
         // from the previous one.
         _dtFileSelectionSeq++;
@@ -10374,11 +10398,21 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         resetResearchCardDisclosure(document.getElementById('dtMessages'));
         resetDeepThinkPageEmpty();
 
-          S.dtConversationId = r.data.conversation_id;
+          S.dtConversationId = nextDtId;
           saveDtConvId();
         } else notify(describeError(r, '创建新会话失败'));
       } catch (e) {
-        if (current()) notify('创建新会话失败');
+        if (current()) {
+          _dtFileSelectionSeq++;
+          _dtFilesLoading = false;
+          _dtFileData = null;
+          if (filePreview) { filePreview.style.display = 'none'; filePreview.innerHTML = ''; }
+          if (fileInput) fileInput.value = '';
+          resetResearchCardDisclosure(document.getElementById('dtMessages'));
+          resetDeepThinkPageEmpty();
+          S.dtConversationId = genLocalConvId();
+          saveDtConvId();
+        }
       } finally {
         if (createSeq === S._dtCreateSeq) S._dtCreating = false;
         if (newBtn.isConnected) newBtn.disabled = false;
@@ -10404,10 +10438,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           saveDtConvId();
           resetResearchCardDisclosure(document.getElementById('dtMessages'));
           resetDeepThinkPageEmpty();
-          var r2 = await apiRequest('POST', '/chat/new', null);
+          var r2 = await apiRequest('POST', '/chat/new', {});
           if (deleteLife !== S.dtLifecycleId || deleteOwner !== (window.currentUser || '') || deleteEpoch !== readAiAuthEpoch()) return;
-          if (r2 && r2.ok && r2.data && r2.data.conversation_id) {
-            S.dtConversationId = r2.data.conversation_id;
+          var nextIdAfterDel = (r2 && r2.ok && r2.data && r2.data.conversation_id)
+            ? r2.data.conversation_id
+            : ((!r2 || r2.status !== 401) ? genLocalConvId() : '');
+          if (nextIdAfterDel) {
+            S.dtConversationId = nextIdAfterDel;
             saveDtConvId();
           } else {
             notify('研究已删除，新研究创建失败，请点「新对话」重试');
@@ -13322,8 +13359,20 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         return !!(contentRenderer && assistantBubble && assistantBubble.style.display === 'block' &&
           assistantBubble.classList.contains('ai-typing') && !assistantBubble.classList.contains('ai-reply-pending'));
       }
+      function triggerReplyBubblePop(bubble) {
+        if (!bubble || bubble.dataset.dmPopped === '1' || prefersReducedMotion()) return;
+        bubble.dataset.dmPopped = '1';
+        bubble.classList.remove('ai-dm-bubble-pop');
+        bubble.classList.add('ai-dm-bubble-pop');
+        bubble.addEventListener('animationend', function onPopEnd(ev) {
+          if (ev && ev.target !== bubble) return;
+          bubble.classList.remove('ai-dm-bubble-pop');
+          bubble.removeEventListener('animationend', onPopEnd);
+        });
+      }
       function ensureAssistantBubbleReady() {
         if (isAssistantBubbleLive()) return assistantBubble;
+        var wasHiddenOrPending = assistantBubble.style.display === 'none' || assistantBubble.classList.contains('ai-reply-pending');
         hideAssistantTyping();
         assistantBubble.classList.remove('ai-reply-pending');
         // 清掉发送后占位文案，避免和流式内容拼在一起
@@ -13332,6 +13381,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }
         assistantBubble.style.display = 'block';
         assistantBubble.style.visibility = 'visible';
+        if (wasHiddenOrPending) triggerReplyBubblePop(assistantBubble);
         if (!assistantBubble.classList.contains('ai-typing')) {
           assistantBubble.classList.add('ai-typing');
         }
@@ -16850,11 +16900,13 @@ function showChatMessages() {
         '</span>'
       );
     }
-    // Dots + Muse 上滑面板：首屏 5 项核心功能 + 紧凑双行额度条；下方衔接模型/思考/学习/高级工具
+    // Dots + Muse 上滑面板：顶部固定标题栏（不随列表滚走）+ 5 项核心功能 + 紧凑双行额度条 + 下方「模型与更多」
     panelShell.innerHTML =
-      '<div class="ai-plus-panel-content">' +
+      '<div class="ai-dm-sheet-head">' +
         '<div class="ai-dm-grab" aria-hidden="true"></div>' +
         '<div class="ai-menu-heading"><span>添加到对话</span><button type="button" class="ai-menu-close" data-action="close-panel" aria-label="关闭更多选项"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>' +
+      '</div>' +
+      '<div class="ai-plus-panel-content">' +
         '<div class="ai-panel-page is-active" id="aiPanelPrimary" data-page="primary">' +
           '<div class="ai-panel-menu-list" role="group" aria-label="添加到对话">' +
             '<div class="ai-panel-group ai-dm-group ai-dm-group--primary">' +
@@ -16913,6 +16965,7 @@ function showChatMessages() {
             '</div>' +
           '</div>' +
           '<div class="ai-panel-menu-list ai-panel-menu-list--secondary" role="group" aria-label="模型与更多设置">' +
+            '<div class="ai-dm-sec-label" aria-hidden="true">模型与更多</div>' +
             '<div class="ai-panel-group ai-dm-group ai-dm-group--secondary">' +
               '<button type="button" class="ai-panel-row ai-study-toggle" id="aiStudyToggle" data-action="study-mode" aria-label="学习模式" aria-pressed="false">' +
                 '<span class="ai-panel-row-icon ai-panel-row-icon--study" aria-hidden="true">' + AI_STUDY_ICON + '</span>' +
@@ -17450,17 +17503,18 @@ function showChatMessages() {
       if (isMobileSheet) {
         var sheetBottom = Math.max(8, Math.round(window.innerHeight - bar.top + 8));
         var sheetTopMin = Math.max(vpTop + 8, headerBottom ? headerBottom + 8 : vpTop + 88);
-        var sheetMaxH = Math.max(200, Math.round(bar.top - sheetTopMin - 10));
+        var availH = Math.max(200, Math.round(bar.top - sheetTopMin - 8));
+        var sheetMaxH = Math.min(availH, Math.max(240, Math.round(vpH * 0.72)));
         panelShell.style.position = 'fixed';
         panelShell.style.top = 'auto';
         panelShell.style.bottom = sheetBottom + 'px';
-        panelShell.style.left = '10px';
-        panelShell.style.right = '10px';
-        panelShell.style.width = 'calc(100% - 20px)';
+        panelShell.style.left = '12px';
+        panelShell.style.right = '12px';
+        panelShell.style.width = 'calc(100% - 24px)';
         panelShell.style.maxHeight = sheetMaxH + 'px';
         panelShell.style.overflow = 'hidden';
         panelShell.style.transformOrigin = '50% 100%';
-        if (contentBox) contentBox.style.maxHeight = sheetMaxH + 'px';
+        if (contentBox) contentBox.style.maxHeight = '';
         return btnRect;
       }
       var top = Math.max(vpTop + 8, headerBottom ? headerBottom + 8 : 0);
@@ -17484,7 +17538,7 @@ function showChatMessages() {
       panelShell.style.right = 'auto';
       panelShell.style.transformOrigin = originX + 'px 100%';
       panelShell.style.setProperty('--hero-ox', originX + 'px');
-      if (contentBox) contentBox.style.maxHeight = maxH + 'px';
+      if (contentBox) contentBox.style.maxHeight = '';
       return btnRect;
     }
 
@@ -17514,7 +17568,15 @@ function showChatMessages() {
       node.inert = true;
       node.setAttribute('aria-hidden', 'true');
       if (instant === true || prefersReducedMotion() || !node.parentNode) {
-        if (node.parentNode) node.parentNode.removeChild(node);
+        if (node.parentNode) {
+          if (window.XTJHaptics && typeof window.XTJHaptics.mode === 'function' && window.XTJHaptics.mode() === 'ios-switch') {
+            node.removeAttribute('id');
+            node.style.display = 'none';
+            setTimeout(function() { if (node.parentNode) node.parentNode.removeChild(node); }, 0);
+          } else {
+            node.parentNode.removeChild(node);
+          }
+        }
         return;
       }
       _selectPopClosingEl = node;
@@ -17595,9 +17657,10 @@ function showChatMessages() {
         check.innerHTML = '<svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>';
         item.append(copy, check);
         item.addEventListener('click', function(ev) {
-          ev.preventDefault();
           ev.stopPropagation();
-          if (!_selectPopEl || !_selectPopEl.contains(item)) return;
+          if (!_selectPopEl || !_selectPopEl.contains(item)) { ev.preventDefault(); return; }
+          var unchanged = (kind === 'model' && opt.value === S.selectedModel) || (kind === 'think' && opt.value === S.thinkingMode);
+          if (unchanged) ev.preventDefault();
           applySelectChoice(kind, opt.value);
         });
         listEl.appendChild(item);
@@ -17630,6 +17693,7 @@ function showChatMessages() {
       document.body.appendChild(_selectPopEl);
       positionSelectPopup();
       _selectPopEl.classList.add('is-open');
+      if (window.XTJHaptics && typeof window.XTJHaptics.refresh === 'function') window.XTJHaptics.refresh(_selectPopEl);
       var selected = listEl.querySelector('[aria-selected="true"]') || listEl.firstChild;
       if (selected) { selected.tabIndex = 0; selected.focus({ preventScroll: true }); selected.scrollIntoView({ block: 'nearest' }); }
       listEl.addEventListener('keydown', function(event) {
@@ -17696,6 +17760,12 @@ function showChatMessages() {
       renderQuotaUI(true);
       fetchAiQuota(true);
       var btnRect = positionPanel();
+      var isMobileSheetOpen = panelShell.classList.contains('ai-dm-sheet--mobile');
+      if (isMobileSheetOpen && !prefersReducedMotion()) {
+        // 首次打开时先提交初始收起态样式再切 .open，确保第 1 次点击也有平滑弹入动画
+        panelShell.classList.remove('is-closing', 'open');
+        void panelShell.offsetWidth;
+      }
       if (plusScrim) plusScrim.classList.add('on');
       panelShell.style.pointerEvents = '';
       panelShell.classList.remove('is-closing');
@@ -17713,11 +17783,10 @@ function showChatMessages() {
       closeTimer = setTimeout(function() {
         panelShell.classList.remove('is-opening');
         closeTimer = null;
-      }, 272); // 340 × 0.8：与 morph speed:0.8 保持一致
+      }, isMobileSheetOpen ? 270 : 272);
       // 桌面端从「+」按钮 morph 展开；移动端走原生底部上滑 Sheet（更贴合 Dots + Muse 体验）。
       try {
-        var isMobileSheet = panelShell.classList.contains('ai-dm-sheet--mobile');
-        var morphFrom = !isMobileSheet && window.xtjMorph && !prefersReducedMotion() && window.xtjMorph.motionOk()
+        var morphFrom = !isMobileSheetOpen && window.xtjMorph && !prefersReducedMotion() && window.xtjMorph.motionOk()
           ? (btnRect && btnRect.width >= 4 && btnRect.height >= 4 ? btnRect : window.xtjMorph.rectOfElement(plusBtn))
           : null;
         if (morphFrom) { window.xtjMorph.open(panelShell, { rect: morphFrom, speed: 0.8, cover: false }); }
@@ -17737,7 +17806,7 @@ function showChatMessages() {
       plusBtn.classList.remove('active');
       plusWrap.classList.remove('is-open');
       plusBtn.setAttribute('aria-expanded', 'false');
-      // 桌面端收回「+」按钮，移动端平滑滑出底部。
+      // 桌面端收回「+」按钮，移动端平滑收起。
       var isMobileSheet = panelShell.classList.contains('ai-dm-sheet--mobile');
       if (!isMobileSheet && animate !== false && !prefersReducedMotion() && window.xtjMorph && window.xtjMorph.motionOk()) {
         var morphTo = window.xtjMorph.rectOfElement(plusBtn);
@@ -17773,7 +17842,7 @@ function showChatMessages() {
         panelShell.classList.remove('is-closing');
         panelClosing = false;
         closeTimer = null;
-      }, 184); // 230 × 0.8：与 morph speed:0.8 保持一致
+      }, isMobileSheet ? 190 : 184);
     }
 
     function closeInviteModal() {
@@ -18644,7 +18713,6 @@ function showChatMessages() {
     S._openAutomationPanel = openAutomationPanel;
 
     plusBtn.addEventListener('click', function(e) {
-      e.preventDefault();
       e.stopPropagation();
       if (panelOpen) closePanel();
       else openPanel();
@@ -18670,6 +18738,7 @@ function showChatMessages() {
         return;
       }
       if (action === 'upload') {
+        if (window.XTJHaptics) window.XTJHaptics.play('selection');
         closePanel();
         setTimeout(function() {
           var fi = document.getElementById('aiChatFileInp');
@@ -18678,11 +18747,13 @@ function showChatMessages() {
         return;
       }
       if (action === 'deep-research') {
+        if (window.XTJHaptics) window.XTJHaptics.play('selection');
         closePanel();
         setTimeout(function() { toggleDeepThink(); }, 60);
         return;
       }
       if (action === 'study-mode') {
+        if (window.XTJHaptics) window.XTJHaptics.play('selection');
         closePanel();
         setTimeout(function() { setStudyMode(!studyActive()); }, 40);
         return;
@@ -18697,6 +18768,7 @@ function showChatMessages() {
         return;
       }
       if (action === 'canvas') {
+        if (window.XTJHaptics) window.XTJHaptics.play('selection');
         closePanel();
         var latestArt = S.messagesEl && S.messagesEl.querySelector('.ai-artifact-card:last-of-type .ai-artifact-btn[data-art-action="fullscreen"]');
         if (latestArt) {
@@ -19331,6 +19403,10 @@ function showChatMessages() {
       window.__xtjAiChatActive = false;
       notify('AI 页面未加载，请刷新后重试');
       return;
+    }
+    if (!aiPanel.__xtjZoomGuard) {
+      aiPanel.__xtjZoomGuard = true;
+      try { aiPanel.addEventListener('gesturestart', function(ev) { ev.preventDefault(); }, { passive: false }); } catch (_) {}
     }
     // iOS fixes the app container to the visual viewport, creating a stacking
     // context. Keep AI and the unchanged Dock in that same context.

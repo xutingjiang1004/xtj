@@ -3063,11 +3063,12 @@ async function executeToolCallInner(toolCall, context) {
         if (!context.freeOnly && deepseekWeb.credentials({deepseekKey:context.deepseekKey})) {
           var fetchGate = await claimSearchSlot(context);
           if (fetchGate.allowed) {
-            try { page = await deepseekWeb.fetchPage(pageUrl,{signal:context.signal,context:context,deepseekKey:context.deepseekKey,freeOnly:context.freeOnly}); }
+            var dsFetchSig = context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
+            try { page = await deepseekWeb.fetchPage(pageUrl,{signal:dsFetchSig,context:context,deepseekKey:context.deepseekKey,freeOnly:context.freeOnly}); }
             catch (nativeFetchError) { if(context.signal && context.signal.aborted) throw nativeFetchError; }
           }
         }
-        if (!page) page = await fetchSafeWebPage(pageUrl, { signal: (context && context.signal) || null });
+        if (!page) page = await fetchSafeWebPage(pageUrl, { signal: (context && context.signal) || null, timeoutMs: 14000 });
         var pageText = page.content || '';
         var pageTitle = page.title || pageUrl;
         var contentForModel = '【网页阅读结果】\n标题：' + pageTitle +

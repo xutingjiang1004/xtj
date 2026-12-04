@@ -558,12 +558,14 @@
 .ai-thinking-panel {
   /* 折叠时完全隐藏正文，避免「思考中」下方漏出 body 残影 */
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transform: translateY(-4px);
   width: 100%;
+  min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
   overflow: hidden;
@@ -612,6 +614,7 @@
 
 .ai-thinking.expanded {
   width: 100%;
+  min-width: 0;
   max-width: min(100%, 720px);
 }
 
@@ -625,7 +628,8 @@
   visibility: visible;
   pointer-events: auto;
   transform: translateY(0);
-  overflow: visible;
+  overflow-x: hidden;
+  overflow-y: visible;
   /* 揭示完成态：裁切归零，完整呈现（与收起态同一条曲线、同一时长） */
   clip-path: inset(0 0 0 0);
   transition:
@@ -643,7 +647,8 @@
    grid + clip curtain above, because its height is no longer changing. */
 .ai-thinking.is-thinking.expanded .ai-thinking-panel {
   clip-path: none;
-  overflow: visible;
+  overflow-x: hidden;
+  overflow-y: visible;
   will-change: transform, opacity;
   transition:
     opacity 220ms ease,
@@ -668,13 +673,16 @@ html[data-xtj-motion=weak] .ai-thinking.is-thinking.expanded .ai-thinking-panel 
 
 /* grid-template-rows 动画的内部容器：min-height:0 允许收缩 */
 .ai-thinking-panel > .ai-thinking-body {
+  min-width: 0;
   min-height: 0;
+  max-width: 100%;
   overflow: hidden;
 }
 
 .ai-thinking.expanded .ai-thinking-body,
 .ai-thinking.expanded .ai-thinking-panel > .ai-thinking-body {
-  overflow: visible;
+  overflow-x: hidden;
+  overflow-y: visible;
   min-height: auto;
 }
 
@@ -684,14 +692,34 @@ html[data-xtj-motion=weak] .ai-thinking.is-thinking.expanded .ai-thinking-panel 
   color: rgba(72, 153, 129, 0.88);
 }
 
-.ai-reasoning-segment { white-space: normal; overflow-wrap: break-word; word-break: normal; }
-.ai-reasoning-segment p { margin: 0 0 0.65em; }
+.ai-reasoning-segment {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-size: 13px;
+  line-height: 1.68;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+.ai-reasoning-segment p { margin: 0 0 0.65em; max-width: 100%; overflow-wrap: anywhere; }
 .ai-reasoning-segment p:last-child { margin-bottom: 0; }
+.ai-reasoning-segment ul,
+.ai-reasoning-segment ol { margin: 0 0 0.65em; padding-left: 18px; max-width: 100%; box-sizing: border-box; }
+.ai-reasoning-segment li { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+.ai-reasoning-segment pre { max-width: 100%; overflow-x: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+.ai-reasoning-segment code { overflow-wrap: anywhere; word-break: break-word; font-size: 0.92em; }
 .ai-reasoning-segment strong { font-weight: 650; }
 .ai-thinking-body > * + * { margin-top: 0.65em; }
 
 .ai-thinking-body {
+  width: 100%;
+  min-width: 0;
   min-height: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   overflow: hidden;
   margin-top: 4px;
   padding: 2px 0 6px;
@@ -701,19 +729,24 @@ html[data-xtj-motion=weak] .ai-thinking.is-thinking.expanded .ai-thinking-panel 
   box-shadow: none;
   color: rgba(88, 108, 106, 0.95);
   font-size: 13px;
-  line-height: 1.7;
+  line-height: 1.68;
   white-space: normal;
-  overflow-wrap: break-word;
-  word-break: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 /* Thinking-mode process rail: one vertical line, a dot for each
    transition sentence, and a tool icon for each search between them. */
 .ai-process-rail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
   width: 100%;
+  min-width: 0;
   max-width: min(100%, 720px);
+  box-sizing: border-box;
   margin: 2px 0 12px;
   opacity: 1;
   transition:
@@ -731,7 +764,13 @@ html[data-xtj-motion=weak] .ai-thinking.is-thinking.expanded .ai-thinking-panel 
 .ai-rail-fold {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
+}
+.ai-process-rail > .ai-rail-fold > .ai-tool-activity,
+.ai-process-rail > .ai-rail-fold > .ai-tool-round {
+  padding-left: 22px;
+  box-sizing: border-box;
 }
 .ai-process-rail.is-folded > .ai-rail-fold { overflow: hidden; }
 /* 句子行和工具行共用 30px 行高，上下节奏才一致。 */

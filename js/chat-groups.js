@@ -1090,6 +1090,7 @@
         json: { body: msg.body, client_id: msg.client_id, reply_to: replyId || undefined, mentions: mentions } });
       if (state.active !== conv) { scheduleListRefresh(0); return; }
       settleLocal(conv, msg.id, data.message);
+      if (window.XTJHaptics) window.XTJHaptics.play('success');
       scheduleListRefresh(150);
     } catch (error) { failLocal(conv, msg, error, function () { return deliverText(conv, msg, replyId, mentions); }); }
   }
@@ -1356,7 +1357,7 @@
         if (what === 'back') closeGroup();
         else if (what === 'info') openInfo();
         else if (what === 'send') sendText();
-        else if (what === 'image') view.querySelector('#groupImageInput').click();
+        else if (what === 'image') { if (window.XTJHaptics) window.XTJHaptics.play('selection'); view.querySelector('#groupImageInput').click(); }
         else if (what === 'cancel-reply') setReply(null);
         else if (what === 'retry' && conv) fetchLatest(conv);
         else if (what === 'retry-older' && conv) fetchOlder(conv);
@@ -1547,6 +1548,7 @@
 
   async function onInfoChange(event) {
     var input = event.target.closest('[data-switch]'); if (!input || !state.info) return;
+    if (window.XTJHaptics) window.XTJHaptics.play('selection');
     var conv = state.info.conv, key = input.getAttribute('data-switch'), on = input.checked;
     input.disabled = true;
     var payload = key === 'muted' ? { action: 'set_muted', muted: on } : key === 'pinned' ? { action: 'set_pinned', pinned: on }
@@ -1806,6 +1808,7 @@
     var layer = openSheet('群管理', body, { back: true });
     layer.el.addEventListener('change', async function (event) {
       var input = event.target.closest('[data-switch]'); if (!input) return;
+      if (window.XTJHaptics) window.XTJHaptics.play('selection');
       var key = input.getAttribute('data-switch'), on = input.checked; input.disabled = true;
       var ok = await groupAction(conv, key === 'mute_all' ? { action: 'set_mute_all', enabled: on } : key === 'join_approval' ? { action: 'set_join_approval', enabled: on } : { action: 'set_invite_policy', policy: on ? 'admins' : 'all' });
       input.disabled = false; if (!ok) input.checked = !on;

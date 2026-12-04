@@ -514,17 +514,29 @@
     var hapticsBtn = document.getElementById('xtjHapticsBtn');
     function syncHaptics() {
       var haptics = window.XTJHaptics, supported = !!(haptics && haptics.supported()), enabled = supported && haptics.enabled();
+      var mode = haptics && typeof haptics.mode === 'function' ? haptics.mode() : (supported ? 'vibrate' : 'none');
       hapticsBtn.disabled = !supported;
       hapticsBtn.setAttribute('aria-pressed', String(enabled));
-      hapticsBtn.textContent = supported ? (enabled ? '已开启' : '已关闭') : '暂不支持';
+      var text = supported ? (enabled ? '已开启' : '已关闭') : '暂不支持';
+      if (haptics && typeof haptics.setButtonText === 'function') haptics.setButtonText(hapticsBtn, text);
+      else hapticsBtn.textContent = text;
       hapticsBtn.setAttribute('aria-label', supported ? '操作震动' : '操作震动，当前浏览器不支持');
-      hapticsBtn.title = supported ? '仅当前设备生效；默认遵循减少动态效果设置，可手动开启。系统设置可能抑制震动。' : 'iPhone Safari 暂不支持普通网页按钮震动，保留原有按压动画。';
+      hapticsBtn.title = !supported
+        ? '当前浏览器暂不支持网页震动反馈，保留原有按压动画。'
+        : (mode === 'ios-switch'
+          ? '仅当前设备生效；iPhone 浏览器通过系统开关触感在点按按钮与开关时触发震动（需在 iOS 设置开启「系统触感反馈」）。'
+          : '仅当前设备生效；默认遵循减少动态效果设置，可手动开启。系统设置可能抑制震动。');
+      if (mode === 'ios-switch' && haptics && typeof haptics.attach === 'function') {
+        haptics.attach(hapticsBtn, { alwaysOnIos: true });
+      }
     }
     syncHaptics();
-    hapticsBtn.addEventListener('click', function() {
+    hapticsBtn.addEventListener('click', function(e) {
       var haptics = window.XTJHaptics;
       if (!haptics || !haptics.supported()) return;
-      haptics.setEnabled(!haptics.enabled());
+      var next = !haptics.enabled();
+      if (!next && e && typeof e.preventDefault === 'function') e.preventDefault();
+      haptics.setEnabled(next);
       if (haptics.enabled()) haptics.play('selection');
     });
     window.addEventListener('xtj-haptics-change', syncHaptics);
@@ -533,13 +545,18 @@
     var saveDataBtn = document.getElementById('xtjMediaSaveDataBtn');
     function syncSaveData() {
       var enabled = window.xtjMediaSaveData ? window.xtjMediaSaveData() : true;
-      saveDataBtn.setAttribute('aria-pressed', String(enabled)); saveDataBtn.textContent = enabled ? '已开启' : '已关闭';
+      var text = enabled ? '已开启' : '已关闭';
+      saveDataBtn.setAttribute('aria-pressed', String(enabled));
+      if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(saveDataBtn, text);
+      else saveDataBtn.textContent = text;
       saveDataBtn.title = '开启后仅按需加载当前原图；列表保留高质量预览，原文件不变。';
+      if (window.XTJHaptics && typeof window.XTJHaptics.attach === 'function') window.XTJHaptics.attach(saveDataBtn);
     }
     syncSaveData();
     saveDataBtn.addEventListener('click', function () {
       try { localStorage.setItem('xtj_media_save_data', window.xtjMediaSaveData && window.xtjMediaSaveData() ? 'off' : 'on'); } catch (_) {}
       syncSaveData();
+      if (window.XTJHaptics) window.XTJHaptics.play('selection');
     });
     var clearBtn = document.getElementById('xtjClearCacheBtn');
     if (clearBtn) clearBtn.addEventListener('click', clearLocalCache);

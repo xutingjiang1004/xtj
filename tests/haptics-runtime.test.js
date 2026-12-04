@@ -3,19 +3,58 @@ const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm');
 const source = fs.readFileSync('js/core-utils.js', 'utf8');
 
-function fixture({ supported = true, reduced = false, preference = null, blockedStorage = false } = {}) {
+function fixture({ supported = true, reduced = false, preference = null, blockedStorage = false, userAgent = '', withDom = false } = {}) {
   let now = 0, fails = false, accepted = true;
   const calls = [], storage = new Map(preference ? [['xtj_haptics', preference]] : []);
   const window = new EventTarget(), document = new EventTarget();
   document.hidden = false;
-  document.documentElement = { getAttribute: () => null };
+  const rootAttrs = new Map();
+  document.documentElement = {
+    nodeType: 1,
+    getAttribute: k => rootAttrs.has(k) ? rootAttrs.get(k) : null,
+    setAttribute: (k, v) => rootAttrs.set(k, String(v)),
+    removeAttribute: k => rootAttrs.delete(k)
+  };
   window.matchMedia = () => ({ matches: reduced });
-  const navigator = { userActivation: { hasBeenActive: false } };
+  const navigator = { userActivation: { hasBeenActive: false }, userAgent };
   if (supported) navigator.vibrate = value => {
     if (fails) throw new Error('Browser denied vibration');
     calls.push(Array.isArray(value) ? Array.from(value) : value);
     return accepted;
   };
+  let iosClicks = 0;
+  if (withDom) {
+    const byId = new Map();
+    const makeEl = tag => {
+      const attrs = new Map();
+      const cls = new Set();
+      const el = new EventTarget();
+      el.nodeType = 1;
+      el.tagName = String(tag).toUpperCase();
+      el.style = {};
+      el.children = [];
+      el.childNodes = [];
+      el.isConnected = false;
+      el.classList = { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c) };
+      el.setAttribute = (k, v) => { attrs.set(k, String(v)); if (k === 'id') { el.id = String(v); byId.set(el.id, el); } };
+      el.getAttribute = k => attrs.has(k) ? attrs.get(k) : null;
+      el.hasAttribute = k => attrs.has(k);
+      el.removeAttribute = k => attrs.delete(k);
+      el.appendChild = child => { child.parentNode = el; child.isConnected = el.isConnected; el.children.push(child); el.childNodes.push(child); if (child.id) byId.set(child.id, child); return child; };
+      el.removeChild = child => { const i = el.children.indexOf(child); if (i >= 0) el.children.splice(i, 1); const j = el.childNodes.indexOf(child); if (j >= 0) el.childNodes.splice(j, 1); child.parentNode = null; child.isConnected = false; return child; };
+      el.closest = sel => el._closestMatch && el._closestMatch(sel) ? el : null;
+      el.querySelectorAll = () => [];
+      el.click = () => { if (el.id === 'xtj-ios-haptic-label') iosClicks++; };
+      Object.defineProperty(el, 'className', { get: () => Array.from(cls).join(' '), set: v => { cls.clear(); String(v).split(/\s+/).filter(Boolean).forEach(c => cls.add(c)); } });
+      return el;
+    };
+    document.body = makeEl('body');
+    document.body.isConnected = true;
+    document.readyState = 'complete';
+    document.createElement = makeEl;
+    document.getElementById = id => byId.get(id) || null;
+    document.querySelectorAll = () => [];
+  }
   const context = vm.createContext({ window, document, navigator, Event,
     performance: { now: () => now },
     localStorage: {
@@ -25,6 +64,7 @@ function fixture({ supported = true, reduced = false, preference = null, blocked
   });
   vm.runInContext(source, context);
   return { window, document, navigator, calls, storage, api: window.XTJHaptics,
+    getIosClicks: () => iosClicks,
     tick(ms = 100) { now += ms; }, activate() { navigator.userActivation.hasBeenActive = true; },
     fail(value) { fails = value; }, accept(value) { accepted = value; }
   };
@@ -90,3 +130,57 @@ test('system rejection, exceptions and cross-tab opt-out cannot break a button h
   assert.equal(f.api.play('success'), false);
   assert.deepEqual(f.calls, [[12, 35, 16], 10, 0]);
 });
+
+test('iPhone Safari iOS 18+/26.5+ enters ios-switch mode while older iOS and desktop Safari stay unsupported', () => {
+  const ios18 = fixture({ supported: false, withDom: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1' });
+  assert.equal(ios18.api.mode(), 'ios-switch');
+  assert.equal(ios18.api.supported(), true);
+  assert.equal(ios18.api.enabled(), true);
+  assert.equal(ios18.document.documentElement.getAttribute('data-xtj-haptics'), 'ios-switch');
+
+  const ios265 = fixture({ supported: false, withDom: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) AppleWebKit/605.1.15 Version/26.5 Mobile/15E148 Safari/604.1' });
+  assert.equal(ios265.api.mode(), 'ios-switch');
+  assert.equal(ios265.api.supported(), true);
+
+  const ios16 = fixture({ supported: false, withDom: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_7 like Mac OS X) AppleWebKit/605.1.15 Version/16.6 Mobile/15E148 Safari/604.1' });
+  assert.equal(ios16.api.mode(), 'none');
+  assert.equal(ios16.api.supported(), false);
+
+  const macSafari = fixture({ supported: false, withDom: true, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15' });
+  assert.equal(macSafari.api.mode(), 'none');
+  assert.equal(macSafari.api.supported(), false);
+});
+
+test('ios-switch mode deduplicates direct-tap haptics, throttles fallback plays, and never attaches to Dock or labels', () => {
+  const f = fixture({ supported: false, withDom: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) AppleWebKit/605.1.15 Version/26.5 Mobile/15E148 Safari/604.1' });
+  f.activate();
+
+  // Programmatic fallback works once per 80ms window when not preceded by a direct overlay tap.
+  assert.equal(f.api.play('success'), true);
+  assert.equal(f.getIosClicks(), 1);
+  assert.equal(f.api.play('impact'), false);
+  assert.equal(f.getIosClicks(), 1);
+
+  // A trusted click on an overlay suppresses redundant programmatic play() in the same tap turn.
+  f.tick(100);
+  const fakeOverlay = f.document.createElement('label');
+  fakeOverlay.className = 'xtj-haptic-overlay';
+  const tapEv = new Event('click');
+  Object.defineProperty(tapEv, 'isTrusted', { value: true });
+  Object.defineProperty(tapEv, 'target', { value: fakeOverlay });
+  f.document.dispatchEvent(tapEv);
+  assert.equal(f.api.play('impact'), false);
+  assert.equal(f.getIosClicks(), 1);
+
+  // Never attach to Dock elements or nested labels.
+  const dockBtn = f.document.createElement('button');
+  dockBtn._closestMatch = sel => sel.includes('#dockBar');
+  assert.equal(f.api.attach(dockBtn), false);
+  const labelEl = f.document.createElement('label');
+  assert.equal(f.api.attach(labelEl), false);
+  const okBtn = f.document.createElement('button');
+  assert.equal(f.api.attach(okBtn), true);
+  assert.equal(okBtn.children.length, 1);
+  assert.equal(okBtn.children[0].className, 'xtj-haptic-overlay');
+});
+

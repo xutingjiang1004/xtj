@@ -11,9 +11,16 @@
       var label = document.createElement('span'); label.className = 'post-publish-progress-label';
       var track = document.createElement('span'); track.className = 'post-publish-progress-track';
       track.setAttribute('role', 'progressbar'); track.setAttribute('aria-label', '帖子发布进度'); track.setAttribute('aria-valuemin', '0'); track.setAttribute('aria-valuemax', '100');
-      // 修复：缓存按钮原始子节点，cancel() 时恢复（避免取消后按钮永久显示进度条）
-      var originalNodes = (button && button.childNodes) ? Array.prototype.slice.call(button.childNodes) : [];
-      var fill = document.createElement('span'); track.appendChild(fill); copy.append(label, track); host.appendChild(copy); button.replaceChildren(host);
+      // 修复：缓存按钮原始子节点，cancel() 时恢复（避免取消后按钮永久显示进度条）；同时原地保留 iOS 触感遮罩不触发断连
+      var hapticOverlay = (button && button.querySelector) ? button.querySelector(':scope > .xtj-haptic-overlay') : null;
+      var originalNodes = (button && button.childNodes) ? Array.prototype.slice.call(button.childNodes).filter(function (n) { return n !== hapticOverlay; }) : [];
+      var fill = document.createElement('span'); track.appendChild(fill); copy.append(label, track); host.appendChild(copy);
+      if (hapticOverlay) {
+        originalNodes.forEach(function (n) { if (n.parentNode === button) button.removeChild(n); });
+        button.insertBefore(host, hapticOverlay);
+      } else {
+        button.replaceChildren(host);
+      }
       function update(value, stage) {
         if (stopped || !isCurrent()) return;
         percent = Math.max(percent, Math.min(100, Math.floor(value)));
@@ -98,7 +105,15 @@
           Array.from(controllers).forEach(function (controller) { try { controller.abort(); } catch (_) {} }); controllers.clear();
           // 恢复按钮原始内容（若调用方未在 catch/finally 自行重置 textContent）
           if (button && host.parentNode === button && originalNodes.length) {
-            try { button.replaceChildren.apply(button, originalNodes); } catch (_) {}
+            try {
+              var activeOverlay = button.querySelector ? button.querySelector(':scope > .xtj-haptic-overlay') : null;
+              if (activeOverlay) {
+                button.removeChild(host);
+                originalNodes.forEach(function (n) { button.insertBefore(n, activeOverlay); });
+              } else {
+                button.replaceChildren.apply(button, originalNodes);
+              }
+            } catch (_) {}
           }
         }
       };

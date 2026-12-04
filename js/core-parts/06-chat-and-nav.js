@@ -3493,6 +3493,7 @@
                     if (sendFlight) sendFlight.messageId=insertedMessage.id;
                     if (replyDraftSource && _chatReplyDraft === replyDraftSource) clearChatMessageDraft();
                     touchUserSession(false);
+                    if (window.XTJHaptics) window.XTJHaptics.play('success');
                     try { if (typeof window.queueBehavior === 'function') window.queueBehavior('message_send', '发送消息给 [' + targetUser + ']'); } catch(e) {}
                     if (!sameSender() || flight.controller.signal.aborted) {
                         if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
@@ -5389,7 +5390,7 @@
                 var client=file.__flashClientId||(file.__flashClientId='flash-'+crypto.randomUUID());
                 var flight={controller:new AbortController()};_flashSendFlight=flight;
                 _flashSending=true;dockChatSending=true;syncChatFlashButton(file);document.getElementById('dockChatSendBtn').disabled=true;
-                var button=document.getElementById('chatFlashSendBtn');button.textContent='发送中…';
+                var button=document.getElementById('chatFlashSendBtn');if(window.XTJHaptics&&typeof window.XTJHaptics.setButtonText==='function')window.XTJHaptics.setButtonText(button,'发送中…');else button.textContent='发送中…';
                 try{
                     var prepared=await prepareDmImageForUpload(file,{original:original});if(!active())return;var uploadFile=prepared.file;
                     var form=new FormData();form.append('image',uploadFile,uploadFile.name||'flash.jpg');form.append('target_user',peer);form.append('client_id',client);
@@ -5401,8 +5402,9 @@
                     if(_chatAttachmentQueue[0]===file){_chatAttachmentQueue.shift();var url=_chatAttachmentUrls.get(file);if(url)URL.revokeObjectURL(url);_chatAttachmentUrls.delete(file);}
                     if(_chatAttachmentQueue.length){showDockChatFilePreview(_chatAttachmentQueue[0]);renderChatAttachmentQueue();}else clearDockChatFilePreview(false);
                     showToast('闪图已发送，对方可查看一次，清晰显示 3 秒');
+                    if(window.XTJHaptics)window.XTJHaptics.play('success');
                 }catch(error){if(active())showToast(error.message||'闪图发送失败，请重试');}
-                finally{if(_flashSendFlight===flight){_flashSendFlight=null;_flashSending=false;dockChatSending=false;restoreDockChatSendAvailability();if(button){button.textContent='闪图';button.disabled=false;}drainDockChatSendQueue();}}
+                finally{if(_flashSendFlight===flight){_flashSendFlight=null;_flashSending=false;dockChatSending=false;restoreDockChatSendAvailability();if(button){if(window.XTJHaptics&&typeof window.XTJHaptics.setButtonText==='function')window.XTJHaptics.setButtonText(button,'闪图');else button.textContent='闪图';button.disabled=false;}drainDockChatSendQueue();}}
             };
             window.openChatFlash=async function(id){
                 if(_flashViewer||!currentUser||!/^[a-f0-9-]{36}$/i.test(String(id)))return;
@@ -5620,7 +5622,7 @@
                     _dci.addEventListener('compositionend',function(){composing=false;});
                     _dci.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229 && !composing) { e.preventDefault(); sendDockChatMessage(); } });
                 }
-                var _dib = document.getElementById('dockChatImgBtn'); if (_dib) _dib.addEventListener('click', function() { document.getElementById('dockChatFileInp').click(); });
+                var _dib = document.getElementById('dockChatImgBtn'); if (_dib) _dib.addEventListener('click', function() { if (window.XTJHaptics) window.XTJHaptics.play('selection'); document.getElementById('dockChatFileInp').click(); });
                 var _dfi = document.getElementById('dockChatFileInp'); if (_dfi) _dfi.addEventListener('change', function() { _chatRecordedFile = null; if (this.files.length) selectChatAttachments(this.files); });
                 var _dcjl = document.getElementById('dockChatJumpLatest'); if (_dcjl) _dcjl.addEventListener('click', function() { _chatContextSeq++; if (_chatHistoryFocus) { _chatHistoryFocus = ''; loadDockChatMessages(dockChatActiveUser, true, true); } else scrollDockChatToLatest({ smooth: true }); });
                 var _dcm = document.getElementById('dockChatMessages'); if (_dcm) _dcm.addEventListener('scroll', function() { if (isDockChatNearBottom(_dcm, 96) && !_chatHistoryFocus) setDockChatJumpLatestVisible(false); }, { passive: true });

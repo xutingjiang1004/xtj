@@ -569,18 +569,64 @@ function createKnowledgeTools(options) {
   async function news_gdelt(args) {
     const query = clip(args.query, 200); if (query.length < 2) return plainError('news_gdelt', '请提供检索关键词');
     const span = ['1d', '3d', '1w', '1m'].includes(args.timespan) ? args.timespan : '3d'; const limit = count(args.limit, 8, 1, 12);
+    async function fallbackNewsRss() {
+      const hasCjk = CJK.test(query);
+      const feeds = [
+        { name: 'Google News', url: 'https://news.google.com/rss/search?q=' + enc(query) + (hasCjk ? '&hl=zh-CN&gl=CN&ceid=CN:zh-Hans' : '&hl=en-US&gl=US&ceid=US:en') },
+        { name: 'Bing News', url: 'https://www.bing.com/news/search?q=' + enc(query) + '&format=rss' }
+      ];
+      for (const feed of feeds) {
+        try {
+          const r = await get(feed.url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*;q=0.5' }, timeoutMs: 7000, maxBytes: 2 * 1024 * 1024 });
+          if (!r.ok) continue;
+          const doc = parseXml(r.text);
+          const ch = doc && doc.rss && doc.rss.channel;
+          if (!ch) continue;
+          const textOf = v => clip(stripHtml(typeof v === 'object' && v ? (v['#text'] || '') : v), 160);
+          const items = [].concat(ch.item || []).map(it => {
+            const title = textOf(it.title);
+            let url = typeof it.link === 'string' ? it.link.trim() : (it.link && it.link['#text']) || '';
+            try {
+              const u = new URL(url);
+              if (/(^|\.)bing\.com$/i.test(u.hostname) && u.searchParams.get('url')) url = u.searchParams.get('url');
+            } catch (_) {}
+            url = safeHttpUrl(url);
+            const src = textOf(it.source) || feed.name;
+            const date = String(it.pubDate || '').slice(0, 25);
+            return { title, url, meta: [src, date].filter(Boolean).join(' · ') };
+          }).filter(a => a.title && a.url).slice(0, limit);
+          if (items.length) {
+            return {
+              tool_name: 'news_gdelt', query, results_count: items.length,
+              content: '范围：最新新闻（GDELT 繁忙，已自动切换 ' + feed.name + '；只有标题，需要正文请用 read_web_page 读取链接）\n' + items.map((a, i) => (i + 1) + '. ' + a.title + '｜' + a.meta + '\n   ' + a.url).join('\n'),
+              cards: [linkCard('新闻 · ' + query, items)]
+            };
+          }
+        } catch (_) {}
+      }
+      return null;
+    }
+    let primaryErr = null;
+    let nonJsonMsg = '';
     try {
-      const res = await get('https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&sort=datedesc&maxrecords=' + limit + '&timespan=' + span + '&query=' + enc(query));
-      if (!res.ok) { const e = new Error('GDELT ' + res.status); e.status = res.status; throw e; }
-      let data; try { data = JSON.parse(res.text); } catch (_) { return plainError('news_gdelt', '新闻库返回了提示而不是数据：' + clip(res.text, 100) + '。可稍后再试，或换关键词'); }
-      const articles = (data.articles || []).map(a => {
-        const d = String(a.seendate || ''); const date = /^\d{8}T/.test(d) ? d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8) : d;
-        return { title: clip(a.title, 160), url: a.url, meta: [a.domain, a.language, a.sourcecountry, date].filter(Boolean).join(' · ') };
-      }).filter(a => a.title);
-      if (!articles.length) return { tool_name: 'news_gdelt', query, results_count: 0, content: '这段时间没有匹配的新闻，可放宽时间范围或换关键词。' };
-      return { tool_name: 'news_gdelt', query, results_count: articles.length, content: '范围：最近 ' + span + '（只有标题，需要正文请用 read_web_page 读取链接）\n' + articles.map((a, i) => (i + 1) + '. ' + a.title + '｜' + a.meta + '\n   ' + a.url).join('\n'),
-        cards: [linkCard('新闻 · ' + query, articles)] };
-    } catch (error) { return failure('news_gdelt', error); }
+      const res = await get('https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&sort=datedesc&maxrecords=' + limit + '&timespan=' + span + '&query=' + enc(query), { timeoutMs: 8000 });
+      if (!res.ok) { const e = new Error('GDELT ' + res.status); e.status = res.status; e.headers = res.headers; throw e; }
+      let data;
+      try { data = JSON.parse(res.text); } catch (_) { nonJsonMsg = '新闻库返回了提示而不是数据：' + clip(res.text, 100) + '。可稍后再试，或换关键词'; }
+      if (data) {
+        const articles = (data.articles || []).map(a => {
+          const d = String(a.seendate || ''); const date = /^\d{8}T/.test(d) ? d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8) : d;
+          return { title: clip(a.title, 160), url: a.url, meta: [a.domain, a.language, a.sourcecountry, date].filter(Boolean).join(' · ') };
+        }).filter(a => a.title);
+        if (!articles.length) return { tool_name: 'news_gdelt', query, results_count: 0, content: '这段时间没有匹配的新闻，可放宽时间范围或换关键词。' };
+        return { tool_name: 'news_gdelt', query, results_count: articles.length, content: '范围：最近 ' + span + '（只有标题，需要正文请用 read_web_page 读取链接）\n' + articles.map((a, i) => (i + 1) + '. ' + a.title + '｜' + a.meta + '\n   ' + a.url).join('\n'),
+          cards: [linkCard('新闻 · ' + query, articles)] };
+      }
+    } catch (error) { primaryErr = error; }
+    const fallback = await fallbackNewsRss();
+    if (fallback) return fallback;
+    if (nonJsonMsg) return plainError('news_gdelt', nonJsonMsg);
+    return failure('news_gdelt', primaryErr);
   }
 
   async function wayback(args) {

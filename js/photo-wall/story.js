@@ -372,7 +372,7 @@
       if(state.attempt===attempt){state.attempt=null;state.text='';state.error='';}
       if(!samePhoto())return;
       invalidateSocial();commentVersion++;
-      social=social||{comments:[]};var exists=social.comments.some(function(row){return String(row.id)===String(body.comment.id);});if(!exists){social.comments.unshift(body.comment);if(Number.isFinite(social.comment_count))social.comment_count++;}if(Number.isFinite(body.comment_count))social.comment_count=body.comment_count;input.value=state.text;el('ppCommentError').textContent='';updateCounts();renderComments();loadSocial(epoch,owner,id);}
+      social=social||{comments:[]};var exists=social.comments.some(function(row){return String(row.id)===String(body.comment.id);});if(!exists){social.comments.unshift(body.comment);if(Number.isFinite(social.comment_count))social.comment_count++;}if(Number.isFinite(body.comment_count))social.comment_count=body.comment_count;input.value=state.text;el('ppCommentError').textContent='';updateCounts();renderComments();loadSocial(epoch,owner,id);if(window.XTJHaptics)window.XTJHaptics.play('success');}
     catch(error){if(sameIdentity()){state.error=error.message;if(samePhoto()){el('ppCommentError').textContent=error.message;loadSocial(epoch,owner,id);}}}
     finally{state.pending=false;if(samePhoto()){input.disabled=false;el('ppCommentSend').disabled=false;}}
   }

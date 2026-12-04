@@ -365,6 +365,7 @@
 
   function switchTheme() {
     setThemeMode(resolveTheme(resolveThemeMode()) === 'dark' ? 'light' : 'dark');
+    if (window.XTJHaptics) window.XTJHaptics.play('selection');
   }
 
   function renderDrag() {
@@ -375,11 +376,20 @@
     }
   }
 
+  function onDocPointerMove(event) { moveThemeGesture(event); }
+  function onDocPointerUp(event) { finishGesture(event, false); }
+  function onDocPointerCancel(event) { finishGesture(event, true); }
+  function detachGestureDocListeners() {
+    document.removeEventListener('pointermove', onDocPointerMove);
+    document.removeEventListener('pointerup', onDocPointerUp);
+    document.removeEventListener('pointercancel', onDocPointerCancel);
+  }
   function resetGesture() {
     if (dragFrame) cancelPaintFrame(dragFrame);
     dragFrame = 0;
     var old = gesture;
     gesture = null;
+    detachGestureDocListeners();
     themeBtn.classList.remove('is-dragging');
     if (old && themeBtn.hasPointerCapture(old.id)) themeBtn.releasePointerCapture(old.id);
     return old;
@@ -418,9 +428,11 @@
           start: currentProgress == null ? (resolveTheme(resolveThemeMode()) === 'dark' ? 1 : 0) : currentProgress,
           progress: currentProgress == null ? (resolveTheme(resolveThemeMode()) === 'dark' ? 1 : 0) : currentProgress,
           travel: Math.max(1, travel), dragged: false };
-        themeBtn.setPointerCapture(event.pointerId);
-        // A tap must reach click before snapshot capture can temporarily suspend input.
-        // Drag capture starts on the first horizontal move instead.
+        // Defer setPointerCapture until horizontal drag starts so plain taps keep
+        // their real target (e.g., iOS haptic <label> overlay) and fire native switch haptics.
+        document.addEventListener('pointermove', onDocPointerMove);
+        document.addEventListener('pointerup', onDocPointerUp);
+        document.addEventListener('pointercancel', onDocPointerCancel);
   }
   function moveThemeGesture(event) {
         if (!gesture || event.pointerId !== gesture.id) return;
@@ -431,8 +443,11 @@
           return;
         }
         if (!gesture.dragged && Math.abs(dx) < 3) return;
-        gesture.dragged = true;
-        themeBtn.classList.add('is-dragging');
+        if (!gesture.dragged) {
+          gesture.dragged = true;
+          themeBtn.classList.add('is-dragging');
+          try { themeBtn.setPointerCapture(gesture.id); } catch (_) {}
+        }
         gesture.progress = Math.max(0, Math.min(1, gesture.start + dx / gesture.travel));
         if (!dragFrame) dragFrame = requestPaintFrame(renderDrag);
   }
@@ -447,8 +462,8 @@
     desktopThemeMode = document.getElementById('desktopThemeMode');
     if (themeBtn) {
       themeBtn.addEventListener('click', function (event) {
-        event.preventDefault();
         if (suppressPointerClick && event.detail !== 0) {
+          event.preventDefault();
           suppressPointerClick = false;
           return;
         }
@@ -456,10 +471,11 @@
         switchTheme();
       });
       themeBtn.addEventListener('pointerdown', beginThemeGesture);
-      themeBtn.addEventListener('pointermove', moveThemeGesture);
-      themeBtn.addEventListener('pointerup', function (event) { finishGesture(event, false); });
-      themeBtn.addEventListener('pointercancel', function (event) { finishGesture(event, true); });
-      themeBtn.addEventListener('lostpointercapture', function (event) { finishGesture(event, true); });
+      themeBtn.addEventListener('lostpointercapture', function (event) {
+        if (gesture && event.pointerId === gesture.id && event.target === themeBtn && !themeBtn.hasPointerCapture(event.pointerId)) {
+          finishGesture(event, true);
+        }
+      });
       // Native snapshot layers can retarget input to <html> even with pointer-events:none.
       // Route only real hits inside this control; ordinary button events keep their own path.
       document.addEventListener('pointerdown',function(event){if(snapshotHitsTheme(event))beginThemeGesture(event);},true);

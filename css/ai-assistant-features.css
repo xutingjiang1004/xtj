@@ -563,15 +563,63 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 }
 #panelAiChat .ai-task-step-title { color: var(--dm-ink); font-size: 13.5px; }
 #panelAiChat .ai-task-step-detail { color: var(--dm-mute); }
+/* Reply pop-in animations: Muse / Dots / GrokBot spring entrance (never re-triggered per stream token) */
 @keyframes aiDmSpin { to { transform: rotate(360deg); } }
-@keyframes aiDmPop { from { opacity: 0; transform: translateY(6px); } }
+@keyframes aiDmPop {
+  0% { opacity: 0; transform: translate3d(0, 8px, 0) scale(.94); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes aiDmReplyPop {
+  0% { opacity: 0; transform: translate3d(0, 10px, 0) scale(.91); }
+  68% { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.015); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes aiDmUserPop {
+  0% { opacity: 0; transform: translate3d(0, 8px, 0) scale(.92); }
+  70% { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.01); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes aiDmPendingPulse {
+  0%, 100% { opacity: .72; }
+  50% { opacity: 1; }
+}
+#panelAiChat,
+#panelAiChat #aiChatRoot,
+#panelDeepThink {
+  touch-action: pan-y;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+#panelAiChat .ai-msg.user.entering .ai-msg-bubble {
+  transform-origin: right bottom;
+  animation: aiDmUserPop 250ms cubic-bezier(.22, 1.15, .36, 1) both;
+}
+#panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-bubble-pop {
+  transform-origin: left bottom;
+  animation: aiDmReplyPop 280ms cubic-bezier(.22, 1.15, .36, 1) both;
+}
+#panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending:not(:empty) {
+  transform-origin: left bottom;
+  animation: aiDmReplyPop 240ms cubic-bezier(.22, 1.12, .36, 1) both, aiDmPendingPulse 1.4s ease-in-out 260ms infinite;
+}
+#panelAiChat .ai-thinking,
+#panelAiChat .ai-thinking-panel,
+#panelAiChat .ai-thinking-body,
+#panelAiChat .ai-reasoning-segment {
+  min-width: 0;
+  max-width: 100%;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
 
-/* Bottom Composer: clean single Dots pill, NO bottom tab bar */
+/* Bottom Composer: clean single Dots pill with opaque backdrop so scrolled text never bleeds below */
 #panelAiChat #aiChatRoot > .ai-chat-input-bar {
-  background: transparent !important;
+  position: relative;
+  z-index: 26;
+  background: var(--dm-bg) !important;
   border: 0 !important;
-  box-shadow: none !important;
-  padding: 8px 14px max(14px, env(safe-area-inset-bottom, 0px)) !important;
+  box-shadow: 0 -10px 16px var(--dm-bg) !important;
+  padding: 8px 14px max(12px, env(safe-area-inset-bottom, 0px)) !important;
   gap: 6px;
 }
 #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill {
@@ -598,7 +646,8 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   place-items: center;
   margin: 0;
 }
-#panelAiChat #aiChatRoot > .ai-chat-input-bar #aiPlusBtn.ai-plus-btn {
+#panelAiChat #aiChatRoot > .ai-chat-input-bar #aiPlusBtn.ai-plus-btn,
+[data-theme="dark"] #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill #aiPlusBtn.ai-plus-btn {
   width: 36px !important;
   min-width: 36px !important;
   height: 36px !important;
@@ -630,7 +679,8 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   min-width: 120px;
   position: relative;
 }
-#panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-chat-input {
+#panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill .ai-chat-input,
+[data-theme="dark"] #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill .ai-chat-input {
   width: 100%;
   min-height: 36px !important;
   max-height: 120px;
@@ -699,8 +749,11 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   box-shadow: none !important;
   transition: opacity .16s ease, transform .18s cubic-bezier(.2, .8, .2, 1), background-color .15s ease;
 }
-#panelAiChat .ai-dm-act-slot > #aiChatVoiceBtn {
+#panelAiChat .ai-dm-act-slot > #aiChatVoiceBtn,
+[data-theme="dark"] #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill #aiChatVoiceBtn {
   background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
   color: var(--dm-mute) !important;
   opacity: 1;
   transform: scale(1);
@@ -765,31 +818,33 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   position: fixed;
   inset: 0;
   z-index: 25;
-  background: rgba(0, 0, 0, .24);
+  background: rgba(0, 0, 0, .34);
   opacity: 0;
   pointer-events: none;
-  transition: opacity .22s ease;
+  transition: opacity .2s ease;
 }
 #panelAiChat .ai-dm-scrim.ai-dm-scrim--mobile {
   z-index: 25;
-  background: rgba(0, 0, 0, .28);
+  background: rgba(0, 0, 0, .42);
 }
 #panelAiChat .ai-dm-scrim.on {
   opacity: 1;
   pointer-events: auto;
 }
 
-/* + Bottom Sheet (exact Dots + Muse Mint look) */
+/* + Bottom Sheet (clean Dots + Muse Mint flex-column sheet with sticky header & crisp spring animation) */
 #panelAiChat #aiPlusPanelShell {
   position: fixed;
   z-index: 56;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   contain: layout style paint;
   background: var(--dm-bg) !important;
   color: var(--dm-ink) !important;
   border: 1px solid var(--dm-line) !important;
   border-radius: 24px !important;
-  box-shadow: 0 -8px 32px rgba(0, 0, 0, .14) !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .2) !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   opacity: 0;
@@ -799,65 +854,85 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
   border-radius: 24px !important;
   border: 1px solid var(--dm-line) !important;
-  box-shadow: 0 10px 36px rgba(0, 0, 0, .16) !important;
-  transform: translateY(104%);
-  opacity: 1;
-  transition: transform .3s cubic-bezier(.2, .8, .2, 1), visibility 0s .3s;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .24) !important;
+  transform: translate3d(0, 18px, 0) scale(.96);
+  opacity: 0;
+  transition: transform 240ms cubic-bezier(.22, 1.12, .36, 1), opacity 180ms ease-out, visibility 0s 240ms;
 }
 #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile.open {
-  transform: none;
+  transform: translate3d(0, 0, 0) scale(1);
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition: transform .3s cubic-bezier(.2, .8, .2, 1), visibility 0s;
+  transition: transform 260ms cubic-bezier(.22, 1.12, .36, 1), opacity 180ms ease-out, visibility 0s;
 }
 #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile.is-closing {
-  transform: translateY(102%);
-  opacity: 1;
+  transform: translate3d(0, 14px, 0) scale(.97);
+  opacity: 0;
   pointer-events: none;
-  transition: transform .22s cubic-bezier(.4, 0, .8, .4), visibility 0s .22s;
+  transition: transform 180ms cubic-bezier(.4, 0, 1, 1), opacity 150ms ease-in, visibility 0s 180ms;
+}
+#panelAiChat #aiPlusPanelShell .ai-dm-sheet-head {
+  flex: 0 0 auto;
+  padding: 8px 14px 0;
+  background: var(--dm-bg);
 }
 #panelAiChat #aiPlusPanelShell .ai-plus-panel-content {
-  padding: 8px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 14px 16px;
   overflow-y: auto;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   scrollbar-width: none;
 }
 #panelAiChat #aiPlusPanelShell .ai-plus-panel-content::-webkit-scrollbar { display: none; }
 #panelAiChat #aiPlusPanelShell .ai-dm-grab {
-  width: 38px;
-  height: 4.5px;
+  width: 36px;
+  height: 4px;
   border-radius: 4px;
   background: var(--dm-line);
-  margin: 0 auto 10px;
+  margin: 0 auto 8px;
 }
 #panelAiChat #aiPlusPanelShell .ai-menu-heading {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 36px 12px;
-  font-size: 16px;
+  min-height: 34px;
+  padding: 0 38px 10px;
+  font-size: 15.5px;
   font-weight: 700;
   letter-spacing: 0;
   color: var(--dm-ink);
 }
 #panelAiChat #aiPlusPanelShell .ai-menu-heading .ai-menu-close {
   position: absolute;
-  right: -6px;
-  top: 50%;
-  transform: translateY(-56%);
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
-  min-height: 36px;
+  right: 0;
+  top: 0;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
   border-radius: 50%;
+  background: var(--dm-field);
   color: var(--dm-mute);
+}
+#panelAiChat #aiPlusPanelShell .ai-menu-heading .ai-menu-close:hover {
+  color: var(--dm-ink);
+}
+#panelAiChat #aiPlusPanelShell .ai-dm-sec-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dm-mute);
+  padding: 2px 4px 4px;
+  letter-spacing: .02em;
 }
 #panelAiChat #aiPlusPanelShell .ai-panel-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 #panelAiChat #aiPlusPanelShell .ai-dm-group {
   border: 1px solid var(--dm-line) !important;
@@ -874,10 +949,10 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 #panelAiChat #aiPlusPanelShell button.ai-panel-row {
   display: flex !important;
   align-items: center !important;
-  gap: 12px !important;
+  gap: 11px !important;
   width: 100% !important;
-  min-height: 52px !important;
-  padding: 11px 14px !important;
+  min-height: 46px !important;
+  padding: 9px 13px !important;
   border: 0 !important;
   border-top: 1px solid var(--dm-line) !important;
   border-radius: 0 !important;
@@ -895,10 +970,10 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   background: var(--dm-field) !important;
 }
 #panelAiChat #aiPlusPanelShell .ai-panel-row-icon {
-  width: 32px !important;
-  min-width: 32px !important;
-  height: 32px !important;
-  border-radius: 10px !important;
+  width: 30px !important;
+  min-width: 30px !important;
+  height: 30px !important;
+  border-radius: 9px !important;
   background: color-mix(in srgb, var(--dm-acc) 14%, transparent) !important;
   color: var(--dm-acc) !important;
   display: grid !important;
@@ -906,8 +981,8 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   flex: none !important;
 }
 #panelAiChat #aiPlusPanelShell .ai-panel-row-icon svg {
-  width: 18px !important;
-  height: 18px !important;
+  width: 17px !important;
+  height: 17px !important;
   stroke: currentColor;
   stroke-width: 1.75;
 }
@@ -918,17 +993,17 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   flex: 1 1 auto;
 }
 #panelAiChat #aiPlusPanelShell .ai-panel-row-title {
-  font-size: 15px !important;
+  font-size: 14.5px !important;
   font-weight: 500 !important;
   color: var(--dm-ink) !important;
   line-height: 1.3;
 }
 #panelAiChat #aiPlusPanelShell .ai-panel-row-sub {
   display: block !important;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--dm-mute);
-  margin-top: 2px;
-  line-height: 1.35;
+  margin-top: 1px;
+  line-height: 1.3;
 }
 #panelAiChat #aiPlusPanelShell .ai-panel-row-end {
   margin-left: auto;
@@ -1392,13 +1467,24 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 #panelAiChat .ai-dm-me-name { font-size: 14px; font-weight: 600; color: var(--dm-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #panelAiChat .ai-dm-me-plan { font-size: 12px; color: var(--dm-mute); }
 
-/* Mobile bottom navigation clearance for Left Drawer & + Bottom Sheet */
+/* Mobile bottom navigation clearance, anti-zoom 16px inputs, and zero double-gap under composer */
 @media (max-width: 767.98px) {
+  #panelAiChat #aiChatRoot > .ai-chat-input-bar {
+    padding: 6px 14px 8px !important;
+  }
+  #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill .ai-chat-input,
+  [data-theme="dark"] #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill .ai-chat-input,
+  #panelAiChat .ai-dm-drawer-search-inp {
+    font-size: 16px !important;
+  }
   #panelAiChat .ai-conv-page-card.ai-dm-drawer {
     padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
   }
+  #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile .ai-dm-sheet-head {
+    padding: 8px 14px 0 !important;
+  }
   #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile .ai-plus-panel-content {
-    padding: 8px 14px 16px !important;
+    padding: 4px 14px 16px !important;
   }
 }
 
@@ -1419,8 +1505,11 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   #panelAiChat #aiPlusPanelShell:not(.ai-dm-sheet--mobile) .ai-dm-grab {
     display: none;
   }
+  #panelAiChat #aiPlusPanelShell:not(.ai-dm-sheet--mobile) .ai-dm-sheet-head {
+    padding: 12px 14px 0;
+  }
   #panelAiChat #aiPlusPanelShell:not(.ai-dm-sheet--mobile) .ai-plus-panel-content {
-    padding: 14px;
+    padding: 4px 14px 14px;
   }
 }
 
@@ -1428,6 +1517,9 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 @media (prefers-reduced-motion: reduce) {
   #panelAiChat .ai-dm-mascot,
   #panelAiChat .ai-dm-welcome-bubble,
+  #panelAiChat .ai-msg.user.entering .ai-msg-bubble,
+  #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-bubble-pop,
+  #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending,
   #panelAiChat .ai-task-step.is-in_progress .ai-task-step-dot {
     animation: none !important;
   }
@@ -1444,7 +1536,13 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 html[data-xtj-motion="off"] #panelAiChat .ai-dm-mascot,
 html.xtj-reduce-motion #panelAiChat .ai-dm-mascot,
 html[data-xtj-motion="off"] #panelAiChat .ai-dm-welcome-bubble,
-html.xtj-reduce-motion #panelAiChat .ai-dm-welcome-bubble {
+html.xtj-reduce-motion #panelAiChat .ai-dm-welcome-bubble,
+html[data-xtj-motion="off"] #panelAiChat .ai-msg.user.entering .ai-msg-bubble,
+html.xtj-reduce-motion #panelAiChat .ai-msg.user.entering .ai-msg-bubble,
+html[data-xtj-motion="off"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-bubble-pop,
+html.xtj-reduce-motion #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-bubble-pop,
+html[data-xtj-motion="off"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending,
+html.xtj-reduce-motion #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending {
   animation: none !important;
 }
 html[data-xtj-motion="off"] #panelAiChat #aiPlusPanelShell,

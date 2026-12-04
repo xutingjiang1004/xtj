@@ -311,53 +311,163 @@ async function searchSearxng(query, maxResults, options) {
   } finally { losers.abort(); }
 }
 
-// Provider 6: Bing HTML 解析（最后兜底）
-async function searchBingHtml(query, maxResults, options) {
+function decodeBasicSearchEntities(text) {
+  return String(text || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&nbsp;|&ensp;|&emsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, function(_, hex) {
+      try { return String.fromCodePoint(parseInt(hex, 16)); } catch (e) { return ''; }
+    })
+    .replace(/&#(\d+);/g, function(_, num) {
+      try { return String.fromCodePoint(parseInt(num, 10)); } catch (e) { return ''; }
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function unwrapBingRedirectUrl(rawUrl) {
+  var u = decodeBasicSearchEntities(rawUrl);
+  if (!/^https?:\/\//i.test(u)) return '';
   try {
-    var url = 'https://www.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5) + '&mkt=zh-CN';
+    var parsed = new URL(u);
+    if (/(^|\.)bing\.com$/i.test(parsed.hostname)) {
+      if (parsed.pathname.indexOf('/ck/a') === 0) {
+        var enc = parsed.searchParams.get('u') || '';
+        if (enc.indexOf('a1') === 0) {
+          var decoded = Buffer.from(enc.slice(2), 'base64url').toString('utf8');
+          if (/^https?:\/\//i.test(decoded)) return decoded;
+        }
+      }
+      if (parsed.pathname.indexOf('/news/apiclick') === 0) {
+        var target = parsed.searchParams.get('url') || '';
+        if (/^https?:\/\//i.test(target)) return target;
+      }
+    }
+  } catch (_) {}
+  return u;
+}
+
+function parseRssSearchItems(xml, sourceLabel, maxResults) {
+  var out = [];
+  var re = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+  var m;
+  while ((m = re.exec(String(xml || ''))) && out.length < (maxResults || 5)) {
+    var blk = m[1];
+    var titleM = blk.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    var linkM = blk.match(/<link[^>]*>([\s\S]*?)<\/link>/i);
+    var descM = blk.match(/<description[^>]*>([\s\S]*?)<\/description>/i);
+    var pubM = blk.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i);
+    var srcM = blk.match(/<(?:news:)?source[^>]*>([\s\S]*?)<\/(?:news:)?source>/i);
+    var title = decodeBasicSearchEntities((titleM ? titleM[1] : '').replace(/<[^>]+>/g, ' ')).slice(0, 200);
+    var urlVal = unwrapBingRedirectUrl(linkM ? linkM[1] : '');
+    var snippet = decodeBasicSearchEntities((descM ? descM[1] : '').replace(/<[^>]+>/g, ' ')).slice(0, 500);
+    var source = decodeBasicSearchEntities(srcM ? srcM[1] : '') || sourceLabel;
+    var pub = decodeBasicSearchEntities(pubM ? pubM[1] : '').slice(0, 80);
+    if (title && urlVal) {
+      out.push({ title: title, url: urlVal, snippet: snippet, source: source, published_at: pub });
+    }
+  }
+  return out;
+}
+
+async function searchFreeRssFallback(query, maxResults, options) {
+  var hasCjk = /[\u3400-\u9fff]/.test(String(query || ''));
+  var feeds = [
+    {
+      label: 'google-news',
+      url: 'https://news.google.com/rss/search?q=' + encodeURIComponent(query) + (hasCjk ? '&hl=zh-CN&gl=CN&ceid=CN:zh-Hans' : '&hl=en-US&gl=US&ceid=US:en')
+    },
+    {
+      label: 'bing-news',
+      url: 'https://www.bing.com/news/search?q=' + encodeURIComponent(query) + '&format=rss'
+    }
+  ];
+  for (var i = 0; i < feeds.length; i++) {
+    if (options && options.signal && options.signal.aborted) break;
+    try {
+      var resp = await fetch(feeds[i].url, {
+        signal: providerSignal(options, 6000),
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+          'Accept': 'application/rss+xml, application/xml, text/xml, */*;q=0.5'
+        }
+      });
+      if (!resp || !resp.ok) continue;
+      var declaredLen = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
+      if (Number.isFinite(declaredLen) && declaredLen > 2 * 1024 * 1024) continue;
+      var xml = await resp.text();
+      if (Buffer.byteLength(xml, 'utf8') > 2 * 1024 * 1024) continue;
+      var parsed = parseRssSearchItems(xml, feeds[i].label, maxResults);
+      if (parsed.length > 0) return parsed;
+    } catch (_) {}
+  }
+  return [];
+}
+
+// Provider 6: Bing HTML 解析（最后兜底，HTML 不可用/空结果时自动回落 RSS 新闻源）
+async function searchBingHtml(query, maxResults, options) {
+  var primaryError = null;
+  try {
+    var url = 'https://www.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5);
     // ★ 修复：此处 signal 曾被重复定义两次（对象字面量后键覆盖前键），
     //   虽当前取值相同、行为无差异，但属于明显的复制粘贴残留，删除重复项。
     var resp = await fetch(url, {
-      signal: providerSignal(options, 15000),
+      signal: providerSignal(options, 8000),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
         'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
         'Accept': 'text/html,application/xhtml+xml'
       }
     });
-    if (!resp.ok) return { results: [], error: 'BingHtml status=' + resp.status };
-    // ★ 审计修复：Bing HTML 整页此前无上限读取入内存后正则扫描；
-    // 限制为最多 2MB，超限直接放弃（Bing 结果页远小于该值）。
-    var bingDeclaredLen = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
-    if (Number.isFinite(bingDeclaredLen) && bingDeclaredLen > 2 * 1024 * 1024) {
-      return { results: [], error: 'BingHtml response too large' };
+    if (!resp.ok) {
+      primaryError = 'BingHtml status=' + resp.status;
+    } else {
+      // ★ 审计修复：Bing HTML 整页此前无上限读取入内存后正则扫描；
+      // 限制为最多 2MB，超限直接放弃（Bing 结果页远小于该值）。
+      var bingDeclaredLen = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
+      if (Number.isFinite(bingDeclaredLen) && bingDeclaredLen > 2 * 1024 * 1024) {
+        primaryError = 'BingHtml response too large';
+      } else {
+        var html = await resp.text();
+        if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) {
+          primaryError = 'BingHtml response too large';
+        } else {
+          var items = [];
+          var pos = 0;
+          while (true) {
+            var start = html.indexOf('b_algo', pos);
+            if (start < 0) break;
+            var liStart = html.lastIndexOf('<li', start);
+            if (liStart < 0) { pos = start + 1; continue; }
+            var liEnd = html.indexOf('</li>', liStart);
+            if (liEnd < 0) { pos = start + 1; continue; }
+            var block = html.slice(liStart, liEnd + 5);
+            var aHref = block.match(/<h2[^>]*>[\s\S]*?<a[^>]*href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i)
+              || block.match(/<a[^>]*href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+            var title = aHref ? decodeBasicSearchEntities(aHref[2].replace(/<[^>]+>/g, '')) : '';
+            var urlVal = aHref ? unwrapBingRedirectUrl(aHref[1]) : '';
+            var pMatch = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+            var snippet = pMatch ? decodeBasicSearchEntities(pMatch[1].replace(/<[^>]+>/g, '')) : '';
+            if (title && urlVal) items.push({ title: title, url: urlVal, snippet: snippet, source: 'bing', published_at: '' });
+            pos = liEnd + 5;
+          }
+          if (items.length > 0) return { results: items.slice(0, maxResults || 5), error: null };
+        }
+      }
     }
-    var html = await resp.text();
-    if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) {
-      return { results: [], error: 'BingHtml response too large' };
-    }
-    var items = [];
-    var pos = 0;
-    while (true) {
-      var start = html.indexOf('b_algo', pos);
-      if (start < 0) break;
-      var liStart = html.lastIndexOf('<li', start);
-      if (liStart < 0) { pos = start + 1; continue; }
-      var liEnd = html.indexOf('</li>', liStart);
-      if (liEnd < 0) { pos = start + 1; continue; }
-      var block = html.slice(liStart, liEnd + 5);
-      var aHref = block.match(/<a[^>]*href="(https?:\/\/[^"]+)"[^>]*>(.*?)<\/a>/i);
-      var title = aHref ? aHref[2].replace(/<[^>]+>/g, '').trim() : '';
-      var urlVal = aHref ? aHref[1] : '';
-      var pMatch = block.match(/<p[^>]*>(.*?)<\/p>/i);
-      var snippet = pMatch ? pMatch[1].replace(/<[^>]+>/g, '').trim() : '';
-      if (title && urlVal) items.push({ title: title, url: urlVal, snippet: snippet, source: 'bing', published_at: '' });
-      pos = liEnd + 5;
-    }
-    return { results: items.slice(0, maxResults || 5), error: null };
   } catch (e) {
-    return { results: [], error: 'BingHtml error: ' + (e.message || 'unknown') };
+    primaryError = 'BingHtml error: ' + (e.message || 'unknown');
   }
+  if (!(options && options.signal && options.signal.aborted)) {
+    var rssItems = await searchFreeRssFallback(query, maxResults, options);
+    if (rssItems.length > 0) return { results: rssItems.slice(0, maxResults || 5), error: null };
+  }
+  return { results: [], error: primaryError };
 }
 
 // 主搜索函数：按优先级依次尝试 Provider，取第一个成功的结果（避免浪费 API 配额）
@@ -412,8 +522,9 @@ async function searchWeb(query, maxResults, options) {
   }
 
   // 按优先级定义 provider 列表（串行：前面的成功就不走后面的，省 API 配额）
+  var deepseekQuery = Array.from(searchQuery).slice(0, 128).join('');
   var providerList = [
-    { name:'DeepSeek', fn:function(signal){return deepseekWeb.search(searchQuery,maxResults,Object.assign({},options,{signal:signal}));}, requiresEnv:'DEEPSEEK_API_KEY', enabled: !options.freeOnly && !!deepseekWeb.credentials(options) },
+    { name:'DeepSeek', fn:function(signal){return deepseekWeb.search(deepseekQuery,maxResults,Object.assign({},options,{signal:signal}));}, requiresEnv:'DEEPSEEK_API_KEY', enabled: !options.freeOnly && !!deepseekWeb.credentials(options) },
     { name: 'Tavily', fn: function(signal) { return searchTavily(searchQuery, maxResults, {signal:signal}); }, requiresEnv: 'TAVILY_API_KEY', enabled: !options.freeOnly && !!process.env.TAVILY_API_KEY },
     { name: 'Brave', fn: function(signal) { return searchBrave(searchQuery, maxResults, {signal:signal}); }, requiresEnv: 'BRAVE_SEARCH_API_KEY', enabled: !options.freeOnly && !!process.env.BRAVE_SEARCH_API_KEY },
     { name: 'Serper', fn: function(signal) { return searchSerper(searchQuery, maxResults, {signal:signal}); }, requiresEnv: 'SERPER_API_KEY', enabled: !options.freeOnly && !!process.env.SERPER_API_KEY },
@@ -435,12 +546,10 @@ async function searchWeb(query, maxResults, options) {
   var usedProvider = null;
   var supplementedBy = [];
 
-  // 整体搜索总超时 15 秒（原 25 秒）：provider 是**串行**降级的，最坏耗时就是各段之和。
-  // 仅置标志并不能中断在途 await，须在每次循环用剩余预算收紧单 provider 的超时，
-  // 才能真正把总耗时约束住。
-  var deadline = Date.now() + 15000;
+  // 整体搜索总超时 20 秒，单 provider 上限 7 秒：即使付费源失败/超时，免费兜底源仍有充足时间执行。
+  var deadline = Date.now() + 20000;
   var searchTimedOut = false;
-  var searchTimer = setTimeout(function() { searchTimedOut = true; }, 15000);
+  var searchTimer = setTimeout(function() { searchTimedOut = true; }, 20000);
 
   for (var pi = 0; pi < providerList.length; pi++) {
     if(options.signal && options.signal.aborted){clearTimeout(searchTimer);throw Object.assign(new Error('Search cancelled'),{name:'AbortError'});}
@@ -452,11 +561,7 @@ async function searchWeb(query, maxResults, options) {
     }
     diagnostics.enabled_providers.push(provider.name);
     try {
-      // M-6: 每个 provider 单独套超时——整体 15s 定时器只在循环间检查，
-      // 单个无自带超时的 provider 挂起会永久卡住 await 并泄漏定时器。
-      // ★ 2026-09-23：单 provider 上限 12s → 8s（provider 是串行的，8s 已经足够覆盖
-      // 正常的 Tavily/Brave 响应；超时即快速降级，避免一次搜索吃掉十几秒）。
-      var result = await withSearchProviderTimeout(provider.fn, Math.max(100, Math.min(8000, deadline - Date.now())), options.signal);
+      var result = await withSearchProviderTimeout(provider.fn, Math.max(100, Math.min(7000, deadline - Date.now())), options.signal);
       if (result.error) {
         diagnostics.provider_errors.push({ provider: provider.name, error: result.error });
       } else if (result.results && result.results.length > 0) {
@@ -502,13 +607,16 @@ async function searchWeb(query, maxResults, options) {
     finalResult.code = 'official_search_unavailable';
   }
 
-  var cacheTtl = mergedResults.length > 0 ? SEARCH_CACHE_TTL_MS : SEARCH_EMPTY_CACHE_TTL_MS;
-  searchCache.set(cacheKey, { ts: Date.now(), results: finalResult, expiresAt: Date.now() + cacheTtl });
-  limitSearchCacheSize();
+  var isProviderOutage = mergedResults.length === 0 && diagnostics.provider_errors.length > 0 && !diagnostics.provider_results.length;
+  if (!isProviderOutage) {
+    var cacheTtl = mergedResults.length > 0 ? SEARCH_CACHE_TTL_MS : SEARCH_EMPTY_CACHE_TTL_MS;
+    searchCache.set(cacheKey, { ts: Date.now(), results: finalResult, expiresAt: Date.now() + cacheTtl });
+    limitSearchCacheSize();
+  }
   clearTimeout(searchTimer);
 
   if (searchTimedOut && mergedResults.length === 0) {
-    console.warn('[SEARCH] total search timeout (15s) for:', searchQuery);
+    console.warn('[SEARCH] total search timeout (20s) for:', searchQuery);
   }
 
   return finalResult;

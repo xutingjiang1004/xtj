@@ -295,6 +295,7 @@
     form.addEventListener("change", function (event) {
       var input = event.target;
       if (!input.name) return;
+      if (input.type === "checkbox" && window.XTJHaptics) window.XTJHaptics.play("selection");
       if (input.name === "signature") saveSignature();
       else
         queue({

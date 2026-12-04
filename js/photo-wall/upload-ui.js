@@ -1686,6 +1686,7 @@
     if (!input) { toast('上传控件未加载，请刷新页面'); return; }
     input.setAttribute('accept', 'image/*');
     input.value = '';
+    if (window.XTJHaptics) window.XTJHaptics.play('selection');
     input.click();
   }
 

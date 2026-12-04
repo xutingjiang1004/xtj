@@ -358,12 +358,14 @@
             }
 
             window.toggleLike = function (btn, postId) {
-                if (!currentUser) { showToast("请先登录"); return; }
-                if (isUserMuted()) { showToast("您已被禁言，无法点赞"); return; }
+                var ev = window.event;
+                if (!currentUser) { if (ev && ev.preventDefault) ev.preventDefault(); showToast("请先登录"); return; }
+                if (isUserMuted()) { if (ev && ev.preventDefault) ev.preventDefault(); showToast("您已被禁言，无法点赞"); return; }
                 var pid = String(postId || '');
-                if (!btn || !pid) return;
+                if (!btn || !pid) { if (ev && ev.preventDefault) ev.preventDefault(); return; }
                 var normalizedPostId = pid.trim().toLowerCase();
                 if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(normalizedPostId)) {
+                    if (ev && ev.preventDefault) ev.preventDefault();
                     showToast("帖子参数无效");
                     return;
                 }
@@ -824,6 +826,7 @@
                 };
                 
                 var btn = document.createElement('button');
+                btn.type = 'button';
                 btn.className = 'btn-sm btn-primary';
                 btn.textContent = '发送';
                 btn.style.flexShrink = '0';
@@ -831,6 +834,7 @@
                 btn.style.minHeight = '44px';
                 btn.style.borderRadius = '20px';
                 btn.style.padding = '6px 14px';
+                if (window.XTJHaptics && typeof window.XTJHaptics.attach === 'function') window.XTJHaptics.attach(btn);
                 // The key belongs to a logical submit, including retries after an
                 // uncertain response. Keep it with the preserved comment draft.
                 var commentAttempt = null;
@@ -843,19 +847,20 @@
                     return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
                 }
                 
-                btn.onclick = async function() {
-                    if (btn.disabled) return;
-                    if (!currentUser) { showToast("请先登录"); return; }
+                btn.onclick = async function(ev) {
+                    if (btn.disabled) { if (ev && ev.preventDefault) ev.preventDefault(); return; }
+                    if (!currentUser) { if (ev && ev.preventDefault) ev.preventDefault(); showToast("请先登录"); return; }
                     var identity = capturePostActionIdentity();
-                    if (isUserMuted()) { showToast("您已被禁言，无法发表评论"); return; }
+                    if (isUserMuted()) { if (ev && ev.preventDefault) ev.preventDefault(); showToast("您已被禁言，无法发表评论"); return; }
                     var content = inp.value.trim();
-                    if (!content) { showToast("请输入评论内容"); return; }
+                    if (!content) { if (ev && ev.preventDefault) ev.preventDefault(); showToast("请输入评论内容"); return; }
                     // ★ 2026-09-27 修复（审计 P8-①：评论内容无长度上限）：
                     //   与服务端 /api/post/comment 的 content.length > 5000 限制保持一致，
                     //   提前拦截既避免无谓请求，也给用户及时反馈（服务端仍会二次校验）。
-                    if (content.length > 5000) { showToast("评论内容不能超过5000字"); return; }
+                    if (content.length > 5000) { if (ev && ev.preventDefault) ev.preventDefault(); showToast("评论内容不能超过5000字"); return; }
                     var targetPostId = String(postId || '').trim().toLowerCase();
                     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(targetPostId)) {
+                        if (ev && ev.preventDefault) ev.preventDefault();
                         showToast("帖子参数无效");
                         return;
                     }
@@ -864,7 +869,8 @@
                     }
                     
                     btn.disabled = true;
-                    btn.textContent = "发送中..";
+                    if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(btn, "发送中..");
+                    else btn.textContent = "发送中..";
                     
                     const controller = new AbortController();
                     const timeoutId = setTimeout(() => controller.abort(), 15000);
@@ -884,6 +890,7 @@
                         
                         touchUserSession(false);
                         showToast(reply ? "回复成功" : "评论成功");
+                        if (window.XTJHaptics) window.XTJHaptics.play('success');
                         box.__xtjClosing = true;
                         box.style.gridTemplateRows = '0fr';
                         box.style.opacity = '0';
@@ -941,7 +948,8 @@
                         if (!postActionIdentityCurrent(identity)) return;
                         showToast("评论失败: " + (e.message || "未知错误"));
                         btn.disabled = false;
-                        btn.textContent = '发送';
+                        if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(btn, '发送');
+                        else btn.textContent = '发送';
                     } finally {
                         // ★ 2026-09-27 修复（审计 P8-②：失败路径未 clearTimeout(15s)）：
                         //   此前仅成功路径 clearTimeout，请求失败/抛错时定时器仍挂着 15s，
@@ -1356,7 +1364,8 @@
                 window.__xtjDeleteInProgress = true;
                 window.__xtjDeleteStartTime = Date.now();
                 btn.disabled = true;
-                btn.textContent = "删除中..";
+                if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(btn, "删除中..");
+                else btn.textContent = "删除中..";
                 var finished = false;
                 session.postEl = findPostCardElement(targetPostId);
                 if (session.postEl) {
@@ -4754,6 +4763,7 @@
                     if (!button || !select || select.value === button.getAttribute('data-visibility')) return;
                     select.value = button.getAttribute('data-visibility');
                     syncPostFilterUi();
+                    if (window.XTJHaptics) window.XTJHaptics.play('selection');
                     select.dispatchEvent(new Event('change', { bubbles: true }));
                 });
                 ["postSearchInput", "postUserFilter", "postStartDate", "postEndDate", "postVisibilityFilter", "postOnlyMine"].forEach(function(id) {
@@ -4772,6 +4782,7 @@
                         });
                     } else {
                         el.addEventListener(eventName, function() {
+                            if (id === "postOnlyMine" && window.XTJHaptics) window.XTJHaptics.play('selection');
                             window.applyPostFilters();
                         });
                     }
@@ -6794,7 +6805,9 @@
                 if (flight.progress) flight.progress.cancel();
                 var btn = flight.button;
                 btn.disabled = false; btn.classList.remove('is-loading'); btn.setAttribute('aria-busy', 'false');
-                btn.innerHTML = flight.markup || '<span>发动态</span>'; delete btn._composeMarkup; delete btn.dataset.originalText;
+                if (window.XTJHaptics && typeof window.XTJHaptics.setButtonHtml === 'function') window.XTJHaptics.setButtonHtml(btn, flight.markup || '<span>发动态</span>');
+                else btn.innerHTML = flight.markup || '<span>发动态</span>';
+                delete btn._composeMarkup; delete btn.dataset.originalText;
             }
             function pendingPostMediaKey(owner) { return 'xtj_post_media_pending_' + encodeURIComponent(owner); }
             // 发布请求键由「草稿内容 + 草稿编号」决定：同一份草稿失败重试时编号不变（服务端据此认出重试，
@@ -6881,38 +6894,41 @@
             }
 
             window.doPublish = async function () {
+                var ev = window.event;
+                function cancelInvalidTap() { if (ev && typeof ev.preventDefault === 'function') ev.preventDefault(); }
                 if (!currentUser) {
+                    cancelInvalidTap();
                     if (typeof window.openAuthModal === 'function') window.openAuthModal('login');
                     showToast("请先登录");
                     return;
                 }
                 var btn = document.getElementById("pubBtn");
-                if (!btn || btn.disabled || btn.getAttribute('aria-busy') === 'true') return;
-                if (isUserMuted()) { showToast("您已被禁言，无法发布内容"); return; }
+                if (!btn || btn.disabled || btn.getAttribute('aria-busy') === 'true') { cancelInvalidTap(); return; }
+                if (isUserMuted()) { cancelInvalidTap(); showToast("您已被禁言，无法发布内容"); return; }
                 // ★ 2026-09-27 修复（审计 P13-①：取 DOM 值无判空）：
                 //   此前直接 `document.getElementById("postInp").value`，元素缺失时抛
                 //   TypeError（整段中断）。这里改为判空后安全取值，缺失时给出提示并返回。
                 var postInpEl = document.getElementById("postInp");
                 var fileInpEl = document.getElementById("fileInp");
-                if (!postInpEl) { showToast("发布框未就绪，请刷新后重试"); return; }
+                if (!postInpEl) { cancelInvalidTap(); showToast("发布框未就绪，请刷新后重试"); return; }
                 var content = postInpEl.value.trim();
                 var submittedText = postInpEl.value;
                 var submittedMediaVersion = window.XtjPostComposerMedia && window.XtjPostComposerMedia.getVersion();
                 var selectedPostMedia = window.XtjPostComposerMedia ? window.XtjPostComposerMedia.getFiles() : Array.from((fileInpEl && fileInpEl.files) || []);
                 try { if (window.XtjPostMedia) window.XtjPostMedia.validateSelection(selectedPostMedia); }
-                catch (selectionError) { showToast(selectionError.message); return; }
+                catch (selectionError) { cancelInvalidTap(); showToast(selectionError.message); return; }
                 var file = selectedPostMedia[0] || null;
                 var visibilityEl = document.getElementById("postVisibility");
                 var visibility = visibilityEl ? visibilityEl.value : "public";
-                if (!content && !file) { showToast("请输入帖子内容"); return; }
-                if (content.length > 2000) { showToast("内容不能超过2000字"); return; }
+                if (!content && !file) { cancelInvalidTap(); showToast("请输入帖子内容"); return; }
+                if (content.length > 2000) { cancelInvalidTap(); showToast("内容不能超过2000字"); return; }
                 var maxFileSize = 50 * 1024 * 1024;
-                if (file && file.size > maxFileSize) { showToast("文件大小不能超过50MB"); return; }
+                if (file && file.size > maxFileSize) { cancelInvalidTap(); showToast("文件大小不能超过50MB"); return; }
                 if (file) {
                     var allowedTypes = ['image/','video/','audio/'];
                     var publishType = window.XtjPostMedia && window.XtjPostMedia.effectiveType ? window.XtjPostMedia.effectiveType(file) : String(file.type || '');
                     var typeOk = allowedTypes.some(function(t) { return publishType.startsWith(t); });
-                    if (!typeOk) { showToast("不支持的文件类型，仅支持图片、视频、音频"); return; }
+                    if (!typeOk) { cancelInvalidTap(); showToast("不支持的文件类型，仅支持图片、视频、音频"); return; }
                 }
                 var flight = { owner: currentUser, epoch: _authStateEpoch, button: btn, markup: btn.innerHTML };
                 postPublishFlight = flight;
@@ -6925,7 +6941,8 @@
                 btn.classList.add('is-loading');
                 btn.setAttribute('aria-busy', 'true');
                 btn.dataset.originalText = btn.textContent;btn._composeMarkup=btn.innerHTML;
-                btn.innerHTML = '<span>发布中</span>';
+                if (window.XTJHaptics && typeof window.XTJHaptics.setButtonHtml === 'function') window.XTJHaptics.setButtonHtml(btn, '<span>发布中</span>');
+                else btn.innerHTML = '<span>发布中</span>';
                 if (window.XtjPostPublishProgress) flight.progress = window.XtjPostPublishProgress.begin(btn, selectedPostMedia, function() { return postPublishIdentityCurrent(flight); });
                 var uploadedPath = '', mediaUploadId = '', uploadedMedia = [], posterUrl = '', thumbUrls = [];
                 try {

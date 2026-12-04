@@ -3578,10 +3578,13 @@ html body .photo-wall-item img.pw-blur-done + .pw-skeleton { display: none; }
 html body #panelAiChat, html body #panelDeepThink { --button-glass-blur: none; }
 html body #panelAiChat #aiChatRoot > .ai-chat-header,
 html body #panelAiChat #aiChatRoot > .ai-chat-input-bar { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-html body #panelAiChat #aiChatRoot > .ai-chat-header { background: linear-gradient(180deg, rgba(255, 255, 255, .96) 72%, rgba(255, 255, 255, 0)) !important; }
-html body #panelAiChat #aiChatRoot > .ai-chat-input-bar { background: transparent !important; }
-html[data-theme="dark"] body #panelAiChat #aiChatRoot > .ai-chat-header { background: linear-gradient(180deg, rgba(15, 19, 18, .96) 72%, rgba(15, 19, 18, 0)) !important; }
-html[data-theme="dark"] body #panelAiChat #aiChatRoot > .ai-chat-input-bar { background: transparent !important; }
+html body #panelAiChat #aiChatRoot > .ai-chat-header { background: #ffffff !important; box-shadow: 0 8px 14px #ffffff !important; }
+html body #panelAiChat #aiChatRoot > .ai-chat-input-bar { background: linear-gradient(180deg, #ffffff 0%, #f1faf6 100%) !important; box-shadow: 0 -10px 16px #ffffff !important; }
+html[data-theme="dark"] body #panelAiChat #aiChatRoot > .ai-chat-header { background: #0f1312 !important; box-shadow: 0 8px 14px #0f1312 !important; }
+html[data-theme="dark"] body #panelAiChat #aiChatRoot > .ai-chat-input-bar { background: linear-gradient(180deg, #0f1312 0%, #101e19 100%) !important; box-shadow: 0 -10px 16px #0f1312 !important; }
+@media (max-width: 767.98px) {
+  html body #panelDeepThink .dt-input-bar #dtInput { font-size: 16px !important; }
+}
 html body #panelAiChat :is(.ai-plus-btn, .ai-context-trigger, .ai-chat-voice, .ai-chat-send, .ai-chat-pause) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 
 /* ---- Dialogs: one scrim and one opaque card for every site dialog (including the ones opened from the posts page). ----
@@ -3687,3 +3690,55 @@ html[data-theme="dark"] body #postFilterPanel .post-filter-user-reset { color: #
 @media (prefers-reduced-motion: reduce) {
   html body #postFilterPanel .pfp-switch-track, html body #postFilterPanel .pfp-switch-track::after, html body #postFilterPanel .pfp-seg button { transition: none; }
 }
+
+/* ---- iPhone Safari native <input type="checkbox" switch> haptic feedback (2026-12-04) ---- */
+:where(.xtj-haptic-host) { position: relative; }
+.xtj-haptic-overlay {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+  border-radius: inherit;
+  cursor: inherit;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  z-index: 2;
+}
+:is([disabled], [aria-disabled="true"], [aria-selected="true"], [role="radio"][aria-checked="true"], .is-disabled, #postFilterPanel .pfp-seg button.on) > .xtj-haptic-overlay {
+  pointer-events: none;
+}
+html:not([data-xtj-haptics="ios-switch"]) .xtj-haptic-overlay:not([data-xtj-haptic-always="1"]) {
+  display: none;
+  pointer-events: none;
+}
+.xtj-ios-haptic-switch,
+.xtj-ios-haptic-label {
+  position: fixed !important;
+  top: 50% !important;
+  left: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: -1 !important;
+}
+.xtj-ios-haptic-switch {
+  appearance: auto !important;
+  -webkit-appearance: auto !important;
+}
+html[data-xtj-haptics="ios-switch"] :is(.profile-switch, .pfp-switch, .grp-info-row.is-switch) input[data-xtj-native-switch="1"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  appearance: auto;
+  -webkit-appearance: auto;
+}
+

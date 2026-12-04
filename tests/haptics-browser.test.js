@@ -151,15 +151,171 @@ for (const outcome of ['complete', 'interrupted', 'empty', 'error', 'cancel', 's
   assert.deepEqual(f.errors, []);
 });
 
-test('per-device opt-out survives reload; unsupported browsers keep navigation and actions working', { timeout: 45000 }, async t => {
+test('per-device opt-out survives reload; iPhone Safari enables ios-switch while truly unsupported browsers stay disabled', { timeout: 45000 }, async t => {
   const f = await postBrowserFixture({ counts: [1], ios: true }); t.after(() => f.close()); const p = f.page; await record(p);
   await p.locator('#dockBar [data-tab="profile"]').click(); await reset(p);
   await p.locator('#xtjHapticsBtn').click(); assert.equal(await p.locator('#xtjHapticsBtn').getAttribute('aria-pressed'), 'false');
   await p.locator('#dockBar [data-tab="chat"]').click(); assert.deepEqual(await pulses(p), []);
   await p.reload(); await p.waitForFunction(() => window.XTJHaptics && document.getElementById('xtjHapticsBtn'));
   assert.equal(await p.evaluate(() => localStorage.getItem('xtj_haptics')), 'off');
+  // Without navigator.vibrate on iPhone iOS 18+, ios-switch mode activates and keeps the toggle enabled.
   await p.evaluate(() => { Object.defineProperty(navigator, 'vibrate', { configurable: true, value: undefined }); XTJHaptics.setEnabled(true); });
-  await p.locator('#dockBar [data-tab="profile"]').click(); assert.equal(await p.locator('#xtjHapticsBtn').isDisabled(), true); assert.equal(await p.locator('#xtjHapticsBtn').textContent(), '暂不支持');
+  await p.locator('#dockBar [data-tab="profile"]').click();
+  assert.equal(await p.evaluate(() => XTJHaptics.mode()), 'ios-switch');
+  assert.equal(await p.locator('#xtjHapticsBtn').isDisabled(), false);
+  assert.equal(await p.locator('#xtjHapticsBtn').textContent(), '已开启');
+  // Truly unsupported browser (desktop without navigator.vibrate) stays disabled and keeps actions working.
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15' });
+    XTJHaptics.setEnabled(true);
+  });
+  assert.equal(await p.evaluate(() => XTJHaptics.mode()), 'none');
+  assert.equal(await p.locator('#xtjHapticsBtn').isDisabled(), true);
+  assert.equal(await p.locator('#xtjHapticsBtn').textContent(), '暂不支持');
   await p.locator('#dockBar [data-tab="posts"]').click(); await p.locator('#feed .like-btn').first().click();
   assert.equal(await p.locator('#feed .like-btn').first().getAttribute('aria-pressed'), 'true'); assert.deepEqual(f.errors, []);
 });
+
+test('iPhone Safari ios-switch mode fires trusted switch toggles for likes, comments, publishing, settings, and theme while leaving Dock untouched', { timeout: 60000 }, async t => {
+  const f = await postBrowserFixture({ counts: [1], ios: true }); t.after(() => f.close()); const p = f.page;
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: undefined });
+    XTJHaptics.setEnabled(true);
+    window.__iosSwitchTicks = [];
+    const sw = document.getElementById('xtj-ios-haptic-switch');
+    sw.addEventListener('click', e => window.__iosSwitchTicks.push({ type: 'click', trusted: e.isTrusted }));
+    sw.addEventListener('change', () => window.__iosSwitchTicks.push({ type: 'change', checked: sw.checked }));
+  });
+  const ticks = () => p.evaluate(() => window.__iosSwitchTicks.filter(x => x.type === 'click'));
+  const clearTicks = () => p.evaluate(() => { window.__iosSwitchTicks.length = 0; });
+
+  // 1. Switch node is rendered with native appearance & Dock has zero overlays.
+  const setup = await p.evaluate(() => {
+    const sw = document.getElementById('xtj-ios-haptic-switch');
+    return {
+      mode: XTJHaptics.mode(),
+      hasSwitchAttr: sw.hasAttribute('switch'),
+      display: getComputedStyle(sw).display,
+      dockOverlays: document.querySelectorAll('#dockBar .xtj-haptic-overlay, .dock-bar .xtj-haptic-overlay, .desktop-sidebar .xtj-haptic-overlay').length
+    };
+  });
+  assert.equal(setup.mode, 'ios-switch');
+  assert.equal(setup.hasSwitchAttr, true);
+  assert.notEqual(setup.display, 'none');
+  assert.equal(setup.dockOverlays, 0, 'Dock must never receive haptic overlays');
+
+  // 2. Post like triggers a single trusted switch click and updates like state.
+  await clearTicks();
+  await p.locator('#feed .like-btn').first().click();
+  assert.equal(await p.locator('#feed .like-btn').first().getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+
+  // 3. Inline comment: empty click stays silent, valid comment triggers trusted switch click even while mutating button text.
+  await p.locator('#feed .action-btn[onclick^="openComment("]').first().click();
+  await p.waitForSelector('.inline-comment-box button.btn-primary');
+  await clearTicks();
+  await p.locator('.inline-comment-box button.btn-primary').first().click();
+  assert.deepEqual(await ticks(), [], 'empty comment submit stays silent');
+  await p.locator('.inline-comment-box .inline-comment-inp').first().fill('苹果震动测试评论');
+  await p.locator('.inline-comment-box button.btn-primary').first().click();
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+
+  // 4. Post publish: empty click stays silent, filled post triggers trusted switch click even with progress UI.
+  await clearTicks();
+  await p.locator('#pubBtn').click();
+  assert.deepEqual(await ticks(), [], 'empty post publish stays silent');
+  await p.locator('#postInp').fill('iPhone 发布帖子震动测试');
+  await p.locator('#pubBtn').click();
+  await p.waitForFunction(() => document.querySelector('#feed > .post')?.dataset.postId.endsWith('009999'));
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+
+  // 5. Theme toggle fires trusted switch click.
+  await clearTicks();
+  await p.locator('#themeToggle').click();
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+
+  // 6. Settings: native checkboxes gain [switch], save-data button fires tick, turning haptics OFF stays silent, turning back ON ticks immediately.
+  await p.locator('#dockBar [data-tab="profile"]').click();
+  await p.waitForSelector('#xtjHapticsBtn');
+  const nativeSwitches = await p.evaluate(() => document.querySelectorAll('#panelProfile .profile-switch input[switch][data-xtj-native-switch="1"]').length);
+  assert.ok(nativeSwitches >= 4, 'profile settings checkboxes receive native switch attribute');
+  await clearTicks();
+  await p.locator('#xtjMediaSaveDataBtn').click();
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+  await clearTicks();
+  await p.locator('#xtjHapticsBtn').click(); // ON -> OFF must stay silent
+  assert.equal(await p.locator('#xtjHapticsBtn').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await ticks(), [], 'turning haptics off must stay silent');
+  assert.equal(await p.evaluate(() => document.querySelectorAll('#panelProfile .profile-switch input[switch]').length), 0);
+  await clearTicks();
+  await p.locator('#xtjHapticsBtn').click(); // OFF -> ON ticks immediately
+  assert.equal(await p.locator('#xtjHapticsBtn').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+  assert.deepEqual(f.errors, []);
+});
+
+test('iPhone Safari ios-switch mode triggers trusted ticks in Cat AI (+ panel, switches, model/thinking pickers, network rail, upload, send) without outside-click closing panel', { timeout: 60000 }, async t => {
+  const f = await aiPolishFixture(); t.after(() => f.close()); const p = f.page;
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) AppleWebKit/605.1.15 Version/26.5 Mobile/15E148 Safari/604.1' });
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: undefined });
+    XTJHaptics.setEnabled(true);
+    window.__iosSwitchTicks = [];
+    const sw = document.getElementById('xtj-ios-haptic-switch');
+    sw.addEventListener('click', e => window.__iosSwitchTicks.push({ type: 'click', trusted: e.isTrusted }));
+  });
+  const ticks = () => p.evaluate(() => window.__iosSwitchTicks.filter(x => x.type === 'click'));
+  const clearTicks = () => p.evaluate(() => { window.__iosSwitchTicks.length = 0; });
+
+  // Open + panel -> ticks and stays open.
+  await p.locator('#aiPlusBtn').click();
+  await p.waitForFunction(() => document.getElementById('aiPlusPanelShell').classList.contains('open'));
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+
+  // Toggle task mode switch inside + panel -> ticks AND panel must NOT close from synthetic switch click.
+  await clearTicks();
+  await p.locator('[data-action="task-mode"]').click();
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+  assert.equal(await p.evaluate(() => document.getElementById('aiPlusPanelShell').classList.contains('open')), true, '+ panel stays open when toggling internal switches');
+
+  // Switch model -> ticks for new model, stays silent for already-selected model.
+  await p.locator('[data-action="open-model"]').click();
+  await p.waitForSelector('#aiSelectPopup [data-value="deepseek-v4-pro"]');
+  await clearTicks();
+  await p.locator('#aiSelectPopup [data-value="deepseek-v4-pro"]').click();
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+  await p.locator('[data-action="open-model"]').click();
+  await p.waitForSelector('#aiSelectPopup [data-value="deepseek-v4-pro"]');
+  await clearTicks();
+  await p.locator('#aiSelectPopup [data-value="deepseek-v4-pro"]').click();
+  assert.deepEqual(await ticks(), [], 're-selecting already active model stays silent');
+
+  // Switch thinking mode -> ticks.
+  await p.locator('[data-action="open-think"]').click();
+  await p.waitForSelector('#aiSelectPopup [data-value="low"]');
+  await clearTicks();
+  await p.locator('#aiSelectPopup [data-value="low"]').click();
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+
+  // Switch network rail -> ticks on change, silent on same selection.
+  await clearTicks();
+  await p.locator('[data-network-mode="off"]').click();
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+  await clearTicks();
+  await p.locator('[data-network-mode="off"]').click();
+  assert.deepEqual(await ticks(), [], 're-selecting active network detent stays silent');
+
+  // Upload button inside + panel -> ticks.
+  await clearTicks();
+  await p.locator('[data-action="upload"]').click();
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+
+  // Send AI message -> ticks.
+  await p.locator('#aiChatMsgInput').fill('测试发送震动');
+  await clearTicks();
+  await p.locator('#aiChatSendBtn').click();
+  await p.waitForFunction(() => aiPolish.streams.length === 1);
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+  assert.deepEqual(f.errors, []);
+});
+

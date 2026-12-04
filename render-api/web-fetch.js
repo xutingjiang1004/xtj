@@ -215,10 +215,40 @@ function requestPinnedHttps(parsed, addresses, maxBytes, timeoutMs, headers, ext
         reject(new Error('网页内容超过大小限制'));
         return;
       }
-      response.on('data', function(chunk) {
+      var contentEncoding = String(response.headers['content-encoding'] || '').trim().toLowerCase();
+      var bodyStream = response;
+      var decompressor = null;
+      if (contentEncoding === 'gzip' || contentEncoding === 'x-gzip') decompressor = zlib.createGunzip();
+      else if (contentEncoding === 'deflate') decompressor = zlib.createInflate();
+      else if (contentEncoding === 'br') decompressor = zlib.createBrotliDecompress();
+      if (decompressor) {
+        var compressedBytes = 0;
+        response.on('data', function(rawChunk) {
+          compressedBytes += rawChunk.length;
+          if (compressedBytes > maxBytes) {
+            request.destroy();
+            decompressor.destroy();
+            if (!settled) {
+              settled = true;
+              cleanupExternalAbort();
+              reject(new Error('网页内容超过大小限制'));
+            }
+          }
+        });
+        response.on('error', function(err) {
+          if (!settled) {
+            settled = true;
+            cleanupExternalAbort();
+            reject(err);
+          }
+        });
+        bodyStream = response.pipe(decompressor);
+      }
+      bodyStream.on('data', function(chunk) {
         total += chunk.length;
         if (total > maxBytes) {
           request.destroy();
+          if (decompressor) decompressor.destroy();
           if (!settled) {
             settled = true;
             cleanupExternalAbort();
@@ -228,7 +258,7 @@ function requestPinnedHttps(parsed, addresses, maxBytes, timeoutMs, headers, ext
         }
         chunks.push(chunk);
       });
-      response.on('end', function() {
+      bodyStream.on('end', function() {
         if (settled) return;
         settled = true;
         cleanupExternalAbort();
@@ -244,7 +274,7 @@ function requestPinnedHttps(parsed, addresses, maxBytes, timeoutMs, headers, ext
           body: body
         });
       });
-      response.on('error', function(err) {
+      bodyStream.on('error', function(err) {
         if (!settled) {
           settled = true;
           cleanupExternalAbort();
@@ -482,7 +512,10 @@ async function fetchSafeWebPageDirect(current, options) {
     try {
       safeTarget = await assertSafeWebUrl(current, lookupImpl);
     } catch (safeErr) {
-      if (safeErr && typeof safeErr === 'object') safeErr.ssrfBlocked = true;
+      var msg = String((safeErr && safeErr.message) || '');
+      if (safeErr && typeof safeErr === 'object' && msg !== '无法解析网页主机') {
+        safeErr.ssrfBlocked = true;
+      }
       throw safeErr;
     }
     var parsed = safeTarget.parsed;
