@@ -10306,3 +10306,345 @@ html body #panelDeepThink.dock-panel .dt-new-content {
   border: 1px solid var(--dt-p2-line-strong) !important;
 }
 /* [PHASE-2-REDESIGN-END] */
+
+
+/* ==========================================================================
+   [PHASE-3-STRUCTURE-START] 第三阶段结构重构：单胶囊输入栏 / 极简顶栏 / 左侧滑出抽屉 / 贴底上拉面板
+   ========================================================================== */
+
+/* 1. 极简顶栏：历史抽屉键 ☰ 移至最左、移动端学习与深入研究收成紧凑图标键 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-header .ai-chat-hist-btn {
+  order: -1 !important;
+  --xtj-hdr-ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round'%3E%3Cpath d='M5 8h14M5 16h9'/%3E%3C/svg%3E") !important;
+}
+
+@media (max-width: 767.98px) {
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-header .ai-chat-back {
+    order: 0;
+  }
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-header .ai-chat-header-title {
+    order: 1;
+    justify-content: center;
+  }
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-header :is(.ai-study-label, .ai-deep-think-label) {
+    display: none !important;
+  }
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-header :is(.ai-study-toggle, .ai-deep-think-toggle) {
+    width: 34px !important;
+    min-width: 34px !important;
+    height: 34px !important;
+    padding: 0 !important;
+    justify-content: center !important;
+    margin-right: 0 !important;
+  }
+}
+
+/* 2. 单胶囊一体化输入栏（+、输入框、语音、发送/停止合一） */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+  background: var(--ai-p1-soft);
+  border: 1px solid var(--ai-p1-line);
+  border-radius: 24px;
+  padding: 4px 5px;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill:focus-within {
+  background: var(--ai-p1-elev);
+  border-color: var(--ai-p1-line-strong);
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-plus-wrap {
+  width: 36px !important;
+  height: 36px !important;
+  flex: 0 0 36px !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-plus-btn {
+  width: 36px !important;
+  height: 36px !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-plus-btn:is(.active, .ws-on),
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-plus-wrap.is-open .ai-plus-btn {
+  background: var(--ai-p1-acc) !important;
+  color: var(--ai-p1-acc-ink) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-chat-input {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  min-height: 36px !important;
+  padding-top: 7px !important;
+  padding-bottom: 7px !important;
+  padding-left: 6px !important;
+  box-shadow: none !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-chat-voice:not(.listening) {
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--ai-p1-mute) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-chat-voice.listening {
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-chat-voice svg {
+  width: 20px !important;
+  height: 20px !important;
+}
+
+/* 圆形向上箭头发送键（保留 DOM 文本与无障碍语义，无文字时淡化、有草稿时高亮） */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-chat-send {
+  position: relative;
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 !important;
+  font-size: 0 !important;
+  line-height: 0 !important;
+  border-radius: 50% !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  transition: opacity 140ms ease, transform 120ms ease !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill:not(.has-draft) .ai-chat-send {
+  opacity: 0.34 !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-chat-send::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M6 11l6-6 6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M6 11l6-6 6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* 圆形停止键（保留 DOM 文本「停止」满足 A-M7 契约，视觉呈圆角方块图标） */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-chat-pause {
+  position: relative;
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 !important;
+  font-size: 0 !important;
+  line-height: 0 !important;
+  border-radius: 50% !important;
+  align-items: center;
+  justify-content: center;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-chat-pause::before {
+  content: "";
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2.5px;
+  background: #ffffff;
+  margin: auto;
+}
+
+/* 3. 左侧滑出历史抽屉（带暗色遮罩、快捷入口与底部账号栏） */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-page-shell {
+  justify-content: flex-start !important;
+  padding: 0 !important;
+  background: rgba(0, 0, 0, 0) !important;
+  pointer-events: none !important;
+  transition: background-color 220ms ease !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-page-shell.is-open {
+  background: rgba(0, 0, 0, 0.34) !important;
+  pointer-events: auto !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-page-shell .ai-conv-page-card {
+  width: min(312px, 82vw) !important;
+  max-width: min(312px, 82vw) !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  border-radius: 0 26px 26px 0 !important;
+  border: 0 !important;
+  border-right: 1px solid var(--ai-p1-line-strong) !important;
+  transform: translateX(-104%) !important;
+  transition: transform 260ms cubic-bezier(.2, .8, .2, 1) !important;
+  display: flex;
+  flex-direction: column;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-conv-page-shell.is-open .ai-conv-page-card {
+  transform: translateX(0) !important;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-drawer-quick-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px 4px;
+  flex: 0 0 auto;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-drawer-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ai-p1-ink);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-drawer-nav-btn:hover {
+  background: var(--ai-p1-soft);
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-drawer-nav-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--ai-p1-soft);
+  color: var(--ai-p1-ink-2);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-drawer-nav-badge {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--ai-p1-acc-soft);
+  color: var(--ai-p1-ink-2);
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-drawer-footer {
+  margin-top: auto;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--ai-p1-line);
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-drawer-av {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--ai-p1-soft);
+  border: 1px solid var(--ai-p1-line);
+  color: var(--ai-p1-ink);
+  display: grid;
+  place-items: center;
+  font-size: 13.5px;
+  font-weight: 700;
+  flex: none;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-drawer-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ai-p1-ink);
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-drawer-plan {
+  font-size: 12px;
+  color: var(--ai-p1-mute);
+}
+
+/* 4. 移动端贴底 + 上拉面板（Bottom Sheet）与遮罩 */
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-plus-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  background: rgba(0, 0, 0, 0.30);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-plus-scrim.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (min-width: 768px) {
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root .ai-plus-scrim {
+    display: none !important;
+  }
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-sheet-grab {
+  display: none;
+  width: 38px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--ai-p1-line-strong);
+  margin: 0 auto 10px;
+}
+
+@media (max-width: 767.98px) {
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell .ai-sheet-grab {
+    display: block;
+  }
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root #aiPlusPanelShell.ai-plus-panel-shell {
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    border-radius: 26px 26px 0 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
+    border-bottom: 0 !important;
+    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+  }
+}
+
+/* 移动端 dock 模式下避让底部导航栏 (z-index: 70)，确保上拉面板与左侧抽屉底部不被遮挡 */
+@media (max-width: 767.98px) {
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root.ai-chat-dock #aiPlusPanelShell.ai-plus-panel-shell {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root.ai-chat-dock .ai-drawer-footer {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-context-capacity,
+html body #panelAiChat.ai-secondary-panel #aiChatRoot.ai-chat-root > .ai-chat-input-bar .ai-composer-pill .ai-context-capacity .ai-context-trigger {
+  height: 38px !important;
+  min-height: 38px !important;
+}
+/* [PHASE-3-STRUCTURE-END] */
