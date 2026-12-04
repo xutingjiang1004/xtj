@@ -546,10 +546,23 @@ async function searchWeb(query, maxResults, options) {
   var usedProvider = null;
   var supplementedBy = [];
 
-  // 整体搜索总超时 20 秒，单 provider 上限 7 秒：即使付费源失败/超时，免费兜底源仍有充足时间执行。
-  var deadline = Date.now() + 20000;
+  // 整体搜索总超时 20 秒，单 provider 上限 7 秒。
+  // ★ 2026-12-05 兜底饥饿修复：provider 是串行的，付费源排在免费兜底（BingHtml/SearXNG）之前。
+  //   旧逻辑下单源可用 min(7000, 剩余总时长)，若线上配了 DeepSeek/Tavily/Brave 等多个付费源
+  //   且它们全部卡满，20s 总预算被逐个吃光，循环到队尾时 `Date.now() >= deadline` 直接 break，
+  //   免费兜底永远没机会执行——这正是用户看到 search_web / tavily / read_web_page 全挂的根因。
+  //   修法：为队尾免费兜底预留 FALLBACK_RESERVE_MS。付费源的单次超时上限被压到
+  //   「(剩余总时长 - 预留) 」且不小于一个下限；免费兜底源则用满剩余总时长。
+  //   这样无论前面卡多久，只要总预算没整体超时，免费兜底至少拿到预留时间窗。
+  var SEARCH_TOTAL_MS = 20000;
+  var SEARCH_PER_PROVIDER_MS = 7000;
+  var FALLBACK_RESERVE_MS = 8000;   // 给队尾免费兜底（BingHtml + SearXNG）预留的时间
+  var MIN_PAID_PROVIDER_MS = 1500;  // 付费源至少给这么长时间，短于此则直接跳过它、把时间让给兜底
+  var deadline = Date.now() + SEARCH_TOTAL_MS;
   var searchTimedOut = false;
-  var searchTimer = setTimeout(function() { searchTimedOut = true; }, 20000);
+  var searchTimer = setTimeout(function() { searchTimedOut = true; }, SEARCH_TOTAL_MS);
+  // 是否还存在启用的免费兜底源（requiresEnv === null 且 enabled）。
+  var hasFreeFallback = providerList.some(function(p) { return p.enabled && p.requiresEnv === null; });
 
   for (var pi = 0; pi < providerList.length; pi++) {
     if(options.signal && options.signal.aborted){clearTimeout(searchTimer);throw Object.assign(new Error('Search cancelled'),{name:'AbortError'});}
@@ -559,9 +572,25 @@ async function searchWeb(query, maxResults, options) {
       if (!provider.skippedForQuota) diagnostics.missing_env.push(provider.requiresEnv);
       continue;
     }
+    // 为付费源计算超时：若有免费兜底在排队，付费源不得吃掉预留时间。
+    var remaining = deadline - Date.now();
+    var providerBudget;
+    if (provider.requiresEnv && hasFreeFallback) {
+      var paidBudget = remaining - FALLBACK_RESERVE_MS;
+      if (paidBudget < MIN_PAID_PROVIDER_MS) {
+        // 剩余时间已不足以让付费源正常跑、又要保住兜底预留：跳过该付费源，
+        // 记一条诊断，把时间直接留给队尾免费源。
+        diagnostics.provider_errors.push({ provider: provider.name, error: 'skipped: reserve budget for free fallback' });
+        continue;
+      }
+      providerBudget = Math.min(SEARCH_PER_PROVIDER_MS, paidBudget);
+    } else {
+      // 免费兜底源（或没有兜底时）：用满剩余时间与单源上限。
+      providerBudget = SEARCH_PER_PROVIDER_MS;
+    }
     diagnostics.enabled_providers.push(provider.name);
     try {
-      var result = await withSearchProviderTimeout(provider.fn, Math.max(100, Math.min(7000, deadline - Date.now())), options.signal);
+      var result = await withSearchProviderTimeout(provider.fn, Math.max(100, Math.min(providerBudget, deadline - Date.now())), options.signal);
       if (result.error) {
         diagnostics.provider_errors.push({ provider: provider.name, error: result.error });
       } else if (result.results && result.results.length > 0) {
