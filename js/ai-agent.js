@@ -12041,7 +12041,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (assistantBubble.classList.contains('ai-reply-pending') && (assistantBubble.textContent === '正在回复…' || assistantBubble.textContent === '正在查看照片…')) {
           assistantBubble.textContent = '';
         }
-        assistantBubble.classList.add('ai-reply-pending');
+        // ★ 2026-12-05 修复「正文气泡永久呼吸」：
+        //   界面改版给 .ai-reply-pending:not(:empty) 挂了 aiDmPendingPulse infinite，
+        //   成功收尾 done 也会调用本函数——此时正文已渲染完，若照样无条件加回
+        //   ai-reply-pending，气泡就会一直若隐若现地呼吸。
+        //   只有「空占位」状态才需要这个呼吸类；正文已出现时绝不再加回，并主动清掉残留。
+        var bubbleHasBody = assistantBubble.classList.contains('ai-content-segment') ||
+          !!String(assistantBubble.textContent || '').trim();
+        if (!bubbleHasBody) assistantBubble.classList.add('ai-reply-pending');
+        else assistantBubble.classList.remove('ai-reply-pending');
       } catch (e) {}
     }
 

@@ -90,6 +90,23 @@ test('Cat AI dark mobile UI prevents header/composer bleed, dark textarea box, z
     });
     await p.waitForFunction(() => !document.querySelector('.ai-msg.generating'));
 
+    // ★ 2026-12-05 回归：正文回复落定后，气泡不得残留 ai-reply-pending。
+    //   改版给 .ai-reply-pending:not(:empty) 挂了 aiDmPendingPulse infinite（明暗呼吸），
+    //   done 收尾的 hideAssistantTyping() 曾无条件把该类加回已渲染正文的气泡，
+    //   导致正文气泡永久"若隐若现地呼吸"。修复后正文气泡必须干净。
+    const pendingCheck = await p.evaluate(() => {
+      const bubbles = Array.from(document.querySelectorAll('.ai-msg.assistant .ai-msg-bubble'));
+      const withBody = bubbles.filter(b => String(b.textContent || '').trim() && String(b.textContent).trim() !== '正在回复…');
+      return {
+        bodyBubbles: withBody.length,
+        pendingOnBody: withBody.filter(b => b.classList.contains('ai-reply-pending')).length,
+        replyAnim: withBody.map(b => getComputedStyle(b).animationName).join(',')
+      };
+    });
+    assert.ok(pendingCheck.bodyBubbles > 0, 'assistant answer bubble rendered');
+    assert.equal(pendingCheck.pendingOnBody, 0, 'settled answer bubble must NOT keep ai-reply-pending (infinite breathing)');
+    assert.ok(!/aiDmPendingPulse/.test(pendingCheck.replyAnim), 'settled answer bubble must not run the pending pulse animation');
+
     // + Bottom Sheet sticky head, section label, and clean open/close cycle
     await p.locator('#aiPlusBtn').click();
     await p.waitForFunction(() => document.getElementById('aiPlusPanelShell').classList.contains('open'));
