@@ -102,7 +102,7 @@ test('local recording fallback stops tracks and uses local transcription without
 test('research history continues a persisted frontier with its original conversation and keeps the next draft',{timeout:45000},async t => {
   const checkpoint = {id:'11111111-1111-4111-8111-111111111111',query:'需要继续的研究任务',conversation_id:'POLISH01',completed:2,total:3,resumable:true,status:'interrupted',stage:'workers'};
   const f = await fixture(t,{checkpoints:[checkpoint]}),p=f.page;
-  await p.locator('#aiDeepThinkToggle').click(); await p.waitForSelector('#dtInput');
+  await p.locator('#aiPlusBtn').click(); await p.locator('#aiDeepThinkToggle').click(); await p.waitForSelector('#dtInput');
   await p.locator('#dtInput').fill('下一条研究草稿'); await p.locator('.dt-research-history-btn').click();
   await p.getByRole('button',{name:'继续研究',exact:true}).click(); await p.waitForFunction(() => aiPolish.streams.length > 0);
   const request = await p.evaluate(() => aiPolish.streams.at(-1));

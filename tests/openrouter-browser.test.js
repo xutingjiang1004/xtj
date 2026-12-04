@@ -42,7 +42,7 @@ test('free model stop cancels existing stream and an account switch clears the p
   await p.waitForSelector('#aiChatMsgInput');await picker(p);assert.equal(await p.getByRole('option',{name:new RegExp(managed.label)}).count(),0);assert.deepEqual(f.errors,[]);
 });
 test('research selects the same free reference and quota errors end without retrying another model', {timeout:45000},async t=>{
-  const f=await fixture(t),p=f.page;await selectFree(p);await p.locator('#aiDeepThinkToggle').click();
+  const f=await fixture(t),p=f.page;await selectFree(p);await p.locator('#aiPlusBtn').click();await p.locator('#aiDeepThinkToggle').click();
   const select=(await researchOptions(p)).locator('.dt-research-model-select');
   await select.locator('option[value="custom:'+managed.uid+'"]').waitFor({state:'attached'});
   await select.selectOption('custom:'+managed.uid);await p.locator('#dtInput').fill('请深入研究这个主题并核对来源');await p.locator('#dtSendBtn').click();
@@ -52,13 +52,13 @@ test('research selects the same free reference and quota errors end without retr
   assert.equal(await p.evaluate(()=>aiPolish.streams.length),1);assert.deepEqual(f.errors,[]);
 });
 test('a missing managed credential preserves the chosen free model instead of switching to paid defaults', {timeout:45000},async t=>{
-  const f=await fixture(t),p=f.page;await selectFree(p);await p.locator('#aiDeepThinkToggle').click();await (await researchOptions(p)).locator('.dt-research-model-select').selectOption('custom:'+managed.uid);
+  const f=await fixture(t),p=f.page;await selectFree(p);await p.locator('#aiPlusBtn').click();await p.locator('#aiDeepThinkToggle').click();await (await researchOptions(p)).locator('.dt-research-model-select').selectOption('custom:'+managed.uid);
   await p.locator('#dtBackBtn').click();
   await p.evaluate(()=>{aiPolish.serverModels=[];__xtjAiAgent.close();__xtjAiAgent.open();});
   await p.waitForSelector('#aiChatMsgInput');await picker(p);
   assert.equal(await p.evaluate(()=>localStorage.getItem('xtj_ai_model')),'custom:'+managed.uid);
   assert.match(await p.locator('#aiModelSummary').textContent(),/OpenRouter|Nemotron/);
-  await p.keyboard.press('Escape');await p.keyboard.press('Escape');await p.locator('#aiDeepThinkToggle').click();
+  await p.keyboard.press('Escape');await p.locator('#aiDeepThinkToggle').click();
   assert.equal(await p.locator('.dt-research-model-select').inputValue(),'custom:'+managed.uid);assert.match(await p.locator('.dt-research-model-select option:checked').textContent(),/OpenRouter|Nemotron|暂不可用/); // the managed free model is still listed, so the choice is kept under its own name
   assert.deepEqual(f.errors,[]);
 });

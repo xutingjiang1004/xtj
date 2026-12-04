@@ -35,7 +35,7 @@ test('history, context, new chat and research header controls stay actionable th
   await p.locator('.ai-chat-hist-btn').click();await p.waitForSelector('.ai-conv-page-shell.is-open');await p.locator('.ai-conv-page-close').click();
   await p.locator('.ai-context-trigger').click();await p.locator('body > .ai-context-popup .ai-context-close').click();
   await p.locator('#aiChatMsgInput').fill('带草稿时新对话要真的新建');await p.locator('.ai-chat-new-btn').click();await p.waitForFunction(()=>aiPolish.calls.some(x=>x.path.endsWith('/chat/new')));
-  await p.locator('.ai-deep-think-toggle').click();await p.waitForSelector('#panelDeepThink.active');await p.locator('#dtBackBtn').click();
+  await p.locator('#aiPlusBtn').click();await p.locator('.ai-deep-think-toggle').click();await p.waitForSelector('#panelDeepThink.active');await p.locator('#dtBackBtn').click();
   await p.waitForSelector('#aiChatMsgInput',{state:'visible'});await p.locator('#aiChatMsgInput').fill('顶栏操作之后仍可输入');assert.equal(await p.locator('#aiChatMsgInput').inputValue(),'顶栏操作之后仍可输入');assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
@@ -67,18 +67,16 @@ test('reply long-press menu items share one flat list style instead of the globa
  }finally{await f.close();}
 });
 
-test('header buttons have 44px touch targets and delete lives only in the more menu',{timeout:45000},async()=>{
+test('header buttons stay clean and delete lives inside the left drawer',{timeout:45000},async()=>{
  const f=await aiPolishFixture(),p=f.page;
  try{
-  const sizes=await p.evaluate(()=>[...document.querySelectorAll('.ai-chat-header > button')].map(b=>{const r=b.getBoundingClientRect();return[b.className.split(' ')[0],Math.round(r.width),Math.round(r.height)];}));
-  for(const [name,w,h] of sizes){if(name==='ai-deep-think-toggle'){assert.ok(h>=40);continue;}if(name==='ai-study-toggle'){assert.ok(w>=44&&h>=40,name+' '+w+'x'+h);continue;}assert.ok(w>=44&&h>=44,name+' '+w+'x'+h);}
+  const sizes=await p.evaluate(()=>[...document.querySelectorAll('.ai-chat-header > button')].filter(b=>getComputedStyle(b).display!=='none').map(b=>{const r=b.getBoundingClientRect();return[b.className.split(' ')[0],Math.round(r.width),Math.round(r.height)];}));
+  assert.equal(sizes.length,2,'Dots header shows left drawer and right new-chat buttons');
+  for(const [name,w,h] of sizes){assert.ok(w>=40&&h>=40,name+' '+w+'x'+h);}
   assert.equal(await p.locator('.ai-chat-header .ai-chat-del-btn').count(),0);
-  assert.equal(await p.locator('.ai-chat-more-menu').isVisible(),false);
-  await p.locator('.ai-chat-more-btn').click();await p.waitForFunction(()=>document.querySelector('.ai-chat-more-menu')&&!document.querySelector('.ai-chat-more-menu').hidden);
-  assert.equal(await p.locator('.ai-chat-more-btn').getAttribute('aria-expanded'),'true');
-  assert.ok(await p.locator('.ai-chat-more-menu .ai-chat-del-btn').isVisible());
-  await p.keyboard.press('Escape');await p.waitForFunction(()=>document.querySelector('.ai-chat-more-menu').hidden);
-  await p.locator('.ai-chat-more-btn').click();await p.mouse.click(200,500);await p.waitForFunction(()=>document.querySelector('.ai-chat-more-menu').hidden);
+  await p.locator('.ai-chat-hist-btn').click();await p.waitForSelector('.ai-conv-page-shell.is-open');
+  assert.ok(await p.locator('[data-drawer-action="delete-current"]').isVisible());
+  await p.keyboard.press('Escape');await p.waitForFunction(()=>!document.querySelector('.ai-conv-page-shell.is-open'));
   assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });

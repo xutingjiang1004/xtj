@@ -21,18 +21,20 @@ async function finish(page, conversationId) {
   await page.waitForFunction(() => !document.querySelector('#aiChatRoot.ai-thinking, #aiChatRoot.ai-replying'));
 }
 
-test('learning mode: the cap button sits left of deep research, saves a profile and sends it with each question', async t => {
+test('learning mode: accessible from the + sheet, saves a profile and sends it with each question', async t => {
   const f = await aiPolishFixture({ viewport: { width: 1024, height: 768 } }); t.after(f.close);
   const page = f.page;
-  const order = await page.evaluate(() => [...document.querySelectorAll('#aiChatRoot > .ai-chat-header > *')].map(n => n.id).filter(Boolean));
-  assert.deepEqual(order, ['aiStudyToggle', 'aiDeepThinkToggle']);
+  await page.locator('#aiPlusBtn').click();
   assert.equal(await page.locator('#aiStudyToggle svg').count(), 1);
+  assert.equal(await page.locator('#aiDeepThinkToggle svg').count(), 1);
+  await page.locator('.ai-menu-close').click();
 
   const normal = await send(page, '普通问题');
   assert.equal('study' in normal, false, 'ordinary chat sends no study field');
   await finish(page, 'POLISH01');
 
-  // 已经聊过的对话里点「学习」：新开一段学习对话，并弹出学习资料表单。
+  // 已经聊过的对话里点「学习模式」：新开一段学习对话，并弹出学习资料表单。
+  await page.locator('#aiPlusBtn').click();
   await page.locator('#aiStudyToggle').click();
   await page.waitForSelector('.ai-study-landing');
   assert.equal(await studyOn(page), true);
@@ -62,7 +64,8 @@ test('learning mode: the cap button sits left of deep research, saves a profile 
   await finish(page, 'POLISHNEW01');
   assert.equal(await studyOn(page), true, 'the conversation stays a learning conversation after the reply');
 
-  // 再点一次学士帽：退出学习模式，下一条消息不再带学习资料。
+  // 再点一次学习模式：退出学习模式，下一条消息不再带学习资料。
+  await page.locator('#aiPlusBtn').click();
   await page.locator('#aiStudyToggle').click();
   await page.waitForFunction(() => !document.getElementById('aiChatRoot').classList.contains('ai-study-mode'));
   assert.equal(await page.locator('.ai-study-landing').count(), 0);
@@ -75,6 +78,7 @@ test('learning mode: the cap button sits left of deep research, saves a profile 
 test('learning mode on a phone: the form stays above the bottom dock and can be cancelled', async t => {
   const f = await aiPolishFixture({ viewport: { width: 390, height: 844 } }); t.after(f.close);
   const page = f.page;
+  await page.locator('#aiPlusBtn').click();
   await page.locator('#aiStudyToggle').click();
   await page.waitForSelector('#aiStudySheet');
   const box = await page.evaluate(() => {
@@ -96,6 +100,7 @@ test('learning mode on a phone: the form stays above the bottom dock and can be 
 test('word passage: pick level and count, upload a word image, export the reply as a PDF, and sync to the account', async t => {
   const f = await aiPolishFixture({ viewport: { width: 390, height: 844 } }); t.after(f.close);
   const page = f.page;
+  await page.locator('#aiPlusBtn').click();
   await page.locator('#aiStudyToggle').click();
   await page.waitForSelector('#aiStudySheet');
   await page.locator('.ai-study-sheet-cancel').click();
@@ -151,6 +156,7 @@ test('a second device restores the learning profile and learning conversations f
 test('learning landing fits a phone, photo answers get a default question, and replies offer quick actions', async t => {
   const f = await aiPolishFixture({ viewport: { width: 390, height: 844 } }); t.after(f.close);
   const page = f.page;
+  await page.locator('#aiPlusBtn').click();
   await page.locator('#aiStudyToggle').click();
   await page.waitForSelector('#aiStudySheet');
   await page.locator('.ai-study-sheet-cancel').click();

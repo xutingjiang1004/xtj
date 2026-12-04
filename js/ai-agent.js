@@ -2306,9 +2306,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
   function syncAiHeaderButtons(histBtn, newBtn) {
     if (!histBtn || !newBtn) return;
-    histBtn.textContent = getHistoryButtonText(!!S.showingHistory);
+    var histLabel = getHistoryButtonText(!!S.showingHistory);
+    histBtn.setAttribute('aria-label', '历史会话');
+    histBtn.setAttribute('title', histLabel);
     histBtn.setAttribute('data-state', S.showingHistory ? 'back' : 'history');
-    newBtn.textContent = getNewButtonText();
+    histBtn.setAttribute('aria-expanded', S.showingHistory ? 'true' : 'false');
+    var newLabel = getNewButtonText();
+    newBtn.setAttribute('aria-label', newLabel);
+    newBtn.setAttribute('title', '开始新对话（不删除历史）');
   }
 
   function bindAiHeaderButtons(histBtn, newBtn) {
@@ -4177,6 +4182,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if(keyboard&&visibleHeight>0){var header=root.querySelector('.ai-chat-header'),available=visibleHeight-(header?header.offsetHeight:0),fixedHeight=bar.offsetHeight-input.offsetHeight,minHeight=Math.max(38,parseFloat(getComputedStyle(input).minHeight)||0);maxHeight=Math.max(minHeight,Math.min(120,available-fixedHeight-24))+'px';}
       if(input.style.maxHeight!==maxHeight)input.style.maxHeight=maxHeight;
     }
+    if (typeof S._syncComposerAction === 'function') S._syncComposerAction();
     root.style.setProperty('--ai-input-height', Math.max(64, bar.offsetHeight || 0) + 'px');
     var rootBounds=root.getBoundingClientRect(),barBounds=bar.getBoundingClientRect();
     var chatHeader=root.querySelector('.ai-chat-header');
@@ -5048,18 +5054,25 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
   }
 
+  function formatDotsNowStamp() {
+    var d = new Date();
+    var hh = String(d.getHours()).padStart(2, '0');
+    var mm = String(d.getMinutes()).padStart(2, '0');
+    return '今天 ' + hh + ':' + mm;
+  }
+
   function buildEmptyState(tipText) {
     try { syncStudyUi(); } catch (eStudySync) {}
     if (!tipText && studyActive()) return buildStudyLanding();
     var cfg = S.config || {};
-    var empty = el('div', { class: 'ai-chat-empty' });
-    var visual = el('div', { class: 'ai-chat-empty-visual' });
-    var emojiSlot = el('div', { class: 'ai-chat-empty-emoji' });
-    renderCatAvatarNode(emojiSlot, 'ai-chat-empty-avatar', S.config && S.config.avatar_url, S.config && S.config.avatar_version);
-    visual.appendChild(emojiSlot);
-    empty.appendChild(visual);
-    empty.appendChild(el('div', { class: 'ai-chat-empty-title', text: '和 ' + AI_DISPLAY_NAME + ' 聊聊天' }));
-    empty.appendChild(el('div', { class: 'ai-chat-empty-tip', text: tipText || (cfg.welcome_message || '嗨，来聊天吧。') }));
+    var empty = el('div', { class: 'ai-chat-empty' + (tipText ? ' ai-chat-empty--notice' : ' ai-chat-empty--dots') });
+    if (tipText) {
+      empty.appendChild(el('div', { class: 'ai-dm-stamp', text: formatDotsNowStamp() }));
+      empty.appendChild(el('div', { class: 'ai-chat-empty-tip ai-dm-welcome-bubble', text: tipText }));
+      return empty;
+    }
+    empty.appendChild(el('div', { class: 'ai-dm-stamp', text: formatDotsNowStamp() }));
+    empty.appendChild(el('div', { class: 'ai-chat-empty-tip ai-dm-welcome-bubble', text: cfg.welcome_message || '你好，想让我帮你做点什么？' }));
     return empty;
   }
 
@@ -11996,7 +12009,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
 
     // 清空输入框（继续生成不碰输入框：里面的草稿要原样保留）
-    if (!isContinuation) input.value = '';
+    if (!isContinuation) {
+      input.value = '';
+      if (typeof S._syncComposerAction === 'function') S._syncComposerAction();
+    }
     input.style.height = 'auto';
     updateInputMetrics();
     // Consume only an accepted draft, before any asynchronous failure can
@@ -15473,7 +15489,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     listBar.appendChild(listClose);
     container.appendChild(listBar);
     if (!S.conversations.length) {
-      container.appendChild(el('div', { class: 'ai-no-history', text: '暂无聊天记录' }));
+      container.appendChild(el('div', { class: 'ai-no-history', text: readUserName() ? '暂无聊天记录' : '游客模式下不保存历史对话，登录后自动同步' }));
       return;
     }
     var groups = {};
@@ -15689,37 +15705,116 @@ function showChatMessages() {
     if (root) root.classList.remove('showing-history');
   }
 
-  // ★ 2026-09-24（课题③）：历史对话改为「独立二级信息页」——
-  //   以浮层卡片形式展示（非全屏覆盖），带滑入/滑出过渡动画，
-  //   可点击关闭按钮或直接选中某个历史会话返回聊天区。
+  // ★ 2026-12-04（Dots + Muse 薄荷版）：左侧滑出抽屉（搜索对话、+ 新对话、后台任务、学习模式、分组历史与账号信息）
   function ensureConversationPageShell() {
     var root = getAiRoot();
     if (!root || !S.conversationsEl) return null;
     var shell = root.querySelector('.ai-conv-page-shell');
     if (shell) return shell;
-    shell = el('div', { class: 'ai-conv-page-shell', role: 'dialog', 'aria-modal': 'false', 'aria-label': '历史会话' });
-    var card = el('div', { class: 'ai-conv-page-card' });
-    var head = el('div', { class: 'ai-conv-page-head' });
-    head.appendChild(el('div', { class: 'ai-conv-page-title', text: '历史会话' }));
-    var closeBtn = el('button', { type: 'button', class: 'ai-conv-page-close', 'aria-label': '关闭历史会话' }, '×');
-    closeBtn.addEventListener('click', function(ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
+    shell = el('div', { class: 'ai-conv-page-shell ai-dm-drawer-shell', role: 'dialog', 'aria-modal': 'false', 'aria-label': '历史会话与菜单' });
+    var card = el('div', { class: 'ai-conv-page-card ai-dm-drawer' });
+
+    function closeDrawerUi() {
       var histBtnNow = document.querySelector('.ai-chat-hist-btn');
       var newBtnNow = document.querySelector('.ai-chat-new-btn');
       hideConversationListPage();
       if (histBtnNow) syncAiHeaderButtons(histBtnNow, newBtnNow);
+    }
+
+    // 顶部搜索栏 + 关闭按钮
+    var head = el('div', { class: 'ai-conv-page-head ai-dm-drawer-head' });
+    var searchWrap = el('label', { class: 'ai-dm-drawer-search' });
+    searchWrap.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>';
+    var searchInput = el('input', {
+      type: 'search',
+      class: 'ai-dm-drawer-search-inp',
+      placeholder: '搜索对话',
+      'aria-label': '搜索历史对话',
+      autocomplete: 'off'
+    });
+    searchWrap.appendChild(searchInput);
+    head.appendChild(searchWrap);
+    var closeBtn = el('button', { type: 'button', class: 'ai-conv-page-close', 'aria-label': '关闭历史会话' });
+    closeBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+    closeBtn.addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeDrawerUi();
+    });
+    head.appendChild(closeBtn);
+    card.appendChild(head);
+
+    // 实时过滤当前列表中的会话
+    searchInput.addEventListener('input', function() {
+      var q = String(searchInput.value || '').trim().toLowerCase();
+      var groups = S.conversationsEl ? S.conversationsEl.querySelectorAll('.ai-conv-group') : [];
+      for (var gi = 0; gi < groups.length; gi++) {
+        var g = groups[gi];
+        var items = g.querySelectorAll('.ai-conv-item');
+        var visibleCount = 0;
+        for (var ii = 0; ii < items.length; ii++) {
+          var it = items[ii];
+          var txt = (it.textContent || '').toLowerCase();
+          var match = !q || txt.indexOf(q) >= 0;
+          it.style.display = match ? '' : 'none';
+          if (match) visibleCount++;
+        }
+        g.style.display = (!q || visibleCount > 0) ? '' : 'none';
+      }
+    });
+
+    // 快捷入口（新对话 / 后台任务 / 学习模式 / 删除当前对话）
+    var actions = el('div', { class: 'ai-dm-drawer-actions' });
+    var newAction = el('button', { type: 'button', class: 'ai-dm-drawer-action', 'data-drawer-action': 'new' });
+    newAction.innerHTML = '<span class="ai-dm-ci" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="ai-dm-drawer-action-label">新对话</span>';
+    newAction.addEventListener('click', function(ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      closeDrawerUi();
+      if (typeof S._triggerNewChat === 'function') S._triggerNewChat();
+    });
+    actions.appendChild(newAction);
+
+    var taskAction = el('button', { type: 'button', class: 'ai-dm-drawer-action', 'data-drawer-action': 'tasks' });
+    taskAction.innerHTML = '<span class="ai-dm-ci" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg></span><span class="ai-dm-drawer-action-label">后台任务</span><span class="ai-dm-pill" id="aiDrawerTaskPill">定时任务</span>';
+    taskAction.addEventListener('click', function(ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      closeDrawerUi();
+      setTimeout(function() { if (typeof S._openAutomationPanel === 'function') S._openAutomationPanel(); }, 60);
+    });
+    actions.appendChild(taskAction);
+
+    var studyAction = el('button', { type: 'button', class: 'ai-dm-drawer-action', 'data-drawer-action': 'study' });
+    studyAction.innerHTML = '<span class="ai-dm-ci" aria-hidden="true">' + AI_STUDY_ICON + '</span><span class="ai-dm-drawer-action-label">学习模式</span><span class="ai-dm-pill" id="aiDrawerStudyPill">英语答疑</span>';
+    studyAction.addEventListener('click', function(ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      closeDrawerUi();
+      setStudyMode(!studyActive());
+    });
+    actions.appendChild(studyAction);
+
+    var delCurrentAction = el('button', { type: 'button', class: 'ai-dm-drawer-action ai-dm-drawer-action--danger', 'data-drawer-action': 'delete-current' });
+    delCurrentAction.innerHTML = '<span class="ai-dm-ci ai-dm-ci--danger" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5"/></svg></span><span class="ai-dm-drawer-action-label">删除当前对话</span>';
+    delCurrentAction.addEventListener('click', function(ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      closeDrawerUi();
+      if (typeof S._triggerDeleteCurrent === 'function') S._triggerDeleteCurrent();
+    });
+    actions.appendChild(delCurrentAction);
+    card.appendChild(actions);
+
+    shell.addEventListener('click', function(ev) {
+      if (ev.target === shell) {
+        ev.preventDefault();
+        closeDrawerUi();
+      }
     });
     shell.addEventListener('keydown', function(event) {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      hideConversationListPage();
-      var historyButton = root.querySelector('.ai-chat-hist-btn');
-      if (historyButton) syncAiHeaderButtons(historyButton, root.querySelector('.ai-chat-new-btn'));
+      closeDrawerUi();
     });
-    head.appendChild(closeBtn);
-    card.appendChild(head);
-    // 把会话列表与提示栏移入浮层卡片（保留原引用，逻辑不变）
+
+    // 把会话列表与提示栏移入抽屉（保留原引用，逻辑不变）
     var infoBar = document.getElementById('aiChatHistoryInfo');
     if (infoBar) card.appendChild(infoBar);
     var features=assistantFeatures();
@@ -15732,23 +15827,48 @@ function showChatMessages() {
       shell._historyFeatures=history;card.appendChild(history.root);
     }
     card.appendChild(S.conversationsEl);
+
+    // 底部账号栏（Dots 风格）
+    var meRow = el('div', { class: 'ai-dm-me-row', id: 'aiDrawerMeRow' });
+    meRow.innerHTML = '<span class="ai-dm-av" id="aiDrawerAvatar">我</span><div class="ai-dm-me-copy"><div class="ai-dm-me-name" id="aiDrawerUserName">我的账号</div><div class="ai-dm-me-plan" id="aiDrawerPlanText">Free 套餐</div></div>';
+    card.appendChild(meRow);
+
+    shell._syncDrawerMeta = function() {
+      var user = readUserName();
+      var av = card.querySelector('#aiDrawerAvatar');
+      var nm = card.querySelector('#aiDrawerUserName');
+      var pl = card.querySelector('#aiDrawerPlanText');
+      if (av) av.textContent = user ? String(user).trim().charAt(0).toUpperCase() : '猫';
+      if (nm) nm.textContent = user || '游客体验';
+      if (pl) {
+        var q = S.quota;
+        pl.textContent = !user ? '登录后同步历史对话' : (q && q.is_pro ? 'Pro 套餐' : 'Free 套餐');
+      }
+      var stPill = card.querySelector('#aiDrawerStudyPill');
+      if (stPill) {
+        var stOn = studyActive();
+        stPill.textContent = stOn ? '已开启' : '英语答疑';
+        stPill.classList.toggle('go', stOn);
+      }
+      delCurrentAction.hidden = !(user && S.conversationId);
+      if (searchInput) searchInput.value = '';
+    };
+
     shell.appendChild(card);
     root.appendChild(shell);
     return shell;
   }
 
   function openConversationListPage() {
-    if (S.messagesEl) S.messagesEl.style.display = 'none';
-    var inputBar = document.getElementById('aiChatInputBar');
-    if (inputBar) inputBar.style.display = 'none';
     var infoBar = document.getElementById('aiChatHistoryInfo');
-    if (infoBar) infoBar.style.display = '';
+    if (infoBar) infoBar.style.display = 'none';
     if (S.conversationsEl) {
       S.conversationsEl.hidden = false;
       S.conversationsEl.style.display = '';
       renderConversationListStyled(S.conversationsEl);
     }
     var shell = ensureConversationPageShell();
+    if (shell && shell._syncDrawerMeta) shell._syncDrawerMeta();
     if(shell&&shell._historyFeatures)shell._historyFeatures.reset();
     if (shell && shell.__closeTimer) { clearTimeout(shell.__closeTimer); shell.__closeTimer = null; }
     if (shell) { shell.classList.remove('is-leaving'); shell.inert = false; shell.removeAttribute('aria-hidden'); }
@@ -15951,11 +16071,18 @@ function showChatMessages() {
       btn.classList.toggle('on', on);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       btn.title = on ? '退出学习模式' : '学习模式 - 拍照答疑、语法讲解、作文批改';
+      var sw = btn.querySelector('.ai-dm-sw');
+      if (sw) sw.classList.toggle('on', on);
+    }
+    var drawerStudyPill = document.getElementById('aiDrawerStudyPill');
+    if (drawerStudyPill) {
+      drawerStudyPill.textContent = on ? '已开启' : '英语答疑';
+      drawerStudyPill.classList.toggle('go', on);
     }
     var title = root.querySelector('.ai-chat-header-title b');
     if (title) title.textContent = on ? '学习' : '小猫';
     var inp = document.getElementById('aiChatMsgInput');
-    if (inp) inp.placeholder = on ? '输入题目或拍照' : '问' + AI_DISPLAY_NAME;
+    if (inp) inp.placeholder = on ? '输入题目或拍照' : '给小猫发消息';
   }
   function studyConversationIsBlank() {
     return !S.sending && !S.loading && !(S.messages && S.messages.length) && !!S.messagesEl &&
@@ -16226,9 +16353,8 @@ function showChatMessages() {
 
     var root = el('div', { id: 'aiChatRoot', class: 'ai-chat-root ai-idle' + (S._dockMode ? ' ai-chat-dock' : '') });
 
-    var header = el('div', { class: 'ai-chat-header' });
-    // ★ dock 模式：作为移动端 dock 中间 tab 打开（等同首页），无需额外返回按钮，
-    //   底部 dock 即导航，可切换到其它板块；其它入口（上下文菜单/桌面）保留返回。
+    var header = el('div', { class: 'ai-chat-header ai-dm-header' });
+    // 保留返回按钮节点供兼容路径使用；Dots 布局中由底部 Dock / 桌面侧栏承担全局导航。
     {
       var backBtn = el('button', { type: 'button', class: 'ai-chat-back', 'aria-label': '返回', text: '‹' });
       backBtn.addEventListener('click', function(ev) {
@@ -16238,63 +16364,14 @@ function showChatMessages() {
       });
       header.appendChild(backBtn);
     }
-    // Title block: line-art cat + name (replaces the old row of text pills as the header's anchor).
-    var headerTitle = el('div', { class: 'ai-chat-header-title' });
-    var headerCat = el('span', { class: 'ai-chat-header-cat', 'aria-hidden': 'true' });
-    headerCat.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9.2V5.6c0-.5.6-.8 1-.4l2.7 2.4a8.2 8.2 0 0 1 6.6 0L18 5.2c.4-.4 1-.1 1 .4v3.6c.7 1.1 1 2.3 1 3.6 0 4-3.6 6.6-8 6.6s-8-2.6-8-6.6c0-1.3.3-2.5 1-3.6Z"/><path d="M9.2 13.4h.01M14.8 13.4h.01" stroke-width="2.4"/><path d="M10.6 16.2c.9.6 1.9.6 2.8 0"/></svg>';
-    headerTitle.appendChild(headerCat);
-    headerTitle.appendChild(el('b', { text: '小猫' }));
-    header.appendChild(headerTitle);
 
-    // ★ 2026-09-23 移除头部「头像 + 小猫/在线」：按维护者要求只保留功能入口
-    //   （返回、深入研究、Code、历史、新建/删除等），不再显示头像与在线状态。
-    //   对应的 applyConfigToUI/updateAiStatus 里对 #aiChatHeaderAvatar / Name / Status
-    //   的调用都带 if (el) 守卫，元素不存在时自动跳过，无需改动其它逻辑。
-
-    // 学习模式入口（在「深入研究」左边）
-    var studyBtn = el('button', {
-      type: 'button',
-      class: 'ai-study-toggle',
-      'aria-label': '学习模式',
-      'aria-pressed': 'false',
-      title: '学习模式 - 拍照答疑、语法讲解、作文批改',
-      id: 'aiStudyToggle'
-    });
-    var studyIcon = el('span', { class: 'ai-study-icon' });
-    studyIcon.innerHTML = AI_STUDY_ICON;
-    studyBtn.appendChild(studyIcon);
-    studyBtn.appendChild(el('span', { class: 'ai-study-label', text: '学习' }));
-    studyBtn.addEventListener('click', function(ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      setStudyMode(!studyActive());
-    });
-    header.appendChild(studyBtn);
-
-    // 深入研究?toggle 按钮
-    var deepThinkBtn = el('button', {
-      type: 'button',
-      class: 'ai-deep-think-toggle' + (S.deepThink ? ' on' : ''),
-      'aria-label': '深入研究模式',
-      title: '深入研究模式 - AI 会先做更深入的分析再回答',
-      id: 'aiDeepThinkToggle'
-    });
-    var dtIcon = el('span', { class: 'ai-deep-think-icon' });
-    dtIcon.innerHTML = AI_THINK_ICON;
-    deepThinkBtn.appendChild(dtIcon);
-    deepThinkBtn.appendChild(el('span', { class: 'ai-deep-think-label', text: '深入研究' }));
-    deepThinkBtn.addEventListener('click', function(ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      toggleDeepThink();
-    });
-    header.appendChild(deepThinkBtn);
-
-    // 历史会话按钮
+    // 历史会话 / 左侧抽屉按钮（Dots 左上角双横线图标）
     var histBtn = el('button', {
-      type: 'button', class: 'ai-chat-hist-btn', 'aria-label': '历史会话',
+      type: 'button', class: 'ai-chat-hist-btn ai-dm-ib', 'aria-label': '历史对话与菜单',
+      'aria-expanded': 'false',
       title: '历史会话'
-    }, '历史对话');
+    });
+    histBtn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14M5 16h9"/></svg>';
     // ★ 2026-12-02（历史对话秒开）：旧实现点击后先 disabled + 「加载中」+ 空骨架，
     //   再串行等两次请求（主列表 15s + 标题 metadata 10s）才渲染列表，用户盯着
     //   「暂无聊天记录」以为卡死，且此时没有任何会话条目可点。现改为：
@@ -16302,21 +16379,36 @@ function showChatMessages() {
     //   ② 后台静默刷新并逐页补齐更早会话，全程不禁用按钮、不改变文案、不阻塞点击；
     //   ③ 只有连缓存都没有、且刷新确实失败时，才在列表里提供重试入口。
     histBtn.addEventListener('click', function() {
-      if (!readUserName()) {
-        notify('游客聊天不会保存记录，登录后可查看历史对话');
-        return;
-      }
       if (conversationListShown()) {
         hideConversationListPage();
         syncAiHeaderButtons(histBtn, newBtn);
         return;
       }
-      hydrateConversationsFromCache();
+      var hasUser = !!readUserName();
+      if (hasUser) hydrateConversationsFromCache();
       openConversationListPage();
       syncAiHeaderButtons(histBtn, newBtn);
-      refreshConversationsInBackground(false);
+      if (hasUser) refreshConversationsInBackground(false);
     });
     header.appendChild(histBtn);
+
+    // 居中薄荷小猫吉祥物 + 「小猫」标题（Dots 风格）
+    var headerTitle = el('div', { class: 'ai-chat-header-title ai-dm-who' });
+    var headerCat = el('span', { class: 'ai-chat-header-cat ai-dm-mascot-wrap', 'aria-hidden': 'true' });
+    headerCat.innerHTML =
+      '<svg class="ai-dm-mascot" viewBox="0 0 62 58" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M9 22 L7 6 Q7 3.5 9.6 4.6 L21 11 Z" fill="#b9e6d0"/>' +
+        '<path d="M53 22 L55 6 Q55 3.5 52.4 4.6 L41 11 Z" fill="#b9e6d0"/>' +
+        '<path d="M31 8c14 0 24 8.5 24 21 0 12.5-9 22-24 22S7 41.5 7 29C7 16.5 17 8 31 8z" fill="#cdeedd" stroke="none"/>' +
+        '<ellipse cx="22.5" cy="29" rx="2.8" ry="3.5" fill="#1f3a30" stroke="none"/>' +
+        '<ellipse cx="39.5" cy="29" rx="2.8" ry="3.5" fill="#1f3a30" stroke="none"/>' +
+        '<ellipse cx="15.5" cy="35.5" rx="3.4" ry="2.2" fill="#f6b9b0" stroke="none" opacity=".7"/>' +
+        '<ellipse cx="46.5" cy="35.5" rx="3.4" ry="2.2" fill="#f6b9b0" stroke="none" opacity=".7"/>' +
+        '<path d="M28 35.5q3 2.8 6 0" stroke="#1f3a30" stroke-width="1.6"/>' +
+      '</svg>';
+    headerTitle.appendChild(headerCat);
+    headerTitle.appendChild(el('b', { text: '小猫' }));
+    header.appendChild(headerTitle);
 
 
 
@@ -16413,10 +16505,11 @@ function showChatMessages() {
 
     var newBtn = el('button', {
       type: 'button',
-      class: 'ai-chat-new-btn',
+      class: 'ai-chat-new-btn ai-dm-ib',
       'aria-label': '新对话',
       title: '开始新对话（不删除历史）'
-    }, '新对话');
+    });
+    newBtn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 19.5l1-4L16 5a2.1 2.1 0 0 1 3 3L8.5 18.5z"/><path d="M14 7l3 3"/></svg>';
     newBtn.addEventListener('click', async function(ev) {
       if (S._voiceConversation) S._voiceConversation.setEnabled(false);
       ev.preventDefault();
@@ -16560,6 +16653,8 @@ function showChatMessages() {
     });
     delBtn.addEventListener('click', function() { closeMoreMenu(false); });
     header.appendChild(moreBtn);
+    S._triggerNewChat = function() { newBtn.click(); };
+    S._triggerDeleteCurrent = function() { delBtn.click(); };
     if (S.headerButtonsCleanup) {
       try { S.headerButtonsCleanup(); } catch (eCleanup) {}
     }
@@ -16713,24 +16808,39 @@ function showChatMessages() {
     // ★ 清理（死代码）：fillSelect 原用于填充 #aiPlusModelSelect/#aiPlusThinkSelect
     //   两个透明 select，随该段移除后已无任何调用点，一并删除。
 
+    var plusScrim = el('div', {
+      class: 'ai-dm-scrim',
+      id: 'aiPlusScrim',
+      'aria-hidden': 'true'
+    });
+    plusScrim.addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closePanel();
+    });
+
     var panelShell = el('div', {
-      class: 'ai-plus-panel-shell',
+      class: 'ai-plus-panel-shell ai-dm-sheet',
       id: 'aiPlusPanelShell',
       role: 'region',
-      'aria-label': '更多选项'
+      'aria-label': '添加到对话'
     });
     var panelAbortController = new AbortController();
-    // 简洁可辨识图标（星 / 云上传 / 立方体 / 大脑 / 地球）
+    // Dots + Muse 风格图标集（图片或文件 / 联网搜索 / 深入研究 / 任务模式 / 画布 / 学习 / 模型 / 思考 / 自动化 / 双模型 / Pro）
     var ICO = {
       pro: '<svg class="ai-panel-svg ai-panel-svg--fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.1l2.2 5.1 5.5.5-4.2 3.6 1.3 5.4L12 14.9 7.2 17.7l1.3-5.4-4.2-3.6 5.5-.5L12 3.1z"/></svg>',
       compare: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="8" height="14" rx="2"/><rect x="13" y="5" width="8" height="14" rx="2"/></svg>',
-      upload: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 17.5h8.2a3.3 3.3 0 0 0 .3-6.6 5 5 0 0 0-9.6-1.3A3.6 3.6 0 0 0 8 17.5z"/><path d="M12 15.2V9.8"/><path d="M9.8 11.6L12 9.4l2.2 2.2"/></svg>',
+      upload: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/></svg>',
+      research: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/><circle cx="11.5" cy="14" r="2.6"/><path d="M13.4 15.9l2 2"/></svg>',
+      task: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg>',
+      canvas: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M13.5 4.5v15"/></svg>',
+      clock: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
       folder: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l2 2.4h8.8A1.5 1.5 0 0 1 21 8.9v8.1a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17z"/></svg>',
       model: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5L5 7.2v9.6L12 20.5l7-3.7V7.2L12 3.5z"/><path d="M5 7.2l7 3.8 7-3.8"/><path d="M12 11v9.5"/></svg>',
       think: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.2a3 3 0 0 0-2.8 4.1A2.7 2.7 0 0 0 5.2 12c0 1.4.9 2.5 2.2 2.9-.1.4-.2.8-.2 1.2 0 1.8 1.3 3.2 3 3.4"/><path d="M14.5 5.2a3 3 0 0 1 2.8 4.1A2.7 2.7 0 0 1 18.8 12c0 1.4-.9 2.5-2.2 2.9.1.4.2.8.2 1.2 0 1.8-1.3 3.2-3 3.4"/><path d="M9.8 18.3h4.4"/><path d="M12 6.2v8.6"/><path d="M9.8 10c.7-.7 1.5-1 2.2-1s1.5.3 2.2 1"/><path d="M9.8 13c.7-.6 1.5-.9 2.2-.9s1.5.3 2.2.9"/></svg>',
-      search: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M4.5 12h15"/><path d="M12 4.5c2 2.2 3.1 4.7 3.1 7.5s-1.1 5.3-3.1 7.5C10 17.3 8.9 14.8 8.9 12S10 6.7 12 4.5z"/></svg>',
+      search: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.6 2.6 14.4 0 17M12 3.5c-2.6 2.6-2.6 14.4 0 17"/></svg>',
       thinkMax: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5h5L8.5 22 19 10.5h-5L13 2z"/><path d="M12 13h2l-1 4 3-3"/></svg>',
-      chev: '<svg class="ai-panel-chev-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>'
+      chev: '<svg class="ai-panel-chev-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>'
     };
     function rowEnd(valueHtml, trailHtml) {
       return (
@@ -16740,81 +16850,78 @@ function showChatMessages() {
         '</span>'
       );
     }
-    // 模型 / 思考行：视觉层 + 透明 select 全行热区
+    // Dots + Muse 上滑面板：首屏 5 项核心功能 + 紧凑双行额度条；下方衔接模型/思考/学习/高级工具
     panelShell.innerHTML =
       '<div class="ai-plus-panel-content">' +
-        '<div class="ai-menu-heading"><span>对话工具</span><button type="button" class="ai-menu-close" data-action="close-panel" aria-label="关闭更多选项"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>' +
+        '<div class="ai-dm-grab" aria-hidden="true"></div>' +
+        '<div class="ai-menu-heading"><span>添加到对话</span><button type="button" class="ai-menu-close" data-action="close-panel" aria-label="关闭更多选项"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>' +
         '<div class="ai-panel-page is-active" id="aiPanelPrimary" data-page="primary">' +
-          '<div class="ai-quota-card is-loading" id="aiQuotaCard" role="status" aria-live="polite">' +
-            '<div class="ai-quota-card-head">' +
-              '<div class="ai-quota-head-left">' +
-                '<span class="ai-quota-card-title">AI 额度</span>' +
-                '<span class="ai-quota-rate-pill" id="aiQuotaRatePill" title="普通模型 2×、V4 Pro 6× 折算；工具调用另计">V4 Pro 6×</span>' +
-              '</div>' +
-              '<span class="ai-quota-plan-badge" id="aiQuotaPlanBadge">免费</span>' +
-            '</div>' +
-            '<div class="ai-quota-meters">' +
-              '<div class="ai-quota-meter" id="aiQuota5hWrap">' +
-                '<div class="ai-quota-meter-head">' +
-                  '<div class="ai-quota-meter-label">' +
-                    '<span class="ai-quota-window-name">5 小时</span>' +
-                    '<span class="ai-quota-window-reset" id="aiQuota5hReset"></span>' +
-                  '</div>' +
-                  '<div class="ai-quota-meter-nums">' +
-                    '<span class="ai-quota-token-text" id="aiQuotaTokenText">5小时: 加载中…</span>' +
-                    '<span class="ai-quota-pct-pill" id="aiQuotaPercentText">—</span>' +
-                  '</div>' +
-                '</div>' +
-                '<div class="ai-quota-bar" aria-hidden="true"><i id="aiQuotaBarFill"></i></div>' +
-              '</div>' +
-              '<div class="ai-quota-meter" id="aiQuotaWeekWrap">' +
-                '<div class="ai-quota-meter-head">' +
-                  '<div class="ai-quota-meter-label">' +
-                    '<span class="ai-quota-window-name">本周</span>' +
-                    '<span class="ai-quota-window-reset" id="aiQuotaWeekReset"></span>' +
-                  '</div>' +
-                  '<div class="ai-quota-meter-nums">' +
-                    '<span class="ai-quota-token-text" id="aiQuotaWeekText">本周: 加载中…</span>' +
-                    '<span class="ai-quota-pct-pill" id="aiQuotaWeekPercentText">—</span>' +
-                  '</div>' +
-                '</div>' +
-                '<div class="ai-quota-bar" aria-hidden="true"><i id="aiQuotaWeekBarFill"></i></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="ai-quota-foot">' +
-              '<span class="ai-quota-search-dot" id="aiQuotaSearchDot" aria-hidden="true"></span>' +
-              '<div class="ai-quota-search-line" id="aiQuotaSearchLine">网页搜索：加载中…</div>' +
-            '</div>' +
-          '</div>' +
-          '<div class="ai-panel-menu-list" role="group" aria-label="功能选项">' +
-            '<div class="ai-panel-group">' +
-              '<button type="button" class="ai-panel-row ai-panel-row--pro" data-action="pro" id="aiProOpenBtn">' +
-                '<span class="ai-panel-row-icon ai-panel-row-icon--pro" aria-hidden="true">' + ICO.pro + '</span>' +
-                '<span class="ai-panel-row-title" id="aiProCardTitle">开通 Pro</span>' +
-                rowEnd(
-                  '<span class="ai-panel-row-value ai-panel-row-value--pro" id="aiProCardDesc">邀请码</span>',
-                  '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>'
-                ) +
-              '</button>' +
-            '</div>' +
-            '<div class="ai-panel-group">' +
+          '<div class="ai-panel-menu-list" role="group" aria-label="添加到对话">' +
+            '<div class="ai-panel-group ai-dm-group ai-dm-group--primary">' +
               '<button type="button" class="ai-panel-row" data-action="upload">' +
                 '<span class="ai-panel-row-icon ai-panel-row-icon--upload" aria-hidden="true">' + ICO.upload + '</span>' +
-                '<span class="ai-panel-row-title">上传文件</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">图片或文件</span></span>' +
                 rowEnd('', '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>') +
               '</button>' +
-              // ★ 2026-11-14（用户要求）：定时任务 / 自动化入口
-              '<button type="button" class="ai-panel-row" data-action="automation">' +
-                '<span class="ai-panel-row-icon ai-panel-row-icon--auto" aria-hidden="true">' + (ICO.clock || ICO.think) + '</span>' +
-                '<span class="ai-panel-row-title">自动化</span>' +
+              '<button type="button" class="ai-panel-row" data-action="search" title="点击切换联网搜索">' +
+                '<span class="ai-panel-row-icon ai-panel-row-icon--search" aria-hidden="true">' + ICO.search + '</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">联网搜索</span><span class="ai-panel-row-sub">需要时自动查网页</span></span>' +
                 rowEnd(
-                  '<span class="ai-panel-row-value ai-panel-row-value--auto" id="aiAutoSummary">定时任务</span>',
-                  '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>'
+                  '<span class="ai-panel-row-value ai-dm-sr-meta" id="aiSearchRemainHint">—</span><span class="ai-panel-row-value ai-dm-sr-meta" id="aiSearchStatus">自动</span>',
+                  '<i class="ai-dm-sw on" id="aiSearchSwitch" aria-hidden="true"></i>'
                 ) +
+              '</button>' +
+              '<button type="button" class="ai-panel-row ai-deep-think-toggle' + (S.deepThink ? ' on' : '') + '" id="aiDeepThinkToggle" data-action="deep-research" aria-label="深入研究模式">' +
+                '<span class="ai-panel-row-icon ai-panel-row-icon--research" aria-hidden="true">' + ICO.research + '</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">深入研究</span><span class="ai-panel-row-sub">花几分钟写一份报告</span></span>' +
+                rowEnd('', '<i class="ai-dm-sw" id="aiDeepResearchSwitch" aria-hidden="true"></i>') +
+              '</button>' +
+              '<button type="button" class="ai-panel-row" id="aiTaskModeToggle" data-action="task-mode" aria-pressed="true">' +
+                '<span class="ai-panel-row-icon ai-panel-row-icon--task" aria-hidden="true">' + ICO.task + '</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">任务模式</span><span class="ai-panel-row-sub">复杂的事拆成步骤去做</span></span>' +
+                rowEnd('', '<i class="ai-dm-sw on" id="aiTaskModeSwitch" aria-hidden="true"></i>') +
+              '</button>' +
+              '<button type="button" class="ai-panel-row" data-action="canvas">' +
+                '<span class="ai-panel-row-icon ai-panel-row-icon--canvas" aria-hidden="true">' + ICO.canvas + '</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">画布</span></span>' +
+                rowEnd('', '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>') +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ai-quota-card ai-dm-quota is-loading" id="aiQuotaCard" role="status" aria-live="polite">' +
+            '<div class="ai-quota-meters ai-dm-quota-rows">' +
+              '<div class="ai-quota-meter ai-dm-quota-row" id="aiQuota5hWrap">' +
+                '<span class="ai-quota-window-name">5 小时</span>' +
+                '<div class="ai-quota-bar" aria-hidden="true"><i id="aiQuotaBarFill"></i></div>' +
+                '<span class="ai-quota-pct-pill" id="aiQuotaPercentText">—</span>' +
+              '</div>' +
+              '<div class="ai-quota-meter ai-dm-quota-row" id="aiQuotaWeekWrap">' +
+                '<span class="ai-quota-window-name">本周</span>' +
+                '<div class="ai-quota-bar" aria-hidden="true"><i id="aiQuotaWeekBarFill"></i></div>' +
+                '<span class="ai-quota-pct-pill" id="aiQuotaWeekPercentText">—</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="ai-quota-foot ai-dm-quota-meta">' +
+              '<span class="ai-quota-plan-badge" id="aiQuotaPlanBadge">免费</span>' +
+              '<span class="ai-quota-rate-pill" id="aiQuotaRatePill" title="普通模型 2×、V4 Pro 6× 折算；工具调用另计">V4 Pro 6×</span>' +
+              '<span class="ai-quota-search-dot" id="aiQuotaSearchDot" aria-hidden="true"></span>' +
+              '<span class="ai-quota-search-line" id="aiQuotaSearchLine">网页搜索：加载中…</span>' +
+              '<span class="ai-dm-sr-only" id="aiQuotaTokenText">5小时: 加载中…</span>' +
+              '<span class="ai-dm-sr-only" id="aiQuota5hReset"></span>' +
+              '<span class="ai-dm-sr-only" id="aiQuotaWeekText">本周: 加载中…</span>' +
+              '<span class="ai-dm-sr-only" id="aiQuotaWeekReset"></span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ai-panel-menu-list ai-panel-menu-list--secondary" role="group" aria-label="模型与更多设置">' +
+            '<div class="ai-panel-group ai-dm-group ai-dm-group--secondary">' +
+              '<button type="button" class="ai-panel-row ai-study-toggle" id="aiStudyToggle" data-action="study-mode" aria-label="学习模式" aria-pressed="false">' +
+                '<span class="ai-panel-row-icon ai-panel-row-icon--study" aria-hidden="true">' + AI_STUDY_ICON + '</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">学习模式</span><span class="ai-panel-row-sub">拍照答疑、语法讲解、作文批改</span></span>' +
+                rowEnd('', '<i class="ai-dm-sw" id="aiStudySwitch" aria-hidden="true"></i>') +
               '</button>' +
               '<button type="button" class="ai-panel-row ai-panel-row--select" data-action="open-model" aria-haspopup="dialog" aria-expanded="false">' +
                 '<span class="ai-panel-row-icon ai-panel-row-icon--model" aria-hidden="true">' + ICO.model + '</span>' +
-                '<span class="ai-panel-row-title">模型</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">模型</span></span>' +
                 rowEnd(
                   '<span class="ai-panel-row-value ai-panel-row-value--model" id="aiModelSummary">DeepSeek-V4.1-Flash-1017</span>',
                   '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>'
@@ -16822,27 +16929,37 @@ function showChatMessages() {
               '</button>' +
               '<button type="button" class="ai-panel-row ai-panel-row--select" data-action="open-think" aria-haspopup="dialog" aria-expanded="false">' +
                 '<span class="ai-panel-row-icon ai-panel-row-icon--think" aria-hidden="true">' + ICO.think + '</span>' +
-                '<span class="ai-panel-row-title">思考</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">思考程度</span></span>' +
                 rowEnd(
                   '<span class="ai-panel-row-value ai-panel-row-value--think" id="aiThinkSummary">轻度</span>',
                   '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>'
                 ) +
               '</button>' +
-              '<button type="button" class="ai-panel-row" data-action="search" title="点击切换：自动判断、全网深搜、仅当前资料">' +
-                '<span class="ai-panel-row-icon ai-panel-row-icon--search" aria-hidden="true">' + ICO.search + '</span>' +
-                '<span class="ai-panel-row-title">网页搜索</span>' +
+              '<div class="ai-dm-network-block">' +
+                '<div class="ai-network-rail" role="radiogroup" aria-label="网页搜索模式">' +
+                  '<span class="ai-network-indicator" aria-hidden="true"></span>' +
+                  '<button type="button" role="radio" aria-checked="false" tabindex="-1" data-network-mode="off" aria-label="仅使用当前资料">仅资料</button>' +
+                  '<button type="button" role="radio" aria-checked="true" tabindex="0" data-network-mode="auto" aria-label="自动判断是否检索">自动</button>' +
+                  '<button type="button" role="radio" aria-checked="false" tabindex="-1" data-network-mode="required" aria-label="全网深入搜索">深搜</button>' +
+                '</div>' +
+                '<p class="ai-network-note" aria-live="polite"></p>' +
+              '</div>' +
+              '<button type="button" class="ai-panel-row" data-action="automation">' +
+                '<span class="ai-panel-row-icon ai-panel-row-icon--auto" aria-hidden="true">' + ICO.clock + '</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">自动化</span></span>' +
                 rowEnd(
-                  '<span class="ai-panel-row-value" id="aiSearchRemainHint">—</span>',
-                  '<span class="ai-panel-row-value" id="aiSearchStatus">自动</span>'
+                  '<span class="ai-panel-row-value ai-panel-row-value--auto" id="aiAutoSummary">定时任务</span>',
+                  '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>'
                 ) +
               '</button>' +
-              '<div class="ai-network-rail" role="radiogroup" aria-label="网页搜索模式">' +
-                '<span class="ai-network-indicator" aria-hidden="true"></span>' +
-                '<button type="button" role="radio" aria-checked="false" tabindex="-1" data-network-mode="off" aria-label="仅使用当前资料">仅资料</button>' +
-                '<button type="button" role="radio" aria-checked="true" tabindex="0" data-network-mode="auto" aria-label="自动判断是否检索">自动</button>' +
-                '<button type="button" role="radio" aria-checked="false" tabindex="-1" data-network-mode="required" aria-label="全网深入搜索">深搜</button>' +
-              '</div>' +
-              '<p class="ai-network-note" aria-live="polite"></p>' +
+              '<button type="button" class="ai-panel-row ai-panel-row--pro" data-action="pro" id="aiProOpenBtn">' +
+                '<span class="ai-panel-row-icon ai-panel-row-icon--pro" aria-hidden="true">' + ICO.pro + '</span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title" id="aiProCardTitle">开通 Pro</span></span>' +
+                rowEnd(
+                  '<span class="ai-panel-row-value ai-panel-row-value--pro" id="aiProCardDesc">邀请码</span>',
+                  '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>'
+                ) +
+              '</button>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -17144,6 +17261,8 @@ function showChatMessages() {
           hint.textContent = '—';
         }
       }
+      var sw = panelShell.querySelector('#aiSearchSwitch');
+      if (sw) sw.classList.toggle('on', mode !== 'off');
       if (plusBtn) {
         if (S.webSearchEnabled) plusBtn.classList.add('ws-on');
         else plusBtn.classList.remove('ws-on');
@@ -17324,9 +17443,29 @@ function showChatMessages() {
       var vpLeft = viewport ? viewport.offsetLeft : 0;
       var vpW = viewport ? viewport.width : window.innerWidth;
       var vpH = viewport ? viewport.height : window.innerHeight;
+      var isMobileSheet = vpW < 768;
+      panelShell.classList.toggle('ai-dm-sheet--mobile', isMobileSheet);
+      if (plusScrim) plusScrim.classList.toggle('ai-dm-scrim--mobile', isMobileSheet);
+      var contentBox = panelShell.querySelector('.ai-plus-panel-content');
+      if (isMobileSheet) {
+        var sheetBottom = Math.max(8, Math.round(window.innerHeight - bar.top + 8));
+        var sheetTopMin = Math.max(vpTop + 8, headerBottom ? headerBottom + 8 : vpTop + 88);
+        var sheetMaxH = Math.max(200, Math.round(bar.top - sheetTopMin - 10));
+        panelShell.style.position = 'fixed';
+        panelShell.style.top = 'auto';
+        panelShell.style.bottom = sheetBottom + 'px';
+        panelShell.style.left = '10px';
+        panelShell.style.right = '10px';
+        panelShell.style.width = 'calc(100% - 20px)';
+        panelShell.style.maxHeight = sheetMaxH + 'px';
+        panelShell.style.overflow = 'hidden';
+        panelShell.style.transformOrigin = '50% 100%';
+        if (contentBox) contentBox.style.maxHeight = sheetMaxH + 'px';
+        return btnRect;
+      }
       var top = Math.max(vpTop + 8, headerBottom ? headerBottom + 8 : 0);
-      var maxH = Math.max(120, Math.round(bar.top - top - 10));
-      var panelW = Math.min(324, Math.max(276, Math.round(Math.min(bar.width, vpW) - 16)));
+      var maxH = Math.max(180, Math.round(bar.top - top - 10));
+      var panelW = Math.min(372, Math.max(304, Math.round(Math.min(bar.width, vpW) - 16)));
       // 菜单左缘尽量贴 + 按钮，并约束在输入栏 / 可视视口内
       var minLeft = Math.max(vpLeft + 8, bar.left + 8);
       var maxLeft = Math.max(minLeft, Math.min(vpLeft + vpW - panelW - 8, bar.right - panelW - 8));
@@ -17345,7 +17484,6 @@ function showChatMessages() {
       panelShell.style.right = 'auto';
       panelShell.style.transformOrigin = originX + 'px 100%';
       panelShell.style.setProperty('--hero-ox', originX + 'px');
-      var contentBox = panelShell.querySelector('.ai-plus-panel-content');
       if (contentBox) contentBox.style.maxHeight = maxH + 'px';
       return btnRect;
     }
@@ -17558,6 +17696,7 @@ function showChatMessages() {
       renderQuotaUI(true);
       fetchAiQuota(true);
       var btnRect = positionPanel();
+      if (plusScrim) plusScrim.classList.add('on');
       panelShell.style.pointerEvents = '';
       panelShell.classList.remove('is-closing');
       panelShell.classList.add('is-opening', 'open');
@@ -17566,15 +17705,19 @@ function showChatMessages() {
       plusBtn.classList.add('active');
       plusWrap.classList.add('is-open');
       plusBtn.setAttribute('aria-expanded', 'true');
+      var taskSw = panelShell.querySelector('#aiTaskModeSwitch');
+      if (taskSw) taskSw.classList.toggle('on', S.workMode !== false);
+      var studySw = panelShell.querySelector('#aiStudySwitch');
+      if (studySw) studySw.classList.toggle('on', studyActive());
       // Clear the temporary motion hint after the continuous spring transition.
       closeTimer = setTimeout(function() {
         panelShell.classList.remove('is-opening');
         closeTimer = null;
       }, 272); // 340 × 0.8：与 morph speed:0.8 保持一致
-      // 从「+」按钮长出来（共用 xtjMorph）：窗口外框从按钮的矩形连续变到最终矩形。
-      // 复用 positionPanel 已读取的 btnRect，去掉多余强制回流（offsetWidth）与 cover DOM 插拔。
+      // 桌面端从「+」按钮 morph 展开；移动端走原生底部上滑 Sheet（更贴合 Dots + Muse 体验）。
       try {
-        var morphFrom = window.xtjMorph && !prefersReducedMotion() && window.xtjMorph.motionOk()
+        var isMobileSheet = panelShell.classList.contains('ai-dm-sheet--mobile');
+        var morphFrom = !isMobileSheet && window.xtjMorph && !prefersReducedMotion() && window.xtjMorph.motionOk()
           ? (btnRect && btnRect.width >= 4 && btnRect.height >= 4 ? btnRect : window.xtjMorph.rectOfElement(plusBtn))
           : null;
         if (morphFrom) { window.xtjMorph.open(panelShell, { rect: morphFrom, speed: 0.8, cover: false }); }
@@ -17585,6 +17728,7 @@ function showChatMessages() {
       if (!panelOpen && !panelClosing) return;
       if (!panelOpen && panelClosing && animate !== false) return;
       closeSelectPopup();
+      if (plusScrim) plusScrim.classList.remove('on');
       panelClosing = true;
       panelOpen = false;
       panelShell.inert = true;
@@ -17593,9 +17737,9 @@ function showChatMessages() {
       plusBtn.classList.remove('active');
       plusWrap.classList.remove('is-open');
       plusBtn.setAttribute('aria-expanded', 'false');
-      // 收回「+」按钮里：不先切 is-closing 再切回 open（消除多余样式重算），
-      // 且把子页重置 showPanelPage('primary') 放到动画结束后的 hide 回调里执行，避免关闭首帧触发布局回流。
-      if (animate !== false && !prefersReducedMotion() && window.xtjMorph && window.xtjMorph.motionOk()) {
+      // 桌面端收回「+」按钮，移动端平滑滑出底部。
+      var isMobileSheet = panelShell.classList.contains('ai-dm-sheet--mobile');
+      if (!isMobileSheet && animate !== false && !prefersReducedMotion() && window.xtjMorph && window.xtjMorph.motionOk()) {
         var morphTo = window.xtjMorph.rectOfElement(plusBtn);
         if (morphTo) {
           panelShell.classList.remove('is-opening', 'is-closing');
@@ -18497,6 +18641,7 @@ function showChatMessages() {
       if (closeBtnAuto) setTimeout(function() { if (modalOwner.current()) try { closeBtnAuto.focus({ preventScroll: true }); } catch (_) {} }, 20);
       loadTasks();
     }
+    S._openAutomationPanel = openAutomationPanel;
 
     plusBtn.addEventListener('click', function(e) {
       e.preventDefault();
@@ -18532,6 +18677,43 @@ function showChatMessages() {
         }, 50);
         return;
       }
+      if (action === 'deep-research') {
+        closePanel();
+        setTimeout(function() { toggleDeepThink(); }, 60);
+        return;
+      }
+      if (action === 'study-mode') {
+        closePanel();
+        setTimeout(function() { setStudyMode(!studyActive()); }, 40);
+        return;
+      }
+      if (action === 'task-mode') {
+        S.workMode = S.workMode === false ? true : false;
+        var tSw = panelShell.querySelector('#aiTaskModeSwitch');
+        if (tSw) tSw.classList.toggle('on', S.workMode !== false);
+        t.setAttribute('aria-pressed', S.workMode !== false ? 'true' : 'false');
+        if (window.XTJHaptics) window.XTJHaptics.play('selection');
+        notify(S.workMode !== false ? '已开启任务模式，复杂任务将自动拆解步骤' : '已关闭任务模式');
+        return;
+      }
+      if (action === 'canvas') {
+        closePanel();
+        var latestArt = S.messagesEl && S.messagesEl.querySelector('.ai-artifact-card:last-of-type .ai-artifact-btn[data-art-action="fullscreen"]');
+        if (latestArt) {
+          latestArt.click();
+          return;
+        }
+        var inpNow = document.getElementById('aiChatMsgInput');
+        if (inpNow) {
+          if (!String(inpNow.value || '').trim()) {
+            inpNow.value = '请用交互画布帮我做一个：';
+            inpNow.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          try { inpNow.focus(); } catch (_) {}
+        }
+        notify('描述你想生成的网页、图表或文档，小猫会在画布中为你渲染');
+        return;
+      }
       if (action === 'automation') {
         // ★ 2026-11-14（用户要求）：自动化 / 定时任务面板
         closePanel();
@@ -18539,11 +18721,8 @@ function showChatMessages() {
         return;
       }
       if (action === 'search') {
-        var mode=networkSettings().networkMode,next=mode==='auto'?'required':mode==='required'?'off':'auto';
-        // 修复(bug5)：仅在明确查到额度耗尽时回退；额度未拉到(null)/接口报错时放行。
-        if(next==='required'&&S.quota&&searchQuotaExhausted(S.quota)){
-          next='off';notify('当前搜索额度不可用，已切换为仅当前资料');
-        }
+        var mode = networkSettings().networkMode;
+        var next = mode === 'off' ? 'auto' : 'off';
         setNetworkMode(next);
       }
     });
@@ -18575,6 +18754,7 @@ function showChatMessages() {
       // ★ 兜底：清理时连同视觉态一起复位，防止任何路径残留
       //   open/is-opening/is-closing 类导致面板以错误形态出现
       try {
+        if (plusScrim) plusScrim.classList.remove('on');
         panelShell.classList.remove('is-opening', 'is-closing', 'open');
         plusBtn.classList.remove('active');
         plusWrap.classList.remove('is-open');
@@ -18603,7 +18783,7 @@ function showChatMessages() {
     var input = el('textarea', {
       class: 'ai-chat-input',
       id: 'aiChatMsgInput',
-      placeholder: '问小猫',
+      placeholder: '给小猫发消息',
       rows: '1',
       // ★ D-M3：maxlength 与发送时 50000 校验一致，超长粘贴直接拦在输入框。
       maxlength: '50000',
@@ -18616,27 +18796,28 @@ function showChatMessages() {
     });
     var sendBtn = el('button', {
       type: 'button',
-      class: 'ai-chat-send',
+      class: 'ai-chat-send ai-dm-act-send',
       id: 'aiChatSendBtn',
       'aria-label': '发送'
-    }, '发送');
+    });
+    sendBtn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
     var pauseBtn = el('button', {
       type: 'button',
-      class: 'ai-chat-pause',
+      class: 'ai-chat-pause ai-dm-act-pause',
       id: 'aiChatPauseBtn',
       'aria-label': '停止',
       style: 'display:none'
     }, '停止');
 
-    // ★ 新增：语音输入按钮（Web Speech API，点击开始/停止聆听）
+    // ★ 新增：语音输入按钮（Dots 风格麦克风，有文字时切换为薄荷发送箭头）
     var voiceBtn = el('button', {
       type: 'button',
-      class: 'ai-chat-voice',
+      class: 'ai-chat-voice ai-dm-act-mic',
       id: 'aiChatVoiceBtn',
       'aria-label': '语音输入',
       title: '语音输入'
     });
-    voiceBtn.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><line x1="12" y1="18" x2="12" y2="22"/></svg>';
+    voiceBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
     var voiceStatus = el('div',{class:'ai-voice-status',id:'aiVoiceStatus',role:'status','aria-live':'polite'});
     voiceStatus.hidden = true;
     var voiceIcon=el('span',{class:'ai-voice-state-icon','aria-hidden':'true'}),voiceProgress=el('progress',{class:'ai-voice-progress',max:'100','aria-label':'语音模型文件准备进度'});voiceProgress.hidden=true;voiceStatus.appendChild(voiceIcon);voiceStatus.appendChild(voiceProgress);
@@ -18651,8 +18832,9 @@ function showChatMessages() {
     var voiceLabel = el('span'), stopVoiceBtn = el('button',{type:'button',class:'ai-msg-act',text:'停止朗读'});
     stopVoiceBtn.hidden = true; voiceStatus.appendChild(voiceLabel); voiceStatus.appendChild(stopVoiceBtn);
     var voiceModeBtn = el('button',{type:'button',class:'ai-panel-row ai-voice-mode',role:'switch','aria-checked':'false','aria-label':'语音对话'});
-    voiceModeBtn.innerHTML = '<span class="ai-panel-row-icon" aria-hidden="true">' + voiceBtn.innerHTML + '</span><span class="ai-panel-row-title">语音对话</span><span class="ai-panel-row-end"><span class="ai-panel-row-value">关闭</span></span>';
-    panelShell.querySelector('.ai-panel-menu-list .ai-panel-group:last-child').appendChild(voiceModeBtn);
+    voiceModeBtn.innerHTML = '<span class="ai-panel-row-icon" aria-hidden="true">' + voiceBtn.innerHTML + '</span><span class="ai-panel-row-copy"><span class="ai-panel-row-title">语音对话</span></span><span class="ai-panel-row-end"><span class="ai-panel-row-value ai-dm-sr-meta">关闭</span><i class="ai-dm-sw" aria-hidden="true"></i></span>';
+    var secondaryGroup = panelShell.querySelector('.ai-dm-group--secondary') || panelShell.querySelector('.ai-panel-menu-list .ai-panel-group:last-child');
+    if (secondaryGroup) secondaryGroup.appendChild(voiceModeBtn);
     var voiceLifecycle = S.lifecycleId, voiceController = null;
     if (window.XtjAiCore && window.XtjAiCore.VoiceConversation) voiceController = window.XtjAiCore.VoiceConversation.create({
       owner:function() { return Object.assign({user:readUserName()},customModelIdentity()); },
@@ -18671,6 +18853,8 @@ function showChatMessages() {
         voiceBtn.setAttribute('aria-label',state.listening ? '结束语音输入' : state.speaking ? '打断朗读并提问' : '语音输入');
         voiceModeBtn.setAttribute('aria-checked',String(state.enabled));
         voiceModeBtn.querySelector('.ai-panel-row-value').textContent = state.enabled ? '开启' : '关闭';
+        var voiceSw = voiceModeBtn.querySelector('.ai-dm-sw');
+        if (voiceSw) voiceSw.classList.toggle('on', !!state.enabled);
         voiceLabel.textContent = state.label || (state.enabled ? '语音对话已开启，点击麦克风继续提问' : '');voiceLabel.title=voiceLabel.textContent;
         voiceStatus.hidden = !voiceLabel.textContent; stopVoiceBtn.hidden = !(state.speaking || state.stage === 'speech_wait');
         updateInputMetrics();
@@ -18684,11 +18868,19 @@ function showChatMessages() {
     voiceModeBtn.addEventListener('click',function() { if (!voiceController) return; voiceController.setEnabled(!voiceController.isEnabled()); closePanel(true); });
     stopVoiceBtn.addEventListener('click',function() { if (voiceController) voiceController.stopSpeech(); });
 
+    var composerPill = el('div', { class: 'ai-dm-composer-pill' });
+    function syncComposerAction() {
+      var has = !!(String(input.value || '').trim() || (_aiChatFiles && _aiChatFiles.length));
+      composerPill.classList.toggle('has-input', has);
+    }
+    S._syncComposerAction = syncComposerAction;
+
     function autoresize() {
       try {
         input.style.height = 'auto';
         input.style.height = Math.min(input.scrollHeight, 120) + 'px';
       } catch (e) {}
+      syncComposerAction();
       updateInputMetrics();
     }
 
@@ -18744,8 +18936,8 @@ function showChatMessages() {
     function nodeForAuxiliarySend(text){var field=document.createElement('textarea');field.value=String(text||'');return field;}
     var featureIdentity=customModelIdentity();
     function featureCurrent(){return S.active && input.isConnected && voiceLifecycle===S.lifecycleId && customModelIdentityCurrent(featureIdentity);}
-    var menuGroup=panelShell.querySelector('.ai-panel-menu-list .ai-panel-group:last-child');
-    function addFeatureEntry(label,action){var button=el('button',{type:'button',class:'ai-panel-row'});var icon=el('span',{class:'ai-panel-row-icon','aria-hidden':'true'});icon.innerHTML=ICO.compare;button.appendChild(icon);button.appendChild(el('span',{class:'ai-panel-row-title',text:label}));button.addEventListener('click',function(){closePanel(true);action();});menuGroup.appendChild(button);return button;}
+    var menuGroup=panelShell.querySelector('.ai-dm-group--secondary') || panelShell.querySelector('.ai-panel-menu-list .ai-panel-group:last-child');
+    function addFeatureEntry(label,action){var button=el('button',{type:'button',class:'ai-panel-row'});var icon=el('span',{class:'ai-panel-row-icon','aria-hidden':'true'});icon.innerHTML=ICO.compare;button.appendChild(icon);var copy=el('span',{class:'ai-panel-row-copy'});copy.appendChild(el('span',{class:'ai-panel-row-title',text:label}));button.appendChild(copy);var end=el('span',{class:'ai-panel-row-end'});end.innerHTML='<span class="ai-panel-row-trail" aria-hidden="true">'+ICO.chev+'</span>';button.appendChild(end);button.addEventListener('click',function(){closePanel(true);action();});if(menuGroup)menuGroup.appendChild(button);return button;}
     addFeatureEntry('双模型对比',function(){var features=assistantFeatures();if(!features)return;if(S.sending){notify('当前回复完成或停止后，可以开始双模型对比');return;}var models=[{id:'deepseek-flash',label:'DeepSeek-V4.1-Flash-1017'},{id:'deepseek-v4-pro',label:'V4 Pro'}];loadCustomModels().forEach(function(config){if((config.key_configured||config.server_managed)&&config.model)models.push({id:'custom:'+config.uid,label:config.label||config.model,config:Object.assign({},config)});});var latestUser=S.messages.slice().reverse().find(function(m){return m.role==='user';});if(S._modelCompare)S._modelCompare.dispose();S._modelCompare=features.openCompare({models:models,thinkingMode:S.thinkingMode,question:input.value.trim() || latestUser&&latestUser.content || '',current:featureCurrent,notify:notify,renderMarkdown:renderMarkdown,context:function(){return buildAiConversationHistory(CONTEXT_LIMIT_NORMAL,MSG_MAX_CHARS_NORMAL,null,null);},run:runModelComparison});});
     var capacity=el('div',{class:'ai-context-capacity',id:'aiContextCapacity'}),capacityWidget=null,lastContextBudget=null,capacityModel='',capacityConversation='';
     function contextMemory(){for(var i=S.messages.length-1;i>=0;i--){var memory=S.messages[i]&&S.messages[i].context_memory;if(memory&&memory.v===1&&memory.conversation_id===S.conversationId&&typeof memory.summary==='string'&&memory.summary.trim()&&memory.summary.length<=8000)return memory;}return null;}
@@ -18862,11 +19054,12 @@ function showChatMessages() {
       filePreview.style.display = 'none';
       filePreview.innerHTML = '';
       fileInput.value = '';
+      syncComposerAction();
       updateInputMetrics();
     }
     function renderAiMultiFilePreview(files) {
       filePreview.innerHTML = '';
-      if (!files.length) { filePreview.style.display = 'none'; updateInputMetrics(); return; }
+      if (!files.length) { filePreview.style.display = 'none'; syncComposerAction(); updateInputMetrics(); return; }
       var first = files[0];
       var thumb = String(first.type || '').indexOf('image/') === 0
         ? el('img', { src: first.dataUrl, class: 'ai-file-thumb', alt: '' })
@@ -18886,6 +19079,7 @@ function showChatMessages() {
       // C-9：上传披露——文件会发给第三方模型厂商处理。
       filePreview.appendChild(el('div', { class: 'ai-file-third-party-note', text: '文件将发送给第三方模型厂商处理' }));
       filePreview.style.display = 'flex';
+      syncComposerAction();
       updateInputMetrics();
     }
     function acceptAiChatFiles(rawFiles) {
@@ -18952,22 +19146,27 @@ function showChatMessages() {
     });
     bindAiComposerPasteDrop([inputBar, input], acceptAiChatFiles);
 
-    inputBar.appendChild(plusWrap);
     inputBar.appendChild(fileBtn);
     inputBar.appendChild(fileInput);
     inputBar.appendChild(filePreview);
     var composerField = el('div',{class:'ai-chat-input-field'});
     composerField.append(input,capacity);
-    inputBar.appendChild(composerField);
-    inputBar.appendChild(voiceBtn);
-    inputBar.appendChild(sendBtn);
-    inputBar.appendChild(pauseBtn);
+    var actSlot = el('div', { class: 'ai-dm-act-slot' });
+    actSlot.appendChild(voiceBtn);
+    actSlot.appendChild(sendBtn);
+    actSlot.appendChild(pauseBtn);
+    composerPill.appendChild(plusWrap);
+    composerPill.appendChild(composerField);
+    composerPill.appendChild(actSlot);
+    inputBar.appendChild(composerPill);
     inputBar.appendChild(voiceStatus);
     root.appendChild(inputBar);
+    root.appendChild(plusScrim);
     // ★ 2026-12-03 掉帧根因修复：把 + 菜单挂到 root 下（脱离 .ai-chat-input-bar 的
     //   backdrop-filter: blur(32px) saturate(190%) 合成层），在完全保留输入栏毛玻璃的前提下，
     //   避免菜单开合缩放时每帧迫使父层毛玻璃重采样。
     root.appendChild(panelShell);
+    syncComposerAction();
 
     S.resizeTimer = setTimeout(autoresize, 0);
 

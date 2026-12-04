@@ -18025,12 +18025,12 @@ html.perf-lite .profile-detail-info-item {
   min-width: 0;
   height: 100dvh;
   overflow: hidden;
-  background: #f8fcfa;
-  color: #14261d;
+  background: #ffffff;
+  color: #1c2321;
 }
 [data-theme="dark"] #panelAiChat.ai-secondary-panel {
-  background: #0b0b10;
-  color: #eef1f7;
+  background: #0f1312;
+  color: #e7ece9;
 }
 #panelAiChat.ai-secondary-panel.hidden {
   display: none !important;

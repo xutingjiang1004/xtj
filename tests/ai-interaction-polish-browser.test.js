@@ -73,7 +73,7 @@ test('custom-model modal traps focus, closes by Escape and restores the page', {
 test('history survives close/reopen during its exit animation and its actions work by keyboard', { timeout: 45000 }, async t => {
   const f = await fixture(t), p = f.page, button = p.getByRole('button', { name: '历史会话', exact: true });
   await button.click(); await p.waitForSelector('.ai-conv-page-shell.is-open');
-  await button.click(); await p.evaluate(() => document.querySelector('.ai-chat-hist-btn').click());
+  await p.locator('.ai-conv-page-close').click(); await p.evaluate(() => document.querySelector('.ai-chat-hist-btn').click());
   await p.waitForSelector('.ai-conv-page-shell.is-open'); await p.waitForTimeout(350);
   assert.equal(await p.locator('.ai-conv-page-shell').count(), 1);
   assert.equal(await p.locator('.ai-conv-open').isVisible(), true);
@@ -120,7 +120,7 @@ test('reduced motion removes picker stagger and research history keeps keyboard 
   await p.emulateMedia({ reducedMotion: 'reduce' }); await openModelPicker(p);
   const animation = await p.locator('.ai-select-pop-item').first().evaluate(n => ({ name: getComputedStyle(n).animationName, delay: getComputedStyle(n).animationDelay }));
   assert.equal(animation.name, 'none');
-  await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.locator('#aiDeepThinkToggle').click(); await p.locator('.dt-research-history-btn').click();
+  await p.keyboard.press('Escape'); await p.locator('#aiDeepThinkToggle').click(); await p.locator('.dt-research-history-btn').click();
   const bounds = await p.evaluate(() => { const r = document.querySelector('.dt-research-history-panel').getBoundingClientRect(), page = document.querySelector('#panelDeepThink .dt-page').getBoundingClientRect(); return { left: r.left, right: r.right, pageLeft: page.left, pageRight: page.right, focused: !!document.activeElement.closest('.dt-research-history-panel') }; });
   assert.ok(bounds.left >= bounds.pageLeft && bounds.right <= bounds.pageRight, JSON.stringify(bounds)); assert.equal(bounds.focused, true);
   await p.keyboard.press('Escape'); assert.equal(await p.locator('.dt-research-history-panel').count(), 0);
@@ -128,7 +128,7 @@ test('reduced motion removes picker stagger and research history keeps keyboard 
   assert.deepEqual(f.errors, []);
 });
 test('native research batches burst packets and renders the authoritative completed answer', { timeout: 45000 }, async t => {
-  const f = await fixture(t), p = f.page; await p.locator('#aiDeepThinkToggle').click();
+  const f = await fixture(t), p = f.page; await p.locator('#aiPlusBtn').click(); await p.locator('#aiDeepThinkToggle').click();
   await p.locator('#dtInput').fill('研究显示测试'); await p.locator('#dtSendBtn').click();
   await p.waitForFunction(() => aiPolish.streams.some(s => s.path.endsWith('/research/stream')));
   await p.evaluate(() => {
