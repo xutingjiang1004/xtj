@@ -245,3 +245,64 @@ test('web-fetch decompresses gzip responses cleanly when upstream ignores Accept
   assert.match(src, /zlib\.createInflate\(\)/);
   assert.match(src, /zlib\.createBrotliDecompress\(\)/);
 });
+
+test('thinking-off mode shows typing dots, buffers answer until done, then pops bubble in cleanly', { timeout: 45000 }, async () => {
+  const f = await aiPolishFixture({ theme: 'light', viewport: { width: 390, height: 844 } });
+  const p = f.page;
+  try {
+    // Switch thinking mode to 'off' via + menu
+    await p.locator('#aiPlusBtn').click();
+    await p.waitForSelector('#aiPlusPanelShell.open');
+    await p.locator('[data-action="open-think"]').click();
+    await p.locator('#aiSelectPopup button', { hasText: '关闭' }).first().click();
+
+    await p.locator('#aiChatMsgInput').fill('你好小猫');
+    await p.locator('#aiChatSendBtn').click();
+    await p.waitForFunction(() => aiPolish.streams.length === 1);
+
+    // Emit partial chunks and verify bubble stays in typing-dots pending state
+    await p.evaluate(() => {
+      aiPolishEmit({ type: 'content', text: '前半句' });
+      aiPolishEmit({ type: 'content', text: '后半句' });
+    });
+    await p.waitForTimeout(80);
+    const mid = await p.evaluate(() => {
+      const b = document.querySelector('.ai-msg.assistant .ai-msg-bubble');
+      return {
+        hasTypingDots: !!(b && b.classList.contains('ai-dm-typing')),
+        hasPending: !!(b && b.classList.contains('ai-reply-pending')),
+        text: b ? b.textContent : ''
+      };
+    });
+    assert.equal(mid.hasTypingDots, true, 'thinking-off pending bubble shows three-dot typing indicator');
+    assert.equal(mid.hasPending, true, 'thinking-off bubble stays pending while answer streams');
+    assert.equal(mid.text, '正在回复…', 'partial chunks are buffered and not leaked mid-stream');
+
+    // Emit done and verify full answer pops in cleanly with typing/pending classes removed
+    await p.evaluate(() => {
+      aiPolishEmit({ type: 'done', content: '前半句后半句', complete: true, saved: true, conversation_id: 'OFFPOP01' });
+      aiPolish.streams[0].controller.close();
+    });
+    await p.waitForFunction(() => {
+      const b = document.querySelector('.ai-msg.assistant .ai-msg-bubble');
+      return b && b.textContent.includes('前半句后半句') && !b.classList.contains('ai-dm-typing') && !b.classList.contains('ai-reply-pending');
+    });
+    const after = await p.evaluate(() => {
+      const b = document.querySelector('.ai-msg.assistant .ai-msg-bubble');
+      return {
+        popped: b ? b.dataset.dmPopped : '',
+        hasTyping: !!(b && b.classList.contains('ai-dm-typing')),
+        hasPending: !!(b && b.classList.contains('ai-reply-pending')),
+        text: b ? b.textContent.trim() : ''
+      };
+    });
+    assert.equal(after.popped, '1', 'completed bubble triggers pop-in animation');
+    assert.equal(after.hasTyping, false);
+    assert.equal(after.hasPending, false);
+    assert.equal(after.text, '前半句后半句');
+    assert.deepEqual(f.errors, []);
+  } finally {
+    await f.close();
+  }
+});
+

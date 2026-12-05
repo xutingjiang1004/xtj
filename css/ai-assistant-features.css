@@ -623,6 +623,44 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   transform-origin: left bottom;
   animation: aiDmReplyPop 240ms cubic-bezier(.22, 1.12, .36, 1) both, aiDmPendingPulse 1.4s ease-in-out 260ms infinite;
 }
+/* 「…」打字指示：关闭思考时气泡先显示三点省略号，答案齐了再整条弹出（文本仍保留供无障碍） */
+@keyframes aiDmTypingDots {
+  0%, 100% { box-shadow: -12px 0 0 0 var(--ai-dm-dot), 0 0 0 0 var(--ai-dm-dot-dim), 12px 0 0 0 var(--ai-dm-dot-dim); }
+  33% { box-shadow: -12px 0 0 0 var(--ai-dm-dot-dim), 0 0 0 0 var(--ai-dm-dot), 12px 0 0 0 var(--ai-dm-dot-dim); }
+  66% { box-shadow: -12px 0 0 0 var(--ai-dm-dot-dim), 0 0 0 0 var(--ai-dm-dot-dim), 12px 0 0 0 var(--ai-dm-dot); }
+}
+#panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending.ai-dm-typing:not(:empty) {
+  --ai-dm-dot: rgba(46, 125, 96, .92);
+  --ai-dm-dot-dim: rgba(46, 125, 96, .26);
+  position: relative;
+  box-sizing: border-box;
+  width: 62px;
+  min-width: 62px;
+  height: 38px;
+  padding: 0 !important;
+  color: transparent !important;
+  font-size: 0 !important;
+  line-height: 0 !important;
+  overflow: hidden;
+  animation: aiDmReplyPop 240ms cubic-bezier(.22, 1.12, .36, 1) both;
+}
+#panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending.ai-dm-typing:not(:empty)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--ai-dm-dot-dim);
+  box-shadow: -12px 0 0 0 var(--ai-dm-dot), 0 0 0 0 var(--ai-dm-dot-dim), 12px 0 0 0 var(--ai-dm-dot-dim);
+  animation: aiDmTypingDots 1.1s ease-in-out infinite;
+}
+html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending.ai-dm-typing:not(:empty) {
+  --ai-dm-dot: rgba(156, 226, 193, .95);
+  --ai-dm-dot-dim: rgba(156, 226, 193, .28);
+}
 #panelAiChat .ai-thinking,
 #panelAiChat .ai-thinking-panel,
 #panelAiChat .ai-thinking-body,
@@ -1545,6 +1583,7 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   #panelAiChat .ai-msg.user.entering .ai-msg-bubble,
   #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-bubble-pop,
   #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending,
+  #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-typing::after,
   #panelAiChat .ai-task-step.is-in_progress .ai-task-step-dot {
     animation: none !important;
   }
@@ -1567,7 +1606,9 @@ html.xtj-reduce-motion #panelAiChat .ai-msg.user.entering .ai-msg-bubble,
 html[data-xtj-motion="off"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-bubble-pop,
 html.xtj-reduce-motion #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-bubble-pop,
 html[data-xtj-motion="off"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending,
-html.xtj-reduce-motion #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending {
+html.xtj-reduce-motion #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending,
+html[data-xtj-motion="off"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-typing::after,
+html.xtj-reduce-motion #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-typing::after {
   animation: none !important;
 }
 html[data-xtj-motion="off"] #panelAiChat #aiPlusPanelShell,

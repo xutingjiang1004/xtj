@@ -2087,6 +2087,7 @@ function isAdmin() {
                 return Promise.all([cssPromise, jsPromise]).then(function() {
                     var valid = true;
                     if (moduleName === 'ai-agent') valid = !!(window.__xtjAiAgent && typeof window.__xtjAiAgent.open === 'function');
+                    else if (moduleName === 'photo-preview') valid = !!(typeof window.openPhotoPreview === 'function' && window.openPhotoPreview !== lazyOpenPhotoPreview && window.openPhotoPreview.__xtjHotfixWrapped);
                     if (!valid) throw new Error('module_export_missing:' + moduleName);
                     return { name: moduleName, loadedAt: Date.now() };
                 });
@@ -2477,6 +2478,8 @@ function isAdmin() {
             document.addEventListener(type, function(event) {
                 var target = event.target && event.target.closest ? event.target.closest('[data-tab="ai-chat"],[data-desktop-action="ai-chat"],.desktop-ai-prompt') : null;
                 if (target) ensureAiAgentLoaded().catch(function() {});
+                var mediaTarget = event.target && event.target.closest ? event.target.closest('.post-media-cell, .pw-photo-item, .chat-img-thumb') : null;
+                if (mediaTarget) ensurePhotoWallPreviewLoaded().catch(function() {});
             }, { passive: true, capture: true });
         });
 
@@ -2502,18 +2505,33 @@ function isAdmin() {
         window.xtjUploadBtn = lazyPhotoUploadLauncher;
         window.triggerPhotoUpload = lazyPhotoUploadLauncher;
         window.triggerPhotoWallUpload = lazyPhotoWallSubmitLauncher;
-        // Warm the lazy module before the first tap when the browser is idle;
-        // the actual picker remains synchronous with the user's later click.
-        var preloadPhotoUpload = function() {
-            ensurePhotoWallUploadLoaded().catch(function(err) {
-                console.warn('[XTJ] photo upload module preload failed:', err && err.message);
-            });
+        // 首屏完全加载后再按需闲时预热照片预览与上传模块，不与首屏 Feed/图片抢带宽；
+        // 省流模式或 2G/3G 跳过闲时预取，用户实际点击时再按需加载。
+        var startPhotoModulesWhenIdle = function() {
+            try {
+                var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+                if (conn && (conn.saveData === true || /^(slow-)?2g$|^3g$/i.test(String(conn.effectiveType || '')))) return;
+            } catch (eConn) {}
+            var warmPreview = function() {
+                ensurePhotoWallPreviewLoaded().catch(function(err) {
+                    console.warn('[XTJ] photo preview module preload failed:', err && err.message);
+                });
+            };
+            var warmUpload = function() {
+                ensurePhotoWallUploadLoaded().catch(function(err) {
+                    console.warn('[XTJ] photo upload module preload failed:', err && err.message);
+                });
+            };
+            if (typeof requestIdleCallback === 'function') {
+                requestIdleCallback(warmPreview, { timeout: 4500 });
+                requestIdleCallback(warmUpload, { timeout: 9000 });
+            } else {
+                setTimeout(warmPreview, 2500);
+                setTimeout(warmUpload, 6000);
+            }
         };
-        if (typeof requestIdleCallback === 'function') {
-            requestIdleCallback(preloadPhotoUpload, { timeout: 2000 });
-        } else {
-            setTimeout(preloadPhotoUpload, 2000);
-        }
+        if (document.readyState === 'complete') startPhotoModulesWhenIdle();
+        else window.addEventListener('load', startPhotoModulesWhenIdle, { once: true });
 
         function lazyOpenPhotoPreview() {
             var args = Array.prototype.slice.call(arguments);

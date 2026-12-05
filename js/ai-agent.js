@@ -12060,6 +12060,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       try {
         assistantBubble.style.display = 'block';
         assistantBubble.classList.add('ai-reply-pending');
+        // 纯文字提问：视觉上显示三点「…」呼吸省略号（文本仍保留 '正在回复…' 供无障碍与既有逻辑判断）；
+        // 带图片时仍显示「正在查看照片…」文案。
+        if (!hasImageAttachment) assistantBubble.classList.add('ai-dm-typing');
         assistantBubble.textContent = initialReplyPlaceholder;
       } catch (ePending) {}
     }
@@ -12084,7 +12087,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (assistantBubble && !hasAnswer) {
         assistantBubble.textContent = '';
         assistantBubble.style.display = 'none';
-        assistantBubble.classList.remove('ai-typing', 'ai-reply-pending', 'ai-streaming-soft', 'ai-flow-in');
+        assistantBubble.classList.remove('ai-typing', 'ai-reply-pending', 'ai-dm-typing', 'ai-streaming-soft', 'ai-flow-in');
       }
       var earlyLabel = earlyThinking && earlyThinking.querySelector('.ai-thinking-label');
       if (earlyLabel && /^正在(?:思考|查看照片)/.test(String(earlyLabel.textContent || ''))) earlyLabel.textContent = '已停止';
@@ -12092,6 +12095,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (pendingReply && assistantBubble) {
         assistantBubble.textContent = '';
         assistantBubble.style.display = 'none';
+        assistantBubble.classList.remove('ai-dm-typing');
       }
       if (!assistantNode.querySelector('.ai-stop-note')) {
         try {
@@ -12129,7 +12133,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     // cannot leave the temporary typing bubble on screen.
     function hideAssistantTyping() {
       try {
-        assistantBubble.classList.remove('ai-typing-bubble');
+        assistantBubble.classList.remove('ai-typing-bubble', 'ai-dm-typing');
         if (assistantBubble.classList.contains('ai-reply-pending') && (assistantBubble.textContent === '正在回复…' || assistantBubble.textContent === '正在查看照片…')) {
           assistantBubble.textContent = '';
         }
@@ -12815,7 +12819,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           // ★ 2026-12-05：收尾一律摘掉 ai-reply-pending。空回复兜底文案是在 hideAssistantTyping()
           //   之后才写进气泡的，那时 pending 已被加回；不摘就会命中
           //   .ai-reply-pending:not(:empty) 的 aiDmPendingPulse infinite，气泡永久呼吸。
-          assistantBubble.classList.remove('ai-reply-pending');
+          assistantBubble.classList.remove('ai-reply-pending', 'ai-dm-typing');
           if (thinkingOnly) {
             assistantBubble.style.display = 'none';
             assistantBubble.style.opacity = '1';
@@ -13481,9 +13485,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
       function ensureAssistantBubbleReady() {
         if (isAssistantBubbleLive()) return assistantBubble;
-        var wasHiddenOrPending = assistantBubble.style.display === 'none' || assistantBubble.classList.contains('ai-reply-pending');
+        var wasHiddenOrPending = assistantBubble.style.display === 'none' || assistantBubble.classList.contains('ai-reply-pending') || assistantBubble.classList.contains('ai-dm-typing');
         hideAssistantTyping();
-        assistantBubble.classList.remove('ai-reply-pending');
+        assistantBubble.classList.remove('ai-reply-pending', 'ai-dm-typing');
         // 清掉发送后占位文案，避免和流式内容拼在一起
         if ((assistantBubble.textContent === '正在回复…' || assistantBubble.textContent === '正在查看照片…') && !contentRenderer) {
           try { assistantBubble.textContent = ''; } catch (eClr) {}
@@ -14614,7 +14618,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               }
               if (assistantBubble) {
                 assistantBubble.style.display = 'block';
-                assistantBubble.classList.remove('ai-typing', 'ai-reply-pending', 'ai-typing-bubble');
+                assistantBubble.classList.remove('ai-typing', 'ai-reply-pending', 'ai-dm-typing', 'ai-typing-bubble');
                 assistantBubble.innerHTML = renderMarkdown(_refuseText);
               }
             } catch (_) {}
@@ -14679,6 +14683,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               } catch (eThinkSettle) {}
             }
             if (accepted) {
+              // ★ 2026-12-05（用户明确要求）：关闭思考时不再逐字流出正文——
+              //   气泡保持「…」打字指示，答案在后台静默累积（aiContent），
+              //   等 done（或中途 tool_calls 封存、被打断收尾）有了完整答案再整条弹出，
+              //   与 Muse / Dots / GrokBot 的「先省略号、有答案再弹气泡」一致。
+              if (_sendThinkingMode === 'off') continue;
               if (_sendThinkingMode !== 'off' && !answerCommitted) {
                 // 2026-10-31（用户明确要求）：正文第一个字就直接进气泡，不再先挂成时间轴上的圆点句、
                 // 过一会儿再变成气泡。如果后面紧跟着工具调用，tool_calls 分支会把这段话收回时间轴当过渡句。
@@ -14785,7 +14794,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               if (String(aiContent || '').trim()) {
                 ensureAssistantBubbleReady();
                 if (!contentRenderer) ensureAssistantBubbleReady();
-                if (contentRenderer) drained = await contentRenderer.drain(aiContent, controller.signal);
+                if (contentRenderer) {
+                  if (_sendThinkingMode === 'off') {
+                    // 关闭思考：答案已静默缓冲完毕，整条一次性写入并随气泡弹出，不再逐字回放。
+                    contentRenderer.finish(aiContent);
+                    drained = true;
+                  } else {
+                    drained = await contentRenderer.drain(aiContent, controller.signal);
+                  }
+                }
               }
               if (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) {
                 // Superseded while draining: release this request's controller and
@@ -19566,7 +19583,13 @@ function showChatMessages() {
         // ★ 账号级同步第三方自定义模型（跨设备恢复），完成后刷新模型摘要
         //   （原先还调 r.repopulate() 重建透明 select，但对应 #aiPlusModelSelect
         //    元素全仓不存在，该调用恒为空操作，已随死代码一并移除）
-        (S._customModelsSyncedAt && Date.now() - S._customModelsSyncedAt < 60000 ? Promise.resolve(true) : syncCustomModelsFromServer()).then(function() {
+        (S._customModelsSyncedAt && Date.now() - S._customModelsSyncedAt < 60000
+          ? Promise.resolve(true)
+          : new Promise(function(resolve) { setTimeout(resolve, 120); }).then(function() {
+              if (lifecycleId !== S.lifecycleId || !S.active) return false;
+              return syncCustomModelsFromServer();
+            })
+        ).then(function() {
           if (lifecycleId === S.lifecycleId && S.active) {
             try { if (r.updateModelUI) r.updateModelUI(); } catch (eU) {}
           }

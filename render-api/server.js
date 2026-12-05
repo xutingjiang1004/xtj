@@ -27920,6 +27920,17 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
 //   mode=deep_think → 只返回深度研究会话（deep_think=true）
 //   不传 mode → 返回全部
 // ★ 2026-11-13 限时开放 15 天：游客改用 guestAiAuth（窗口外自动回落登录鉴权），到期自动失效
+var aiConvListInflight = new Map();
+function runListAiConversationsRpc(params) {
+  var key = JSON.stringify([params.p_user_name || '', params.p_mode || '', params.p_limit || 0, params.p_before_at || '', params.p_before_id || '', params.p_conversation_id || '']);
+  var existing = aiConvListInflight.get(key);
+  if (existing) return existing;
+  var promise = Promise.resolve(supabase.rpc('list_ai_conversations', params))
+    .finally(function() { if (aiConvListInflight.get(key) === promise) aiConvListInflight.delete(key); });
+  aiConvListInflight.set(key, promise);
+  return promise;
+}
+
 app.get('/api/agent/chat/conversations', guestAiAuth, async (req, res) => {
   // ★ 2026-11-13 限时开放 15 天：窗口内游客无账号会话，直接返回空列表，跳过 list_ai_conversations RPC（不查库）；到期自动失效
   if (req.guestAi && guestAiPublicWindowOpen()) {
@@ -27931,7 +27942,7 @@ app.get('/api/agent/chat/conversations', guestAiAuth, async (req, res) => {
     var cursor;
     try { cursor = parseAiHistoryCursor(String(req.query.before || '').trim(), true); }
     catch (_) { return res.status(400).json({ ok: false, code: 'invalid_history_cursor' }); }
-    var result = await supabase.rpc('list_ai_conversations', { p_user_name: req.userName, p_mode: mode || null,
+    var result = await runListAiConversationsRpc({ p_user_name: req.userName, p_mode: mode || null,
       p_limit: Math.min(Math.max(parseInt(req.query.limit, 10) || AI_AGENT_CONVERSATION_LIST_LIMIT, 1), 100),
       p_before_at: cursor && cursor.at, p_before_id: cursor && cursor.id });
     if (!result || result.error || !result.data || result.data.ok !== true) throw new Error('conversation_list_failed');
@@ -30010,15 +30021,33 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
 
     // Resolve the mode from the complete live conversation, and select the
     // most recent live one without a fixed message-scan window.
-    var lookup = await supabase.rpc('list_ai_conversations', { p_user_name: userName, p_mode: mode || null,
+    // ★ 2026-12-05 提速：已传入 conversation_id 时将模式核验 RPC 与首屏分页查询并行发出，
+    //   把两次串行 Supabase 往返压缩为一次，同时严格保留模式隔离与错误处理契约。
+    var lookupPromise = runListAiConversationsRpc({ p_user_name: userName, p_mode: mode || null,
       p_limit: 1, p_conversation_id: convId || null });
+    var prefetchedPagePromise = convId
+      ? queryAiHistoryPage(supabase, { userName, marker: AI_AGENT_MESSAGE_MARKER,
+          convId, cursor: before, limit, parseMeta: parseMsgMeta }).then(
+          function(page) { return { ok: true, page: page }; },
+          function(err) { return { ok: false, err: err }; }
+        )
+      : null;
+    var lookup = await lookupPromise;
     if (!lookup || lookup.error || !lookup.data || lookup.data.ok !== true) throw new Error('history_unavailable');
     var candidate = lookup.data.conversations && lookup.data.conversations[0];
     if (!candidate) return res.json({ ok: true, conversation_id: convId || null, messages: [], has_more: false });
-    convId = candidate.conversation_id;
+    var resolvedConvId = candidate.conversation_id;
 
-    var historyPage = await queryAiHistoryPage(supabase, { userName, marker: AI_AGENT_MESSAGE_MARKER,
-      convId, cursor: before, limit, parseMeta: parseMsgMeta });
+    var historyPage;
+    if (prefetchedPagePromise && resolvedConvId === convId) {
+      var prefetched = await prefetchedPagePromise;
+      if (!prefetched.ok) throw prefetched.err || new Error('history_unavailable');
+      historyPage = prefetched.page;
+    } else {
+      historyPage = await queryAiHistoryPage(supabase, { userName, marker: AI_AGENT_MESSAGE_MARKER,
+        convId: resolvedConvId, cursor: before, limit, parseMeta: parseMsgMeta });
+    }
+    convId = resolvedConvId;
     var rows = historyPage.rows;
 
     // Filter only deleted rows. Mode is resolved once for the complete conversation above.
