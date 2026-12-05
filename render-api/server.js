@@ -25747,6 +25747,11 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     var allowedModels = [DEEPSEEK_MODEL_FLASH, DEEPSEEK_MODEL_PRO];
     var normalizedRequestedModel = normalizeDeepSeekModelName(requestedModel);
     var validatedModel = (normalizedRequestedModel && allowedModels.indexOf(normalizedRequestedModel) >= 0) ? normalizedRequestedModel : DEEPSEEK_MODEL_REASONER;
+    // ★ 2026-12-05：前端选中「小猫 7B（自训练）」时 model 是 xtj-cat-qwen2.5-vl-7b，
+    //   不在白名单里会被归一成 reasoner。它走下面的自定义模型分支；自定义模型不可用时回落
+    //   flash（用户选的就是这个小模型，不要悄悄换成更贵的推理模型）。
+    var _customModelRequested = String(requestedModel || '') === catCustomModel.CAT_CUSTOM_MODEL_ID;
+    if (_customModelRequested) validatedModel = DEEPSEEK_MODEL_FLASH;
     var _historyVisionEligible = validatedModel === DEEPSEEK_MODEL_VISION || validatedModel === DEEPSEEK_MODEL_FLASH;
 
     var _ctxMaxSite2 = !!(req.body && req.body.thinking_max === true) || !!(req.body && req.body.work_mode === true);
@@ -26005,11 +26010,12 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
 
     if(req.body.context_estimate===true&&req.body.context_management!==true)writeSse(res,{type:'meta',conversation_id:convId,context_budget:require('./ai-assistant-output').contextEstimate(messages,{supplied:Array.isArray(req.body.messages)?req.body.messages.length:ctx.history.length,retained:histSlice.length})});
 
-    // ★ 2026-12-05 自定义模型（小猫微调 7B，Space + ZeroGPU）：普通聊天先试自定义模型，
+    // ★ 2026-12-05 自定义模型（小猫微调 7B，Space + ZeroGPU）：只有前端显式选中它才试，
     // 失败立刻回落 DeepSeek。只接普通聊天：增强思考、开搜索开关、搜索/时效意图都不走这里
     // （小模型没有搜索工具，答了就是编的）。学习模式照常走自定义模型（产品决定 2026-11-12）。
     // 注意：此分支在 runRequiredSearch 之前，成功后直接 return，跳过搜索成本。
-    var _customSkip =!catCustomModel.isCatCustomModelEnabled()
+    var _customSkip = !_customModelRequested
+    || !catCustomModel.isCatCustomModelEnabled()
     || responseProfile === 'enhanced'
     || webSearchPref === true
     || explicitSearchIntent

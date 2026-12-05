@@ -138,7 +138,11 @@ test('native research batches burst packets and renders the authoritative comple
     for (let i = 0; i < 80; i++) aiPolishEmit({ type: 'research_content', content: '段落' + i + '。' });
   });
   await p.waitForFunction(() => document.querySelector('#dtMessages .ai-think-answer').textContent.includes('段落79'));
-  assert.ok(await p.evaluate(() => polishMutations <= 6), 'one network burst must coalesce its eighty text-node updates');
+  const burst = await p.evaluate(() => ({ mutations: polishMutations, spans: document.querySelectorAll('#dtMessages .ai-think-answer span.ai-ink').length }));
+  // 一次网络突发仍按帧合并：80 个包只落一帧。逐字入场每帧最多 8 个 span，
+  // 每个 span 只带来常数次 DOM 变更，所以上限是原来的 6 次加上这些 span 的变更。
+  assert.ok(burst.mutations <= 6 + 8 * 4, 'one network burst must coalesce its eighty text-node updates: ' + JSON.stringify(burst));
+  assert.ok(burst.spans <= 8, 'at most eight ink spans per frame: ' + JSON.stringify(burst));
   await p.evaluate(() => { polishObserver.disconnect(); aiPolishEmit({ type: 'research_done', answer: Array.from({ length: 80 }, (_, i) => '段落' + i + '。').join('') + '\n\n完整终稿的追加结论。', conversation_id: 'POLISHNEW01', message_id: 'local-report', saved: true }); });
   await p.waitForFunction(() => document.getElementById('dtMessages').textContent.includes('完整终稿的追加结论'));
   assert.deepEqual(f.errors, []);
@@ -153,7 +157,7 @@ test('stream cache preserves full Markdown semantics and skips parsing closed pa
     const mismatches = [];
     for (const text of cases) {
       output.replaceChildren(); const renderer = createSmoothTextRenderer(output); let prefix = '';
-      for (let i = 0; i < text.length; i += 7) { const chunk = text.slice(i, i + 7); prefix += chunk; renderer.append(chunk); renderer.flush(); const copy = output.cloneNode(true); copy.querySelectorAll('.ai-stream-cursor').forEach(n => n.remove()); if (copy.innerHTML !== renderMarkdown(prefix, true)) mismatches.push({ prefix, got: copy.innerHTML, expected: renderMarkdown(prefix, true) }); }
+      for (let i = 0; i < text.length; i += 7) { const chunk = text.slice(i, i + 7); prefix += chunk; renderer.append(chunk); renderer.flush(); const copy = output.cloneNode(true); copy.querySelectorAll('.ai-stream-cursor').forEach(n => n.remove()); copy.querySelectorAll('span.ai-ink').forEach(n => { const parent = n.parentNode; while (n.firstChild) parent.insertBefore(n.firstChild, n); parent.removeChild(n); parent.normalize(); }); if (copy.innerHTML !== renderMarkdown(prefix, true)) mismatches.push({ prefix, got: copy.innerHTML, expected: renderMarkdown(prefix, true) }); }
       renderer.finish(text);
     }
     const render = window.renderMarkdown, lengths = []; window.renderMarkdown = (text, live) => { lengths.push(text.length); return render(text, live); };

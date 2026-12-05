@@ -7,166 +7,111 @@
 
   var CORE = window.XtjAiCore = window.XtjAiCore || {};
 
-  // Highlight only the newest graphemes; no spans, layout measurements or
-  // second typing queue. Browsers without Custom Highlight paint text normally.
-  var inkSlots = [], inkReady = false, inkUnavailable = false;
-  function prepareInk() {
-    if (inkReady) return true;
-    if (inkUnavailable) return false;
-    try {
-      if (!window.CSS || !CSS.highlights || !CSS.registerProperty || !window.Highlight ||
-          !window.Element || !Element.prototype.animate || !CSS.supports('color', 'color-mix(in srgb, red, transparent)')) {
-        inkUnavailable = true; return false;
-      }
-      var rules = [];
-      for (var i = 0; i < 16; i++) {
-        var name = 'xtj-ai-ink-' + i, prop = '--xtj-ai-ink-phase-' + i;
-        try { CSS.registerProperty({ name: prop, syntax: '<number>', inherits: true, initialValue: '1' }); } catch (_) {}
-        inkSlots.push({ name: name, prop: prop, owner: null, highlight: null, animation: null });
-        rules.push('::highlight(' + name + '){color:color-mix(in srgb,var(--xtj-ai-ink-color) calc(72% + 28% * var(' + prop + ',1)),transparent);' +
-          'text-shadow:0 0 calc((1 - var(' + prop + ',1)) * 1.1px) color-mix(in srgb,var(--xtj-ai-ink-color) calc((1 - var(' + prop + ',1)) * 20%),transparent)}');
-      }
-      var style = document.createElement('style'); style.textContent = rules.join('\n'); document.head.appendChild(style);
-      document.addEventListener('visibilitychange', function() {
-        if (document.hidden) inkSlots.forEach(releaseInkSlot);
-      });
-      window.addEventListener('pagehide', function() { inkSlots.forEach(releaseInkSlot); });
-      inkReady = true; return true;
-    } catch (_) { inkUnavailable = true; return false; }
+  // 逐字入场：把这一帧新到达的纯文本包进 <span class="ai-ink">，由 CSS 做 160ms 的
+  // 透明度与颜色过渡（css/ai-agent.css 的 .ai-ink）。只动纯文本节点：不改 Markdown
+  // 结构，不碰代码、链接和已经包过的文字，思考流也不包。
+  var INK_MAX_PER_FRAME = 8;   // 每帧最多包 8 个 span，更早到达的那几段直接以正文色显示
+  var INK_MAX_LIVE = 240;      // 单个渲染器同时存活的 span 上限，超出后把最早的拆回文本节点
+  var INK_MAX_QUEUE = 32;
+
+  function unwrapInkSpan(span) {
+    var parent = span && span.parentNode;
+    if (!parent) return;
+    while (span.firstChild) parent.insertBefore(span.firstChild, span);
+    parent.removeChild(span);
+    if (parent.normalize) parent.normalize();
   }
-  function releaseInkSlot(slot) {
-    if (!slot || !slot.owner) return;
-    var animation = slot.animation;
-    try { if (CSS.highlights.get(slot.name) === slot.highlight) CSS.highlights.delete(slot.name); } catch (_) {}
-    slot.owner = null; slot.highlight = null; slot.animation = null; slot.range = null;
-    if (animation) { animation.onfinish = null; animation.oncancel = null; try { animation.cancel(); } catch (_) {} }
+  function unwrapInkSpans(root) {
+    if (!root || !root.querySelectorAll) return;
+    var spans = root.querySelectorAll('span.ai-ink');
+    for (var i = 0; i < spans.length; i++) unwrapInkSpan(spans[i]);
   }
+
   function createInkReveal(target, options) {
-    // 逐字高光和 text-shadow 会在每个 token 上触发布局外的绘制，思考和正文都会一顿一顿。
-    // 流式更新只走 rAF 合并；这里不再挂晕开动画。
-    return null;
     options = options || {};
-    if (!target || !(options.inkReveal === true || (target.matches && target.matches('.ai-msg-bubble,.ai-reasoning-segment,.ai-think-answer')))) return null;
-    var pending = [], theme = null, owner = {}, lastInkAt = -Infinity, shownChars = 0;
+    // 思考流整段直接写入：包 span 只会多一层重排，不再逐字入场。
+    if (!target || options.inkReveal === true) return null;
+    if (target.matches && target.matches('.ai-reasoning-segment')) return null;
+    var pending = [], spans = [], wrappedThisFrame = 0, frameEnabled = true;
+
     function motionOff() {
-      try { return document.hidden || document.documentElement.getAttribute('data-xtj-motion') === 'off' ||
-        !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
-      catch (_) { return true; }
+      try {
+        if (options.reducedMotion === true) return true;
+        if (document.hidden) return true;
+        if (document.documentElement.getAttribute('data-xtj-motion') === 'off') return true;
+        return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      } catch (_) { return true; }
     }
-    function liteDevice() {
-      var root = document.documentElement;
-      return root.getAttribute('data-xtj-perf-profile') === 'lite' || root.getAttribute('data-perf') === 'lite' || root.classList.contains('perf-lite');
+    function usable(node) {
+      if (!node || node.nodeType !== 3 || node.isConnected === false) return false;
+      if (!target.contains(node)) return false;
+      var parent = node.parentElement;
+      if (!parent) return false;
+      // 代码、链接、光标和已包过的 span 里不再套一层：结构不变，也不重复入场。
+      return !parent.closest('a,pre,code,kbd,samp,.ai-ink,.ai-stream-cursor');
     }
     function record(node, start, end) {
-      if (!node || node.nodeType !== 3 || end <= start) return;
-      var parent = node.parentElement;
-      if (parent && parent.closest('a,pre,code,kbd,samp')) return;
-      if (pending.length >= 16) pending.shift();
+      if (!node || node.nodeType !== 3 || !(end > start)) return;
+      if (pending.length >= INK_MAX_QUEUE) pending.shift();
       pending.push({ node: node, start: start, end: end });
     }
     function inserted(node) {
       if (!node) return;
       if (node.nodeType === 3) { record(node, 0, node.data.length); return; }
-      if (node.nodeType !== 1 || node.matches('a,pre,code,kbd,samp')) return;
+      if (node.nodeType !== 1) return;
+      if (node.matches && node.matches('a,pre,code,kbd,samp,.ai-ink')) return;
       Array.from(node.childNodes).forEach(inserted);
     }
-    function clear() {
-      pending = [];
-      inkSlots.forEach(function(slot) { if (slot.owner === owner) releaseInkSlot(slot); });
-    }
-    function extendLiveInk(changes, lite) {
-      var slot = null;
-      for (var i = 0; i < inkSlots.length; i++) {
-        var item = inkSlots[i];
-        if (item.owner === owner && item.range && item.animation && item.animation.playState === 'running') { slot = item; break; }
-      }
-      if (!slot) return false;
-      var last = changes[changes.length - 1], node = last && last.node;
-      if (!node || node.nodeType !== 3 || !node.isConnected || !target.contains(node)) return false;
-      if (!slot.range.startContainer || slot.range.startContainer.parentNode !== node.parentNode) return false;
+    function wrap(change) {
+      var node = change.node;
+      if (!usable(node)) return false;
+      var start = Math.max(0, Math.min(change.start, node.length));
+      var end = Math.max(0, Math.min(change.end, node.length));
+      if (end <= start) return false;
+      // 不把代理对从中间切开。
+      if (start > 0 && /[\uDC00-\uDFFF]/.test(node.data.charAt(start))) start--;
+      if (end < node.length && /[\uDC00-\uDFFF]/.test(node.data.charAt(end))) end++;
+      if (end <= start) return false;
+      var parent = node.parentNode;
+      var span = document.createElement('span');
+      span.className = 'ai-ink';
       try {
-        slot.range.setEnd(node, last.end);
-        var cap = lite ? 48 : 96;
-        if (slot.range.startContainer !== node || last.end - slot.range.startOffset > cap) {
-          var start = Math.max(last.start, last.end - cap);
-          if (start > last.start && /[\uDC00-\uDFFF]/.test(node.data.charAt(start))) start++;
-          slot.range.setStart(node, start);
-        }
-        // The range is already in the highlight. Moving its edges updates the
-        // wash; clearing and re-adding it would restyle on every token.
-        return !slot.range.collapsed && slot.highlight && slot.highlight.size > 0;
+        var tail = start > 0 ? node.splitText(start) : node;
+        var after = end - start < tail.length ? tail.splitText(end - start) : null;
+        parent.insertBefore(span, tail);
+        span.appendChild(tail);
+        // span 后面必须留一个文本节点：后续追加落在它里面，顺序才不会跑到 span 前面。
+        if (!after) parent.insertBefore(document.createTextNode(''), span.nextSibling);
+        spans.push(span);
+        return true;
       } catch (_) { return false; }
     }
     function commit() {
-      try {
       var changes = pending; pending = [];
-      if (!changes.length) return;
-      if (motionOff()) { clear(); return; }
-      if (!prepareInk()) return;
-      // One short wash stays running and simply grows to cover characters that
-      // arrive while it fades. Restarting it every packet (or dropping those
-      // packets for 200ms) either re-resolves the inherited ink property or
-      // lets new text pop in at full strength. The text itself is never delayed.
-      var now = (window.performance && performance.now) ? performance.now() : Date.now();
-      var lite = liteDevice();
-      var isReasoning = !!(target.matches && target.matches('.ai-reasoning-segment'));
-      var added = 0;
-      for (var ci = 0; ci < changes.length; ci++) added += Math.max(0, changes[ci].end - changes[ci].start);
-      shownChars += added;
-      var maxChars = isReasoning ? (lite ? 4000 : 10000) : (lite ? 12000 : 30000);
-      if (shownChars > maxChars) return;
-      if (extendLiveInk(changes, lite)) return;
-      if (lite && now - lastInkAt < 300) return;
-      // One bounded range per changed text node is enough to create a soft
-      // ink wash. Per-grapheme ranges multiply style and animation work for
-      // every packet without making text arrive any sooner.
-      var ranges = [];
-      changes.forEach(function(change) {
-        var node = change.node;
-        if (!node.isConnected || !target.contains(node)) return;
-        // Cap paint work per text node and keep UTF-16 surrogate pairs intact.
-        var start = Math.max(change.start, change.end - (lite ? 48 : 96));
-        if (start > change.start && /[\uDC00-\uDFFF]/.test(node.data.charAt(start))) start++;
-        try {
-          var range = document.createRange();
-          range.setStart(node, start); range.setEnd(node, change.end);
-          if (range.toString()) ranges.push({ range: range, parent: node.parentElement || target });
-        } catch (_) {}
-      });
-      ranges = ranges.slice(lite ? -4 : -12);
-      if (!ranges.length) return;
-      // Animate the newest block element, not the whole bubble: the inherited
-      // ink property then invalidates only that paragraph/list item.
-      var inkTarget = ranges[ranges.length - 1].parent;
-      if (!inkTarget || !target.contains(inkTarget)) inkTarget = target;
-      ranges = ranges.filter(function(entry) { return entry.parent === inkTarget; });
-      if (!ranges.length) return;
-      var currentTheme = document.documentElement.getAttribute('data-theme') || '';
-      if (theme !== currentTheme) {
-        theme = currentTheme;
-        target.style.setProperty('--xtj-ai-ink-color', getComputedStyle(target).color);
+      wrappedThisFrame = 0;
+      if (!frameEnabled || !changes.length || motionOff()) return 0;
+      // 从最新的一段往回包：同一节点上的偏移在拆分之后仍然有效。
+      var floor = Math.max(0, changes.length - INK_MAX_PER_FRAME);
+      for (var i = changes.length - 1; i >= floor && wrappedThisFrame < INK_MAX_PER_FRAME; i--) {
+        if (wrap(changes[i])) wrappedThisFrame++;
       }
-      // Keep at most one short animation per renderer. A new packet replaces
-      // that renderer's previous transient highlight instead of stacking lanes.
-      var slot = inkSlots.find(function(item) { return item.owner === owner; });
-      if (slot) releaseInkSlot(slot);
-      slot = inkSlots.find(function(item) { return !item.owner; });
-      if (!slot) return;
-      slot.owner = owner; slot.highlight = new Highlight();
-      slot.range = ranges[ranges.length - 1].range;
-      ranges.forEach(function(entry) { try { if (slot.highlight.size < 12) slot.highlight.add(entry.range); } catch (_) {} });
-      if (!slot.highlight.size) { releaseInkSlot(slot); return; }
-      try {
-        CSS.highlights.set(slot.name, slot.highlight);
-        var from = {}, to = {}; from[slot.prop] = '0'; to[slot.prop] = '1';
-        lastInkAt = now;
-        slot.animation = inkTarget.animate([from, to], { duration: lite ? 60 : 90, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'both' });
-        slot.animation.onfinish = function() { releaseInkSlot(slot); };
-        slot.animation.oncancel = function() { releaseInkSlot(slot); };
-      } catch (_) { releaseInkSlot(slot); }
-      } catch (_) { clear(); }
+      while (spans.length > INK_MAX_LIVE) unwrapInkSpan(spans.shift());
+      return wrappedThisFrame;
     }
-    return { begin: function() { pending = []; }, record: record, inserted: inserted, commit: commit, clear: clear };
+    function clear() {
+      pending = [];
+      wrappedThisFrame = 0;
+      while (spans.length) unwrapInkSpan(spans.pop());
+      unwrapInkSpans(target);
+    }
+    return {
+      // enabled === false：这一帧不包（drain 收尾阶段直接以正文色落地）。
+      begin: function (enabled) { pending = []; wrappedThisFrame = 0; frameEnabled = enabled !== false; },
+      record: record,
+      inserted: inserted,
+      commit: commit,
+      clear: clear
+    };
   }
   CORE.InkReveal = { create: createInkReveal };
 
@@ -276,12 +221,62 @@
       targetEl.__xtjStreamHtml = html;
       return;
     }
+    function isInkNode(n) { return !!n && n.nodeType === 1 && n.classList.contains('ai-ink'); }
+    // 逐字入场的 span 把同一段文字拆成「文本 + span + 文本」：对比前先并成一段，
+    // 追加落在这一段最后一个文本节点上，span 才不会被下一帧拆掉。没有 span 时保持原样。
+    function collapseInkRuns(list) {
+      var hasInk = false;
+      for (var k = 0; k < list.length; k++) if (isInkNode(list[k])) { hasInk = true; break; }
+      if (!hasInk) return null;
+      var out = [], i = 0;
+      while (i < list.length) {
+        var n = list[i];
+        if (n.nodeType === 3 || isInkNode(n)) {
+          var nodes = [n], text = n.textContent;
+          while (i + 1 < list.length && (list[i + 1].nodeType === 3 || isInkNode(list[i + 1]))) {
+            n = list[++i]; nodes.push(n); text += n.textContent;
+          }
+          out.push({ run: true, nodes: nodes, text: text });
+        } else out.push({ run: false, node: n });
+        i++;
+      }
+      return out;
+    }
+    function runAnchor(run) {
+      for (var i = run.nodes.length - 1; i >= 0; i--) {
+        var n = run.nodes[i];
+        if (n.nodeType === 3) return n;
+        var t = lastTextNode(n);
+        if (t) return t;
+      }
+      return null;
+    }
+    function dropEntry(parent, entry) {
+      if (entry.run) entry.nodes.forEach(function(n) { if (n.parentNode === parent) parent.removeChild(n); });
+      else if (entry.node.parentNode === parent) entry.node.remove();
+    }
     function children(parent, wanted, depth) {
-      var old = Array.from(parent.childNodes).filter(function(n) { return !(n.nodeType === 1 && n.classList.contains('ai-stream-cursor')); });
+      var raw = Array.from(parent.childNodes).filter(function(n) { return !(n.nodeType === 1 && n.classList.contains('ai-stream-cursor')); });
+      var collapsed = collapseInkRuns(raw);
+      var old = collapsed || raw;
       var pos = 0;
       Array.from(wanted.childNodes).forEach(function(want) {
-        var have = old[pos++];
-        if (!have) { var added = want.cloneNode(true); parent.insertBefore(added, parent.querySelector(':scope > .ai-stream-cursor')); if (ink) ink.inserted(added); return; }
+        var entry = old[pos++];
+        if (!entry) { var added = want.cloneNode(true); parent.insertBefore(added, parent.querySelector(':scope > .ai-stream-cursor')); if (ink) ink.inserted(added); return; }
+        if (collapsed && entry.run) {
+          if (want.nodeType === 3 && entry.text === want.data) return;
+          var anchor = want.nodeType === 3 ? runAnchor(entry) : null;
+          if (anchor && want.data.indexOf(entry.text) === 0) {
+            var from = anchor.length;
+            anchor.appendData(want.data.slice(entry.text.length));
+            if (ink) ink.record(anchor, from, anchor.length);
+            return;
+          }
+          var first = entry.nodes[0];
+          if (first.parentNode === parent) { parent.insertBefore(want.cloneNode(true), first); dropEntry(parent, entry); }
+          return;
+        }
+        var have = collapsed ? entry.node : entry;
         if (have.nodeType === want.nodeType && (want.nodeType === 3 ? have.data === want.data : have.isEqualNode(want))) return;
         if (have.nodeType === 3 && want.nodeType === 3) {
           var before = have.data;
@@ -294,7 +289,7 @@
         if (same) children(have, want, depth + 1);
         else parent.replaceChild(want.cloneNode(true), have);
       });
-      for (; pos < old.length; pos++) if (old[pos].parentNode === parent) old[pos].remove();
+      for (; pos < old.length; pos++) { if (collapsed) dropEntry(parent, old[pos]); else if (old[pos].parentNode === parent) old[pos].remove(); }
     }
     try {
       var holder = document.createElement('div'); holder.innerHTML = html;
@@ -378,7 +373,12 @@
 
   function createStreamRenderer(targetEl, options) {
     options = options || {};
-    var ink = CORE.InkReveal.create(targetEl, options);
+    var reducedMotion = (function () {
+      try { return document.documentElement.getAttribute('data-xtj-motion') === 'off' || window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
+    })();
+    var ink = CORE.InkReveal.create(targetEl, { inkReveal: options.inkReveal, reducedMotion: reducedMotion });
+    // 新一轮流式开始：上一轮留在气泡上的段落错峰入场不该重播。
+    try { if (targetEl && targetEl.classList) targetEl.classList.remove('ai-settled'); } catch (_) {}
     var prefix = '', markup = '', cacheVerified = false, cacheDisabled = false, blockCache = new Map();
     var tailAccel = createTailAccelerator(renderRich);
     var cachedMarkdown = getMarkdown() && getMarkdown().render;
@@ -415,9 +415,6 @@
       }
       return result;
     }
-    var reducedMotion = (function () {
-      try { return document.documentElement.getAttribute('data-xtj-motion') === 'off' || window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
-    })();
     var pending = '';
     var pendingFirstReceivedAt = 0, pendingLastReceivedAt = 0;
     var measureStream = typeof options.onStreamMetrics === 'function';
@@ -519,9 +516,22 @@
       var tail = rendered.slice(boundary + 2);
       if (!tail || tail !== tail.trim() || /[\r\n`*_{}\[\]<>!|#\\+\-]/.test(tail) || /\d+\./.test(tail)) return;
       var paragraph = cursor && cursor.parentNode === targetEl ? cursor.previousElementSibling : targetEl.lastElementChild;
-      if (!paragraph || paragraph.tagName !== 'P' || paragraph.childNodes.length !== 1 || paragraph.firstChild.nodeType !== 3 || paragraph.textContent !== tail) return;
+      if (!paragraph || paragraph.tagName !== 'P' || paragraph.textContent !== tail) return;
+      // 逐字入场的 span 还留在段落里：只要其余都是文本节点，就接着往最后一个文本节点追加。
+      var kids = Array.from(paragraph.childNodes), anchor = null;
+      for (var i = 0; i < kids.length; i++) {
+        var kid = kids[i];
+        if (kid.nodeType === 3) { anchor = kid; continue; }
+        if (kid.nodeType === 1 && kid.classList.contains('ai-ink')) {
+          var inner = lastTextNode(kid);
+          if (inner) anchor = inner;
+          continue;
+        }
+        return;
+      }
+      if (!anchor) return;
       plainMarkdownParagraph = paragraph;
-      plainMarkdownTextNode = paragraph.firstChild;
+      plainMarkdownTextNode = anchor;
       plainMarkdownMode = true;
     }
 
@@ -563,7 +573,8 @@
       var nextBoundary = next.lastIndexOf('\n\n');
       if (nextBoundary >= 0) lastParagraphBoundary = priorLength + nextBoundary;
       else if (priorLength && next.charAt(0) === '\n' && rendered.charAt(priorLength - 1) === '\n') lastParagraphBoundary = priorLength - 1;
-      if (ink) ink.begin();
+      // drain 收尾阶段直接以正文色落地，不再逐字入场。
+      if (ink) ink.begin(!drainState);
       if (options.plainStream) {
         plainTextBuffer += next;
         var node = ensurePlainTextNode();
@@ -577,7 +588,9 @@
           resumePlainMarkdownTail();
         } else delete targetEl.__xtjStreamHtml;
       }
-      if (ink) ink.commit();
+      var inkWrapped = ink ? ink.commit() : 0;
+      // 包过 span 之后，缓存的文本节点已经落到 span 后面：丢掉引用，下一帧在末尾新建节点。
+      if (inkWrapped) { plainMarkdownTextNode = null; plainTextNode = null; }
       ensureCursor();
       if (typeof options.onRender === 'function') {
         try { options.onRender(rendered); } catch (e2) {}
@@ -686,6 +699,8 @@
         if (hasFinal) rendered = finalText;
         pending = '';
         removeCursor();
+        // 收尾：最终写入不包 span，先把流式期间包过的拆回文本节点。
+        if (ink) ink.clear(); else unwrapInkSpans(targetEl);
         if (!rendered || rendered.trim().length === 0) {
           rendered = 'AI 暂无回复，请重试。';
           targetEl.classList.add('ai-empty-fallback');
@@ -694,12 +709,17 @@
         // 不统一走 Markdown.render，避免纯文本流在结束时突变为 HTML 渲染
         // 导致 XSS 面扩大与样式跳变
         if (options.plainStream) {
+          // 拆掉 span 后可能留下多个文本节点：整段重写成单个节点，避免终稿重复。
+          plainTextNode = null;
+          try { targetEl.textContent = ''; } catch (eClear) {}
           var pNode = ensurePlainTextNode();
-          try { if (pNode.data !== rendered) pNode.data = rendered; } catch (e3) { pNode.textContent = rendered; }
+          try { pNode.data = rendered; } catch (e3) { pNode.textContent = rendered; }
         } else {
           patchInnerHTML(targetEl, renderRich(rendered));
         }
         targetEl.classList.remove(streamClass);
+        // 流式结束：段落按 200ms 错峰入场（新一轮开始时由 createStreamRenderer 移除）。
+        try { targetEl.classList.add('ai-settled'); } catch (_) {}
         if (typeof options.onRender === 'function') {
           try { options.onRender(rendered); } catch (e) {}
         }
@@ -712,7 +732,8 @@
         if (cancelled) return;
         clearFrame();
         if (pending) emitText(true);
-        if (ink) ink.clear();
+        // 停止也把 span 拆回文本节点：留下的部分回复按正文色显示。
+        if (ink) ink.clear(); else unwrapInkSpans(targetEl);
         // ★ 停止时补移除光标并复位状态，避免流式结束光标残留
         finished = true;
         removeCursor();
@@ -722,7 +743,7 @@
       cancel: function () {
         if (cancelled) return;
         cancelled = true;
-        if (ink) ink.clear();
+        if (ink) ink.clear(); else unwrapInkSpans(targetEl);
         settleDrain(false);
         clearFrame();
         removeCursor();
@@ -756,7 +777,7 @@
         plainMarkdownParagraph = plainMarkdownTextNode = null;
         plainTextBuffer = '';
         removeCursor();
-        if (targetEl) { delete targetEl.__xtjStreamHtml; targetEl.classList.remove('ai-empty-fallback'); targetEl.replaceChildren(); }
+        if (targetEl) { delete targetEl.__xtjStreamHtml; targetEl.classList.remove('ai-empty-fallback'); targetEl.classList.remove('ai-settled'); targetEl.replaceChildren(); }
         plainTextNode = null;
         if (streamClass && targetEl) targetEl.classList.remove(streamClass);
       }

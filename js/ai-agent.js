@@ -90,7 +90,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     return LEGACY_AI_MODEL_ALIASES[key.toLowerCase()] || key;
   }
   var ALLOWED_THINKING_MODES = ['off', 'low', 'medium', 'high', 'max'];
-  var ALLOWED_AI_MODELS = ['deepseek-flash', 'deepseek-v4-pro'];
+  var ALLOWED_AI_MODELS = ['deepseek-flash', 'deepseek-v4-pro', 'xtj-cat-qwen2.5-vl-7b'];
 
   // ── 思考Max 上下文边界 ─────────────────────────────────────────────────
   // 关闭思考Max（默认）：上下文限制在 CONTEXT_LIMIT_NORMAL(256) 条，
@@ -5431,12 +5431,62 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       targetEl.__xtjStreamHtml = html;
       return;
     }
+    function isInkNode(n) { return !!n && n.nodeType === 1 && n.classList.contains('ai-ink'); }
+    // 逐字入场的 span 把同一段文字拆成「文本 + span + 文本」：对比前先并成一段，
+    // 追加落在这一段最后一个文本节点上，span 才不会被下一帧拆掉。没有 span 时保持原样。
+    function collapseInkRuns(list) {
+      var hasInk = false;
+      for (var k = 0; k < list.length; k++) if (isInkNode(list[k])) { hasInk = true; break; }
+      if (!hasInk) return null;
+      var out = [], i = 0;
+      while (i < list.length) {
+        var n = list[i];
+        if (n.nodeType === 3 || isInkNode(n)) {
+          var nodes = [n], text = n.textContent;
+          while (i + 1 < list.length && (list[i + 1].nodeType === 3 || isInkNode(list[i + 1]))) {
+            n = list[++i]; nodes.push(n); text += n.textContent;
+          }
+          out.push({ run: true, nodes: nodes, text: text });
+        } else out.push({ run: false, node: n });
+        i++;
+      }
+      return out;
+    }
+    function runAnchor(run) {
+      for (var i = run.nodes.length - 1; i >= 0; i--) {
+        var n = run.nodes[i];
+        if (n.nodeType === 3) return n;
+        var t = lastTextNode(n);
+        if (t) return t;
+      }
+      return null;
+    }
+    function dropEntry(parent, entry) {
+      if (entry.run) entry.nodes.forEach(function(n) { if (n.parentNode === parent) parent.removeChild(n); });
+      else if (entry.node.parentNode === parent) entry.node.remove();
+    }
     function children(parent, wanted, depth, skip) {
-      var old = Array.from(parent.childNodes).filter(function(n) { return !(n.nodeType === 1 && n.classList.contains('ai-stream-cursor')); });
+      var raw = Array.from(parent.childNodes).filter(function(n) { return !(n.nodeType === 1 && n.classList.contains('ai-stream-cursor')); });
+      var collapsed = collapseInkRuns(raw);
+      var old = collapsed || raw;
       var pos = skip || 0;
       Array.from(wanted.childNodes).forEach(function(want) {
-        var have = old[pos++];
-        if (!have) { var added = want.cloneNode(true); parent.insertBefore(added, parent.querySelector(':scope > .ai-stream-cursor')); if (ink) ink.inserted(added); return; }
+        var entry = old[pos++];
+        if (!entry) { var added = want.cloneNode(true); parent.insertBefore(added, parent.querySelector(':scope > .ai-stream-cursor')); if (ink) ink.inserted(added); return; }
+        if (collapsed && entry.run) {
+          if (want.nodeType === 3 && entry.text === want.data) return;
+          var anchor = want.nodeType === 3 ? runAnchor(entry) : null;
+          if (anchor && want.data.indexOf(entry.text) === 0) {
+            var from = anchor.length;
+            anchor.appendData(want.data.slice(entry.text.length));
+            if (ink) ink.record(anchor, from, anchor.length);
+            return;
+          }
+          var first = entry.nodes[0];
+          if (first.parentNode === parent) { parent.insertBefore(want.cloneNode(true), first); dropEntry(parent, entry); }
+          return;
+        }
+        var have = collapsed ? entry.node : entry;
         if (have.nodeType === want.nodeType && (want.nodeType === 3 ? have.data === want.data : have.isEqualNode(want))) return;
         if (have.nodeType === 3 && want.nodeType === 3) {
           var before = have.data;
@@ -5449,7 +5499,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (same) children(have, want, depth + 1);
         else parent.replaceChild(want.cloneNode(true), have);
       });
-      for (; pos < old.length; pos++) if (old[pos].parentNode === parent) old[pos].remove();
+      for (; pos < old.length; pos++) { if (collapsed) dropEntry(parent, old[pos]); else if (old[pos].parentNode === parent) old[pos].remove(); }
     }
     try {
       var holder = document.createElement('div');
@@ -5686,9 +5736,24 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
   function createSmoothTextRenderer(targetEl, options) {
     options = options || {};
-    var ink = window.XtjAiCore && window.XtjAiCore.InkReveal && window.XtjAiCore.InkReveal.create(targetEl, options);
-    var renderStreamMarkdown = createStreamingMarkdownCache(renderMarkdown);
     var reducedMotion = prefersReducedMotion();
+    var ink = window.XtjAiCore && window.XtjAiCore.InkReveal &&
+      window.XtjAiCore.InkReveal.create(targetEl, { inkReveal: options.inkReveal, reducedMotion: reducedMotion });
+    // 新一轮流式开始：上一轮留在气泡上的段落错峰入场不该重播。
+    try { if (targetEl && targetEl.classList) targetEl.classList.remove('ai-settled'); } catch (_) {}
+    function unwrapInkSpan(span) {
+      var parent = span && span.parentNode;
+      if (!parent) return;
+      while (span.firstChild) parent.insertBefore(span.firstChild, span);
+      parent.removeChild(span);
+      if (parent.normalize) parent.normalize();
+    }
+    function unwrapInk(root) {
+      if (!root || !root.querySelectorAll) return;
+      var spans = root.querySelectorAll('span.ai-ink');
+      for (var i = 0; i < spans.length; i++) unwrapInkSpan(spans[i]);
+    }
+    var renderStreamMarkdown = createStreamingMarkdownCache(renderMarkdown);
     var pending = '';
     var pendingFirstReceivedAt = 0, pendingLastReceivedAt = 0;
     var measureStream = typeof options.onStreamMetrics === 'function';
@@ -5818,9 +5883,22 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var tail = rendered.slice(boundary + 2);
       if (!tail || tail !== tail.trim() || /[\r\n`*_{}\[\]<>!|#\\+\-]/.test(tail) || /\d+\./.test(tail)) return;
       var paragraph = cursor && cursor.parentNode === targetEl ? cursor.previousElementSibling : targetEl.lastElementChild;
-      if (!paragraph || paragraph.tagName !== 'P' || paragraph.childNodes.length !== 1 || paragraph.firstChild.nodeType !== 3 || paragraph.textContent !== tail) return;
+      if (!paragraph || paragraph.tagName !== 'P' || paragraph.textContent !== tail) return;
+      // 逐字入场的 span 还留在段落里：只要其余都是文本节点，就接着往最后一个文本节点追加。
+      var kids = Array.from(paragraph.childNodes), anchor = null;
+      for (var i = 0; i < kids.length; i++) {
+        var kid = kids[i];
+        if (kid.nodeType === 3) { anchor = kid; continue; }
+        if (kid.nodeType === 1 && kid.classList.contains('ai-ink')) {
+          var inner = lastTextNode(kid);
+          if (inner) anchor = inner;
+          continue;
+        }
+        return;
+      }
+      if (!anchor) return;
       plainMarkdownParagraph = paragraph;
-      plainMarkdownTextNode = paragraph.firstChild;
+      plainMarkdownTextNode = anchor;
       plainMarkdownMode = true;
     }
 
@@ -5870,7 +5948,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var nextBoundary = next.lastIndexOf('\n\n');
       if (nextBoundary >= 0) lastParagraphBoundary = priorLength + nextBoundary;
       else if (priorLength && next.charAt(0) === '\n' && rendered.charAt(priorLength - 1) === '\n') lastParagraphBoundary = priorLength - 1;
-      if (ink) ink.begin();
+      // drain 收尾阶段直接以正文色落地，不再逐字入场。
+      if (ink) ink.begin(!drainState);
       if (options.plainStream) {
         // 流水模式：累积到 plainTextBuffer，一次写入单文本节点（不每帧建节点）
         plainTextBuffer += next;
@@ -5898,7 +5977,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           try { document.addEventListener('selectionchange', selectionRetryHandler); } catch (_) {}
         }
       }
-      if (ink) ink.commit();
+      var inkWrapped = ink ? ink.commit() : 0;
+      // 包过 span 之后，缓存的文本节点已经落到 span 后面：丢掉引用，下一帧在末尾新建节点。
+      if (inkWrapped) { plainMarkdownTextNode = null; plainTextNode = null; }
       ensureCursor();
       if (typeof options.onRender === 'function') {
         try { options.onRender(rendered); } catch (e2) {}
@@ -6016,6 +6097,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (typeof finalText === 'string' && finalText.length > 0) rendered = finalText;
         pending = '';
         removeCursor();
+        // 收尾：最终写入不包 span，先把流式期间包过的拆回文本节点。
+        if (ink) ink.clear(); else unwrapInk(targetEl);
         // 兜底: 如果渲染完还是空的, 显示提示
         if (!rendered || rendered.trim().length === 0) {
           rendered = 'AI 暂无回复，请重试。';
@@ -6023,11 +6106,16 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }
         try { if (AI_DEBUG) console.log('[AI-RENDER] finish len:', rendered.length, 'el:', targetEl.tagName, targetEl.className); } catch(_) {}
         if (options.plainStream) {
+          // 拆掉 span 后可能留下多个文本节点：整段重写成单个节点，避免终稿重复。
           plainTextBuffer = rendered;
+          plainTextNode = null;
+          try { targetEl.textContent = ''; } catch (eClear) {}
           var plainNode = ensurePlainTextNode();
           if (plainNode.data !== rendered) plainNode.data = rendered;
         } else patchInnerHTML(targetEl, renderMarkdown(rendered));
         targetEl.classList.remove(streamClass);
+        // 流式结束：段落按 200ms 错峰入场（新一轮开始时由 createSmoothTextRenderer 移除）。
+        try { targetEl.classList.add('ai-settled'); } catch (_) {}
         if (typeof options.onRender === 'function') {
           try { options.onRender(rendered); } catch (e3) {}
         }
@@ -6041,7 +6129,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         clearFrame();
         clearSelectionRetry();
         if (pending) emitText(true);
-        if (ink) ink.clear();
+        // 停止也把 span 拆回文本节点：留下的部分回复按正文色显示。
+        if (ink) ink.clear(); else unwrapInk(targetEl);
         finished = true;
         removeCursor();
         if (streamClass && targetEl) targetEl.classList.remove(streamClass);
@@ -6054,7 +6143,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (idx2 !== -1) S.activeRenderers.splice(idx2, 1);
         if (cancelled) return;
         cancelled = true;
-        if (ink) ink.clear();
+        if (ink) ink.clear(); else unwrapInk(targetEl);
         settleDrain(false);
         api.isCancelled = true;
         clearFrame();
@@ -16850,6 +16939,7 @@ function showChatMessages() {
 
     // + 菜单：额度/Pro/上传/搜索 + 系统级 select 选模型/思考
     var modelLabels = {
+      'xtj-cat-qwen2.5-vl-7b': '小猫 7B（自训练）',
       'deepseek-v4-pro': 'V4 Pro',
       'deepseek-flash': 'DeepSeek-V4.1-Flash-1017'
     };
@@ -17203,6 +17293,7 @@ function showChatMessages() {
     // ★ 模型下拉：内置模型 + 用户添加的第三方模型 + 「添加自定义模型」入口
     function buildModelOptions() {
       var opts = [
+        { value: 'xtj-cat-qwen2.5-vl-7b', label: '小猫 7B（自训练）' },
         { value: 'deepseek-v4-pro', label: 'V4 Pro' },
         { value: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash-1017' }
       ];
@@ -17662,6 +17753,7 @@ function showChatMessages() {
         if (kind === 'model') {
           if (opt.value === 'deepseek-flash') { title = 'DeepSeek V4.1 Flash'; description = 'DeepSeek-V4.1-Flash-1017'; }
           else if (opt.value === 'deepseek-v4-pro') { title = 'DeepSeek V4 Pro'; description = 'deepseek-v4-pro'; }
+          else if (opt.value === 'xtj-cat-qwen2.5-vl-7b') { description = 'xtj-cat-qwen2.5-vl-7b'; }
           else if (opt.value === '__add_custom__') { title = '添加自定义模型'; description = '连接你自己的模型服务'; }
           else description = '已保存的模型配置';
         }

@@ -26,7 +26,7 @@ test('D-L1: 三处行为默认回退改用 DEFAULT_AI_MODEL', () => {
 
 test('D-L1: 集中处与显示标签/默认值不动', () => {
   assert.ok(src.includes("var DEFAULT_AI_MODEL = 'deepseek-flash';"), 'DEFAULT_AI_MODEL 定义应保留');
-  assert.ok(src.includes("var ALLOWED_AI_MODELS = ['deepseek-flash', 'deepseek-v4-pro'];"), 'ALLOWED_AI_MODELS 应保留');
+  assert.ok(src.includes("var ALLOWED_AI_MODELS = ['deepseek-flash', 'deepseek-v4-pro', 'xtj-cat-qwen2.5-vl-7b'];"), 'ALLOWED_AI_MODELS 应保留');
   assert.ok(src.includes("'deepseek-v4-pro': 'V4 Pro'"), '模型名→中文名显示映射不动');
   assert.ok(src.includes("{ value: 'deepseek-v4-pro', label: 'V4 Pro' }"), '选择器选项不动');
   assert.ok(src.includes("model: dtResearchModel === 'flash' ? DEFAULT_AI_MODEL : 'deepseek-v4-pro'"),

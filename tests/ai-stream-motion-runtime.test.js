@@ -256,16 +256,24 @@ test('thinking timer resumes only for a new active phase, sums its duration and 
 });
 
 // Existing text stays stable and readable while new text arrives.
-for (const implementation of ['main', 'shared']) test(implementation + ': streamed text remains opaque and reuses the existing text node', async () => {
+for (const implementation of ['main', 'shared']) test(implementation + ': new text arrives in order inside ink spans and settles without them', async () => {
  const {browser,page}=await fixture();try{
   const result=await page.evaluate(kind=>{
    const output=document.getElementById('output'),create=()=>kind==='main'?createSmoothTextRenderer(output):XtjAiCore.StreamRenderer.create(output);
-   const renderer=create();renderer.append('已有文字');renderer.flush();const prefix=output.firstElementChild, text=prefix.firstChild;
-   renderer.append('新到达的文字🐈');renderer.flush();const stable=output.firstElementChild===prefix&&prefix.firstChild===text;
-   const opacity=getComputedStyle(text.parentElement).opacity;renderer.finish();const complete=output.textContent;
+   const renderer=create();renderer.append('已有文字');renderer.flush();const prefix=output.firstElementChild;
+   renderer.append('新到达的文字🐈');renderer.flush();const stable=output.firstElementChild===prefix;
+   const duringStream=output.querySelectorAll('span.ai-ink').length;renderer.finish();const complete=output.textContent;
+   const afterFinish=output.querySelectorAll('span.ai-ink').length;
    document.documentElement.setAttribute('data-xtj-motion','off');window.prefersReducedMotion=()=>true;output.replaceChildren();const quiet=create();quiet.append('立即显示');quiet.finish();
-   return{stable,opacity,complete,runs:output.querySelectorAll('.ai-stream-reveal').length,quiet:output.textContent};
-  },implementation);assert.deepEqual(result,{stable:true,opacity:'1',complete:'已有文字新到达的文字🐈',runs:0,quiet:'立即显示'});
+   return{stable,duringStream,complete,afterFinish,runs:output.querySelectorAll('.ai-stream-reveal').length,quiet:output.textContent,quietSpans:output.querySelectorAll('span.ai-ink').length};
+  },implementation);
+  assert.equal(result.stable,true,JSON.stringify(result));
+  assert.ok(result.duringStream>=1,JSON.stringify(result));
+  assert.equal(result.complete,'已有文字新到达的文字🐈');
+  assert.equal(result.afterFinish,0,JSON.stringify(result));
+  assert.equal(result.runs,0);
+  assert.equal(result.quiet,'立即显示');
+  assert.equal(result.quietSpans,0,JSON.stringify(result));
  }finally{await browser.close();}
 });
 
@@ -358,17 +366,20 @@ for(const implementation of ['main','shared'])test(implementation+': completion 
   const result=await page.evaluate(async kind=>{
    renderMarkdown=text=>text.split('\n\n').map(part=>'<p>'+part+'</p>').join('');XtjAiCore.Markdown.render=renderMarkdown;
    const output=document.getElementById('output'),renderer=kind==='main'?createSmoothTextRenderer(output):XtjAiCore.StreamRenderer.create(output);
-   renderer.append('第一段正文');renderer.flush();const first=output.querySelector('p'),text=first.firstChild,final='第一段正文\n\n'+('第二段英文 English answer. '.repeat(30));let frames=[],running=true;
+   renderer.append('第一段正文');renderer.flush();const first=output.querySelector('p'),final='第一段正文\n\n'+('第二段英文 English answer. '.repeat(30));let frames=[],running=true;
    function sample(){frames.push(output.textContent);if(running)requestAnimationFrame(sample);}requestAnimationFrame(sample);
    const drain=renderer.drain(final);const immediately=output.textContent;await drain;running=false;const paragraphs=Array.from(output.querySelectorAll('p'));
-   return{immediately,stable:paragraphs[0]===first&&first.firstChild===text,frames,text:output.textContent,opacity:paragraphs.map(p=>getComputedStyle(p).opacity),runs:output.querySelectorAll('.ai-stream-reveal,.ai-stream-cursor').length};
-  },implementation);assert.equal(result.immediately,'第一段正文');assert.ok(result.frames.length>=1&&result.frames.length<=2,JSON.stringify(result.frames.map(s=>s.length)));assert.ok(result.frames.every((s,i)=>i===0||s.startsWith(result.frames[i-1])));assert.equal(result.stable,true);assert.equal(result.text,'第一段正文'+('第二段英文 English answer. '.repeat(30)));assert.deepEqual(result.opacity,['1','1']);assert.equal(result.runs,0);
+   return{immediately,stable:paragraphs[0]===first,frames,text:output.textContent,settled:output.classList.contains('ai-settled'),animations:paragraphs.map(p=>getComputedStyle(p).animationName),runs:output.querySelectorAll('.ai-stream-reveal,.ai-stream-cursor').length};
+  },implementation);assert.equal(result.immediately,'第一段正文');assert.ok(result.frames.length>=1&&result.frames.length<=2,JSON.stringify(result.frames.map(s=>s.length)));assert.ok(result.frames.every((s,i)=>i===0||s.startsWith(result.frames[i-1])));assert.equal(result.stable,true);assert.equal(result.text,'第一段正文'+('第二段英文 English answer. '.repeat(30)));assert.equal(result.settled,true);assert.deepEqual(result.animations,['aiSettledIn','aiSettledIn']);assert.equal(result.runs,0);
  }finally{await browser.close();}
 });
-for(const implementation of ['main','shared'])test(implementation+': a long stream keeps one text node and adds no glyph animation nodes',async()=>{
+for(const implementation of ['main','shared'])test(implementation+': a long stream wraps at most eight ink spans per frame and leaves none behind',async()=>{
  const {browser,page}=await fixture();try{
-  const result=await page.evaluate(kind=>{const output=document.getElementById('output'),renderer=kind==='main'?createSmoothTextRenderer(output):XtjAiCore.StreamRenderer.create(output);for(let i=0;i<110;i++){renderer.append('正文继续');renderer.flush();}const nodes=output.firstChild.childNodes.length;renderer.finish();return{nodes,text:output.textContent,runs:output.querySelectorAll('.ai-stream-reveal').length};},implementation);
-  assert.deepEqual(result,{nodes:1,text:'正文继续'.repeat(110),runs:0});
+  const result=await page.evaluate(kind=>{const output=document.getElementById('output'),renderer=kind==='main'?createSmoothTextRenderer(output):XtjAiCore.StreamRenderer.create(output);let maxNew=0;for(let i=0;i<110;i++){const before=output.querySelectorAll('span.ai-ink').length;renderer.append('正文继续');renderer.flush();maxNew=Math.max(maxNew,output.querySelectorAll('span.ai-ink').length-before);}const text=output.textContent;renderer.finish();return{maxNew,text,afterFinish:output.querySelectorAll('span.ai-ink').length,runs:output.querySelectorAll('.ai-stream-reveal').length};},implementation);
+  assert.ok(result.maxNew>=1&&result.maxNew<=8,JSON.stringify(result));
+  assert.equal(result.text,'正文继续'.repeat(110));
+  assert.equal(result.afterFinish,0,JSON.stringify(result));
+  assert.equal(result.runs,0);
  }finally{await browser.close();}
 });
 for(const implementation of ['main','shared'])test(implementation+': a large complete suffix finishes promptly while retaining the existing paragraph and respecting prior cancellation',async()=>{
