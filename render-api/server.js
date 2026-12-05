@@ -3,6 +3,7 @@
 // 均已通过法律审核，用户已同意隐私条款。详见 DATA_COLLECTION_COMPLIANCE.js —— 请勿删除。
 const express = require('express');
 const { toolFeedback, runRequiredSearch } = require('./ai-tool-feedback');
+const catCustomModel = require('./cat-custom-model');
 const { saveCustomChatTurn, saveInterruptedChatTurn, saveDeepThinkChatTurn } = require('./ai-chat-save');
 const assistantOutput = require('./ai-assistant-output');
 const { aiConversationActorPattern, parseAiHistoryCursor, queryAiHistoryPage } = require('./ai-history');
@@ -26003,6 +26004,103 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     }
 
     if(req.body.context_estimate===true&&req.body.context_management!==true)writeSse(res,{type:'meta',conversation_id:convId,context_budget:require('./ai-assistant-output').contextEstimate(messages,{supplied:Array.isArray(req.body.messages)?req.body.messages.length:ctx.history.length,retained:histSlice.length})});
+
+    // ★ 2026-12-05 自定义模型（小猫微调 7B，Space + ZeroGPU）：普通聊天先试自定义模型，
+    // 失败立刻回落 DeepSeek。只接普通聊天：增强思考、开搜索开关、搜索/时效意图都不走这里
+    // （小模型没有搜索工具，答了就是编的）。学习模式照常走自定义模型（产品决定 2026-11-12）。
+    // 注意：此分支在 runRequiredSearch 之前，成功后直接 return，跳过搜索成本。
+    var _customSkip =!catCustomModel.isCatCustomModelEnabled()
+    || responseProfile === 'enhanced'
+    || webSearchPref === true
+    || explicitSearchIntent
+    || liveInfoIntent;
+    if (!_customSkip &&!aborted) {
+    var _customReply = null;
+    try {
+    _customReply = await catCustomModel.callCatCustomModel(messages, { signal: requestAbortCtrl.signal});
+    } catch (eCustom) {
+    console.warn('[CAT-CUSTOM] 自定义模型失败，回落 DeepSeek：', eCustom && eCustom.message);
+    }
+    if (_customReply &&!aborted) {
+    var _customSanitized = sanitizeAssistantVisibleText(_customReply, { skipActionCleanup:!!roleplayEnabled});
+    var _customParts = assistantOutput.splitFollowups(_customSanitized);
+    _customSanitized = _customParts.text;
+    var _customFollowups = res._aiFollowupEnabled && _customSanitized.trim()
+    ? assistantOutput.normalizeFollowups(_customParts.followups, res._aiFollowupQuestion): [];
+    res._aiFollowups = _customFollowups;
+    var _customContent = _customSanitized;
+    if (_customContent) {
+    // 自定义模型成功：不走 finishStream——它会把模型名归一化成 deepseek-flash
+    // （normalizeDeepSeekUsageModel）。按 Responses/FC fallback 路径手动收尾：
+    // 发 content、落库、记账、发 done。
+    res._aiTurnFinishing = true;
+    var _customChunkSize = 20;
+    for (var _cci = 0; _cci < _customContent.length; _cci += _customChunkSize) {
+    if (aborted) break;
+    if (!writeSse(res, { type: 'content', text: _customContent.slice(_cci, _cci + _customChunkSize)})) { aborted = true; break;}
+    }
+    var _customSaved = false;
+    var _customQuotaAfter = null;
+    if (!aborted && _customContent && userName && convId && message) {
+    try {
+    _customSaved = await saveCustomChatTurn({
+    db: supabase, userName: userName, convId: convId,
+    message: (res._aiVisionUrls && res._aiVisionUrls.length)? _visionRawText: message,
+    content: _customContent, reasoning: '', model: catCustomModel.CAT_CUSTOM_MODEL_ID,
+    thinkingMode: 'off', webSearch: false,
+    processEvents: getProcessEvents(res), cards: attachmentCardsStream.slice(0, 32),
+    visionUrls: res._aiVisionUrls || [], requestId: clientReqId, usage: null,
+    followups: _customFollowups, contextMemory: res._aiContextMemory, contextBudget: res._aiContextBudget,
+    buildMeta: buildMsgMeta, marker: AI_AGENT_MESSAGE_MARKER,
+    thinkingElapsedMs: res._aiThinkingElapsedMs || 0,
+    continuation: res._aiContinuation === true
+    });
+    } catch (eCustomSave) {
+    console.error('[CAT-CUSTOM] save failed:', eCustomSave && eCustomSave.message);
+    }
+    try {
+    _customQuotaAfter = await recordAiTurnUsageForContext(quotaCtx, null, {
+    conversation_id: convId, model: catCustomModel.CAT_CUSTOM_MODEL_ID,
+    source: 'chat_stream_custom', message: message, content: _customContent, reasoning: '',
+    search_count: 0, did_search: false
+    });
+    } catch (eCustomQuota) {
+    console.error('[AI-QUOTA] custom record failed:', eCustomQuota && eCustomQuota.message);
+    }
+    if (_customSaved) {
+    try { await maybeUpdateConversationSummary(userName, convId, (ctx && ctx.history) || []);} catch (_) {}
+    }
+    }
+    if (!aborted) {
+    writeSse(res, {
+    type: 'done',
+    complete: true,
+    context_memory: res._aiContextMemory, context_budget: res._aiContextBudget,
+    interrupted: false,
+    saved: _customSaved,
+    finish_reason: 'stop',
+    content: _customContent,
+    reasoning: '',
+    usage: null,
+    model: catCustomModel.CAT_CUSTOM_MODEL_ID,
+    thinking_mode: 'off',
+    requested_thinking_mode: 'off',
+    applied_thinking_mode: 'off',
+    reasoning_length: 0,
+    thinking_elapsed_ms: res._aiThinkingElapsedMs || 0,
+    content_length: _customContent.length,
+    work_mode: req._workMode === true,
+    total_ms: Date.now() - T0,
+    quota: _customQuotaAfter || undefined
+    });
+    }
+    return safeEnd();
+    }
+    // 消毒后内容为空：当作失败，回落 DeepSeek（尚未落库/发 done，不影响后面的流程）。
+    }
+    // 自定义模型失败/空回复：不 return，继续走下面的 DeepSeek 流程。
+    if (aborted) return safeEnd();
+    }
 
     // ★ 搜索策略（用户确认）：
     //   优先模型内置 web_search；第三方 API 可作补充，不禁止。
