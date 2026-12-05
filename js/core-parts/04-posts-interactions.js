@@ -2184,8 +2184,11 @@
                     const viewer = document.getElementById('imgViewer');
                     const img = document.getElementById('ivImg');
                     const wrapper = document.getElementById('ivWrapper');
+                    if (!viewer || !img || !wrapper) return;
                     ivResetZoom(true);
                     img.src = src;
+                    viewer.removeAttribute('inert');
+                    viewer.setAttribute('aria-hidden', 'false');
                     wrapper.classList.add('open-anim');
                     viewer.classList.add('img-transition');
                     img.classList.add('instant');
@@ -2195,12 +2198,21 @@
                     setTimeout(function() { viewer.classList.add('show'); }, 10);
                     document.body.style.overflow = 'hidden';
                 }
-                if ((typeof window.openPhotoPreview !== 'function' || window.openPhotoPreview === lazyOpenPhotoPreview) && typeof ensurePhotoWallPreviewLoaded === 'function') {
-                    ensurePhotoWallPreviewLoaded().then(function() {
-                        if (!openPostImagePreview(src, triggerEl)) fallbackOpen();
-                    }).catch(function() {
-                        fallbackOpen();
-                    });
+                var previewReady = typeof window.openPhotoPreview === 'function' &&
+                    window.openPhotoPreview !== lazyOpenPhotoPreview &&
+                    window.openPhotoPreview.__xtjHotfixWrapped === true;
+                if (!previewReady && typeof ensurePhotoWallPreviewLoaded === 'function') {
+                    ensurePhotoWallPreviewLoaded()
+                        .catch(function() {
+                            return new Promise(function(resolve) { setTimeout(resolve, 240); })
+                                .then(function() { return ensurePhotoWallPreviewLoaded(); });
+                        })
+                        .then(function() {
+                            if (!openPostImagePreview(src, triggerEl)) fallbackOpen();
+                        })
+                        .catch(function() {
+                            fallbackOpen();
+                        });
                     return;
                 }
                 if (openPostImagePreview(src, triggerEl)) return;
@@ -2210,12 +2222,15 @@
             window.closeImageViewer = function () {
                 const viewer = document.getElementById('imgViewer');
                 const wrapper = document.getElementById('ivWrapper');
+                if (!viewer || !wrapper) return;
                 ivResetZoom(true);
                 wrapper.classList.remove('open-anim');
                 viewer.classList.remove('show');
                 setTimeout(function() {
                     viewer.classList.remove('active');
                     viewer.classList.remove('img-transition');
+                    viewer.setAttribute('inert', '');
+                    viewer.setAttribute('aria-hidden', 'true');
                 }, 300);
                 document.body.style.overflow = '';
             };

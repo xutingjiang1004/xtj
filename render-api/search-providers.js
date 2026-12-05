@@ -20,9 +20,11 @@ function buildSearchQuery(message) {
   // 包含时效词的问题：追加当前中文日期, 让搜索更精准
   // ★ U3: 避免重复追加 (如"最新的XX"已经有"最新", 不再追加)
   if (hasTimeWord) {
-    var now = new Date();
-    var dateStr = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日';
-    cleaned = cleaned + ' ' + dateStr;
+    if (!/(?:19|20)\d{2}/.test(q)) {
+      var now = new Date();
+      var dateStr = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日';
+      cleaned = cleaned + ' ' + dateStr;
+    }
     if (!hasNewest) cleaned = cleaned + ' 最新';
   }
   if (/新闻|资讯|报道|快讯/i.test(q)) {
@@ -375,49 +377,85 @@ function parseRssSearchItems(xml, sourceLabel, maxResults) {
   return out;
 }
 
+function bingHtmlLooksLikeCjkDecoy(query, items) {
+  if (!Array.isArray(items) || !items.length) return false;
+  var q = String(query || '').toLowerCase();
+  var cjkRuns = q.match(/[\u3400-\u9fff]{2,}/g) || [];
+  if (!cjkRuns.length) return false;
+  // Real Bing CJK decoys from US datacenter IPs typically return unrelated baike.baidu.com / zhidao pages
+  var hasDecoyHost = items.some(function(it) {
+    return /baike\.baidu\.com|zhidao\.baidu\.com/i.test(String(it && it.url || ''));
+  });
+  if (!hasDecoyHost) return false;
+  var tokens = [];
+  for (var i = 0; i < cjkRuns.length; i++) {
+    var run = cjkRuns[i].replace(/今天|现在|当前|实时|最新|新闻|价格|什么|怎么|如何/g, '');
+    if (run.length >= 2) {
+      tokens.push(run.slice(0, 2));
+      if (run.length >= 4) tokens.push(run.slice(run.length - 2));
+    }
+  }
+  if (!tokens.length) return false;
+  var haystack = items.map(function(it) {
+    return (String(it.title || '') + ' ' + String(it.snippet || '') + ' ' + String(it.url || '')).toLowerCase();
+  }).join(' ');
+  for (var k = 0; k < tokens.length; k++) {
+    if (haystack.indexOf(tokens[k]) >= 0) return false;
+  }
+  return true;
+}
+
 async function searchFreeRssFallback(query, maxResults, options) {
   var hasCjk = /[\u3400-\u9fff]/.test(String(query || ''));
   var feeds = [
     {
-      label: 'google-news',
-      url: 'https://news.google.com/rss/search?q=' + encodeURIComponent(query) + (hasCjk ? '&hl=zh-CN&gl=CN&ceid=CN:zh-Hans' : '&hl=en-US&gl=US&ceid=US:en')
-    },
-    {
       label: 'bing-news',
       url: 'https://www.bing.com/news/search?q=' + encodeURIComponent(query) + '&format=rss'
+    },
+    {
+      label: 'google-news',
+      url: 'https://news.google.com/rss/search?q=' + encodeURIComponent(query) + (hasCjk ? '&hl=zh-CN&gl=CN&ceid=CN:zh-Hans' : '&hl=en-US&gl=US&ceid=US:en')
     }
   ];
-  for (var i = 0; i < feeds.length; i++) {
-    if (options && options.signal && options.signal.aborted) break;
-    try {
-      var resp = await fetch(feeds[i].url, {
-        signal: providerSignal(options, 6000),
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-          'Accept': 'application/rss+xml, application/xml, text/xml, */*;q=0.5'
-        }
-      });
-      if (!resp || !resp.ok) continue;
-      var declaredLen = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
-      if (Number.isFinite(declaredLen) && declaredLen > 2 * 1024 * 1024) continue;
-      var xml = await resp.text();
-      if (Buffer.byteLength(xml, 'utf8') > 2 * 1024 * 1024) continue;
-      var parsed = parseRssSearchItems(xml, feeds[i].label, maxResults);
-      if (parsed.length > 0) return parsed;
-    } catch (_) {}
+  var settled = await Promise.allSettled(feeds.map(async function(feed) {
+    if (options && options.signal && options.signal.aborted) return [];
+    var resp = await fetch(feed.url, {
+      signal: providerSignal(options, 3200),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+        'Accept': 'application/rss+xml, application/xml, text/xml, */*;q=0.5'
+      }
+    });
+    if (!resp || !resp.ok) return [];
+    var declaredLen = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
+    if (Number.isFinite(declaredLen) && declaredLen > 2 * 1024 * 1024) return [];
+    var xml = await resp.text();
+    if (Buffer.byteLength(xml, 'utf8') > 2 * 1024 * 1024) return [];
+    return parseRssSearchItems(xml, feed.label, maxResults);
+  }));
+  var merged = [];
+  var seen = new Set();
+  for (var i = 0; i < settled.length; i++) {
+    if (settled[i].status !== 'fulfilled' || !Array.isArray(settled[i].value)) continue;
+    for (var j = 0; j < settled[i].value.length && merged.length < (maxResults || 5); j++) {
+      var it = settled[i].value[j];
+      var key = String(it.url || '').toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(it);
+    }
   }
-  return [];
+  return merged;
 }
 
-// Provider 6: Bing HTML 解析（最后兜底，HTML 不可用/空结果时自动回落 RSS 新闻源）
+// Provider 6: Bing HTML 解析（最后兜底，主抓取限 3.5s 防止耗尽单源 7s 预算；HTML 不可用/空结果/反爬假页时自动并行回落 RSS）
 async function searchBingHtml(query, maxResults, options) {
   var primaryError = null;
+  var decoyItems = null;
   try {
     var url = 'https://www.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5);
-    // ★ 修复：此处 signal 曾被重复定义两次（对象字面量后键覆盖前键），
-    //   虽当前取值相同、行为无差异，但属于明显的复制粘贴残留，删除重复项。
     var resp = await fetch(url, {
-      signal: providerSignal(options, 8000),
+      signal: providerSignal(options, 3500),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
         'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
@@ -456,7 +494,13 @@ async function searchBingHtml(query, maxResults, options) {
             if (title && urlVal) items.push({ title: title, url: urlVal, snippet: snippet, source: 'bing', published_at: '' });
             pos = liEnd + 5;
           }
-          if (items.length > 0) return { results: items.slice(0, maxResults || 5), error: null };
+          if (items.length > 0 && !bingHtmlLooksLikeCjkDecoy(query, items)) {
+            return { results: items.slice(0, maxResults || 5), error: null };
+          }
+          if (items.length > 0) {
+            decoyItems = items;
+            primaryError = 'BingHtml irrelevant decoy page';
+          }
         }
       }
     }
@@ -467,6 +511,7 @@ async function searchBingHtml(query, maxResults, options) {
     var rssItems = await searchFreeRssFallback(query, maxResults, options);
     if (rssItems.length > 0) return { results: rssItems.slice(0, maxResults || 5), error: null };
   }
+  if (decoyItems && decoyItems.length > 0) return { results: decoyItems.slice(0, maxResults || 5), error: null };
   return { results: [], error: primaryError };
 }
 

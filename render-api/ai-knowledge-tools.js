@@ -609,7 +609,7 @@ function createKnowledgeTools(options) {
     let primaryErr = null;
     let nonJsonMsg = '';
     try {
-      const res = await get('https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&sort=datedesc&maxrecords=' + limit + '&timespan=' + span + '&query=' + enc(query), { timeoutMs: 8000 });
+      const res = await get('https://api.gdeltproject.org/api/v2/doc/doc?mode=artlist&format=json&sort=datedesc&maxrecords=' + limit + '&timespan=' + span + '&query=' + enc(query), { timeoutMs: 4000 });
       if (!res.ok) { const e = new Error('GDELT ' + res.status); e.status = res.status; e.headers = res.headers; throw e; }
       let data;
       try { data = JSON.parse(res.text); } catch (_) { nonJsonMsg = '新闻库返回了提示而不是数据：' + clip(res.text, 100) + '。可稍后再试，或换关键词'; }
