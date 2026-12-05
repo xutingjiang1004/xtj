@@ -54,7 +54,7 @@
         '#themeToggle',
         '#postFilterPanel .pfp-seg button',
         '#delBtn',
-        '#ppConfirmOk',
+        '#ppConfirmOkBtn',
         '.post-vis-save',
         '#aiPlusBtn',
         '#aiPlusPanelShell .ai-panel-row',
@@ -74,7 +74,59 @@
         '#groupSendBtn',
         '.grp-icon-btn[data-grp="image"]',
         '.chat-reaction-pick',
-        '.chat-reaction-chip'
+        '.chat-reaction-chip',
+        // 群聊 / 聊天工具栏
+        '.grp-create-btn',
+        '#groupChatInfoBtn',
+        '#groupAnnounceBar',
+        '#groupJumpLatest',
+        '#dockChatRelationshipAction',
+        '#chatMessageContextClose',
+        '#dockChatOrigBtn',
+        '#chatVoiceButton',
+        '#chatVoiceCancel',
+        // 上传流程
+        '#pwUploadSheetClose',
+        '#pwUploadProgressCancel',
+        '#pwUploadResultClose',
+        '#pwUploadResultRefreshBtn',
+        // 个人页
+        '#profilePostsMoreBtn',
+        '#profileViewsMoreBtn',
+        '#profileLikesMoreBtn',
+        '#profileCommentsMoreBtn',
+        '#xtjAiMemoryBtn',
+        '#profileSettingsRetry',
+        '.profile-detail-switch-btn',
+        '.profile-detail-logout-btn',
+        '.profile-detail-deactivate-btn',
+        '#upcMsgBtn',
+        // 弹层关闭 / 取消
+        '.stat-close-btn',
+        '.photo-preview-close',
+        '.pp-info-modal-close',
+        '#ivClose',
+        '.post-stats-close',
+        '.report-modal-close',
+        // 登录注册
+        '#loginSubmitBtn',
+        '#registerSubmitBtn',
+        '.af-link',
+        // 公告 / 举报
+        '.announcement-tab',
+        '.announcement-admin-btn',
+        '.announcement-back-btn',
+        '#reportRecordsToggleBtn',
+        '.report-type-tab',
+        '.report-reason-btn',
+        // 桌面 AI
+        '#dtBackBtn',
+        '#dtNewChatBtn',
+        '#dtDeleteChatBtn',
+        '#dtFileBtn',
+        '.ai-new-content',
+        '#aiSiteSearchBack',
+        '.is-selected'
     ].join(',');
     // Dock tab buttons need an explicit opt-in so the transparent overlay is allowed on
     // the tab itself while the dock bar / indicator / capsule / animation layers stay untouched.
@@ -458,6 +510,37 @@
     window.addEventListener('pagehide', function() { suspended = true; stop(); });
     window.addEventListener('pageshow', function() { suspended = false; syncIosDom(); });
     document.addEventListener('visibilitychange', function() { if (document.hidden) stop(); });
+
+    // Android 兜底：给尚未接入 play() 的次要按钮补一次轻反馈。
+    // 只处理真实用户点击；已有专属 play() 的元素、取消类操作、禁用态一律跳过，
+    // 因此不会重复震动，也不会破坏「取消/失败/重复选择必须静默」的既有契约。
+    var GENERIC_TAP_SELECTOR = [
+        '.grp-create-btn', '#groupChatInfoBtn', '#groupAnnounceBar', '#groupJumpLatest',
+        '#dockChatRelationshipAction', '#chatMessageContextClose', '#dockChatOrigBtn',
+        '#chatVoiceButton', '#chatVoiceCancel',
+        '#pwUploadSheetClose', '#pwUploadProgressCancel', '#pwUploadResultClose', '#pwUploadResultRefreshBtn',
+        '#profilePostsMoreBtn', '#profileViewsMoreBtn', '#profileLikesMoreBtn', '#profileCommentsMoreBtn',
+        '#xtjAiMemoryBtn', '#profileSettingsRetry',
+        '.profile-detail-switch-btn', '.profile-detail-logout-btn', '.profile-detail-deactivate-btn', '#upcMsgBtn',
+        '.stat-close-btn', '.photo-preview-close', '.pp-info-modal-close', '#ivClose', '.post-stats-close', '.report-modal-close',
+        '#loginSubmitBtn', '#registerSubmitBtn', '.af-link',
+        '.announcement-tab', '.announcement-admin-btn', '.announcement-back-btn',
+        '#reportRecordsToggleBtn', '.report-type-tab', '.report-reason-btn',
+        '#dtBackBtn', '#dtNewChatBtn', '#dtDeleteChatBtn', '#dtFileBtn', '.ai-new-content', '#aiSiteSearchBack'
+    ].join(',');
+    // 取消类操作刻意保持静默：它们不是「有效操作」，震动会被误读为完成信号。
+    var GENERIC_TAP_SILENT_SELECTOR = '.post-delete-cancel, .pp-confirm-cancel';
+    if (typeof document.addEventListener === 'function') {
+        document.addEventListener('click', function(ev) {
+            if (!ev || !ev.isTrusted || !ev.target || typeof ev.target.closest !== 'function') return;
+            var host = ev.target.closest(GENERIC_TAP_SELECTOR);
+            if (!host || host.disabled || host.getAttribute('aria-disabled') === 'true') return;
+            if (ev.target.closest(GENERIC_TAP_SILENT_SELECTOR)) return;
+            // 已有专属 play() 的元素由其自身处理器负责，这里不重复触发。
+            if (host.getAttribute('data-xtj-haptic-own') === '1') return;
+            play('selection');
+        }, true);
+    }
 
     if (typeof window.matchMedia === 'function') {
         try {
