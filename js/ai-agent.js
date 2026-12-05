@@ -12050,6 +12050,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         //   ai-reply-pending，气泡就会一直若隐若现地呼吸。
         //   只有「空占位」状态才需要这个呼吸类；正文已出现时绝不再加回，并主动清掉残留。
         var bubbleHasBody = assistantBubble.classList.contains('ai-content-segment') ||
+          assistantBubble.childNodes.length > 0 ||
           !!String(assistantBubble.textContent || '').trim();
         if (!bubbleHasBody) assistantBubble.classList.add('ai-reply-pending');
         else assistantBubble.classList.remove('ai-reply-pending');
@@ -12362,7 +12363,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         } catch(e) {}
         // Phase 3: Use shared error classification when enabled
         // （额度类 429 保留专用文案，不被通用分类覆盖）
-        if (errorCode !== 'token_limit' && errorCode !== 'search_limit' &&
+        // ★ 2026-12-05：并发闸（ai_concurrent_limit）与 IP 限流（RATE_LIMITED）也保留后端文案——
+        //   errors.js 对任何 httpStatus===429 一律判成 RATE_LIMITED 并写死「请求过于频繁，请稍后重试」，
+        //   会把后端明确的「已有进行中的 AI 请求，请等它完成后再发下一条」覆盖掉。
+        var keepBackendCopy = errorCode === 'ai_concurrent_limit' || errorCode === 'RATE_LIMITED';
+        if (!keepBackendCopy && errorCode !== 'token_limit' && errorCode !== 'search_limit' &&
             window.XtjAiCore && window.XtjAiCore.Errors && window.XtjAiCore.RequestController && window.XtjAiCore.RequestController.FEATURE_FLAG) {
           var classified = window.XtjAiCore.Errors.classify(new Error(responseMessage), {
             httpStatus: resp.status,
@@ -12718,6 +12723,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }
         if (assistantBubble) {
           assistantBubble.classList.remove('ai-typing');
+          // ★ 2026-12-05：收尾一律摘掉 ai-reply-pending。空回复兜底文案是在 hideAssistantTyping()
+          //   之后才写进气泡的，那时 pending 已被加回；不摘就会命中
+          //   .ai-reply-pending:not(:empty) 的 aiDmPendingPulse infinite，气泡永久呼吸。
+          assistantBubble.classList.remove('ai-reply-pending');
           if (thinkingOnly) {
             assistantBubble.style.display = 'none';
             assistantBubble.style.opacity = '1';

@@ -3400,6 +3400,14 @@ html[data-theme="dark"] .xtj-prompt-dialog input, html[data-theme="dark"] .xtj-p
 html body .ai-chat-header { display: flex !important; align-items: flex-start !important; justify-content: space-between !important; flex-wrap: nowrap !important; gap: 6px !important; padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 6px !important; min-height: 82px; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
 html body .ai-chat-header .ai-chat-back,
 html body .ai-chat-header .ai-chat-more-btn { display: none !important; }
+/* ★ 2026-12-05 修复「横屏手机 / 矮窗口退不出小猫 AI」：
+   宽≥768 且高<480 时 style.css 的两个断点都不匹配（max-width:767.98 / min-height:480），
+   #panelAiChat.ai-secondary-panel 停在 position:fixed; z-index:9000，盖住底部 Dock 与侧栏；
+   而返回键又被上面这条无条件隐藏 → 用户只能刷新页面。
+   这里在该断点恢复返回键（点击调用 closeAiChat），选择器带 #panelAiChat 以压过上面的规则。 */
+@media (min-width: 768px) and (max-height: 479.98px) {
+  html body #panelAiChat .ai-chat-header .ai-chat-back { display: inline-flex !important; }
+}
 html body .ai-chat-header .ai-chat-header-title { position: absolute !important; left: 50% !important; top: calc(env(safe-area-inset-top, 0px) + 8px) !important; transform: translateX(-50%) !important; display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; gap: 1px !important; flex: 0 0 auto !important; min-width: 0; overflow: visible !important; color: #1c2321; font-size: 13px; text-align: center; pointer-events: none; }
 html body .ai-chat-header .ai-chat-header-title b { display: block !important; font-size: 13px !important; font-weight: 600 !important; line-height: 1.25 !important; margin-top: 1px !important; color: #1c2321; }
 html body .ai-chat-header .ai-chat-header-cat { display: block !important; width: 58px !important; height: 54px !important; flex: 0 0 auto !important; border-radius: 0 !important; background: transparent !important; color: #1c2321 !important; }

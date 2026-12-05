@@ -358,12 +358,11 @@
 .ai-msg-bubble.ai-streaming-soft,
 .ai-thinking-body.ai-streaming-soft {
   opacity: 0.985;
-  filter: saturate(1.01);
 }
 
 .ai-msg-bubble,
 .ai-thinking-body {
-  transition: opacity 120ms ease, filter 160ms ease;
+  transition: opacity 120ms ease;
 }
 
 .ai-enhanced-status {
@@ -1115,8 +1114,10 @@ html.xtj-reduce-motion .ai-rail-beat.is-open .ai-rail-reason {
   animation: aiTypingDot 1s infinite ease-in-out;
 }
 
-.ai-msg.typing .ai-msg-bubble span:nth-child(2) { animation-delay: 0.15s; }
-.ai-msg.typing .ai-msg-bubble span:nth-child(3) { animation-delay: 0.3s; }
+.ai-msg.typing .ai-msg-bubble span:nth-child(2),
+.ai-msg.typing .ai-typing-bubble span:nth-child(2) { animation-delay: 0.15s; }
+.ai-msg.typing .ai-msg-bubble span:nth-child(3),
+.ai-msg.typing .ai-typing-bubble span:nth-child(3) { animation-delay: 0.3s; }
 
 .ai-chat-empty {
   display: flex;
@@ -3954,7 +3955,6 @@ html[data-xtj-motion="off"] .ai-chat-input-bar {
 [data-theme="dark"] .ai-msg-bubble.ai-streaming-soft,
 [data-theme="dark"] .ai-thinking-body.ai-streaming-soft {
   opacity: 0.988;
-  filter: saturate(1.02);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -7106,6 +7106,18 @@ html.xtj-reduce-motion .ai-copy-menu .ai-reply-menu-panel { animation: none; }
 .cat-ai-status.cat-ai-fade-out {
   animation: catAiFadeOut 3s ease-out forwards;
 }
+/* ★ 2026-12-05：catAiPulse 是无限循环，此前没有任何动效开关兜底。
+   注意 core.js 是用**内联** style.cssText 写 animation 的，所以这里必须 !important
+   才能压过内联声明（内联只输给 !important）。fade-out 元素 3s 后由 JS 摘掉，
+   关掉动画后它只是不再淡出、到期直接消失。 */
+@media (prefers-reduced-motion: reduce) {
+  .cat-ai-status,
+  .cat-ai-status.cat-ai-fade-out { animation: none !important; }
+}
+html[data-xtj-motion="off"] .cat-ai-status,
+html[data-xtj-motion="weak"] .cat-ai-status,
+html[data-xtj-motion="off"] .cat-ai-status.cat-ai-fade-out,
+html[data-xtj-motion="weak"] .cat-ai-status.cat-ai-fade-out { animation: none !important; }
 .cat-ai-comment {
   margin-left: 36px;
   border-left: 2px solid var(--accent);
@@ -7627,11 +7639,15 @@ body.xtj-ai-page-open #dockPanels {
   );
   background-size: 100% 220%;
   background-position: 0 0;
+  /* ★ 2026-12-05：柔和光晕。只用 box-shadow（不用 filter / text-shadow），
+     光标是 inline-block，阴影不触发整段重栅格化；静态光晕，流动感交给上面的
+     background-position 动画，不逐帧插值 box-shadow。 */
+  box-shadow: 0 0 6px 1px color-mix(in srgb, var(--primary) 36%, transparent);
   animation: ai-cursor-flow 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 /* 降级：不支持 color-mix 的老引擎回退到纯色（保持原有观感，不影响功能） */
 @supports not (background: color-mix(in srgb, red 50%, transparent)) {
-  .ai-stream-cursor { background-image: none; background: var(--primary); }
+  .ai-stream-cursor { background-image: none; background: var(--primary); box-shadow: 0 0 6px 1px rgba(66, 155, 122, .32); }
 }
 @keyframes ai-cursor-flow {
   0%   { background-position: 0 -110%; opacity: 0.55; }
@@ -7642,6 +7658,15 @@ body.xtj-ai-page-open #dockPanels {
   0%, 42% { opacity: 1; }
   72%, 100% { opacity: 0.12; }
 }
+/* ★ 2026-12-05：站内动效开关的静止降级。本文件是 AI 模块样式（运行时注入），
+   之前只有 3977 的 prefers-reduced-motion 块；ui-enhance.css 里虽然有一份
+   off/weak 兜底，但它是 media="print" 异步样式表，模块样式必须自带一份，
+   否则开关生效前/样式表未到位时用户仍看到无限流动的光标。静止时保持纯色可见。 */
+@media (prefers-reduced-motion: reduce) {
+  .ai-stream-cursor { animation: none !important; opacity: 1 !important; }
+}
+html[data-xtj-motion="off"] .ai-stream-cursor,
+html[data-xtj-motion="weak"] .ai-stream-cursor { animation: none !important; opacity: 1 !important; }
 
 /* 新内容提示横幅 */
 .ai-new-content-banner { text-align: center; padding: 8px 16px; margin: 4px 0; font-size: 12px; color: var(--text-muted); background: var(--bg-secondary); border-radius: 6px; cursor: pointer; transition: background 0.2s; }
@@ -8767,7 +8792,7 @@ html body #panelDeepThink .dt-research-options.is-open .dt-research-options-pop 
 .ai-rc-live.is-closing { grid-template-rows: 0fr; opacity: 0; margin-top: 0; }
 .ai-rc-live-list { list-style: none; margin: 0; padding: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px; }
 .ai-rc-live-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 5px 0; font-size: 13.5px; line-height: 1.4; color: var(--rc-muted, #6e8a84); max-height: 40px; opacity: .55;
-  animation: aiRcLiveIn 280ms cubic-bezier(.16, 1, .3, 1) both; transition: opacity 240ms ease, max-height 280ms ease, padding 280ms ease; will-change: transform, opacity; }
+  animation: aiRcLiveIn 280ms cubic-bezier(.16, 1, .3, 1) both; transition: opacity 240ms ease, max-height 280ms ease, padding 280ms ease; }
 .ai-rc-live-item.is-active { opacity: 1; color: var(--rc-ink, #17231e); }
 .ai-rc-live-item.is-leaving { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; overflow: hidden; }
 .ai-rc-live-icon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--rc-accent, #0e7a5b); }
@@ -9047,6 +9072,25 @@ html[data-theme="dark"] .ai-msg.assistant .ai-msg-bubble {
 }
 .ai-msg.assistant .ai-msg-bubble th { font-weight: 650 !important; }
 
+/* ★ 2026-12-05：窄屏恢复横向滚动。上面那条 2026-11-14 的规则把表格改回
+   display:table + 单元格任意换行（overflow-x 在 table 盒上本来就不生效），
+   手机宽度下多列表格每列被压到 ~55px，一列放不下两个汉字。
+   窄屏恢复 8440 的 block + overflow-x:auto，并让单元格不换行，
+   表格按内容宽度横向滚动；宽屏仍保留「不换行、不出横向滚动条」的排版。 */
+@media (max-width: 640px) {
+  .ai-msg.assistant .ai-msg-bubble table {
+    display: block !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  .ai-msg.assistant .ai-msg-bubble th,
+  .ai-msg.assistant .ai-msg-bubble td {
+    white-space: nowrap !important;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+  }
+}
+
 /* ===================== ★ 2026-11-14（用户要求）：自动化 / 定时任务面板 =====================
    新增独立类名，不复用既有气泡/工具卡片样式，避免影响回复动画与工具调用展示。 */
 .ai-auto-modal {
@@ -9268,9 +9312,62 @@ html[data-theme="dark"] .ai-msg.assistant .ai-msg-bubble {
 [data-theme="dark"] .ai-artifact-modal-box { background: #142620; border-color: rgba(140, 196, 170, .26); }
 [data-theme="dark"] .ai-artifact-modal-title-wrap { color: #e2f2eb; }
 [data-theme="dark"] .ai-artifact-md-stage { background: #142620; color: #dceee5; }
+/* ★ 2026-12-05：暗色漏网 —— 成果卡的画布/iframe/svg 舞台仍是纯白底（#fff），
+   暗色下正文与舞台文字都落在白底上。card/btn/modal/md-stage 已有 dark 覆盖，
+   这四个是剩下的。 */
+[data-theme="dark"] .ai-artifact-stage { background: #142620; border-color: rgba(140, 196, 170, .24); }
+[data-theme="dark"] .ai-artifact-frame,
+[data-theme="dark"] .ai-artifact-svg-stage,
+[data-theme="dark"] .ai-artifact-modal-stage { background: #142620; }
 @media (prefers-reduced-motion: reduce) {
   .ai-task-step.is-in_progress .ai-task-step-dot { animation: none; }
   .ai-task-board-bar > i { transition: none; }
 }
 html[data-xtj-motion=off] .ai-task-step.is-in_progress .ai-task-step-dot { animation: none; }
 html[data-xtj-motion=off] .ai-task-board-bar > i { transition: none; }
+
+/* ===================== ★ 2026-12-05 流式回复质感（Muse / Dots / Grok 形态） =====================
+   契约（JS 侧类名固定）：
+   · .ai-ink    —— 流式追加新文本时包一层 span，逐字入场：160ms，opacity 0→1，
+                   颜色从高亮色过渡到正文色。禁止 filter / blur / text-shadow：
+                   它们会让整段文本重栅格化，流式期间每帧都付这个代价。
+   · .ai-settled —— 流式结束时加在气泡上（新一轮开始时移除），只在这个类下对
+                   气泡直接子元素做 200ms 错峰入场；流式过程中没有这个类，
+                   所以每次 patch 不会重播。 */
+.ai-ink {
+  animation: aiInkIn 160ms ease-out backwards;
+}
+@keyframes aiInkIn {
+  from {
+    opacity: 0;
+    /* 高亮色 = 强调色与正文色的混合；to 关键帧不写 color，浏览器会插值到元素自身的
+       正文色，因此不需要硬编码任何主题色。 */
+    color: color-mix(in srgb, var(--primary, #2f9d73) 55%, currentColor);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-ink { animation: none; }
+}
+html[data-xtj-motion="off"] .ai-ink,
+html[data-xtj-motion="weak"] .ai-ink { animation: none; }
+
+.ai-settled > :not(.ai-ink) {
+  animation: aiSettledIn 200ms cubic-bezier(.22, 1, .36, 1) backwards;
+}
+.ai-settled > :nth-child(1):not(.ai-ink) { animation-delay: 0ms; }
+.ai-settled > :nth-child(2):not(.ai-ink) { animation-delay: 40ms; }
+.ai-settled > :nth-child(3):not(.ai-ink) { animation-delay: 80ms; }
+.ai-settled > :nth-child(4):not(.ai-ink) { animation-delay: 120ms; }
+.ai-settled > :nth-child(5):not(.ai-ink) { animation-delay: 160ms; }
+.ai-settled > :nth-child(6):not(.ai-ink) { animation-delay: 200ms; }
+.ai-settled > :nth-child(7):not(.ai-ink) { animation-delay: 240ms; }
+.ai-settled > :nth-child(8):not(.ai-ink) { animation-delay: 280ms; }
+@keyframes aiSettledIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-settled > :not(.ai-ink) { animation: none; }
+}
+html[data-xtj-motion="off"] .ai-settled > :not(.ai-ink),
+html[data-xtj-motion="weak"] .ai-settled > :not(.ai-ink) { animation: none; }
