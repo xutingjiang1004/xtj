@@ -37,6 +37,18 @@
         '#pwAlbumToggle',
         '#ppDownloadBtn',
         '#ppOriginalBtn',
+        // 照片预览：左右切换 / 缩放 / 删除 / 信息 / 分享 / 旋转
+        '#ppPrevBtn',
+        '#ppNextBtn',
+        '#ppZoomInBtn',
+        '#ppZoomOutBtn',
+        '#ppDeleteBtn',
+        '#ppInfoBtn',
+        '#ppShareBtn',
+        '#ppRotateBtn',
+        // 帖子三点菜单：触发器与菜单项
+        '.post-tools-trigger',
+        '.post-tools-menu [role="menuitem"]',
         '#xtjHapticsBtn',
         '#xtjMediaSaveDataBtn',
         '#themeToggle',
@@ -64,6 +76,10 @@
         '.chat-reaction-pick',
         '.chat-reaction-chip'
     ].join(',');
+    // Dock tab buttons need an explicit opt-in so the transparent overlay is allowed on
+    // the tab itself while the dock bar / indicator / capsule / animation layers stay untouched.
+    var IOS_DOCK_TAB_SELECTOR = '#dockBar .dock-tab, .dock-bar .dock-tab';
+    var IOS_TAP_WITH_DOCK_SELECTOR = IOS_TAP_OVERLAY_SELECTOR + ',' + IOS_DOCK_TAB_SELECTOR;
     var iosSwitchEl = null, iosLabelEl = null, domObserver = null, motionObserver = null, scanRaf = 0, captureBound = false;
 
     try { preference = localStorage.getItem(key); } catch (_) {}
@@ -188,13 +204,20 @@
         return { sw: iosSwitchEl, label: iosLabelEl };
     }
 
-    function isDockOrUnsafeHost(el) {
+    function isDockOrUnsafeHost(el, allowDockTab) {
         if (!el || el.nodeType !== 1) return true;
         var tag = el.tagName;
         if (tag === 'LABEL' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
         if (typeof el.closest === 'function') {
             if (el.closest('label')) return true;
-            if (el.closest('#dockBar, .dock-bar, .desktop-sidebar')) return true;
+            // Only the tab buttons themselves may opt into a transparent Taptic overlay, and only
+            // when the caller explicitly opts in for a real .dock-tab. The dock bar container,
+            // liquid indicator, capsule and animation layers can never receive an overlay.
+            if (el.closest('#dockBar, .dock-bar, .desktop-sidebar')) {
+                var isRealDockTab = allowDockTab && tag === 'BUTTON' && el.classList &&
+                    el.classList.contains('dock-tab');
+                if (!isRealDockTab) return true;
+            }
         }
         return false;
     }
@@ -211,8 +234,9 @@
     function attach(el, options) {
         if (mode() !== 'ios-switch') return false;
         var alwaysOnIos = !!(options && options.alwaysOnIos);
+        var allowDockTab = !!(options && options.allowDockTab);
         if (!alwaysOnIos && !enabled()) return false;
-        if (isDockOrUnsafeHost(el)) return false;
+        if (isDockOrUnsafeHost(el, allowDockTab)) return false;
         if (!ensureIosSwitchNodes()) return false;
         var existing = findDirectOverlay(el);
         if (existing) {
@@ -241,13 +265,15 @@
                 if (!cb.hasAttribute('switch')) cb.setAttribute('switch', '');
                 if (cb.getAttribute('data-xtj-native-switch') !== '1') cb.setAttribute('data-xtj-native-switch', '1');
             }
-            var targets = root.querySelectorAll(IOS_TAP_OVERLAY_SELECTOR);
+            var targets = root.querySelectorAll(IOS_TAP_WITH_DOCK_SELECTOR);
             for (var j = 0; j < targets.length; j++) {
                 var target = targets[j];
-                attach(target, target.id === 'xtjHapticsBtn' ? { alwaysOnIos: true } : null);
+                var isDockTab = !!(target.classList && target.classList.contains('dock-tab'));
+                attach(target, target.id === 'xtjHapticsBtn' ? { alwaysOnIos: true } : (isDockTab ? { allowDockTab: true } : null));
             }
-            if (root.matches && root.matches(IOS_TAP_OVERLAY_SELECTOR)) {
-                attach(root, root.id === 'xtjHapticsBtn' ? { alwaysOnIos: true } : null);
+            if (root.matches && root.matches(IOS_TAP_WITH_DOCK_SELECTOR)) {
+                var isDockRoot = !!(root.classList && root.classList.contains('dock-tab'));
+                attach(root, root.id === 'xtjHapticsBtn' ? { alwaysOnIos: true } : (isDockRoot ? { allowDockTab: true } : null));
             }
         } else {
             var hapticsBtn = typeof document.getElementById === 'function' ? document.getElementById('xtjHapticsBtn') : null;

@@ -1999,7 +1999,7 @@
     if(navTimer)clearTimeout(navTimer);navTimer=0;navBusy=false;
     syncPreviewMeta(activePhoto());clearImageError();installImageErrorHandler();installPreviewLoadFeedback();requestAnimationFrame(pumpNavigation);
   });
-  function wrapNavigation(kind){return function(){requestNavigation(kind);};}
+  function wrapNavigation(kind){return function(){if(window.XTJHaptics)window.XTJHaptics.play('selection');requestNavigation(kind);};}
 
   var motionEpoch=0,motionAnimations=[],motionClosing=false;
   function reducedMotion(){return document.documentElement.getAttribute('data-xtj-motion')==='off'||(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);}
@@ -2078,6 +2078,7 @@
   };
 
   window.deletePhotoFromPreview = function () {
+    if (window.XTJHaptics) window.XTJHaptics.play('selection');
     closePhotoInfoInternal(true);
     resetPreviewState({ resetRotation: true, animate: false, keepSuppressTap: true });
     var result = withPreviewGuardDisabled(original.deletePhotoFromPreview, this, arguments);
@@ -2095,11 +2096,13 @@
   window.ppNextPhoto = wrapNavigation('next');
 
   window.zoomIn = function () {
+    if (window.XTJHaptics) window.XTJHaptics.play('selection');
     state.suppressTapUntil = Date.now() + 350;
     zoomAt(viewportWidth() / 2, viewportHeight() / 2, state.scale > 1.01 ? state.scale + 0.5 : 2, true);
   };
 
   window.zoomOut = function () {
+    if (window.XTJHaptics) window.XTJHaptics.play('selection');
     state.suppressTapUntil = Date.now() + 350;
     if (state.scale <= 1.25) {
       resetPreviewState({ animate: true, resetRotation: false, keepSuppressTap: true });

@@ -6523,12 +6523,14 @@
                 var postToolTrigger = e.target.closest('.post-tools-trigger');
                 if (postToolTrigger) {
                     e.preventDefault();
+                    if (window.XTJHaptics) window.XTJHaptics.play('selection');
                     openPostToolsMenu(postToolTrigger);
                     return;
                 }
                 var postToolAction = e.target.closest('[data-post-tool]');
                 if (postToolAction) {
                     e.preventDefault();
+                    if (window.XTJHaptics) window.XTJHaptics.play('selection');
                     var postTool = postToolAction.getAttribute('data-post-tool');
                     var postToolPostId = postToolAction.getAttribute('data-post-id');
                     // 分享的是公开帖子链接，游客也能转发给好友，不要求先登录。

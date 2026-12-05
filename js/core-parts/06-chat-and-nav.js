@@ -57,7 +57,9 @@
                 if (tab !== 'chat') _chatContextSeq++;
                 options = options || {};
                 // Restoring saved tabs and background state must stay silent.
-                if (tab !== currentDockTab && /^(dock-click|dock-drag|desktop-sidebar)$/.test(options.source || '') && window.XTJHaptics) {
+                // A real dock/desktop tap always gets a light selection tick, including tapping the
+                // already-active tab (double-tap refresh) — that is a deliberate user interaction.
+                if (/^(dock-click|dock-drag|desktop-sidebar)$/.test(options.source || '') && window.XTJHaptics) {
                     window.XTJHaptics.play('selection');
                 }
                 // ★ 小猫AI dock 中间 tab：打开独立二级浮层(panelAiChat)，不走 dock-panel 显隐

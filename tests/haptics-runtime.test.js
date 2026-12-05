@@ -184,3 +184,28 @@ test('ios-switch mode deduplicates direct-tap haptics, throttles fallback plays,
   assert.equal(okBtn.children[0].className, 'xtj-haptic-overlay');
 });
 
+test('dock tabs opt into an overlay only with explicit allowDockTab; dock chrome and non-tab nodes stay excluded', () => {
+  const f = fixture({ supported: false, withDom: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) AppleWebKit/605.1.15 Version/26.5 Mobile/15E148 Safari/604.1' });
+  f.activate();
+
+  const dockTab = f.document.createElement('button');
+  dockTab.classList.add('dock-tab');
+  dockTab._closestMatch = sel => sel.includes('#dockBar');
+  // Default attach (no opt-in) must still refuse Dock elements.
+  assert.equal(f.api.attach(dockTab), false);
+  // Explicit opt-in on a real .dock-tab button is allowed.
+  assert.equal(f.api.attach(dockTab, { allowDockTab: true }), true);
+  assert.equal(dockTab.children.length, 1);
+  assert.equal(dockTab.children[0].className, 'xtj-haptic-overlay');
+
+  // Dock chrome is never allowed even when the caller mistakenly opts in.
+  const indicator = f.document.createElement('span');
+  indicator.classList.add('dock-liquid-lens');
+  indicator._closestMatch = sel => sel.includes('#dockBar');
+  assert.equal(f.api.attach(indicator, { allowDockTab: true }), false);
+
+  // A non-dock button still attaches normally without opt-in.
+  const plain = f.document.createElement('button');
+  assert.equal(f.api.attach(plain), true);
+});
+

@@ -12407,12 +12407,14 @@ function renderProfileActivityList(kind) {
                 var postToolTrigger = e.target.closest('.post-tools-trigger');
                 if (postToolTrigger) {
                     e.preventDefault();
+                    if (window.XTJHaptics) window.XTJHaptics.play('selection');
                     openPostToolsMenu(postToolTrigger);
                     return;
                 }
                 var postToolAction = e.target.closest('[data-post-tool]');
                 if (postToolAction) {
                     e.preventDefault();
+                    if (window.XTJHaptics) window.XTJHaptics.play('selection');
                     var postTool = postToolAction.getAttribute('data-post-tool');
                     var postToolPostId = postToolAction.getAttribute('data-post-id');
                     // 分享的是公开帖子链接，游客也能转发给好友，不要求先登录。
@@ -15864,7 +15866,9 @@ function renderProfileActivityList(kind) {
                 if (tab !== 'chat') _chatContextSeq++;
                 options = options || {};
                 // Restoring saved tabs and background state must stay silent.
-                if (tab !== currentDockTab && /^(dock-click|dock-drag|desktop-sidebar)$/.test(options.source || '') && window.XTJHaptics) {
+                // A real dock/desktop tap always gets a light selection tick, including tapping the
+                // already-active tab (double-tap refresh) — that is a deliberate user interaction.
+                if (/^(dock-click|dock-drag|desktop-sidebar)$/.test(options.source || '') && window.XTJHaptics) {
                     window.XTJHaptics.play('selection');
                 }
                 // ★ 小猫AI dock 中间 tab：打开独立二级浮层(panelAiChat)，不走 dock-panel 显隐
