@@ -16884,14 +16884,13 @@ function showChatMessages() {
       'aria-label': '添加到对话'
     });
     var panelAbortController = new AbortController();
-    // Dots + Muse 风格图标集（图片或文件 / 联网搜索 / 深入研究 / 任务模式 / 画布 / 学习 / 模型 / 思考 / 自动化 / 双模型 / Pro）
+    // Dots + Muse 风格图标集（图片或文件 / 联网搜索 / 深入研究 / 任务模式 / 学习 / 模型 / 思考 / 自动化 / 双模型 / Pro）
     var ICO = {
       pro: '<svg class="ai-panel-svg ai-panel-svg--fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.1l2.2 5.1 5.5.5-4.2 3.6 1.3 5.4L12 14.9 7.2 17.7l1.3-5.4-4.2-3.6 5.5-.5L12 3.1z"/></svg>',
       compare: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="8" height="14" rx="2"/><rect x="13" y="5" width="8" height="14" rx="2"/></svg>',
       upload: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/></svg>',
       research: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/><circle cx="11.5" cy="14" r="2.6"/><path d="M13.4 15.9l2 2"/></svg>',
       task: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg>',
-      canvas: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M13.5 4.5v15"/></svg>',
       clock: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
       folder: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l2 2.4h8.8A1.5 1.5 0 0 1 21 8.9v8.1a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17z"/></svg>',
       model: '<svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5L5 7.2v9.6L12 20.5l7-3.7V7.2L12 3.5z"/><path d="M5 7.2l7 3.8 7-3.8"/><path d="M12 11v9.5"/></svg>',
@@ -16908,7 +16907,7 @@ function showChatMessages() {
         '</span>'
       );
     }
-    // Dots + Muse 上滑面板：顶部固定标题栏（不随列表滚走）+ 5 项核心功能 + 紧凑双行额度条 + 下方「模型与更多」
+    // Dots + Muse 上滑面板：顶部固定标题栏（不随列表滚走）+ 4 项核心功能 + 紧凑双行额度条 + 下方「模型与更多」
     panelShell.innerHTML =
       '<div class="ai-dm-sheet-head">' +
         '<div class="ai-dm-grab" aria-hidden="true"></div>' +
@@ -16940,11 +16939,6 @@ function showChatMessages() {
                 '<span class="ai-panel-row-icon ai-panel-row-icon--task" aria-hidden="true">' + ICO.task + '</span>' +
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">任务模式</span><span class="ai-panel-row-sub">复杂的事拆成步骤去做</span></span>' +
                 rowEnd('', '<i class="ai-dm-sw on" id="aiTaskModeSwitch" aria-hidden="true"></i>') +
-              '</button>' +
-              '<button type="button" class="ai-panel-row" data-action="canvas">' +
-                '<span class="ai-panel-row-icon ai-panel-row-icon--canvas" aria-hidden="true">' + ICO.canvas + '</span>' +
-                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">画布</span></span>' +
-                rowEnd('', '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>') +
               '</button>' +
             '</div>' +
           '</div>' +
@@ -18773,25 +18767,6 @@ function showChatMessages() {
         t.setAttribute('aria-pressed', S.workMode !== false ? 'true' : 'false');
         if (window.XTJHaptics) window.XTJHaptics.play('selection');
         notify(S.workMode !== false ? '已开启任务模式，复杂任务将自动拆解步骤' : '已关闭任务模式');
-        return;
-      }
-      if (action === 'canvas') {
-        if (window.XTJHaptics) window.XTJHaptics.play('selection');
-        closePanel();
-        var latestArt = S.messagesEl && S.messagesEl.querySelector('.ai-artifact-card:last-of-type .ai-artifact-btn[data-art-action="fullscreen"]');
-        if (latestArt) {
-          latestArt.click();
-          return;
-        }
-        var inpNow = document.getElementById('aiChatMsgInput');
-        if (inpNow) {
-          if (!String(inpNow.value || '').trim()) {
-            inpNow.value = '请用交互画布帮我做一个：';
-            inpNow.dispatchEvent(new Event('input', { bubbles: true }));
-          }
-          try { inpNow.focus(); } catch (_) {}
-        }
-        notify('描述你想生成的网页、图表或文档，小猫会在画布中为你渲染');
         return;
       }
       if (action === 'automation') {

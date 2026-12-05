@@ -6,7 +6,7 @@
  * 2. 左侧滑出抽屉（搜索对话、+ 新对话、后台任务、学习模式、删除当前对话、分组历史与账号信息；点遮罩/Esc 关闭）
  * 3. 左灰右薄荷圆角气泡 + 纯净底色 + 底部柔和薄荷晕染（浅色/深色双主题）
  * 4. 底部纯净圆角输入条（无多余底部 5 图标 Tab 栏、空输入显示麦克风、有输入切换为薄荷上箭头发送按钮）
- * 5. 「+」上滑面板（抓手条、添加到对话、图片或文件 / 联网搜索 / 深入研究 / 任务模式 / 画布 5 项核心功能 + 紧凑双行 5 小时/本周额度条 + 下方模型/思考/学习/Pro）
+ * 5. 「+」上滑面板（抓手条、添加到对话、图片或文件 / 联网搜索 / 深入研究 / 任务模式 4 项核心功能（画布已移除）+ 紧凑双行 5 小时/本周额度条 + 下方模型/思考/学习/Pro）
  * 6. 手机端不遮挡全局底部 Dock、桌面端不破坏侧栏与阅读列宽
  */
 const test = require('node:test');
@@ -112,7 +112,7 @@ for (const theme of ['light', 'dark']) {
       assert.equal(sheetInfo.heading, '添加到对话');
       assert.equal(sheetInfo.topAboveHeader, true, 'sheet stays below header mascot/label');
       assert.equal(sheetInfo.bottomAboveBar, true, 'sheet stays above composer bar');
-      assert.equal(sheetInfo.primaryCount, 5);
+      assert.equal(sheetInfo.primaryCount, 4, '画布入口已按需求移除，主功能应为 4 项');
       assert.equal(sheetInfo.subs.length, 3);
       assert.ok(sheetInfo.subs.every(x => x.visible), 'primary row subtitles must be visible');
       assert.equal(sheetInfo.pct5h, '18%');

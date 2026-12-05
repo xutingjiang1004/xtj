@@ -3149,10 +3149,24 @@
                 var attempt = 0;
                 for (;;) {
                     try {
-                        return await window.xtjProtectedFetch('/api/dm/send', {
+                        var sendResp = await window.xtjProtectedFetch('/api/dm/send', {
                             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody),
                             timeoutMs: 60000, authOwner: ctx.owner, authEpoch: ctx.epoch, signal: ctx.signal
                         });
+                        // ★ 2026-12-05 修复（"这条消息正在发送"被误判成发送失败）：
+                        //   后端对同一 client_message_id 的并发请求返回 409 dm_send_in_progress
+                        //   并标注 retryable=true（上一个请求仍 inflight、马上会写库）。
+                        //   旧实现只对网络异常重试，HTTP 409 被当确定失败 → 红色失败气泡。
+                        //   现在 409 也走等待重试：幂等键相同，前一个请求落库后重发会命中幂等成功。
+                        if (sendResp && sendResp.status === 409 && attempt < delays.length && !ctx.signal.aborted) {
+                            var inflightBody = null;
+                            try { inflightBody = await sendResp.clone().json(); } catch (_) {}
+                            if (inflightBody && inflightBody.code === 'dm_send_in_progress') {
+                                await new Promise(function(resolve) { setTimeout(resolve, delays[attempt++]); });
+                                continue;
+                            }
+                        }
+                        return sendResp;
                     } catch (error) {
                         if (!isDmNetworkError(error) || attempt >= delays.length) throw error;
                         var waitMs = delays[attempt++];
