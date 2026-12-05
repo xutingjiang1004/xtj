@@ -3217,7 +3217,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
       var _raw429Msg = String(r.error || (r.data && r.data.error) || '').trim();
       if (_raw429Msg) return _raw429Msg;
-      return '小猫调用额度已达上限，请稍后再试或开通 Pro';
+      // ★ 2026-12-05 修复「额度误报」：裸 429（无 error / 无已知额度码）不能断言
+      //   "额度已达上限"——429 也可能是频率限制、并发闸、上游繁忙。此前回复已成功
+      //   却弹出"额度耗尽"横幅，就是这条兜底误判。改为如实的中性文案。
+      return '请求有点频繁或服务繁忙，请稍后再试';
     }
     if (r.status === 502) return 'AI 服务调用失败，请检查配置或服务日志';
     if (r.status === 500) return '服务端错误，请稍后再试';
