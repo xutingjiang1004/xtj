@@ -19762,7 +19762,18 @@ function showChatMessages() {
     }
     var capacityFeatures=assistantFeatures();if(capacityFeatures&&capacityFeatures.createCapacity)capacityWidget=capacityFeatures.createCapacity(capacity,{current:featureCurrent,configuredWindowTokens:contextWindowTokens,onWindowChange:function(value){try{localStorage.setItem('xtj_ai_context_window_'+S.selectedModel+'__'+aiStorageScopeName(),String(value));}catch(_){}updateCapacity();}});
     S._contextCapacity=capacityWidget;S._contextManaged=!!capacityWidget;S._contextWindowTokens=contextWindowTokens;S._contextMemoryResolver=contextMemory;
-    input.addEventListener('input',function(){cancelAutonomousTimers();updateCapacity();});S._updateContextCapacity=updateCapacity;updateCapacity();
+    // 2026-12-07 小猫 AI P1-3：每次按键同步遍历最多 256 条历史算容量并强排 →
+    // 容量更新防抖 200ms，并合并进单帧 rAF；焦点/发送等关键路径仍走同步 updateCapacity。
+    var capacityTimer=0,capacityFrame=0;
+    function scheduleCapacity(){
+      if(capacityTimer)clearTimeout(capacityTimer);
+      capacityTimer=setTimeout(function(){
+        capacityTimer=0;
+        if(capacityFrame)return;
+        capacityFrame=requestAnimationFrame(function(){capacityFrame=0;if(featureCurrent())updateCapacity();});
+      },200);
+    }
+    input.addEventListener('input',function(){cancelAutonomousTimers();scheduleCapacity();});S._updateContextCapacity=updateCapacity;updateCapacity();
     // ★ D-M3：粘贴超长时给一次提示（不要静默截断无提示）。maxlength 会拦住
     //   超出部分但浏览器不提示；只在「粘贴前未满、粘贴后已满」的跨越时提示一次。
     input.addEventListener('paste', function() {

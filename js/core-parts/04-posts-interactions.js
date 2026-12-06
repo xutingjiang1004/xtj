@@ -424,14 +424,28 @@
                     if (existing.node && existing.node.parentNode) existing.node.remove();
                 }
 
+                // 一次性把红心、按钮、容器的几何读完再写样式，避免强制同步重排。
+                var heart = btn.querySelector('.post-like-icon') || btn;
+                var heartRect = heart.getBoundingClientRect();
                 var buttonRect = btn.getBoundingClientRect();
                 var layerRect = layer.getBoundingClientRect();
+                var centerX = heartRect.width ? heartRect.left + heartRect.width / 2 : buttonRect.left + buttonRect.width / 2;
+                var centerY = heartRect.height ? heartRect.top + heartRect.height / 2 : buttonRect.top + buttonRect.height / 2;
+                // 红心内部弹簧：1 → 0.84 → 1.24 → 0.96 → 1，只动 transform。
+                if (typeof heart.animate === 'function') {
+                    var spring = heart.animate([
+                        { transform: 'scale(1)' }, { transform: 'scale(0.84)', offset: .18 },
+                        { transform: 'scale(1.24)', offset: .48 }, { transform: 'scale(0.96)', offset: .74 },
+                        { transform: 'scale(1)' }
+                    ], { duration: 380, easing: 'cubic-bezier(.2,.7,.2,1)' });
+                    spring.finished.then(function() { spring.cancel(); }, function() {});
+                }
                 var blossom = document.createElement('span');
                 var gradientId = 'xtj-like-blossom-gradient-' + (++likeBlossomSequence);
                 blossom.className = 'like-blossom';
                 blossom.setAttribute('aria-hidden', 'true');
-                blossom.style.left = (buttonRect.left - layerRect.left + buttonRect.width / 2) + 'px';
-                blossom.style.top = (buttonRect.top - layerRect.top + buttonRect.height / 2) + 'px';
+                blossom.style.left = (centerX - layerRect.left) + 'px';
+                blossom.style.top = (centerY - layerRect.top) + 'px';
                 blossom.innerHTML = '<svg viewBox="0 0 100 100" focusable="false"><defs><linearGradient id="' + gradientId + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe8f0"/><stop offset=".62" stop-color="#ffb4c8"/><stop offset="1" stop-color="#ff91ad"/></linearGradient></defs><g transform="translate(50 50)"><g transform="rotate(0)"><path d="M0 3 C-13 -2 -19 -16 -13 -28 C-9 -37 -2 -39 0 -31 C2 -39 9 -37 13 -28 C19 -16 13 -2 0 3Z" fill="url(#' + gradientId + ')"/></g><g transform="rotate(72)"><path d="M0 3 C-13 -2 -19 -16 -13 -28 C-9 -37 -2 -39 0 -31 C2 -39 9 -37 13 -28 C19 -16 13 -2 0 3Z" fill="url(#' + gradientId + ')"/></g><g transform="rotate(144)"><path d="M0 3 C-13 -2 -19 -16 -13 -28 C-9 -37 -2 -39 0 -31 C2 -39 9 -37 13 -28 C19 -16 13 -2 0 3Z" fill="url(#' + gradientId + ')"/></g><g transform="rotate(216)"><path d="M0 3 C-13 -2 -19 -16 -13 -28 C-9 -37 -2 -39 0 -31 C2 -39 9 -37 13 -28 C19 -16 13 -2 0 3Z" fill="url(#' + gradientId + ')"/></g><g transform="rotate(288)"><path d="M0 3 C-13 -2 -19 -16 -13 -28 C-9 -37 -2 -39 0 -31 C2 -39 9 -37 13 -28 C19 -16 13 -2 0 3Z" fill="url(#' + gradientId + ')"/></g><circle cx="0" cy="0" r="7.5" fill="#ffd96b"/><circle cx="-2" cy="-1" r="2.2" fill="#fff2ad"/></g></svg>';
                 btn.classList.add('like-bloom-origin');
                 layer.appendChild(blossom);
@@ -645,11 +659,64 @@
                 function closeMentionDropdown() {
                     inp.setAttribute('aria-expanded', 'false');
                     inp.removeAttribute('aria-activedescendant');
+                    unbindMentionReposition();
                     if (mentionDropdown && mentionDropdown.parentNode) {
                         mentionDropdown.parentNode.removeChild(mentionDropdown);
                     }
                     mentionDropdown = null;
                     mentionActiveIndex = 0;
+                }
+                // 2026-12-07 P2-4：浮层是 position:fixed，创建后不会跟随输入框。
+                // 软键盘弹出（visualViewport resize/scroll）或页面/面板滚动时按帧重定位；
+                // 输入框被销毁或不可见时直接收起，避免留下悬空浮层。
+                var mentionReposition = null, mentionPlaceFrame = 0;
+                function placeMentionDropdown() {
+                    if (!mentionDropdown || !mentionDropdown.isConnected) return;
+                    if (!inp || !inp.isConnected) { closeMentionDropdown(); return; }
+                    var rect = inp.getBoundingClientRect();
+                    if (!rect.width && !rect.height) { closeMentionDropdown(); return; }
+                    var vpH = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 600;
+                    var vpTop = (window.visualViewport && window.visualViewport.offsetTop) || 0;
+                    var vpW = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 360;
+                    mentionDropdown.style.left = Math.max(8, Math.min(rect.left, vpW - Math.max(rect.width, 180) - 8)) + 'px';
+                    mentionDropdown.style.minWidth = Math.min(rect.width, vpW - 16) + 'px';
+                    var below = rect.bottom + 4;
+                    mentionDropdown.style.top = below + 'px';
+                    var ddRect = mentionDropdown.getBoundingClientRect();
+                    var above = rect.top - ddRect.height - 4;
+                    if (ddRect.height > 0 && below + ddRect.height > vpTop + vpH - 8 && above >= vpTop + 8) {
+                        mentionDropdown.style.top = above + 'px';
+                    }
+                }
+                function bindMentionReposition() {
+                    if (mentionReposition) return;
+                    mentionReposition = function() {
+                        if (mentionPlaceFrame) return;
+                        mentionPlaceFrame = (window.requestAnimationFrame || setTimeout)(function() {
+                            mentionPlaceFrame = 0;
+                            placeMentionDropdown();
+                        }, 16);
+                    };
+                    window.addEventListener('scroll', mentionReposition, { passive: true, capture: true });
+                    window.addEventListener('resize', mentionReposition, { passive: true });
+                    if (window.visualViewport) {
+                        window.visualViewport.addEventListener('resize', mentionReposition);
+                        window.visualViewport.addEventListener('scroll', mentionReposition);
+                    }
+                }
+                function unbindMentionReposition() {
+                    if (mentionPlaceFrame) {
+                        try { (window.cancelAnimationFrame || clearTimeout)(mentionPlaceFrame); } catch (_) {}
+                        mentionPlaceFrame = 0;
+                    }
+                    if (!mentionReposition) return;
+                    window.removeEventListener('scroll', mentionReposition, true);
+                    window.removeEventListener('resize', mentionReposition);
+                    if (window.visualViewport) {
+                        window.visualViewport.removeEventListener('resize', mentionReposition);
+                        window.visualViewport.removeEventListener('scroll', mentionReposition);
+                    }
+                    mentionReposition = null;
                 }
                 function insertMentionAtCursor(inp, mentionText) {
                     var start = inp.selectionStart || 0;
@@ -709,21 +776,13 @@
                         '<span class="mention-desc">犀利毒舌回复</span>' +
                         '</div>';
                     mentionActiveIndex = 0;
-                    // 定位在输入框下方；若超出可视视口（含软键盘高度）则翻转到输入框上方
-                    var rect = inp.getBoundingClientRect();
-                    var vpH = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 600;
-                    var vpTop = (window.visualViewport && window.visualViewport.offsetTop) || 0;
-                    var vpW = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 360;
                     mentionDropdown.style.position = 'fixed';
-                    mentionDropdown.style.left = Math.max(8, Math.min(rect.left, vpW - Math.max(rect.width, 180) - 8)) + 'px';
-                    mentionDropdown.style.top = (rect.bottom + 4) + 'px';
-                    mentionDropdown.style.minWidth = Math.min(rect.width, vpW - 16) + 'px';
                     mentionDropdown.style.zIndex = '99999';
                     document.body.appendChild(mentionDropdown);
-                    var ddRect = mentionDropdown.getBoundingClientRect();
-                    if (ddRect.height > 0 && rect.bottom + 4 + ddRect.height > vpTop + vpH - 8 && rect.top - ddRect.height - 4 >= vpTop + 8) {
-                        mentionDropdown.style.top = (rect.top - ddRect.height - 4) + 'px';
-                    }
+                    // 定位在输入框下方；若超出可视视口（含软键盘高度）则翻转到输入框上方；
+                    // 之后软键盘 / 滚动变化时按帧重定位。
+                    placeMentionDropdown();
+                    bindMentionReposition();
                     // 点击选中
                     mentionDropdown.addEventListener('click', function(e) {
                         var item = e.target.closest('.mention-item');
@@ -1167,7 +1226,9 @@
                 if (firstConfirmation) adjustKnownPostTotal(-1);
             }
             function finishDeletedPostElement(el) {
+                var finishFlip = typeof captureFeedFlip === 'function' ? captureFeedFlip() : null;
                 try { if (el && el.parentNode) el.remove(); } catch (e) {}
+                if (finishFlip) finishFlip(el);
                 noteFeedEmptyAfterRemoval();
             }
             function noteFeedEmptyAfterRemoval() {
@@ -1698,9 +1759,10 @@
                         prior.abort();
                     }
                     // The page's own transition on the window would run on top of the morph (and move the box while it is measured).
+                    // 2026-12-07：先读后写——原来先写 transition:none 再 getBoundingClientRect，每帧都强制一次同步布局。
+                    var layout = box.getBoundingClientRect();
                     var priorTransition = box.style.transition;
                     box.style.transition = 'none';
-                    var layout = box.getBoundingClientRect();
                     if (layout.width < 8 || layout.height < 8) { box.style.transition = priorTransition; return null; }
                     var rect = o.rect;
                     var sx = Math.max(.02, rect.width / layout.width), sy = Math.max(.02, rect.height / layout.height);
@@ -1721,7 +1783,7 @@
                     var boxStyle = getComputedStyle(box);
                     try {
                         // 遮罩：和窗口同色的一层，先盖住内容再淡出（打开）/ 先盖上再缩回（关闭）。
-                        var coverColor = solid(boxStyle.backgroundColor), cover = null;
+                        var coverColor = solid(boxStyle.backgroundColor), cover = null, coverAnim = null;
                         if (coverColor && o.cover !== false) {
                             if (boxStyle.position === 'static') box.style.position = 'relative';
                             cover = document.createElement('div');
@@ -1756,7 +1818,7 @@
                             var same = target && target.width > 8 && target.height > 8 && Math.abs(Math.log((s.width / s.height) / (target.width / target.height))) < .22;
                             var gr = same ? target : s;
                             var layoutRadius = same && hero.targetRadius != null ? hero.targetRadius : (hero.radius || 0);
-                            ghost.style.cssText = 'position:fixed;left:' + gr.left + 'px;top:' + gr.top + 'px;width:' + gr.width + 'px;height:' + gr.height + 'px;margin:0;padding:0;max-width:none;max-height:none;pointer-events:none;z-index:2147483001;transform-origin:0 0;will-change:transform,opacity;object-fit:' + (hero.fit || 'cover') + ';border-radius:' + layoutRadius + 'px';
+                            ghost.style.cssText = 'position:fixed;left:' + gr.left + 'px;top:' + gr.top + 'px;width:' + gr.width + 'px;height:' + gr.height + 'px;margin:0;padding:0;max-width:none;max-height:none;pointer-events:none;z-index:2147483001;transform-origin:0 0;will-change:transform,opacity;object-fit:' + (hero.fit || 'cover') + ';border-radius:' + layoutRadius + 'px;clip-path:inset(0 round ' + layoutRadius + 'px)';
                             document.body.appendChild(ghost); nodes.push(ghost);
                             if (same) {
                                 flight = true;
@@ -1789,7 +1851,7 @@
                         // 关闭时不能再把白色遮盖层从透明「淡入」：那会在动画中段重新画出
                         // 一张不透明白卡片（iOS 上就是用户看到的白闪）。关闭一开始内容就被
                         // 同色层盖稳，之后只让整张卡收缩、淡出；遮盖层自身不再增亮。
-                        if (cover) add(cover, open ? [{ opacity: 1 }, { opacity: 1, offset: .14 }, { opacity: 0, offset: .62 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 1 }], { duration: D, easing: 'linear' });
+                        if (cover) coverAnim = add(cover, open ? [{ opacity: 1 }, { opacity: 1, offset: .14 }, { opacity: 0, offset: .62 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 1 }], { duration: D, easing: 'linear' });
                         // ★ 2026-11-02：关闭时遮罩原来也用 ease-out（开头最快），结果整页在
                         //   卡片还没缩下去时就已经变亮，看起来就是「白闪一下」。
                         //   关闭改成 ease-in（先按住、后面才散），并且跑满整个时长，
@@ -1798,7 +1860,9 @@
                         if (ghost) {
                             if (flight) {
                                 add(ghost, open ? [{ transform: handle.ghostFar }, { transform: 'none' }] : [{ transform: 'none' }, { transform: handle.ghostFar }], { duration: D, easing: EASE });
-                                if (ghostRadius) add(ghost, open ? [{ borderRadius: ghostRadius.far + 'px' }, { borderRadius: ghostRadius.near + 'px' }] : [{ borderRadius: ghostRadius.near + 'px' }, { borderRadius: ghostRadius.far + 'px' }], { duration: D, easing: EASE });
+                                // 圆角走 clip-path（合成器属性），不再动画 borderRadius 触发主线程重绘；
+                                // 静态 border-radius 保留作无 clip-path 环境的兜底。
+                                if (ghostRadius) add(ghost, open ? [{ clipPath: 'inset(0 round ' + ghostRadius.far + 'px)' }, { clipPath: 'inset(0 round ' + ghostRadius.near + 'px)' }] : [{ clipPath: 'inset(0 round ' + ghostRadius.near + 'px)' }, { clipPath: 'inset(0 round ' + ghostRadius.far + 'px)' }], { duration: D, easing: EASE });
                             }
                             else add(ghost, open ? [{ opacity: 1 }, { opacity: 1, offset: .12 }, { opacity: 0, offset: .55 }, { opacity: 0 }] : [{ opacity: 0 }, { opacity: 0, offset: .5 }, { opacity: 1 }], { duration: D, easing: 'linear' });
                         }
@@ -1876,6 +1940,16 @@
                         handle.kind = 'close-reversing';
                         clearTimeout(endTimer);
                         o.hide = next.hide; o.after = next.after;
+                        // 开场盖板的 opacity 关键帧是 1→0，直接 reverse 会在回退时重新盖上一层纯色，
+                        // 手机上就是「反向瞬间闪纯色」。改成一条恒 0 的 opacity 轨道，只反向其余合成动画。
+                        if (cover && coverAnim) {
+                            try { coverAnim.cancel(); } catch (_) {}
+                            var ci = anims.indexOf(coverAnim);
+                            if (ci >= 0) anims.splice(ci, 1);
+                            cover.style.opacity = '0';
+                            var flatCover = add(cover, [{ opacity: 0 }, { opacity: 0 }], { duration: D, easing: 'linear' });
+                            flatCover.__xtjOrigin = true;
+                        }
                         anims.forEach(function(a) { try { a.reverse(); } catch (_) {} });
                         move.onfinish = function() { finishClose(); };
                         endTimer = setTimeout(finishClose, D + 260);
@@ -1946,7 +2020,7 @@
                     var result = baseOpen.apply(this, arguments);
                     if (ANIMATED[id]) origins[id] = from ? spec : null;
                     if (from && !wasActive && box && el) {
-                        void el.offsetWidth;
+                        // 不再 void el.offsetWidth：它与 run() 里的读取合成一次，避免开场强制同步布局。
                         var releaseFocusHold = function() {
                             if (!holdsFocus) return; holdsFocus = false;
                             requestAnimationFrame(function() { setTimeout(function() { window.__xtjMorphLanding = false; if (window.__xtjSyncFocusSurfaces) { try { window.__xtjSyncFocusSurfaces(); } catch (_) {} } }, 0); });
@@ -3117,7 +3191,7 @@
                 return (caption ? linkifyPostText(caption) : '') + musicCardHtml(link);
             }
             var musicCards = (function() {
-                var KEY = 'xtj_music_cards_v1', TTL = 7 * 86400000, memory = Object.create(null), pending = Object.create(null), audio = null, playing = null;
+                var KEY = 'xtj_music_cards_v1', TTL = 7 * 86400000, memory = Object.create(null), pending = Object.create(null), audio = null, playing = null, progressHandler = null, stateHandler = null;
                 try { var saved = JSON.parse(localStorage.getItem(KEY) || '{}'); Object.keys(saved).forEach(function(url) { if (saved[url] && Date.now() - saved[url].at < TTL) memory[url] = saved[url].card; }); } catch (_) {}
                 function persist() {
                     try {
@@ -3156,6 +3230,32 @@
                     });
                     return pending[url] = task;
                 }
+                // 30s 试听：图标是居中矢量 SVG；进度环由 12 个 transform/opacity 刻度组成，
+                // 底条用 scaleX。全程只动合成属性，不写布局属性。
+                function musicTicksHtml() {
+                    var out = '';
+                    for (var i = 0; i < 12; i++) out += '<i style="transform:rotate(' + (i * 30) + 'deg) translateY(-20px)"></i>';
+                    return '<span class="xtj-music-ticks" aria-hidden="true">' + out + '</span>';
+                }
+                function setPlayUi(button, on, buffering) {
+                    if (!button) return;
+                    button.classList.toggle('on', !!on);
+                    button.classList.toggle('is-buffering', !!buffering);
+                    button.setAttribute('aria-label', on ? '暂停试听' : '试听 30 秒');
+                }
+                function resetPreviewProgress(button, bar) {
+                    if (bar && bar.firstElementChild) bar.firstElementChild.style.transform = 'scaleX(0)';
+                    if (button) Array.prototype.forEach.call(button.querySelectorAll('.xtj-music-ticks i'), function(tick) { tick.style.opacity = ''; });
+                }
+                function renderPreviewProgress(button, bar) {
+                    if (!audio || !isFinite(audio.duration) || audio.duration <= 0) return;
+                    var limit = Math.min(30, audio.duration);
+                    var ratio = Math.max(0, Math.min(1, (audio.currentTime || 0) / limit));
+                    if (bar && bar.firstElementChild) bar.firstElementChild.style.transform = 'scaleX(' + ratio.toFixed(3) + ')';
+                    if (!button) return;
+                    var ticks = button.querySelectorAll('.xtj-music-ticks i'), active = Math.round(ratio * ticks.length);
+                    for (var i = 0; i < ticks.length; i++) ticks[i].style.opacity = i < active ? '1' : '';
+                }
                 function fill(el, card) {
                     if (!el || !el.isConnected) return;
                     if (!card) {
@@ -3171,19 +3271,44 @@
                     el.querySelector('.xtj-music-sub').textContent = [card.artist, card.platformName].filter(Boolean).join(' · ');
                     if (/^https:\/\//.test(card.previewUrl || '') && !el.querySelector('.xtj-music-play')) {
                         var play = document.createElement('button');
-                        play.type = 'button'; play.className = 'xtj-music-play'; play.setAttribute('aria-label', '试听 30 秒'); play.textContent = '▶';
+                        play.type = 'button'; play.className = 'xtj-music-play'; play.setAttribute('aria-label', '试听 30 秒');
+                        play.innerHTML = '<svg class="xtj-music-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+                            '<path class="xtj-music-glyph-play" d="M8.5 5.8v12.4L19 12z"/>' +
+                            '<path class="xtj-music-glyph-pause" d="M7.5 5.8h3.2v12.4H7.5zm5.8 0h3.2v12.4h-3.2z"/></svg>' + musicTicksHtml();
+                        var bar = document.createElement('span');
+                        bar.className = 'xtj-music-progress'; bar.setAttribute('aria-hidden', 'true'); bar.innerHTML = '<i></i>';
                         play.addEventListener('click', function(event) {
                             event.preventDefault(); event.stopPropagation();
                             if (playing === play) { audio.pause(); return; }
                             if (!audio) audio = new Audio();
                             audio.onended = audio.onpause = null;
-                            if (playing) { playing.textContent = '▶'; playing.classList.remove('on'); }
-                            audio.src = card.previewUrl; playing = play; play.textContent = '❚❚'; play.classList.add('on');
-                            var currentPlay = play;
-                            audio.onended = audio.onpause = function() { if (playing === currentPlay) { currentPlay.textContent = '▶'; currentPlay.classList.remove('on'); playing = null; } };
-                            audio.play().catch(function() { if (playing === currentPlay) { currentPlay.textContent = '▶'; currentPlay.classList.remove('on'); playing = null; } });
+                            if (progressHandler) { audio.removeEventListener('timeupdate', progressHandler); progressHandler = null; }
+                            if (stateHandler) { audio.removeEventListener('playing', stateHandler); audio.removeEventListener('waiting', stateHandler); stateHandler = null; }
+                            if (playing) { setPlayUi(playing, false, false); resetPreviewProgress(playing, playing.parentNode && playing.parentNode.querySelector('.xtj-music-progress')); }
+                            audio.src = card.previewUrl; playing = play; setPlayUi(play, true, true);
+                            var currentPlay = play, currentBar = bar;
+                            progressHandler = function() { if (playing === currentPlay) renderPreviewProgress(currentPlay, currentBar); };
+                            stateHandler = function(ev) { if (playing === currentPlay) setPlayUi(currentPlay, true, ev && ev.type === 'waiting'); };
+                            audio.addEventListener('timeupdate', progressHandler);
+                            audio.addEventListener('playing', stateHandler);
+                            audio.addEventListener('waiting', stateHandler);
+                            var releaseAudioHandlers = function() {
+                                if (progressHandler) { audio.removeEventListener('timeupdate', progressHandler); progressHandler = null; }
+                                if (stateHandler) { audio.removeEventListener('playing', stateHandler); audio.removeEventListener('waiting', stateHandler); stateHandler = null; }
+                            };
+                            audio.onended = audio.onpause = function() {
+                                if (playing !== currentPlay) return;
+                                releaseAudioHandlers();
+                                setPlayUi(currentPlay, false, false); resetPreviewProgress(currentPlay, currentBar); playing = null;
+                            };
+                            audio.play().catch(function() {
+                                if (playing !== currentPlay) return;
+                                releaseAudioHandlers();
+                                setPlayUi(currentPlay, false, false); resetPreviewProgress(currentPlay, currentBar); playing = null;
+                            });
                         });
                         el.appendChild(play);
+                        el.appendChild(bar);
                     }
                 }
                 function scan(root) {
@@ -3193,12 +3318,24 @@
                         resolve(url).then(function(card) { el.removeAttribute('data-music-busy'); fill(el, card); });
                     });
                 }
-                var timer = 0;
-                // E-M5: 卡片被 feed 重建移除后，试听音频会继续播。Mutation 回调里先检查
-                // 正在试听的按钮是否还在文档里，不在就暂停（onpause 会复位按钮状态）。
-                // 全局监听保留：音乐卡片分布在列表、详情、作者动态三处，缩到 #feed
-                // 会漏掉详情页的卡片解析；扫描本身只针对待解析卡片，已复核无风暴。
-                if (typeof MutationObserver === 'function') new MutationObserver(function() { clearTimeout(timer); timer = setTimeout(function() { if (playing && !playing.isConnected && audio) audio.pause(); scan(document); }, 80); }).observe(document.body, { childList: true, subtree: true });
+                // E-M5: 卡片被移除后试听音频要停；同时只监听确实会挂卡片的三个宿主，
+                // 不再监听整个 body 的 childList。多次 mutation 由一帧 rAF 合并。
+                if (typeof MutationObserver === 'function') {
+                    var scanFrame = 0;
+                    var scheduleScan = function() {
+                        if (scanFrame) return;
+                        scanFrame = (window.requestAnimationFrame || setTimeout)(function() {
+                            scanFrame = 0;
+                            if (playing && !playing.isConnected && audio) audio.pause();
+                            scan(document);
+                        }, 16);
+                    };
+                    var musicObserver = new MutationObserver(scheduleScan);
+                    var musicRoots = ['#feed', '#postDetailBody', '#authorPostsList']
+                        .map(function(sel) { return document.querySelector(sel); }).filter(Boolean);
+                    musicRoots.forEach(function(root) { musicObserver.observe(root, { childList: true, subtree: true }); });
+                    if (!musicRoots.length && document.body) musicObserver.observe(document.body, { childList: true, subtree: true });
+                }
                 return { scan: scan, resolve: resolve };
             })();
             window.xtjMusicCards = musicCards;
@@ -3715,17 +3852,37 @@
                 var normalized = normalizePostForRender(post);
                 // 浏览、点赞两个数字可点开统计面板；整行仍是一个 flex 子项，文字内容与原来逐字相同。
                 return '<span class="post-stats-line">' +
-                    '<button type="button" class="post-stat-link" data-stat-kind="views" aria-haspopup="dialog" aria-label="查看浏览用户">浏览 ' + (normalized.views || 0) + '</button>' +
-                    ' | <button type="button" class="post-stat-link" data-stat-kind="likes" aria-haspopup="dialog" aria-label="查看点赞用户">点赞 ' + (likeCount || 0) + '</button>' +
+                    '<button type="button" class="post-stat-link" data-stat-kind="views" aria-haspopup="dialog" aria-label="查看浏览用户">浏览 <span class="post-stat-num">' + (normalized.views || 0) + '</span></button>' +
+                    ' | <button type="button" class="post-stat-link" data-stat-kind="likes" aria-haspopup="dialog" aria-label="查看点赞用户">点赞 <span class="post-stat-num">' + (likeCount || 0) + '</span></button>' +
                     ' | 评论 ' + (commentCount || 0) + '</span>';
             }
 
             // 局部改数字：整段 textContent 回写会把可点的浏览／点赞按钮冲成纯文字。
+            function statMotionAllowed() {
+                return !(document.documentElement.getAttribute('data-xtj-motion') === 'off' ||
+                    (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
+            }
+            function rollStatNumber(num) {
+                if (!num || !statMotionAllowed() || typeof num.animate !== 'function') return;
+                var anim = num.animate([{ opacity: .35, transform: 'translate3d(0,4px,0)' }, { opacity: 1, transform: 'none' }],
+                    { duration: 220, easing: 'cubic-bezier(.2,.7,.2,1)' });
+                anim.finished.then(function() { anim.cancel(); }, function() {});
+            }
             function setPostStatCount(statsEl, kind, count) {
                 if (!statsEl || !statsEl.querySelector) return false;
                 var link = statsEl.querySelector('.post-stat-link[data-stat-kind="' + kind + '"]');
                 if (!link) return false;
-                link.textContent = (kind === 'views' ? '浏览 ' : '点赞 ') + count;
+                var num = link.querySelector('.post-stat-num');
+                if (!num) {
+                    num = document.createElement('span'); num.className = 'post-stat-num';
+                    while (link.firstChild) link.removeChild(link.firstChild);
+                    link.appendChild(document.createTextNode(kind === 'views' ? '浏览 ' : '点赞 '));
+                    link.appendChild(num);
+                }
+                if (num.textContent !== String(count)) {
+                    num.textContent = String(count);
+                    rollStatNumber(num);
+                }
                 return true;
             }
 
@@ -3753,6 +3910,9 @@
 
             var activePostToolsMenu = null;
             var closingPostToolsMenus = new Set();
+            // 2026-12-07 P2-4：记录最近一次 pointerdown 的指针类型与「本次打开要不要把焦点移进菜单」。
+            // 走 window 属性而不是闭包变量：下面的点击委托会被单独切片注入到测试页里执行，
+            // 引用切片外的闭包变量会直接 ReferenceError。
             function removePostToolsMenu(entry) {
                 closingPostToolsMenus.delete(entry);
                 if (entry.animation) { entry.animation.cancel(); entry.animation = null; }
@@ -3816,10 +3976,15 @@
                 closingPostToolsMenus.delete(entry);
                 trigger.setAttribute('aria-expanded', 'true'); activePostToolsMenu = entry;
                 animatePostToolsMenu(entry, true, fresh);
-                var firstToolItem = menu.querySelector('[role="menuitem"]');
-                if (firstToolItem && typeof firstToolItem.focus === 'function') {
-                    try { firstToolItem.focus(); } catch (_) {}
+                // 触摸/手写笔打开时不抢焦点（焦点留在「•••」按钮上，避免多余的焦点环与滚动跳动）；
+                // 键盘与鼠标仍聚焦第一项。方向键导航是 document 级监听，焦点不在菜单里也能用。
+                if (window.__xtjPostToolsFocusFirst !== false) {
+                    var firstToolItem = menu.querySelector('[role="menuitem"]');
+                    if (firstToolItem && typeof firstToolItem.focus === 'function') {
+                        try { firstToolItem.focus(); } catch (_) {}
+                    }
                 }
+                window.__xtjPostToolsFocusFirst = true;
             }
 
             function openPostToolsMenu(trigger) {
@@ -3871,6 +4036,7 @@
             document.addEventListener('scroll', closePostToolsMenu, { capture: true, passive: true });
             // Capture outside taps/clicks before inline onclick handlers (e.g. avatar stopPropagation -> openUserProfile) swallow bubbling.
             function handlePostToolsOutsideInteraction(e) {
+                if (e.type === 'pointerdown' && e.pointerType) window.__xtjPostToolsPointerType = e.pointerType;
                 if (!activePostToolsMenu) return;
                 var t = e && e.target;
                 if (t && (t.id === 'xtj-ios-haptic-switch' || t.id === 'xtj-ios-haptic-label')) return;
@@ -4209,7 +4375,7 @@
                     // start when the image scheduler brings them into view.
                     var source = window.xtjPostImageScheduling && !displayUrl.startsWith('blob:') ? 'data-post-src' : 'src';
                     return '<button type="button" class="post-media-cell" aria-label="查看第' + (index + 1) + '张图片，共' + items.length + '张" style="--post-image-ratio:' + ratio + ';' + singleSize + '" onclick="if(this.classList.contains(\'post-image-failed\'))retryPostImage(this);else openImageViewer(\'' + safeJsStr(url) + '\', this.querySelector(\'img\'))">' +
-                        '<img ' + attrs + dims + ' style="aspect-ratio:' + ratio + '" ' + source + '="' + escapeHtml(displayUrl) + '" alt="帖子图片 ' + (index + 1) + '" loading="lazy" decoding="async" fetchpriority="auto" onload="syncPostImageRatio(this)" onerror="markPostImageFailed(this)">' +
+                        '<img ' + attrs + dims + ' data-xtj-reveal="pending" style="aspect-ratio:' + ratio + '" ' + source + '="' + escapeHtml(displayUrl) + '" alt="帖子图片 ' + (index + 1) + '" loading="lazy" decoding="async" fetchpriority="auto" onload="syncPostImageRatio(this)" onerror="markPostImageFailed(this)">' +
                         '<span class="post-media-error" role="status">图片未加载 · 点击重试</span>' +
                         (index === 8 && items.length > visible.length ? '<span class="post-media-overflow">+' + (items.length - visible.length) + '</span>' : '') + '</button>';
                 }).join('') + '</div>';
@@ -4260,6 +4426,35 @@
                 cell.style.setProperty('--post-single-max-width', (sizeRatio * 520) + 'px');
                 cell.style.setProperty('--post-single-viewport-width', (sizeRatio * 65) + 'vh');
             };
+
+            // P2-2：解码完成后 180ms 淡入，取代原来的硬闪；减动效直接显形。
+            (function bindPostImageSoftReveal() {
+                // 这段代码落在若干测试的源码切片里，切片在无 DOM 的 vm 中求值：没有 document 就直接跳过。
+                if (typeof document === 'undefined' || !document.addEventListener) return;
+                if (window.__xtjPostSoftRevealBound) return;
+                window.__xtjPostSoftRevealBound = true;
+                function reveal(img) {
+                    if (!img || !img.isConnected || img.getAttribute('data-xtj-reveal') !== 'pending') return;
+                    var reduce = document.documentElement.getAttribute('data-xtj-motion') === 'off' ||
+                        (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+                    img.removeAttribute('data-xtj-reveal');
+                    if (reduce || typeof img.animate !== 'function') return;
+                    var anim = img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+                    anim.finished.then(function() { anim.cancel(); }, function() {});
+                }
+                function maybeReveal(img) {
+                    if (!img || img.tagName !== 'IMG' || !img.closest('.post-media-cell')) return;
+                    if (img.decode && img.complete) img.decode().then(function() { reveal(img); }, function() { reveal(img); });
+                    else if (img.complete) reveal(img);
+                }
+                document.addEventListener('load', function(e) { maybeReveal(e.target); }, true);
+                document.addEventListener('DOMContentLoaded', function() {
+                    document.querySelectorAll('.post-media-cell img[data-xtj-reveal="pending"]').forEach(maybeReveal);
+                }, { once: true });
+                if (document.readyState !== 'loading') {
+                    document.querySelectorAll('.post-media-cell img[data-xtj-reveal="pending"]').forEach(maybeReveal);
+                }
+            })();
 
             var expandedPostComments = new Set(), expandedCommentsOwner = currentUser;
             function canOpenFeedPostDetail(post) {
@@ -4569,6 +4764,104 @@
             //   若目标卡片不在 DOM 中（尚未加载到 / 被筛选掉 / 被 DOM 回收），
             //   安全回退到原有全量刷新路径，保证行为不退化。
             //   ⚠️ 不触碰 dock bar / dock capsule / 动画相关逻辑。
+            // 2026-12-07 帖子板块 P1-3：列表重排/删除/新评论的补位动画。
+            // 只动 transform/opacity；减动效时全部退化为直接落位。
+            function postMotionAllowed() {
+                return !(document.documentElement.getAttribute('data-xtj-motion') === 'off' ||
+                    (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
+            }
+            function setActionButtonText(btn, text) {
+                if (!btn) return;
+                if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') {
+                    window.XTJHaptics.setButtonText(btn, text);
+                    return;
+                }
+                while (btn.firstChild) btn.removeChild(btn.firstChild);
+                btn.appendChild(document.createTextNode(String(text)));
+            }
+            function collectCommentIds(root) {
+                var ids = new Set();
+                if (root) Array.prototype.forEach.call(root.querySelectorAll('.comment-item[data-comment-id]'), function(n) {
+                    ids.add(String(n.getAttribute('data-comment-id')));
+                });
+                return ids;
+            }
+            function animateCommentEntrance(root, oldIds) {
+                if (!root || !oldIds || !postMotionAllowed()) return;
+                Array.prototype.forEach.call(root.querySelectorAll('.comment-item[data-comment-id]'), function(node) {
+                    if (oldIds.has(String(node.getAttribute('data-comment-id'))) || typeof node.animate !== 'function') return;
+                    var anim = node.animate([{ opacity: 0, transform: 'translate3d(0,6px,0)' }, { opacity: 1, transform: 'none' }],
+                        { duration: 220, easing: 'cubic-bezier(.2,.7,.2,1)' });
+                    anim.finished.then(function() { anim.cancel(); }, function() {});
+                });
+            }
+            // 先把变化前的位置读齐，调用方改完 DOM 再执行返回的 finish() 做 FLIP。
+            function captureFeedFlip() {
+                var feed = document.getElementById('feed');
+                if (!feed || !postMotionAllowed()) return null;
+                var items = Array.prototype.filter.call(feed.children, function(n) {
+                    return n.classList && n.classList.contains('post-feed-item');
+                }).map(function(el) {
+                    if (el.__xtjFlipAnim) { try { el.__xtjFlipAnim.cancel(); } catch (_) {} el.__xtjFlipAnim = null; }
+                    return { el: el, rect: el.getBoundingClientRect() };
+                });
+                if (!items.length) return null;
+                return function(exclude) {
+                    items.forEach(function(item) {
+                        if (!item.el.isConnected || item.el === exclude || typeof item.el.animate !== 'function') return;
+                        var now = item.el.getBoundingClientRect();
+                        var dx = item.rect.left - now.left, dy = item.rect.top - now.top;
+                        if (Math.abs(dx) < .5 && Math.abs(dy) < .5) return;
+                        var anim = item.el.animate([
+                            { transform: 'translate3d(' + dx.toFixed(2) + 'px,' + dy.toFixed(2) + 'px,0)' },
+                            { transform: 'translate3d(0,0,0)' }
+                        ], { duration: 280, easing: 'cubic-bezier(.2,.7,.2,1)' });
+                        item.el.__xtjFlipAnim = anim;
+                        anim.finished.then(function() {
+                            if (item.el.__xtjFlipAnim === anim) item.el.__xtjFlipAnim = null;
+                            anim.cancel();
+                        }, function() { if (item.el.__xtjFlipAnim === anim) item.el.__xtjFlipAnim = null; });
+                    });
+                };
+            }
+            function patchFeedCardPinState(post) {
+                var card = findBySafePostSelector(post.id);
+                if (!card) return;
+                var fresh = buildPostBadges(normalizePostForRender(post));
+                var badges = card.querySelector('.post-badge-stack');
+                if (badges && badges.innerHTML !== fresh) badges.innerHTML = fresh;
+                Array.prototype.forEach.call(card.querySelectorAll('.action-btn.pin'), function(btn) {
+                    btn.setAttribute('data-pinned', post.is_pinned ? 'true' : 'false');
+                    setActionButtonText(btn, post.is_pinned ? '取消置顶' : '置顶');
+                });
+            }
+            // 就地重排已有卡片（不销毁节点、不清空 innerHTML），失败时调用方回退整段渲染。
+            function reorderFeedCardsToState(affectedIds) {
+                var feed = document.getElementById('feed');
+                if (!feed) return false;
+                var cards = Array.prototype.filter.call(feed.children, function(n) {
+                    return n.classList && n.classList.contains('post-feed-item');
+                });
+                if (!cards.length) return false;
+                var byId = Object.create(null);
+                cards.forEach(function(c) { byId[String(c.getAttribute('data-post-id') || '')] = c; });
+                var visible = getFilteredPosts(feedAllPosts || [], feedAllComments || []);
+                var desired = [];
+                for (var i = 0; i < visible.length; i++) {
+                    var card = byId[String(visible[i].id)];
+                    if (!card) return false;
+                    desired.push({ card: card, post: visible[i] });
+                }
+                if (desired.length !== cards.length) return false;
+                var anchor = cards[cards.length - 1].nextSibling;
+                desired.slice().reverse().forEach(function(entry) { feed.insertBefore(entry.card, anchor); });
+                var changed = (affectedIds && affectedIds.length) ? affectedIds : visible.map(function(p) { return p.id; });
+                changed.forEach(function(id) {
+                    var post = (feedAllPosts || []).find(function(p) { return p && String(p.id) === String(id); });
+                    if (post) patchFeedCardPinState(post);
+                });
+                return true;
+            }
             function patchSinglePostCard(postId) {
                 try {
                     var feed = document.getElementById('feed');
@@ -4605,8 +4898,10 @@
                     var newComments = newNode.querySelector('.comments');
                     if (oldComments && newComments) {
                         var keptReply = detachReplyBox(oldComments);
+                        var oldCommentIds = collectCommentIds(oldComments);
                         oldComments.replaceWith(newComments);
                         reattachReplyBox(newComments, keptReply);
+                        animateCommentEntrance(newComments, oldCommentIds);
                     } else if (oldComments) {
                         oldComments.remove();
                     } else if (newComments) {
@@ -4829,7 +5124,7 @@
             window.__xtjSyncPostFilterUi = syncPostFilterUi;
             function placePostFilterPanel() {
                 var panel = document.getElementById('postFilterPanel'), btn = document.getElementById('filterToggleBtn');
-                if (!panel || !btn) return;
+                if (!panel || !btn || panel.style.display === 'none') return;
                 var r = btn.getBoundingClientRect(), vw = window.innerWidth, vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
                 var margin = 12, wide = vw >= 700, width = wide ? Math.min(420, vw - margin * 2) : vw - margin * 2;
                 var left = wide ? Math.max(margin, Math.min(vw - width - margin, r.right - width)) : margin;
@@ -4839,10 +5134,17 @@
                 panel.style.left = Math.round(left) + 'px'; panel.style.top = top + 'px'; panel.style.width = Math.round(width) + 'px';
                 panel.style.maxHeight = Math.max(220, Math.round(limit - top)) + 'px';
             }
-            var postFilterOutside = null;
+            var postFilterOutside = null, postFilterScroll = null, postFilterScrollFrame = 0;
             function closePostFilterPanel(immediate) {
                 var panel = document.getElementById("postFilterPanel"), btn = document.getElementById("filterToggleBtn");
-                if (postFilterOutside) { document.removeEventListener('pointerdown', postFilterOutside, true); document.removeEventListener('keydown', postFilterOutside, true); window.removeEventListener('resize', placePostFilterPanel); postFilterOutside = null; }
+                if (postFilterOutside) { document.removeEventListener('pointerdown', postFilterOutside, true); document.removeEventListener('keydown', postFilterOutside, true); postFilterOutside = null; }
+                if (postFilterScroll) {
+                    window.removeEventListener('scroll', postFilterScroll, true);
+                    if (window.visualViewport) window.visualViewport.removeEventListener('scroll', postFilterScroll);
+                    postFilterScroll = null;
+                }
+                window.removeEventListener('resize', placePostFilterPanel);
+                postFilterScrollFrame = 0;
                 if (btn) { btn.classList.remove("active"); btn.setAttribute("aria-expanded", "false"); }
                 if (!panel || panel.style.display === 'none') return;
                 var morph = window.xtjMorph, from = !immediate && morph && morph.motionOk() && btn ? morph.rectOfElement(btn) : null;
@@ -4869,12 +5171,26 @@
                 // ★ 2026-09-26（审计 P2-3）：原实现每次展开都 forceRefresh=true，
                 //   用户反复开合筛选面板就会反复打后端拉全量用户列表。这里改为
                 //   仅在缓存超过 TTL（3 分钟）或从未加载时才强制刷新。
-                var _pfAge = Date.now() - (window.__xtjPostFilterUsersLoadedAt || 0);
-                var _pfNeedForce = !window.__xtjPostFilterUsersLoadedAt || _pfAge > 3 * 60 * 1000;
-                loadPostFilterUsers(_pfNeedForce);
-                renderPostFilterUsers();
                 var from = morph && morph.motionOk() && btn ? morph.rectOfElement(btn) : null;
-                if (from) { void panel.offsetWidth; morph.open(panel, { rect: from }); }
+                if (from) morph.open(panel, { rect: from });
+                // 展开动画期间面板高度会随用户列表变化，中段变高很难看；用 xtjMorph.defer
+                // 把拉用户/渲染列表推到落地帧之后。rAF 两级等待 morph 把 playing 计数立起来。
+                var loadUsers = function() {
+                    if (!panel.isConnected || panel.style.display === 'none') return;
+                    var _pfAge = Date.now() - (window.__xtjPostFilterUsersLoadedAt || 0);
+                    var _pfNeedForce = !window.__xtjPostFilterUsersLoadedAt || _pfAge > 3 * 60 * 1000;
+                    loadPostFilterUsers(_pfNeedForce);
+                    renderPostFilterUsers();
+                    placePostFilterPanel();
+                };
+                var deferUsers = function() {
+                    if (morph && morph.defer(loadUsers)) return;
+                    (window.requestAnimationFrame || setTimeout)(function() {
+                        if (morph && morph.defer(loadUsers)) return;
+                        loadUsers();
+                    }, 16);
+                };
+                (window.requestAnimationFrame || setTimeout)(deferUsers, 16);
                 // 点面板外面或按 Esc 收起；窗口尺寸变了重新对位。
                 postFilterOutside = function(e) {
                     if (e.type === 'keydown') { if (e.key === 'Escape') { closePostFilterPanel(false); if (btn) btn.focus({ preventScroll: true }); } return; }
@@ -4884,6 +5200,21 @@
                 document.addEventListener('pointerdown', postFilterOutside, true);
                 document.addEventListener('keydown', postFilterOutside, true);
                 window.addEventListener('resize', placePostFilterPanel);
+                postFilterScroll = function() {
+                    if (postFilterScrollFrame) return;
+                    postFilterScrollFrame = (window.requestAnimationFrame || setTimeout)(function() {
+                        postFilterScrollFrame = 0;
+                        if (!btn || !btn.isConnected || panel.style.display === 'none') return;
+                        var br = btn.getBoundingClientRect(), vpH = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+                        if (br.bottom < 0 || br.top > vpH || br.right < 0 || br.left > window.innerWidth) {
+                            closePostFilterPanel(false);
+                            return;
+                        }
+                        placePostFilterPanel();
+                    }, 16);
+                };
+                window.addEventListener('scroll', postFilterScroll, { passive: true, capture: true });
+                if (window.visualViewport) window.visualViewport.addEventListener('scroll', postFilterScroll, { passive: true });
                 if (event && event.detail === 0) {
                     var search = document.getElementById('postSearchInput');
                     if (search) search.focus({ preventScroll: true });
@@ -5682,6 +6013,18 @@
                     return _origOpenPostDetail.apply(this, arguments);
                 };
                 _xtjOpenPostDetailWrapped = true;
+                if (typeof window.__xtjPatchPostDetailInteractions === 'function' && !window.__xtjPatchPostDetailInteractions.__xtjCommentEntrance) {
+                    var origPatchDetail = window.__xtjPatchPostDetailInteractions;
+                    var wrappedPatchDetail = function() {
+                        var panel = document.querySelector('#postDetailBody .post-detail-comments-panel');
+                        var oldIds = panel ? collectCommentIds(panel) : null;
+                        var result = origPatchDetail.apply(this, arguments);
+                        if (panel && oldIds && oldIds.size) animateCommentEntrance(panel, oldIds);
+                        return result;
+                    };
+                    wrappedPatchDetail.__xtjCommentEntrance = true;
+                    window.__xtjPatchPostDetailInteractions = wrappedPatchDetail;
+                }
             }
             // 06 在本 bundle 之后同步注册，故用宏任务兜底安装（幂等）。
             setTimeout(installPostDetailActiveTracker, 0);
@@ -5689,18 +6032,50 @@
             //   window.closeModal（见上方 `id === 'postDetailModal'` 分支），
             //   此处不再对外层做包装，避免「包装先后顺序」的隐式依赖。
 
+            function patchPostDetailShell(post) {
+                var modal = document.getElementById('postDetailModal');
+                if (!modal || !modal.classList.contains('active')) return;
+                var body = document.getElementById('postDetailBody');
+                if (!body) return;
+                var normalized = normalizePostForRender(post);
+                var snap = window.__xtjPostDetailSnapshot;
+                if (snap && String(snap.id) === String(normalized.id)) {
+                    window.__xtjPostDetailSnapshot = Object.assign({}, snap, normalized, {
+                        media_items: Array.isArray(snap.media_items) && snap.media_items.length ? snap.media_items : normalized.media_items,
+                        like_count: snap.like_count, comment_count: snap.comment_count, liked_by_me: snap.liked_by_me
+                    });
+                    normalized = normalizePostForRender(window.__xtjPostDetailSnapshot);
+                }
+                var shell = body.querySelector('.post-detail-shell');
+                if (!shell || String(shell.getAttribute('data-post-id') || '') !== String(normalized.id)) return;
+                var mode = normalized.visibility_mode || (normalized.visibility === 'private' ? 'private' : 'public');
+                var label = mode === 'private' ? '私密' : mode === 'allow_list' ? '部分可见' :
+                    mode === 'deny_list' ? '部分不可见' : mode === 'restricted' ? '部分可见' : '公开';
+                var vis = shell.querySelector('.post-detail-visibility');
+                if (vis && vis.textContent !== label) vis.textContent = label;
+                var badges = shell.querySelector('.post-badge-stack');
+                if (badges) {
+                    var fresh = buildPostBadges(normalized);
+                    if (badges.innerHTML !== fresh) badges.innerHTML = fresh;
+                }
+                var stats = shell.querySelector('.post-detail-stats');
+                if (stats) stats.innerHTML = buildPostStatsLine(normalized,
+                    Number.isFinite(Number(normalized.like_count)) ? Number(normalized.like_count) : 0,
+                    Number.isFinite(Number(normalized.comment_count)) ? Number(normalized.comment_count) : 0);
+                Array.prototype.forEach.call(shell.querySelectorAll('.action-btn.pin'), function(btn) {
+                    btn.setAttribute('data-pinned', normalized.is_pinned ? 'true' : 'false');
+                    setActionButtonText(btn, normalized.is_pinned ? '取消置顶' : '置顶');
+                });
+            }
             async function refreshPostDetailIfActive(postId) {
                 var pid = String(postId || '');
                 if (!pid) return;
                 var detailModal = document.getElementById('postDetailModal');
                 var detailOpenForPost = !!(detailModal && detailModal.classList.contains('active') && String(window.__xtjPostDetailCurrentId || '') === pid);
                 if (String(activePostId || '') !== pid && !detailOpenForPost) return;
-                if (typeof window.openPostDetail !== 'function') return;
-                try {
-                    await window.openPostDetail(postId);
-                } catch (e) {
-                    console.warn('[pin] failed to refresh post detail', e);
-                }
+                var post = (feedAllPosts || []).find(function(p) { return p && String(p.id) === pid; }) || window.__xtjPostDetailSnapshot;
+                if (!post || String(post.id) !== pid) return;
+                patchPostDetailShell(post);
             }
 
             async function verifyPinnedPostInBackground(postId, expectedPinned) {
@@ -5951,7 +6326,12 @@
                     if (typeof window.__xtjUpdateAuthorPost === 'function' && result && result.data) {
                         window.__xtjUpdateAuthorPost(pinnedRow || normalizePost(result.data));
                     }
-                    await rebuildFeedFromCurrentState();
+                    // typeof 守卫：这两个补位动画函数定义在本段之外，源码切片单独求值时不能直接引用。
+                    var finishPinFlip = typeof captureFeedFlip === 'function' ? captureFeedFlip() : null;
+                    var affectedPinIds = [normalizedPostId].concat(Array.isArray(result.unpinned_post_ids) ? result.unpinned_post_ids : []);
+                    if (typeof reorderFeedCardsToState === 'function' && reorderFeedCardsToState(affectedPinIds)) {
+                        if (finishPinFlip) finishPinFlip();
+                    } else await rebuildFeedFromCurrentState();
                     assertPostActionIdentity(identity);
                     await refreshPostDetailIfActive(normalizedPostId);
                     if (willAnimatePin) await completePinnedPostTransition(normalizedPostId);
@@ -6053,6 +6433,80 @@
                 }
             };
             // ============== 帖子分享（生成公开链接，微信好友点开即可查看） ==============
+            // 2026-12-07 P1-4：分享弹窗 / 权限弹窗的进出场。
+            // 只用 WAAPI 动 transform / opacity（合成属性，不触发布局重排）；退场动画跑完才移除节点。
+            // 减动效、html[data-xtj-motion="off"]、或 xtjMorph 已接管该窗口时直接显示 / 直接移除。
+            var postSheetClosing = [];
+            function postSheetMotionOk() {
+                if (document.documentElement.getAttribute('data-xtj-motion') === 'off') return false;
+                if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+                return typeof Element !== 'undefined' && typeof Element.prototype.animate === 'function';
+            }
+            function postSheetMorphOwns(id, phase) {
+                var morph = window.xtjMorph;
+                try { return !!(morph && typeof morph.claims === 'function' && morph.claims(id, phase)); } catch (_) { return false; }
+            }
+            // 权限弹窗在窄屏是底部抽屉（与 style.css 的 @media (max-width:520px) 对齐）。
+            function isPostSheetBottom() { return (window.innerWidth || 0) <= 520; }
+            // 快速开合：新弹层挂上去之前，把还在退场的旧节点立刻清掉，避免同 id 重复与节点泄漏。
+            function purgePostSheetClosing() {
+                while (postSheetClosing.length) {
+                    var stale = postSheetClosing.pop();
+                    if (!stale) continue;
+                    // 统一走 finish：移除节点、清兜底定时器，并执行 done（归还焦点 / 解除 body 锁）。
+                    if (typeof stale.__xtjSheetFinish === 'function') { try { stale.__xtjSheetFinish(); } catch (_) {} continue; }
+                    if (stale.__xtjSheetTimer) { try { clearTimeout(stale.__xtjSheetTimer); } catch (_) {} stale.__xtjSheetTimer = 0; }
+                    try { if (stale.parentNode) stale.parentNode.removeChild(stale); } catch (_) {}
+                }
+            }
+            function animatePostSheetIn(overlay, dialog, opts) {
+                if (!overlay || !postSheetMotionOk() || postSheetMorphOwns(overlay.id, 'open')) return;
+                opts = opts || {};
+                try {
+                    overlay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: opts.maskDuration || 200, easing: 'ease-out' });
+                    if (!dialog || typeof dialog.animate !== 'function') return;
+                    // 样式表自带的开场 CSS 动画会和 WAAPI 抢同一批属性，就地关掉。
+                    dialog.style.animation = 'none';
+                    var enter = dialog.animate([
+                        { transform: opts.from || 'translate3d(0,16px,0) scale(.96)', opacity: 0 },
+                        { transform: opts.over || 'translate3d(0,-2px,0) scale(1.01)', opacity: 1, offset: .7 },
+                        { transform: 'translate3d(0,0,0) scale(1)', opacity: 1 }
+                    ], { duration: opts.duration || 300, easing: 'cubic-bezier(.2,.7,.2,1)' });
+                    enter.finished.then(function() { enter.cancel(); }, function() {});
+                } catch (_) {}
+            }
+            function animatePostSheetOut(overlay, dialog, opts, done) {
+                if (!overlay) { if (typeof done === 'function') { try { done(); } catch (_) {} } return; }
+                opts = opts || {};
+                var finish = function() {
+                    if (overlay.__xtjSheetDone) return;
+                    overlay.__xtjSheetDone = true;
+                    if (overlay.__xtjSheetTimer) { try { clearTimeout(overlay.__xtjSheetTimer); } catch (_) {} overlay.__xtjSheetTimer = 0; }
+                    var at = postSheetClosing.indexOf(overlay);
+                    if (at >= 0) postSheetClosing.splice(at, 1);
+                    try { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); } catch (_) {}
+                    if (typeof done === 'function') { try { done(); } catch (_) {} }
+                };
+                overlay.__xtjSheetFinish = finish;
+                if (overlay.__xtjSheetClosing) return;   // 退场途中再点关闭：忽略，防重复触发
+                overlay.__xtjSheetClosing = true;
+                overlay.classList.add('closing');        // 焦点生命周期（07）据此判定「已关闭」
+                overlay.style.pointerEvents = 'none';
+                var duration = opts.duration || 200;
+                if (!postSheetMotionOk() || postSheetMorphOwns(overlay.id, 'close') || !dialog || typeof dialog.animate !== 'function') { finish(); return; }
+                postSheetClosing.push(overlay);
+                try {
+                    overlay.animate([{ opacity: 1 }, { opacity: 0 }], { duration: duration, easing: 'ease-in' });
+                    var leave = dialog.animate([
+                        { transform: 'translate3d(0,0,0) scale(1)', opacity: 1 },
+                        { transform: opts.to || 'translate3d(0,14px,0) scale(.97)', opacity: 0 }
+                    ], { duration: duration, easing: 'cubic-bezier(.4,0,.9,.4)' });
+                    leave.onfinish = finish;
+                    leave.oncancel = finish;
+                } catch (_) { finish(); return; }
+                // 兜底：动画回调丢了也一定移除节点。
+                overlay.__xtjSheetTimer = setTimeout(finish, duration + 180);
+            }
             var postShareOverlay = null;
             var postShareReturnFocus = null;
             function getPostShareSource(postId) {
@@ -6074,9 +6528,11 @@
                 var overlay = postShareOverlay;
                 postShareOverlay = null;
                 document.removeEventListener('keydown', onPostShareKeydown, true);
-                overlay.remove();
-                if (postShareReturnFocus && postShareReturnFocus.isConnected) { try { postShareReturnFocus.focus(); } catch (_) {} }
+                var back = postShareReturnFocus;
                 postShareReturnFocus = null;
+                animatePostSheetOut(overlay, overlay.querySelector('.post-share-dialog'),
+                    { to: 'translate3d(0,14px,0) scale(.97)' },
+                    function() { if (back && back.isConnected) { try { back.focus(); } catch (_) {} } });
             }
             function copyPostShareLink(link, button) {
                 if (!button || button.disabled) return;
@@ -6127,6 +6583,7 @@
                     return;
                 }
                 closePostShare();
+                purgePostSheetClosing();
                 postShareReturnFocus = document.activeElement;
                 var shareTarget = new URL('/share/posts/' + encodeURIComponent(id), window.location.origin);
                 // 卡片标题显示「谁分享的帖子」，所以把分享者一起带进链接；
@@ -6204,6 +6661,9 @@
                 document.addEventListener('keydown', onPostShareKeydown, true);
                 document.body.appendChild(overlay);
                 postShareOverlay = overlay;
+                animatePostSheetIn(overlay, overlay.querySelector('.post-share-dialog'), {
+                    from: 'translate3d(0,18px,0) scale(.95)', over: 'translate3d(0,-2px,0) scale(1.01)', duration: 300
+                });
                 var copyButton = overlay.querySelector('.post-share-copy');
                 if (copyButton && typeof copyButton.focus === 'function') { try { copyButton.focus(); } catch (_) {} }
             };
@@ -6214,15 +6674,17 @@
 
             function closePostVisibilityModal() {
                 if (!postVisibilityModalEl) return;
-                document.removeEventListener('keydown', onPostVisibilityKeydown, true);
-                postVisibilityModalEl.remove();
+                var overlay = postVisibilityModalEl;
                 postVisibilityModalEl = null;
-                if (typeof window.syncHeaderModalBodyLock === 'function') window.syncHeaderModalBodyLock();
+                document.removeEventListener('keydown', onPostVisibilityKeydown, true);
                 var back = postVisibilityReturnFocus;
                 postVisibilityReturnFocus = null;
-                if (back && back.isConnected && typeof back.focus === 'function') {
-                    try { back.focus(); } catch (_) {}
-                }
+                animatePostSheetOut(overlay, overlay.querySelector('.post-vis-dialog'), {
+                    to: isPostSheetBottom() ? 'translate3d(0,100%,0)' : 'translate3d(0,14px,0) scale(.97)'
+                }, function() {
+                    if (typeof window.syncHeaderModalBodyLock === 'function') window.syncHeaderModalBodyLock();
+                    if (back && back.isConnected && typeof back.focus === 'function') { try { back.focus(); } catch (_) {} }
+                });
             }
             function onPostVisibilityKeydown(e) {
                 if (e.key === 'Escape') { e.preventDefault(); closePostVisibilityModal(); }
@@ -6241,6 +6703,7 @@
                     return;
                 }
                 closePostVisibilityModal();
+                purgePostSheetClosing();
                 postVisibilityReturnFocus = document.activeElement;
 
                 var identity = capturePostActionIdentity();
@@ -6551,6 +7014,9 @@
                 document.addEventListener('keydown', onPostVisibilityKeydown, true);
                 document.body.appendChild(overlay);
                 postVisibilityModalEl = overlay;
+                animatePostSheetIn(overlay, overlay.querySelector('.post-vis-dialog'), isPostSheetBottom()
+                    ? { from: 'translate3d(0,100%,0)', over: 'translate3d(0,-6px,0) scale(1)', duration: 320 }
+                    : { from: 'translate3d(0,18px,0) scale(.95)', over: 'translate3d(0,-2px,0) scale(1.01)', duration: 300 });
                 if (typeof window.syncHeaderModalBodyLock === 'function') window.syncHeaderModalBodyLock();
                 syncModeUi(currentMode);
                 var activeRadio = overlay.querySelector('input[name="postVisMode"]:checked');
@@ -6562,6 +7028,9 @@
                 var postToolTrigger = e.target.closest('.post-tools-trigger');
                 if (postToolTrigger) {
                     if (window.XTJHaptics) window.XTJHaptics.play('selection');
+                    // 键盘激活的 click 的 detail 是 0；触摸/手写笔则看最近一次 pointerdown 的 pointerType。
+                    var __xtjPtrType = String(window.__xtjPostToolsPointerType || '');
+                    window.__xtjPostToolsFocusFirst = e.detail === 0 || (__xtjPtrType !== 'touch' && __xtjPtrType !== 'pen');
                     openPostToolsMenu(postToolTrigger);
                     return;
                 }

@@ -34,12 +34,13 @@
       }catch(_){}
     }
     function releaseItem(item){if(!item)return;if(observer)observer.unobserve(item.node);if(item.stubLife)item.stubLife.abort();cleanupSubtree(item.body);cleanupSubtree(item.fragment);reports.forEach(function(report,node){if(item.node.contains(node)||item.fragment&&item.fragment.contains(node))report.dispose();});}
-    function preserveAnchor(action){
+    function preserveAnchor(boxRect,action){
+      if(typeof boxRect==='function'){action=boxRect;boxRect=null;}
       if(!visible()){action();return;}
-      var top=scrollBox.getBoundingClientRect().top,anchor=null;
+      var top=(boxRect||scrollBox.getBoundingClientRect()).top,anchor=null;
       items.forEach(function(item){if(!item.node.isConnected)return;var rect=item.node.getBoundingClientRect();if(rect.bottom>top+2&&rect.top<top+scrollBox.clientHeight&&(!anchor||rect.top<anchor.offset+top))anchor={item:item,offset:rect.top-top};});
       action();
-      if(anchor&&anchor.item.node.isConnected){var next=anchor.item.node.getBoundingClientRect().top-scrollBox.getBoundingClientRect().top;var delta=next-anchor.offset;if(Math.abs(delta)>1.5)scrollBox.scrollTop+=delta;}
+      if(anchor&&anchor.item.node.isConnected){var next=anchor.item.node.getBoundingClientRect().top-(boxRect||scrollBox.getBoundingClientRect()).top;var delta=next-anchor.offset;if(Math.abs(delta)>1.5)scrollBox.scrollTop+=delta;}
     }
     function protectedItem(item){
       if(item.pin||item.node.contains(doc.activeElement))return true;
@@ -47,9 +48,9 @@
       try{for(var i=0;i<selection.rangeCount;i++){if(selection.getRangeAt(i).intersectsNode(item.node))return true;}}catch(_){}
       return false;
     }
-    function nearby(item,forUnmount){
+    function nearby(item,forUnmount,boxRect){
       if(!visible()||!item.node.isConnected)return true;
-      var a=item.node.getBoundingClientRect(),b=scrollBox.getBoundingClientRect();
+      var a=item.node.getBoundingClientRect(),b=boxRect||scrollBox.getBoundingClientRect();
       var margin=forUnmount?Math.max(1200,scrollBox.clientHeight*2):Math.max(700,scrollBox.clientHeight*1.2);
       return a.bottom>b.top-margin && a.top<b.bottom+margin;
     }
@@ -58,10 +59,10 @@
       var stub=doc.createElement('div');stub.className='ai-reading-placeholder';stub.style.minHeight=Math.max(40,height)+'px';
       var button=doc.createElement('button');button.type='button';button.className='ai-reading-load';button.textContent='加载这条历史消息';button.setAttribute('aria-label','加载这条历史消息');button.addEventListener('click',function(){if(!current())return;item.pin=true;mount(item);var focus=item.body.querySelector('button,a[href],input,textarea,[tabindex]')||item.node;focus.tabIndex=focus.tabIndex<0?0:focus.tabIndex;focus.focus({preventScroll:true});},{signal:item.stubLife.signal});stub.append(button);return stub;
     }
-    function mount(item){
+    function mount(item,boxRect){
       if(!current()||item.mounted)return;
       var token=epoch;
-      preserveAnchor(function(){
+      preserveAnchor(boxRect,function(){
         if(item.factory){var rendered=item.factory(item.message,item.index);if(!current()||token!==epoch)return;if(!rendered||!rendered.nodeType)throw Error('历史消息渲染器需要返回 DOM 节点');suppressRemountAnimations(rendered);item.body.replaceChildren(rendered);}
         else if(item.fragment){suppressRemountAnimations(item.fragment);item.body.replaceChildren(item.fragment);item.fragment=null;restoreSubtree(item.body);}
         suppressRemountAnimations(item.node);
@@ -69,10 +70,10 @@
         item.height=Math.max(40,item.body.getBoundingClientRect().height||item.height);
       });
     }
-    function unmount(item){
-      if(!current()||!item.mounted||protectedItem(item)||nearby(item,true))return;
+    function unmount(item,boxRect){
+      if(!current()||!item.mounted||protectedItem(item)||nearby(item,true,boxRect))return;
       if(!item.factory&&items.size<MIN_TRACK_VIRTUALIZE_COUNT)return;
-      preserveAnchor(function(){
+      preserveAnchor(boxRect,function(){
         item.height=Math.max(40,item.body.getBoundingClientRect().height||item.height);
         cleanupSubtree(item.body);
         if(item.factory)reports.forEach(function(report,node){if(item.node.contains(node)){report.dispose();reports.delete(node);}});
@@ -84,12 +85,28 @@
     function update(allowUnmount){
       frame=0;var forced=allowUnmount===true||pendingForceUnmount;pendingForceUnmount=false;
       if(!visible())return;
+      // 2026-12-07 小猫 AI P1-2：常规短会话（<24 条，无 factory 延迟节点）既不会卸载
+      // 也不需要占位，原来仍每帧对每个节点做 2N 次 getBoundingClientRect。直接早退，
+      // 并只清理已断开连接的节点。
       var canUnmount=forced||(allowUnmount!==false&&!isScrolling);
+      var hasFactory=false,unmountedCount=0;
+      items.forEach(function(item){if(item.factory)hasFactory=true;if(!item.mounted)unmountedCount++;});
+      if(!hasFactory&&unmountedCount===0&&!canUnmount){
+        var disconnected=[];
+        items.forEach(function(item){if(!item.node.isConnected)disconnected.push(item);});
+        disconnected.forEach(function(item){
+          if(observer){try{observer.unobserve(item.node);}catch(_){}}
+          releaseItem(item);items.delete(item.id);
+        });
+        return;
+      }
+      // 容器 rect 提到循环外：nearby()/mount()/unmount() 每帧都重复读同一个滚动容器。
+      var boxRect=scrollBox.getBoundingClientRect();
       var stale=[];
       items.forEach(function(item){
         if(!item.node.isConnected){stale.push(item);return;}
-        if(nearby(item,false)||protectedItem(item)){try{mount(item);}catch(e){if(options.notify)options.notify(e.message);}}
-        else if(canUnmount)unmount(item);
+        if(nearby(item,false,boxRect)||protectedItem(item)){try{mount(item,boxRect);}catch(e){if(options.notify)options.notify(e.message);}}
+        else if(canUnmount)unmount(item,boxRect);
       });
       stale.forEach(function(item){
         if(observer){try{observer.unobserve(item.node);}catch(_){}}

@@ -100,6 +100,32 @@
 #postDetailBody .post-media-cell img[data-post-src]:not([src]) {
   visibility: hidden;
 }
+/* 2026-12-07 P2-2：解码完成后由 JS 跑 180ms 淡入；未解码前先不显形，取代硬闪。
+   减动效时 JS 直接摘掉属性，图片立刻可见。 */
+#panelPosts #feed .post-media-cell img[data-xtj-reveal="pending"],
+#postDetailBody .post-media-cell img[data-xtj-reveal="pending"] { opacity: 0; }
+/* 内图微反馈：桌面 hover 微放 1.02、按下微缩 .985。只动 <img>，外框 .post-media-cell 的
+   transform 仍是 none，全屏飞出的起点矩形不被带偏。 */
+#panelPosts #feed .post-media-grid .post-media-cell img,
+#postDetailBody .post-media-grid .post-media-cell img { transition: transform 180ms cubic-bezier(.2,.7,.2,1); }
+@media (hover: hover) and (pointer: fine) {
+  #panelPosts #feed .post-media-cell:hover img,
+  #postDetailBody .post-media-cell:hover img { transform: scale(1.02); }
+}
+#panelPosts #feed .post-media-cell:active img,
+#postDetailBody .post-media-cell:active img { transform: scale(.985); transition-duration: 90ms; }
+@media (prefers-reduced-motion: reduce) {
+  #panelPosts #feed .post-media-grid .post-media-cell img,
+  #postDetailBody .post-media-grid .post-media-cell img { transition: none !important; }
+  #panelPosts #feed .post-media-cell:hover img, #postDetailBody .post-media-cell:hover img,
+  #panelPosts #feed .post-media-cell:active img, #postDetailBody .post-media-cell:active img { transform: none !important; }
+}
+html[data-xtj-motion="off"] #panelPosts #feed .post-media-grid .post-media-cell img,
+html[data-xtj-motion="off"] #postDetailBody .post-media-grid .post-media-cell img { transition: none !important; }
+html[data-xtj-motion="off"] #panelPosts #feed .post-media-cell:hover img,
+html[data-xtj-motion="off"] #postDetailBody .post-media-cell:hover img,
+html[data-xtj-motion="off"] #panelPosts #feed .post-media-cell:active img,
+html[data-xtj-motion="off"] #postDetailBody .post-media-cell:active img { transform: none !important; }
 #panelPosts #feed .post-media-grid--single .post-media-cell,
 #postDetailBody .post-media-grid--single .post-media-cell {
   aspect-ratio: var(--post-image-ratio, 4 / 3);
@@ -285,6 +311,9 @@ html[data-xtj-motion="off"] #pubBtn .post-publish-progress-copy { animation:none
 /* Likes and comments are listed in full (no pages); the rest of a long list streams in below. */
 #postDetailModal .post-detail-likes-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:0 20px; }
 #postDetailModal .post-detail-like-row { display:flex; align-items:center; justify-content:flex-start; gap:10px; min-height:0; padding:10px 0; border-bottom:1px solid rgba(201,225,210,.55); }
+/* 2026-12-07 P2-4：暗黑详情页的点赞用户行原来沿用浅色分隔线 rgba(201,225,210,.55)，
+   在深色底上就是一条浅薄荷白线。 */
+[data-theme="dark"] #postDetailModal .post-detail-like-row { border-bottom-color: rgba(150, 200, 174, .16); }
 #postDetailModal .post-detail-like-row .avatar-wrap, #postDetailModal .post-detail-like-row .avatar { width:36px; height:36px; min-width:36px; flex:none; font-size:14px; }
 #postDetailModal .post-detail-like-row .post-detail-mini-main { display:grid; gap:2px; min-width:0; }
 #postDetailModal .post-detail-like-row .post-detail-mini-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -321,6 +350,24 @@ button.comment-reply-context { min-height:44px;border:0;padding:4px 0;background
 [data-theme="dark"] .xtj-music-sub { color: #93ada3; }
 [data-theme="dark"] .xtj-music-play { background: #35453f !important; color: #bfeed9; box-shadow: none !important; }
 [data-theme="dark"] .xtj-music-play.on { background: #1f8a68 !important; color: #fff !important; }
+/* 2026-12-07 P2-3：播放键换成居中矢量 SVG（替掉 ▶ / ❚❚）；12 段刻度组成 30s 试听进度环；
+   缓冲态让刻度环微旋转；卡片底部一条细进度条。全程只动 transform / opacity。 */
+.xtj-music-card { position: relative; }
+.xtj-music-play { position: relative; display: grid !important; place-items: center; overflow: visible !important; }
+.xtj-music-ico { display: block; width: 16px; height: 16px; fill: currentColor; pointer-events: none; }
+.xtj-music-glyph-pause { display: none; }
+.xtj-music-play.on .xtj-music-glyph-play { display: none; }
+.xtj-music-play.on .xtj-music-glyph-pause { display: block; }
+.xtj-music-ticks { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+.xtj-music-ticks i { position: absolute; left: -1px; top: -1.5px; width: 2px; height: 3px; border-radius: 1px; background: currentColor; opacity: .22; }
+.xtj-music-play.is-buffering .xtj-music-ticks { animation: xtjMusicTicksSpin 900ms linear infinite; }
+@keyframes xtjMusicTicksSpin { to { transform: rotate(360deg); } }
+.xtj-music-progress { position: absolute; left: 12px; right: 12px; bottom: 3px; height: 2px; border-radius: 2px; overflow: hidden; pointer-events: none; background: rgba(120, 150, 140, .22); }
+.xtj-music-progress > i { display: block; width: 100%; height: 100%; background: #1f8a68; transform: scaleX(0); transform-origin: left center; }
+[data-theme="dark"] .xtj-music-progress { background: rgba(171, 218, 184, .16); }
+[data-theme="dark"] .xtj-music-progress > i { background: #7fd8ad; }
+@media (prefers-reduced-motion: reduce) { .xtj-music-play.is-buffering .xtj-music-ticks { animation: none; } }
+html[data-xtj-motion="off"] .xtj-music-play.is-buffering .xtj-music-ticks { animation: none; }
 
 /* 2026-11-11 帖子板块检查（用户要求）。
    1) 用户名很长时，右侧「公开/私密/置顶」徽章被挤成竖排两行：徽章不换行、不被压缩，名字自己省略。 */

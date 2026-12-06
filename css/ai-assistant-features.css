@@ -970,7 +970,7 @@ html[data-theme="dark"] #panelAiChat .ai-dm-scrim {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  will-change: transform, opacity;
+  /* 2026-12-07 小猫 AI P2-3：关闭态不常驻 GPU 层，只在开合期间挂载 will-change */
   transition: transform 200ms cubic-bezier(.4, 0, .85, .25), opacity 150ms ease-in, visibility 0s 200ms;
 }
 html[data-theme="dark"] #panelAiChat #aiPlusPanelShell,
@@ -981,6 +981,7 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
 }
 #panelAiChat #aiPlusPanelShell.open,
 #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile.open {
+  will-change: transform, opacity;
   transform: scale(1);
   opacity: 1;
   visibility: visible;

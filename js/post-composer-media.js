@@ -1,8 +1,41 @@
 'use strict';
 (function() {
   var entries = [], selectionVersion = 0, drag = null;
+  // ★ 2026-12-06 帖子板块 P1-5：拖幽灵走合成层。
+  //   旧实现每个 pointermove 都写 left/top，浏览器必须重排 + 重绘整块预览区，
+  //   多图时明显掉帧。现在只记坐标，rAF 里一次性写 translate3d，命中测试也合并到同一帧。
+  function dragMotionOn() {
+    try {
+      return document.documentElement.getAttribute('data-xtj-motion') !== 'off' &&
+        !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (_) { return true; }
+  }
+  function ghostTransform(x, y, tail) {
+    return 'translate3d(' + x + 'px,' + y + 'px,0)' + tail;
+  }
+  function scheduleDragFrame() {
+    return typeof requestAnimationFrame === 'function' ? requestAnimationFrame(flushDragFrame) : setTimeout(flushDragFrame, 16);
+  }
+  function cancelDragFrame(id) {
+    if (!id) return;
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); else clearTimeout(id);
+  }
+  function flushDragFrame() {
+    if (!drag) return;
+    drag.frame = 0;
+    if (drag.ghost) drag.ghost.style.transform = ghostTransform(drag.px, drag.py, drag.tail);
+    var hit = document.elementFromPoint(drag.px, drag.py);
+    var target = hit && hit.closest('#postMediaPreviewGrid .post-media-preview-thumb');
+    if (!target || target === drag.node) return;
+    var to = entries.findIndex(function (item) { return item.node === target; });
+    reorder(entries.indexOf(drag.entry), to);
+  }
   function finishDrag() {
     if (!drag) return;
+    // 收尾必须同步补上最后一帧：pointerup 紧跟 pointermove 时 rAF 还没跑，
+    // 不补这次命中测试就会丢掉最后一次换位，发布顺序直接错乱。
+    cancelDragFrame(drag.frame); drag.frame = 0;
+    flushDragFrame();
     clearTimeout(drag.timer);
     drag.node.classList.remove('is-dragging');
     if (drag.ghost) drag.ghost.remove();
@@ -38,7 +71,7 @@
     node.addEventListener('pointerdown', function (event) {
       if (busy() || entries.length < 2 || event.button !== 0 || event.target.closest('button')) return;
       finishDrag();
-      drag = { node: node, entry: entry, pointerId: event.pointerId, x: event.clientX, y: event.clientY, ghost: null };
+      drag = { node: node, entry: entry, pointerId: event.pointerId, x: event.clientX, y: event.clientY, ghost: null, px: event.clientX, py: event.clientY, frame: 0, tail: '' };
       node.setPointerCapture(event.pointerId);
     });
     node.addEventListener('pointermove', function (event) {
@@ -53,14 +86,17 @@
         drag.ghost.className = 'post-media-drag-ghost';
         drag.ghost.setAttribute('aria-hidden', 'true'); drag.ghost.removeAttribute('alt');
         drag.ghost.style.width = rect.width + 'px'; drag.ghost.style.height = rect.height + 'px';
+        // 幽灵钉在视口原点，位移全部交给 transform：改 left/top 触发重排，改 transform 只走合成层。
+        drag.ghost.style.left = '0px'; drag.ghost.style.top = '0px';
+        drag.ghost.style.willChange = 'transform';
+        // CSS 里那份 translate(-50%,-50%) scale(1.04) 会被内联 transform 顶掉，这里原样补回；
+        // 缩放属于装饰性动效，「减少动态效果」下只保留居中。
+        drag.tail = dragMotionOn() ? ' translate(-50%,-50%) scale(1.04)' : ' translate(-50%,-50%)';
+        drag.ghost.style.transform = ghostTransform(event.clientX, event.clientY, drag.tail);
         document.body.appendChild(drag.ghost); node.classList.add('is-dragging');
       }
-      drag.ghost.style.left = event.clientX + 'px'; drag.ghost.style.top = event.clientY + 'px';
-      var hit = document.elementFromPoint(event.clientX, event.clientY);
-      var target = hit && hit.closest('#postMediaPreviewGrid .post-media-preview-thumb');
-      if (!target || target === node) return;
-      var to = entries.findIndex(function (item) { return item.node === target; });
-      reorder(entries.indexOf(entry), to);
+      drag.px = event.clientX; drag.py = event.clientY;
+      if (!drag.frame) drag.frame = scheduleDragFrame();
     });
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (name) {
       node.addEventListener(name, function (event) { if (drag && drag.pointerId === event.pointerId) finishDrag(); });

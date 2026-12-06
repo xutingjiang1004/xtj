@@ -80,14 +80,87 @@
       c.setAttribute('data-xtj-folded', '0');
       btn.textContent = '收起';
     } else {
+      // ★ 2026-12-06 帖子板块 P1-6：收起前先量好头部偏移和当前 scrollTop。
+      // 展开的长帖能占好几屏，收起时正文被砍回 8 行；如果帖子头部早就滚出了视口，
+      // 用户会瞬间失去「我刚才在看哪一条」的上下文。必须在改样式之前量。
+      var foldHead = measureFoldHead(c);
       c.style.display = '-webkit-box';
       c.style.webkitBoxOrient = 'vertical';
       c.style.webkitLineClamp = '8';
       c.style.overflow = 'hidden';
       c.setAttribute('data-xtj-folded', '1');
       btn.textContent = '展开全文';
+      if (foldHead) scrollFoldHeadIntoView(foldHead);
     }
   };
+
+  // ---- 长帖收起时的阅读位置保护（P1-6） ----
+  // 找不到可滚动祖先时退回文档根；两者都用 scrollTop 写，
+  // 不用 scrollIntoView / scrollTo({behavior}) —— 那条路会触发 Dock 的「用户下滑」收缩判定。
+  function findFoldScroller(node) {
+    var el = node && node.parentElement;
+    while (el) {
+      var oy = '';
+      try { oy = (window.getComputedStyle(el).overflowY) || ''; } catch (_e) {}
+      if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 2) return el;
+      el = el.parentElement;
+    }
+    return document.scrollingElement || document.documentElement || null;
+  }
+  function measureFoldHead(content) {
+    try {
+      var post = content && content.closest ? content.closest('.post') : null;
+      if (!post || !post.getBoundingClientRect) return null;
+      var scroller = findFoldScroller(content);
+      if (!scroller || !scroller.getBoundingClientRect) return null;
+      var root = scroller === document.scrollingElement || scroller === document.documentElement || scroller === document.body;
+      return {
+        scroller: scroller,
+        delta: post.getBoundingClientRect().top - (root ? 0 : scroller.getBoundingClientRect().top),
+        start: scroller.scrollTop
+      };
+    } catch (_e) { return null; }
+  }
+  var foldScrollRaf = 0;
+  function foldMotionOff() {
+    try {
+      return document.documentElement.getAttribute('data-xtj-motion') === 'off' ||
+        !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (_e) { return false; }
+  }
+  function scrollFoldHeadIntoView(info) {
+    // delta >= 0：帖子头部还在视口里，本来就看得见，什么都不用动。
+    if (!(info.delta < -1)) return;
+    var scroller = info.scroller, start = info.start;
+    var target = Math.max(0, Math.round(start + info.delta));
+    var duration = 320, began = 0;
+    // 程序化滚动：写 scrollTop 会触发 scroll 事件，Dock 的收缩逻辑会把它当成用户下滑。
+    // 复用现有做法打一个窗口标记，Dock 侧据此忽略（每帧续期，覆盖整段动画）。
+    window.__xtjProgrammaticScrollUntil = Date.now() + duration + 260;
+    function stop() {
+      if (foldScrollRaf) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(foldScrollRaf); else clearTimeout(foldScrollRaf);
+        foldScrollRaf = 0;
+      }
+      window.removeEventListener('touchstart', stop, true);
+      window.removeEventListener('wheel', stop, true);
+    }
+    if (foldMotionOff() || typeof requestAnimationFrame !== 'function') { scroller.scrollTop = target; return; }
+    stop();
+    window.addEventListener('touchstart', stop, true);
+    window.addEventListener('wheel', stop, true);
+    function step(now) {
+      if (!began) began = now;
+      var p = Math.min(1, (now - began) / duration);
+      scroller.scrollTop = Math.round(start + (target - start) * (1 - Math.pow(1 - p, 3)));
+      window.__xtjProgrammaticScrollUntil = Date.now() + 260;
+      if (p < 1) { foldScrollRaf = requestAnimationFrame(step); return; }
+      foldScrollRaf = 0;
+      scroller.scrollTop = target;
+      stop();
+    }
+    foldScrollRaf = requestAnimationFrame(step);
+  }
 
   function feedEl() {
     return document.getElementById('feed');

@@ -75,9 +75,12 @@
   window.openModal = function (id) {
     var overlay = document.getElementById(id);
     if (!overlay) return;
+    // A morph that is already running owns transform/opacity of this box; clearing them here
+    // makes the window jump one frame before the shared-element animation measures its target.
+    var ownedBefore = morphOwns(id, 'open');
     delete _closeModalGuard[id];
     var existingBox = overlay.querySelector('.modal-box');
-    if (existingBox) {
+    if (existingBox && !ownedBefore) {
       if (hasGSAP()) gsap.killTweensOf(existingBox);
       existingBox.style.removeProperty('opacity');
       existingBox.style.removeProperty('transform');
@@ -85,7 +88,7 @@
     var orig = window.__xtjOrigOpenModal;
     if (typeof orig === 'function') orig(id);
     else { overlay.style.display = ''; overlay.classList.add('active'); }
-    if (morphOwns(id, 'open')) return;
+    if (ownedBefore || morphOwns(id, 'open')) return;
     if (perfMode() === 'lite') return;
     var overlayRef = overlay;
     delete _closeModalGuard[id];

@@ -641,57 +641,59 @@
     patchChatSend();
     polishPhotoWall();
     try {
-      // 防重入：回调里会对 body 子节点加 class，若直接改会触发自身 mutation
-      // → 无限循环占死主线程（线上首页曾因此彻底卡死，F12 都按不出来）。
-      // 处理期间先 disconnect，杜绝回调重入，处理完再恢复观察。
-      var PHOTO_ITEM = '.photo-item, .pw-item, .photo-wall-item', PHOTO_AREA = '#photoWallContainer, #photoGrid, #photoWall, .photo-wall-grid, #photoWallGrid, .pw-grid, ' + PHOTO_ITEM;
-      function touchesPhotoWall(record) {
-        var target = record.target;
-        if (target.nodeType === 1 && target.closest && target.closest(PHOTO_AREA)) return true;
-        return Array.prototype.some.call(record.addedNodes, function (node) {
-          return node.nodeType === 1 && (node.matches(PHOTO_ITEM) || !!node.querySelector(PHOTO_ITEM) || (node.matches && node.matches(PHOTO_AREA)));
-        });
-      }
-      var polishTimer = 0;
-      var moBody = new MutationObserver(function (records) {
-        // Dragging changes the theme control every frame. It cannot change the
-        // photo wall, so avoid rescanning every photo during this gesture.
-        if (records.length && records.every(function (record) {
-          return record.target.nodeType === 1 && record.target.closest('#themeToggle, .actions');
-        })) return;
-        // The callback used to rescan the whole document on every class/style/child change anywhere (a window moving
-        // writes its style each frame): only changes that touch the photo wall matter, and they are coalesced.
-        if (!records.some(touchesPhotoWall) || polishTimer) return;
-        polishTimer = setTimeout(function () {
-          polishTimer = 0;
+      // 2026-12-07（帖子 P1-2）：不再监听整个 document.body 的 class/style 变更。
+      //  morph 每帧写窗口 style、按压反馈写按钮 class，都会命中旧的全域观察者；
+      //  现在只观察照片墙自己的容器，多个 mutation 用一帧 rAF 合并处理一次。
+      var PHOTO_ITEM = '.photo-item, .pw-item, .photo-wall-item';
+      var PHOTO_ROOTS = '#photoWallContainer, #photoGrid, #photoWall, .photo-wall-grid, #photoWallGrid, .pw-grid';
+      var roots = Array.prototype.filter.call(document.querySelectorAll(PHOTO_ROOTS), function (el) { return !!el; });
+      var polishFrame = 0;
+      var moBody = new MutationObserver(function () {
+        if (polishFrame) return;
+        polishFrame = (window.requestAnimationFrame || setTimeout)(function () {
+          polishFrame = 0;
           try {
             moBody.disconnect();
             polishPhotoWall();
           } finally {
-            moBody.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+            roots.forEach(function (root) {
+              if (root.isConnected) moBody.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+            });
+            if (!roots.length && document.body) moBody.observe(document.body, { childList: true, subtree: true });
           }
-        }, 60);
+        }, 16);
       });
-      moBody.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+      roots.forEach(function (root) {
+        moBody.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+      });
+      // 兜底：照片墙容器是异步插入时才出现，body 只听 childList（不听属性/style）。
+      if (!roots.length && document.body) moBody.observe(document.body, { childList: true, subtree: true });
     } catch (eObs) {}
 
     // observe feed mutations for new images
     try {
       var feed = document.getElementById('feed');
       if (feed && typeof MutationObserver === 'function') {
+        var feedFrame = 0;
         new MutationObserver(function () {
-          polishImages(feed);
+          if (feedFrame) return;
+          feedFrame = (window.requestAnimationFrame || setTimeout)(function () { feedFrame = 0; polishImages(feed); }, 16);
         }).observe(feed, { childList: true, subtree: true });
       }
       var chat = document.getElementById('dockChatMessages');
       if (chat && typeof MutationObserver === 'function') {
+        var chatFrame = 0;
         new MutationObserver(function () {
-          try {
-            chat.querySelectorAll('.msg-read-status').forEach(function (n) {
-              if ((n.textContent || '').indexOf('已读') >= 0) n.classList.add('is-read');
-            });
-          } catch (e2) {}
-        }).observe(chat, { childList: true, subtree: true });
+          if (chatFrame) return;
+          chatFrame = (window.requestAnimationFrame || setTimeout)(function () {
+            chatFrame = 0;
+            try {
+              chat.querySelectorAll('.msg-read-status:not(.is-read)').forEach(function (n) {
+                if ((n.textContent || '').indexOf('已读') >= 0) n.classList.add('is-read');
+              });
+            } catch (e2) {}
+          }, 16);
+        }).observe(chat, { childList: true, subtree: true, characterData: true });
       }
     } catch (e) {}
   }

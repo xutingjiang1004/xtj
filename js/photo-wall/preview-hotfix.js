@@ -1522,7 +1522,13 @@
         } else if (state.mode === 'pinch') {
           schedulePointerMoveVisual('refresh-single');
         } else if (state.mode === 'nav-wait') {
-          // Track the next intention without moving a track still finishing its prior slide.
+          // 2026-12-07 照片墙 P1-1：允许在导航动画未结束时随时接手打断，
+          // 消除 nav-wait 僵直；直接以当前手指位置开始跟手滑动。
+          if (Math.abs(event.clientX - state.startX) + Math.abs(event.clientY - state.startY) > 8) {
+            cancelNavigation();
+            beginSwipeDismiss({ x: event.clientX, y: event.clientY });
+            schedulePointerMoveVisual('swipe-dismiss', { x: event.clientX, y: event.clientY });
+          }
         } else if (state.mode === 'pan-or-tap') {
           schedulePointerMoveVisual('pan-or-tap', { x: event.clientX, y: event.clientY });
         } else if (state.scale > 1.01 || state.mode === 'pan') {
@@ -1560,6 +1566,10 @@
           }
           if (state.pointers.size === 1) {
             state.suppressTapUntil = Date.now() + 350;
+            // 2026-12-07 照片墙 P1-2：双指缩到 <1 后松开一指，原来直接 beginPan
+            // 会让 clampPan 在 scale<=1.01 时把 tx/ty 一把归零 → 瞬移到 (0,0)。
+            // 先把缩放平滑回弹到 1，再让剩余手指接管平移。
+            if (state.scale < 1) reboundScaleIfNeeded(true);
             refreshSinglePointerStart();
             event.preventDefault();
             event.stopImmediatePropagation();
@@ -2174,7 +2184,10 @@
   };
 
   window.ppRotatePhoto = function () {
-    state.rotation = (state.rotation + 90) % 360;
+    // 2026-12-07 照片墙 P1-2：累加角度不取模，修复第 4 次旋转 270°→0° 反向倒转 270°。
+    // CSS transform 可直接吃 >360deg 的累加值；syncPreviewImageFit 内部的 %180 判断不受影响。
+    state.rotation = (state.rotation || 0) + 90;
+    if (window.XTJHaptics) window.XTJHaptics.play('selection');
     // ★ 第二轮修复（预-4）：旋转后立即按新角度重算 fit，并按新尺寸夹紧缩放偏移，
     //   否则缓存签名不变或平移越界会导致图片溢出视口。
     var _rotImg = previewImage();

@@ -307,6 +307,78 @@
                 return String(scope || "misc") + "/" + userPart + Date.now() + "_" + Math.random().toString(36).slice(2, 8) + "_" + sanitizeStorageFileName(fileName);
             }
 
+            // 进度条索引：调用方只把 progress 传进来，没带 position。
+            // 进度组件按 files[index] 记账，所以这里用文件对象反查它在选片数组里的位置。
+            // 缩略图/视频封面不在那个数组里，indexOf 给 -1，就不上报字节（与旧行为一致）。
+            function resolveOssProgressIndex(file, identity) {
+                if (identity && typeof identity.index === 'number' && identity.index >= 0) return identity.index;
+                try {
+                    var list = window.selectedPostMedia;
+                    if (list && typeof list.indexOf === 'function') return list.indexOf(file);
+                } catch (_eIdx) {}
+                return -1;
+            }
+
+            // ★ 2026-12-06 帖子板块 P1-5：用 XHR 直传 OSS 对象，语义与原 fetch(PUT) 完全一致——
+            //   · URL 与 header 原样发出（x-oss-forbid-overwrite 参与 V1 签名，一个都不能增删）；
+            //   · 只有 2xx 算成功，其余一律 put_<status>；网络/超时/取消一律 network，
+            //     调用方据此静默回退 Supabase 老链路，发帖不会因为存储切换而失败；
+            //   · AbortController 仍能中止它（进度组件 cancel() 与 5 分钟兜底都靠这条）。
+            function putObjectWithProgress(url, headers, file, controller, progress, index) {
+                return new Promise(function (resolve) {
+                    if (typeof XMLHttpRequest !== 'function') {
+                        // 极老环境没有 XHR：退回 fetch，语义不变，只是没有字节进度。
+                        fetch(url, { method: 'PUT', headers: headers, body: file, signal: controller ? controller.signal : undefined })
+                            .then(function (res) { resolve(res.ok ? { ok: true } : { ok: false, reason: 'put_' + res.status }); })
+                            .catch(function () { resolve({ ok: false, reason: 'network' }); });
+                        return;
+                    }
+                    var xhr = new XMLHttpRequest(), settled = false, frame = 0, pendingBytes = 0;
+                    var totalBytes = Number(file && file.size) || 0;
+                    function onAbort() { try { xhr.abort(); } catch (_eA) {} }
+                    function done(result) {
+                        if (settled) return; settled = true;
+                        if (frame) {
+                            if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame); else clearTimeout(frame);
+                            frame = 0;
+                        }
+                        if (controller && controller.signal) { try { controller.signal.removeEventListener('abort', onAbort); } catch (_eR) {} }
+                        xhr.upload.onprogress = null;
+                        xhr.onload = xhr.onerror = xhr.ontimeout = xhr.onabort = null;
+                        resolve(result);
+                    }
+                    // rAF 合并：一次帧只写一次 DOM；进度组件内部自带「只增不减」保护。
+                    function flush() {
+                        frame = 0;
+                        if (settled || !progress || index < 0 || pendingBytes <= 0) return;
+                        try { progress.uploaded(index, { size: pendingBytes }); } catch (_eP) {}
+                    }
+                    xhr.open('PUT', String(url), true);
+                    Object.keys(headers || {}).forEach(function (key) {
+                        try { xhr.setRequestHeader(key, headers[key]); } catch (_eH) {}
+                    });
+                    xhr.upload.onprogress = function (event) {
+                        if (settled || !event || !event.lengthComputable || !event.total) return;
+                        var bytes = totalBytes ? Math.round(totalBytes * event.loaded / event.total) : Number(event.loaded) || 0;
+                        if (bytes > pendingBytes) pendingBytes = totalBytes ? Math.min(totalBytes, bytes) : bytes;
+                        if (frame) return;
+                        frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(flush) : setTimeout(flush, 16);
+                    };
+                    xhr.onload = function () {
+                        var status = Number(xhr.status) || 0;
+                        done(status >= 200 && status < 300 ? { ok: true } : { ok: false, reason: 'put_' + status });
+                    };
+                    xhr.onerror = function () { done({ ok: false, reason: 'network' }); };
+                    xhr.ontimeout = function () { done({ ok: false, reason: 'network' }); };
+                    xhr.onabort = function () { done({ ok: false, reason: 'network' }); };
+                    if (controller && controller.signal) {
+                        if (controller.signal.aborted) { done({ ok: false, reason: 'network' }); return; }
+                        try { controller.signal.addEventListener('abort', onAbort, { once: true }); } catch (_eL) {}
+                    }
+                    try { xhr.send(file); } catch (_eS) { done({ ok: false, reason: 'network' }); }
+                });
+            }
+
             // ★ 2026-11-02：帖子附件优先「浏览器直传阿里云 OSS」。
             //   动机是额度：媒体经 Render 代理再从 Supabase 取，会把 Supabase 出站
             //   （5GB/月）和 Render 出站（5GB/月）同时烧穿。直传之后字节只走 OSS，
@@ -334,13 +406,16 @@
                     var signed = await signRes.json();
                     if (!signed || !signed.ok || !signed.url) return { ok: false, reason: 'sign_rejected' };
                     var putController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                    var uploadProgress = identity && identity.progress;
                     if (putController) {
-                        var uploadProgress = identity && identity.progress;
                         if (uploadProgress && typeof uploadProgress.watch === 'function') releaseWatch = uploadProgress.watch(putController) || releaseWatch;
                         putTimer = setTimeout(function () { try { putController.abort(); } catch (_e2) {} }, 5 * 60 * 1000);
                     }
-                    var putRes = await fetch(signed.url, { method: 'PUT', headers: signed.headers || { 'Content-Type': type }, body: file, signal: putController ? putController.signal : undefined });
-                    if (!putRes.ok) return { ok: false, reason: 'put_' + putRes.status };
+                    // ★ 2026-12-06 帖子板块 P1-5：改走 XHR 拿真实上传字节。
+                    //   旧 fetch(PUT) 没有任何上传进度通道，多图/视频时进度条全程停在 0%，
+                    //   等整批 PUT 结束才由调用方一次性跳到 90%，用户以为卡死了。
+                    var putOutcome = await putObjectWithProgress(signed.url, signed.headers || { 'Content-Type': type }, file, putController, uploadProgress, resolveOssProgressIndex(file, identity));
+                    if (!putOutcome.ok) return putOutcome;
                     // 公网地址去掉签名查询串：签名 15 分钟后失效，落库的必须是稳定地址。
                     return { ok: true, url: String(signed.url).split('?')[0] };
                 } catch (_e) {

@@ -1,6 +1,7 @@
 /**
  * Web search provider chain + query helpers.
  * Priority: DeepSeek > Tavily > Brave > Serper > Custom API > Bing HTML > SearXNG
+ * BingHtml fallback (parallel, early-exit): DDG / Yahoo / RSS / cn.bing / Sogou-Mobile / Sogou-PC
  */
 'use strict';
 
@@ -384,11 +385,24 @@ function relaxSearchQuery(query) {
   var stripped = raw
     .replace(/\bsite:\S+/gi, ' ')
     .replace(/\b(?:19|20)\d{2}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?\b/g, ' ')
+    .replace(/(?:19|20)\d{2}\s*年?/g, ' ')
     .replace(/["""'()（）【】[\],，。！？!?:：;；]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   var tokens = stripped.split(' ').filter(function(t) { return t && t.length >= 2; });
   var candidate = tokens.slice(0, 3).join(' ').trim();
+  // ★ 2026-12-06 增量：中文长查询通常没有空格，按「核心主语 + 意图后缀」温和降词，
+  //   避免把「2026年贵州专升本最低投档控制分数线」整串丢给免费源后全军覆没。
+  //   只取一个意图后缀、一次修饰词剔除：最多降一轮，绝不循环重试。
+  if (!/\s/.test(stripped) && /^[\u3400-\u9fff]+$/.test(stripped) && stripped.length > 10) {
+    var intentM = stripped.match(/(分数线|投档线|录取线|录取分|报考条件|报名时间|考试时间|查询入口|政策|公告|名单|排名|推荐|价格|多少钱|天气)/);
+    if (intentM && intentM.index >= 4) {
+      var core = stripped.slice(0, intentM.index)
+        .replace(/(最低|最高|控制|投档|录取|招生|官方|最新|完整|具体|关于|需要|如何|怎么|什么|请问|一览|汇总)/g, '');
+      if (core.length >= 4) candidate = core + ' ' + intentM[1];
+    }
+    if (!candidate || candidate === stripped) candidate = stripped.slice(0, 8);
+  }
   if (!candidate || candidate === raw) return '';
   return candidate;
 }
@@ -797,6 +811,90 @@ async function searchSogouWeb(query, maxResults, options) {
   }
 }
 
+
+// ★ 2026-12-06 增量：PC 搜狗网页解析（www.sogou.com/web?query=...）。
+//   PC 端结果在 <h3><a> / class="result|vrwrap" 节点里，链接多为 /link?url=... 跳转；
+//   与 m.sogou.com 的移动端结构不同，故单独解析。解析失败/改版/验证码一律静默返回空数组。
+function unwrapSogouPcRedirectUrl(rawUrl) {
+  var u = decodeBasicSearchEntities(rawUrl);
+  if (!u) return '';
+  if (u.indexOf('//') === 0) u = 'https:' + u;
+  else if (u.charAt(0) === '/') u = 'https://www.sogou.com' + u;
+  var parsed;
+  try { parsed = new URL(u); } catch (_) { return ''; }
+  if (/(^|\.)sogou\.com$/i.test(parsed.hostname)) {
+    var target = parsed.searchParams.get('url') || parsed.searchParams.get('u') || parsed.searchParams.get('target') || '';
+    target = decodeBasicSearchEntities(target);
+    if (/^https?:\/\//i.test(target)) return target;
+    try {
+      var twice = decodeURIComponent(target);
+      if (/^https?:\/\//i.test(twice)) return twice;
+    } catch (_) {}
+    return '';
+  }
+  return /^https?:\/\//i.test(u) ? u : '';
+}
+
+function parseSogouPcItems(html, maxResults) {
+  var raw = String(html || '');
+  if (!raw || /antispider|请输入验证码|seccode|验证码|访问过于频繁/i.test(raw)) return [];
+  var out = [];
+  var seen = new Set();
+  function pushItem(rawHref, rawTitle, tailHtml) {
+    var href = unwrapSogouPcRedirectUrl(rawHref);
+    if (!href || /(^|\.)sogou\.com$/i.test(function() { try { return new URL(href).hostname; } catch (_) { return ''; } }())) return;
+    // 与 bingHtmlLooksLikeCjkDecoy 同源的保守域名特征：只挡已知诱饵域，
+    // 绝不把「零关键词命中」当假页判据（长查询切 2 字前后缀后正常页几乎必然零命中）。
+    if (/baike\.baidu\.com|zhidao\.baidu\.com/i.test(href)) return;
+    var title = decodeBasicSearchEntities(String(rawTitle || '').replace(/<[^>]+>/g, '')).slice(0, 200);
+    if (!title || seen.has(href.toLowerCase())) return;
+    var tail = String(tailHtml || '');
+    var snipM = tail.match(/<p[^>]*>([\s\S]*?)<\/p>/i)
+      || tail.match(/class="[^"]*(?:str_info|res-desc|text-layout|fz-mid|space-txt|summary|str-text)[^"]*"[^>]*>([\s\S]*?)<\/(?:p|div|span)>/i);
+    var snippet = snipM ? decodeBasicSearchEntities(snipM[1].replace(/<[^>]+>/g, '')).slice(0, 500) : '';
+    seen.add(href.toLowerCase());
+    out.push({ title: title, url: href, snippet: snippet, source: 'sogou-pc', published_at: '' });
+  }
+  var m;
+  var h3Re = /<h3[^>]*>[\s\S]*?<a[^>]+href\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/gi;
+  while ((m = h3Re.exec(raw)) && out.length < (maxResults || 5)) {
+    pushItem(m[2], m[3], raw.slice(m.index + m[0].length, m.index + m[0].length + 1200));
+  }
+  if (out.length > 0) return out;
+  // 老版 PC 结构：<div class="result"> ... <a href=...>title</a> ...
+  var blockRe = /<(?:div|li)[^>]+class="[^"]*\b(?:result|vrwrap)\b[^"]*"[^>]*>([\s\S]*?)(?=<(?:div|li)[^>]+class="[^"]*\b(?:result|vrwrap)\b[^"]*"|<\/body>|$)/gi;
+  while ((m = blockRe.exec(raw)) && out.length < (maxResults || 5)) {
+    var blk = m[1];
+    var aM = blk.match(/<a[^>]+href\s*=\s*(["'])([\s\S]*?)\1[^>]*>([\s\S]*?)<\/a>/i);
+    if (aM) pushItem(aM[2], aM[3], blk);
+  }
+  return out;
+}
+
+async function searchSogouPcWeb(query, maxResults, options) {
+  if (!/[\u3400-\u9fff]/.test(String(query || ''))) return { results: [], error: null };
+  try {
+    var url = 'https://www.sogou.com/web?query=' + encodeURIComponent(query);
+    var resp = await fetch(url, {
+      signal: providerSignal(options, 2500),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'zh-CN,zh;q=0.9'
+      }
+    });
+    if (!resp || !resp.ok) return { results: [], error: 'SogouPc status=' + (resp && resp.status || 0) };
+    var len = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
+    if (Number.isFinite(len) && len > 2 * 1024 * 1024) return { results: [], error: 'SogouPc response too large' };
+    var html = await resp.text();
+    if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return { results: [], error: 'SogouPc response too large' };
+    var items = parseSogouPcItems(html, maxResults);
+    return { results: items.slice(0, maxResults || 5), error: items.length ? null : 'SogouPc returned 0 results' };
+  } catch (e) {
+    return { results: [], error: 'SogouPc error: ' + (e.message || 'unknown') };
+  }
+}
+
 function parseBingHtmlItems(html, maxResults) {
   var items = [];
   var pos = 0;
@@ -932,6 +1030,7 @@ async function searchBingHtml(query, maxResults, options) {
         return { results: (list && !bingHtmlLooksLikeCjkDecoy(query, list)) ? list : [], error: null };
       }).catch(function() { return { results: [], error: null }; }));
       fallbackJobs.push(searchSogouWeb(query, maxResults, options));
+      fallbackJobs.push(searchSogouPcWeb(query, maxResults, options));
     }
     var fbPool = await settleWithEarlyExit(fallbackJobs, query, { minGood: 3, windowMs: 350 });
     if (fbPool.length > 0) {
@@ -947,6 +1046,39 @@ async function searchBingHtml(query, maxResults, options) {
   if (decoyItems && decoyItems.length > 0) return { results: decoyItems.slice(0, maxResults || 5), error: null };
   return { results: [], error: primaryError };
 }
+
+// ★ 2026-12-06 增量：所有免费源零可用结果时的「降词重试」。
+//   「零可用结果」只指没有任何带 url/title 的结果，不使用「零关键词命中」这类假页判据。
+//   最多重试 1 次，只跑免费源，复用 settleWithEarlyExit：慢源不会拖死已出结果的快源；
+//   不触碰 DeepSeek / 付费计数，同一次失败不会被重复计数。
+function hasUsableSearchResults(results) {
+  if (!Array.isArray(results) || !results.length) return false;
+  return results.some(function(r) {
+    return !!(r && String(r.url || '').trim() && String(r.title || '').trim());
+  });
+}
+
+async function searchRelaxedRetryOnce(query, maxResults, options) {
+  var relaxed = relaxSearchQuery(query);
+  if (!relaxed || relaxed === String(query || '').trim()) return { results: [], error: null, query: relaxed };
+  var jobs = [];
+  if (/[\u3400-\u9fff]/.test(relaxed)) {
+    jobs.push(searchSogouPcWeb(relaxed, maxResults, options));
+    jobs.push(searchSogouWeb(relaxed, maxResults, options));
+  }
+  jobs.push(searchDuckDuckGoHtml(relaxed, maxResults, options));
+  jobs.push(fetchRssFeedsForQuery(relaxed, maxResults, options, 1800).then(function(list) { return { results: list || [], error: null }; }));
+  var pool = await settleWithEarlyExit(jobs, relaxed, { minGood: 2, windowMs: 200 });
+  pool.sort(function(a, b) { return (b._rel || 0) - (a._rel || 0); });
+  return {
+    results: pool.slice(0, maxResults || 5).map(function(it) {
+      return { title: it.title, url: it.url, snippet: it.snippet, source: it.source, published_at: it.published_at || '' };
+    }),
+    error: null,
+    query: relaxed
+  };
+}
+
 
 function queryMatchScore(query, item) {
   var q = String(query || '').toLowerCase();
@@ -1123,6 +1255,32 @@ async function searchWeb(query, maxResults, options) {
   }
 
   if(options.signal && options.signal.aborted){clearTimeout(searchTimer);throw Object.assign(new Error('Search cancelled'),{name:'AbortError'});}
+  // ★ 2026-12-06 增量：原查询在所有免费源都零可用结果时，用降词后的查询再跑一轮有限重试。
+  //   上限：最多 1 次；只用免费源；整体仍受上面的 20s deadline 约束（不延长总预算）。
+  //   解析失败 / 超时 / 结构变化一律静默跳过，不打断后续 KnowledgeFallback。
+  if (!hasUsableSearchResults(mergedResults) && !officialOnly && !searchTimedOut && Date.now() < deadline - 600) {
+    var relaxedForRetry = relaxSearchQuery(searchQuery);
+    if (relaxedForRetry && relaxedForRetry !== searchQuery && !(options.signal && options.signal.aborted)) {
+      diagnostics.enabled_providers.push('RelaxedRetry');
+      diagnostics.relaxed_query = relaxedForRetry;
+      try {
+        var relaxedRes = await withSearchProviderTimeout(
+          function(signal) { return searchRelaxedRetryOnce(searchQuery, maxResults, { signal: signal }); },
+          Math.max(400, Math.min(2600, deadline - Date.now() - 200)),
+          options.signal
+        );
+        if (relaxedRes && hasUsableSearchResults(relaxedRes.results)) {
+          mergedResults = relaxedRes.results.slice(0, maxResults);
+          usedProvider = 'RelaxedRetry';
+          diagnostics.provider_results.push({ provider: 'RelaxedRetry', count: mergedResults.length, query: relaxedForRetry });
+        }
+      } catch (eRelaxed) {
+        if (options.signal && options.signal.aborted) { clearTimeout(searchTimer); throw eRelaxed; }
+        diagnostics.provider_errors.push({ provider: 'RelaxedRetry', error: 'relaxed retry failed' });
+      }
+    }
+  }
+
   // 最后兜底：若前面所有网页/新闻源均无结果（常见于非新闻类的概念/实体查询被 Bing 反爬且新闻 RSS 无命中），
   // 用零密钥 Wikipedia + DuckDuckGo Instant Answer 抢救，不占用付费配额且不影响官方专用模式。
   if (mergedResults.length === 0 && !officialOnly && !searchTimedOut && Date.now() < deadline - 400) {
@@ -1186,10 +1344,15 @@ module.exports = {
   searchDuckDuckGoHtml: searchDuckDuckGoHtml,
   searchYahooWeb: searchYahooWeb,
   searchSogouWeb: searchSogouWeb,
+  searchSogouPcWeb: searchSogouPcWeb,
   searchFreeKnowledgeFallback: searchFreeKnowledgeFallback,
   parseDuckDuckGoHtmlItems: parseDuckDuckGoHtmlItems,
   parseYahooHtmlItems: parseYahooHtmlItems,
   parseSogouMobileItems: parseSogouMobileItems,
+  parseSogouPcItems: parseSogouPcItems,
+  unwrapSogouPcRedirectUrl: unwrapSogouPcRedirectUrl,
+  searchRelaxedRetryOnce: searchRelaxedRetryOnce,
+  hasUsableSearchResults: hasUsableSearchResults,
   parseRssSearchItems: parseRssSearchItems,
   relaxSearchQuery: relaxSearchQuery,
   buildSearchQuery: buildSearchQuery,
