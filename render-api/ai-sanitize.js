@@ -46,6 +46,13 @@ function sanitizeAssistantVisibleText(text, options) {
   s = s.replace(/\bvbscript\s*:/gi, ' ');
   s = s.replace(/\bdata[\s\u0000-\u0020]*:\s*(?:text\/html|image\/svg\+xml)\b/gi, ' ');
 
+  // 0.5 模型偶尔会把服务端内部提示语（时间上下文、工具规范）当正文复述。
+  //     这些内容永远不该出现在用户可见回复里；只删除明确的内部话术，保留正常答案。
+  s = s.replace(/(?:^|\n)\s*【(?:当前时间|实时天气数据缺失|图片任务约束|联网搜索)[^\n]*\n?/g, '\n');
+  s = s.replace(/(^|[。！？\n])\s*assistant\s*(?:不能|不会|无法)[^。！？\n]*[。！？]?/gi, '$1');
+  s = s.replace(/(^|[。！？\n])\s*不能编造(?:其他)?日期[^。！？\n]*[。！？]?/gi, '$1');
+  s = s.replace(/(^|[。！？\n])\s*也?不会反复调用工具查[^。！？\n]*[。！？]?/gi, '$1');
+
   // When roleplay is on, skip action cleanup so backend does not rewrite RP style.
   if (options.skipActionCleanup) return s;
 

@@ -606,6 +606,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     deepThinkEffort: 'max',
     deepThinkEnabled: true,    // 后端 config.deep_think.enabled
     tavilyResearchEnabled: false, // 后端 config.tavily_research.enabled (Tavily Deep Research)
+    catCustomModelEnabled: null, // 后端 config.cat_custom_model.enabled；false 时选中自训练模型会回落 DeepSeek
     // ★ M: 深入研究模式 toggle 状态
     //   开启后本会话所有消息走 Planner→Workers→Synthesizer 多 agent 流程
     //   持久化到 localStorage, 重开对话框后恢复
@@ -14731,6 +14732,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             try {
               usageResult = evt.usage || null;
               finalModel = evt.model || '';
+              // ★ 2026-12-06：用户选了自训练 7B 但服务端不可用时会静默回落 DeepSeek。
+              //   每个会话提示一次，避免用户以为一直在用自己训练的模型。
+              if (String(S.selectedModel || '') === 'xtj-cat-qwen2.5-vl-7b' && finalModel && finalModel !== 'xtj-cat-qwen2.5-vl-7b' && !S._catFallbackNotified) {
+                S._catFallbackNotified = true;
+                try { notify('小猫 7B 当前不可用，已自动改用 DeepSeek'); } catch (_) {}
+              }
               finalThinkingMode = evt.thinking_mode || evt.applied_thinking_mode || _sendThinkingMode;
               // ★ 工作模式：以后端实际回传为准（后端才真正知道这次是否按工作模式跑的）
               if (typeof evt.work_mode === 'boolean') streamWorkMode = evt.work_mode;
@@ -17309,8 +17316,11 @@ function showChatMessages() {
 
     // ★ 模型下拉：内置模型 + 用户添加的第三方模型 + 「添加自定义模型」入口
     function buildModelOptions() {
+      var catDescription = S.catCustomModelEnabled === false
+        ? '服务端未启用，选中后会回落 DeepSeek'
+        : '自训练 · 仅普通闲聊（工具任务自动用 DeepSeek）';
       var opts = [
-        { value: 'xtj-cat-qwen2.5-vl-7b', label: '小猫 7B（自训练）' },
+        { value: 'xtj-cat-qwen2.5-vl-7b', label: '小猫 7B（自训练）', description: catDescription },
         { value: 'deepseek-v4-pro', label: 'V4 Pro' },
         { value: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash-1017' }
       ];
@@ -17770,7 +17780,7 @@ function showChatMessages() {
         if (kind === 'model') {
           if (opt.value === 'deepseek-flash') { title = 'DeepSeek V4.1 Flash'; description = 'DeepSeek-V4.1-Flash-1017'; }
           else if (opt.value === 'deepseek-v4-pro') { title = 'DeepSeek V4 Pro'; description = 'deepseek-v4-pro'; }
-          else if (opt.value === 'xtj-cat-qwen2.5-vl-7b') { description = 'xtj-cat-qwen2.5-vl-7b'; }
+          else if (opt.value === 'xtj-cat-qwen2.5-vl-7b') { description = opt.description || 'xtj-cat-qwen2.5-vl-7b'; }
           else if (opt.value === '__add_custom__') { title = '添加自定义模型'; description = '连接你自己的模型服务'; }
           else description = '已保存的模型配置';
         }
@@ -17840,8 +17850,14 @@ function showChatMessages() {
           S.selectedModel = value;
           if (window.XTJHaptics) window.XTJHaptics.play('selection');
           S._userPickedModel = true;
+          S._catFallbackNotified = false;
           try { scopedStorageSet('xtj_ai_model', value); } catch (err) {}
-          notify('模型：' + (isCustomModelId(value) ? customModelDisplayName(value) : (modelLabels[value] || value)));
+          var _pickedLabel = isCustomModelId(value) ? customModelDisplayName(value) : (modelLabels[value] || value);
+          if (value === 'xtj-cat-qwen2.5-vl-7b' && S.catCustomModelEnabled === false) {
+            notify('小猫 7B 暂未在服务端启用，当前会自动使用 DeepSeek');
+          } else {
+            notify('模型：' + _pickedLabel);
+          }
         }
         updateModelUI(true);
       } else {
@@ -19647,6 +19663,8 @@ function showChatMessages() {
         // ★ Tavily Deep Research: 同步后端配置 (config.tavily_research.enabled)
       }
       S.tavilyResearchEnabled = !!(cfg.tavily_research && cfg.tavily_research.enabled);
+      S.catCustomModelEnabled = cfg.cat_custom_model ? cfg.cat_custom_model.enabled === true : null;
+      if (S.catCustomModelEnabled) S._catFallbackNotified = false;
       // 思考程度档位是网站固定预设（关闭/轻度/中度/深度/极致），以用户本人选择为准
       // （localStorage > 网站默认 DEFAULT_THINKING_MODE），不再被后端“系统默认思考档”自动覆盖，
       // 避免系统级下发在多处造成菜单显示与实际档位不一致。深入研究二级页的 deepThinkEffort

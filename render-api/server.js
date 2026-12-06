@@ -16371,18 +16371,33 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
     if (guestLimited && posts.length > limit) {
       posts = posts.slice(0, limit); nextCursor = null; endReached = true;
     }
-    try { posts = await loadPostAttachments(supabase, posts); }
-    catch (error) { return res.status(503).json({ error: '帖子图片加载失败，请重试', code: error.code || 'attachments_unavailable', retryable: true }); }
-    // Counts and the user's like are independent of a bounded comment preview.
-    var comments = [], likes = [];
-    try {
-      var engagement = await readFeedEngagement(supabase, posts, req.userName);
-      posts = engagement.posts.map(function(p) { return stripPostVisibilityAudience(p, req.userName); });
-      comments = engagement.comments; likes = engagement.likes;
-    } catch (error) {
-      console.error('[API] feed relations failed:', error.message);
+    // ★ 2026-12-06 提速：图片/视频附件查询与互动统计互不依赖，原先串行等待两次
+    //   Supabase 往返；改为并行后首屏帖子列表少等一个 DB RTT。
+    var _attachResult, _engagementResult;
+    var _both = await Promise.all([
+      loadPostAttachments(supabase, posts).then(function(v) { return { ok: true, value: v }; }, function(e) { return { ok: false, error: e }; }),
+      readFeedEngagement(supabase, posts, req.userName).then(function(v) { return { ok: true, value: v }; }, function(e) { return { ok: false, error: e }; })
+    ]);
+    _attachResult = _both[0]; _engagementResult = _both[1];
+    if (!_attachResult.ok) {
+      var error = _attachResult.error || {};
+      return res.status(503).json({ error: '帖子图片加载失败，请重试', code: error.code || 'attachments_unavailable', retryable: true });
+    }
+    if (!_engagementResult.ok) {
+      console.error('[API] feed relations failed:', _engagementResult.error && _engagementResult.error.message);
       return res.status(503).json({ error: '互动数据加载失败，请重试', code: 'feed_relations_failed', retryable: true });
     }
+    // Counts and the user's like are independent of a bounded comment preview.
+    var comments = [], likes = [];
+    var _mediaById = new Map();
+    (_attachResult.value || []).forEach(function(p) { _mediaById.set(String(p.id), p); });
+    var engagement = _engagementResult.value;
+    posts = engagement.posts.map(function(p) {
+      var media = _mediaById.get(String(p.id));
+      var merged = media ? Object.assign({}, p, { poster_url: media.poster_url, media_items: media.media_items }) : p;
+      return stripPostVisibilityAudience(merged, req.userName);
+    });
+    comments = engagement.comments; likes = engagement.likes;
 
     return res.json({
       ok: true,
@@ -22366,6 +22381,13 @@ app.get('/api/agent/config', guestAiAuth, async (req, res) => {
           default_thinking_mode: (config.model && config.model.default_thinking_mode) || 'max',
           probe: getDeepSeekProbeSnapshot()
         },
+        // 自训练模型（小猫 7B）是否真的在服务端启用。前端据此提示，避免用户选了却一直回落 DeepSeek。
+        cat_custom_model: {
+          id: catCustomModel.CAT_CUSTOM_MODEL_ID,
+          enabled: catCustomModel.isCatCustomModelEnabled(),
+          available: catCustomModel.isCatCustomModelAvailable(),
+          circuit: catCustomModel.getCircuitState()
+        },
         tavily_research: {
           // ★ 2026-09-11 修复（深入研究不可用根因，S-1）：
           //   本流程自 2026-08 重构后已完全自托管，主链路是
@@ -25984,7 +26006,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
 
     // ★ 缓存优化：动态内容（天气结果、时间、链接正文）放在 user 之后，破坏的只是尾部一小段缓存
     if (weatherResult) {
-      messages.push({ role: 'user', content: weatherResult });
+      // ★ 2026-12-06：天气结果是服务端工具数据，不是用户发言。用 user 角色会让模型
+      //   把「天气结果」当成最新一条用户消息来回答，用户真正的问题反而被忽略。
+      messages.push({ role: 'system', content: weatherResult });
     } else if (isWeatherQuery && !aborted) {
       // ★ 2026-12-02 反瞎编兜底：天气查询失败（queryWeather 返回 null）时，必须让模型明确
       //   知道"本轮没有任何真实天气数据"。此前只靠 system prompt 里的一条通用铁律，
@@ -25994,7 +26018,10 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       messages.push({ role: 'system', content: '【实时天气数据缺失·本轮强制约束】用户本次询问天气 / 气温 / 预报等实时信息，但服务端实时天气查询未能返回任何真实数据，你当前手上没有任何可用的真实天气数值。绝对禁止编造或凭记忆说出任何温度、湿度、风速、天气状况、紫外线指数等具体数字或百分比，也不得声称"已查询 / 已联网 / 刚查到 / 这就是本次结果"。必须如实、简短地告诉用户：这次没能获取到实时天气数据，无法给出准确数值，建议开启全网搜索或稍后重试。' });
     }
     if (timeContext) {
-      messages.push({ role: 'user', content: timeContext });
+      // ★ 2026-12-06：时间资料必须是 system，不能是 user。
+      //   旧实现把它作为最后一条 user 消息，等于给模型追加了一轮"用户提问"；
+      //   小模型（小猫 7B）会直接回答这条资料，并把「不能编造日期…」等提示语复述出来。
+      messages.push({ role: 'system', content: timeContext });
     }
     if (linkPrefetch.messagesInject && linkPrefetch.messagesInject.length) {
       for (var _li = 0; _li < linkPrefetch.messagesInject.length; _li++) {
@@ -26014,23 +26041,55 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // 失败立刻回落 DeepSeek。只接普通聊天：增强思考、开搜索开关、搜索/时效意图都不走这里
     // （小模型没有搜索工具，答了就是编的）。学习模式照常走自定义模型（产品决定 2026-11-12）。
     // 注意：此分支在 runRequiredSearch 之前，成功后直接 return，跳过搜索成本。
+    var _customToolRoute = req.aiRequestScope && req.aiRequestScope.toolRoute;
+    var _customNeedsTools = !!(_customToolRoute && Array.from(_customToolRoute).some(function(g) { return g !== 'core'; }))
+      || _visionEngaged
+      || _visionImageUrls.length > 0
+      || !!(req.body && Array.isArray(req.body.attachments) && req.body.attachments.length)
+      || hasImageOcrMsg
+      || !!(linkPrefetch.messagesInject && linkPrefetch.messagesInject.length);
     var _customSkip = !_customModelRequested
-    || !catCustomModel.isCatCustomModelEnabled()
+    || !catCustomModel.isCatCustomModelAvailable()
     || responseProfile === 'enhanced'
     || webSearchPref === true
     || explicitSearchIntent
-    || liveInfoIntent;
+    || liveInfoIntent
+    // ★ 2026-12-06：小模型没有工具，凡是本轮需要站点/文件/图片/链接工具的任务一律回落 DeepSeek，
+    //   否则用户会看到「其他工具无法使用」。
+    || _customNeedsTools;
     if (!_customSkip &&!aborted) {
     var _customReply = null;
     try {
-    _customReply = await catCustomModel.callCatCustomModel(messages, { signal: requestAbortCtrl.signal});
+    var _customMessages = catCustomModel.buildCatCustomMessages({
+      persona: CAT_AI_BASE_PERSONA,
+      styleSummary: [config && config.description, config && config.persona, config && config.system_prompt].filter(Boolean).join('\n'),
+      history: histSlice,
+      userContent: message,
+      currentDateCN: _currentDateCN,
+      extraSystem: [studyPrompt, _memMsg2 && _memMsg2.content].filter(Boolean).join('\n\n')
+    });
+    _customReply = await catCustomModel.callCatCustomModel(_customMessages, { signal: requestAbortCtrl.signal});
     } catch (eCustom) {
     console.warn('[CAT-CUSTOM] 自定义模型失败，回落 DeepSeek：', eCustom && eCustom.message);
     }
     if (_customReply &&!aborted) {
+    // ★ 2026-12-06：先看原始回复是否复述内部提示词；不能等 sanitize 把脏句子删掉后再判断，
+    //   否则会误把「只剩兜底文案」当成正常答案返回给用户。
+    var _customLeak = catCustomModel.hasPromptLeak(_customReply);
     var _customSanitized = sanitizeAssistantVisibleText(_customReply, { skipActionCleanup:!!roleplayEnabled});
     var _customParts = assistantOutput.splitFollowups(_customSanitized);
     _customSanitized = _customParts.text;
+    // ★ 2026-12-06：小模型复述内部提示词，或面对不同问题逐字复用上一条回复时，
+    //   不把脏内容展示给用户，直接回落 DeepSeek 重答。
+    var _lastAssistant = '';
+    for (var _hi = histSlice.length - 1; _hi >= 0; _hi--) {
+      if (histSlice[_hi] && histSlice[_hi].role === 'assistant' && typeof histSlice[_hi].content === 'string') { _lastAssistant = histSlice[_hi].content.trim(); break; }
+    }
+    if (_customLeak
+      || (_customSanitized.trim().length > 30 && _customSanitized.trim() === _lastAssistant)) {
+      try { console.warn('[CAT-CUSTOM] 命中提示词泄露/重复回复，回落 DeepSeek'); } catch (_) {}
+      _customSanitized = '';
+    }
     var _customFollowups = res._aiFollowupEnabled && _customSanitized.trim()
     ? assistantOutput.normalizeFollowups(_customParts.followups, res._aiFollowupQuestion): [];
     res._aiFollowups = _customFollowups;
@@ -30021,29 +30080,30 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
 
     // Resolve the mode from the complete live conversation, and select the
     // most recent live one without a fixed message-scan window.
-    // ★ 2026-12-05 提速：已传入 conversation_id 时将模式核验 RPC 与首屏分页查询并行发出，
-    //   把两次串行 Supabase 往返压缩为一次，同时严格保留模式隔离与错误处理契约。
-    var lookupPromise = runListAiConversationsRpc({ p_user_name: userName, p_mode: mode || null,
-      p_limit: 1, p_conversation_id: convId || null });
-    var prefetchedPagePromise = convId
-      ? queryAiHistoryPage(supabase, { userName, marker: AI_AGENT_MESSAGE_MARKER,
-          convId, cursor: before, limit, parseMeta: parseMsgMeta }).then(
-          function(page) { return { ok: true, page: page }; },
-          function(err) { return { ok: false, err: err }; }
-        )
-      : null;
-    var lookup = await lookupPromise;
-    if (!lookup || lookup.error || !lookup.data || lookup.data.ok !== true) throw new Error('history_unavailable');
-    var candidate = lookup.data.conversations && lookup.data.conversations[0];
-    if (!candidate) return res.json({ ok: true, conversation_id: convId || null, messages: [], has_more: false });
-    var resolvedConvId = candidate.conversation_id;
-
+    // ★ 2026-12-06 提速：已传入 conversation_id 时不再跑 list_ai_conversations
+    //   （它会扫描该用户全部 AI 消息并做窗口聚合，是聊天记录打开慢的主因）。
+    //   该 RPC 只用于「没传会话 ID 时找最近会话」；带了 ID 时直接查这一条会话，
+    //   用户归属仍由 queryAiHistoryPage 的 user_name 过滤保证，模式则由本轮消息的
+    //   chat_mode / tavily_research 标记校验，保持深度研究隔离。
     var historyPage;
-    if (prefetchedPagePromise && resolvedConvId === convId) {
-      var prefetched = await prefetchedPagePromise;
-      if (!prefetched.ok) throw prefetched.err || new Error('history_unavailable');
-      historyPage = prefetched.page;
+    var resolvedConvId = convId;
+    if (convId) {
+      historyPage = await queryAiHistoryPage(supabase, { userName, marker: AI_AGENT_MESSAGE_MARKER,
+        convId, cursor: before, limit, parseMeta: parseMsgMeta });
+      var hasDeep = (historyPage.rows || []).some(function(row) {
+        var meta = parseMsgMeta(row);
+        return !!(meta && (meta.chat_mode === 'deep_think' || (meta.role === 'assistant' && meta.type === 'tavily_research')));
+      });
+      if (mode && (hasDeep ? 'deep_think' : 'normal') !== mode) {
+        return res.json({ ok: true, conversation_id: convId, messages: [], has_more: false, oldest: null, oldest_id: null, next_cursor: null });
+      }
     } else {
+      var lookup = await runListAiConversationsRpc({ p_user_name: userName, p_mode: mode || null,
+        p_limit: 1, p_conversation_id: null });
+      if (!lookup || lookup.error || !lookup.data || lookup.data.ok !== true) throw new Error('history_unavailable');
+      var candidate = lookup.data.conversations && lookup.data.conversations[0];
+      if (!candidate) return res.json({ ok: true, conversation_id: null, messages: [], has_more: false });
+      resolvedConvId = candidate.conversation_id;
       historyPage = await queryAiHistoryPage(supabase, { userName, marker: AI_AGENT_MESSAGE_MARKER,
         convId: resolvedConvId, cursor: before, limit, parseMeta: parseMsgMeta });
     }

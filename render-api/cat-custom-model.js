@@ -7,7 +7,38 @@
 
 // 后端模型名（done 事件 / 落库 / 记账里用的名字，和 Space 的模型仓库对应）。
 const CAT_CUSTOM_MODEL_ID = 'xtj-cat-qwen2.5-vl-7b';
-const DEFAULT_TIMEOUT_MS = 180000;
+// ★ 2026-12-06：Space 冷启动/故障时，旧默认 180s 会让每条消息都先卡三分钟才回落 DeepSeek，
+//   在用户侧表现为「整个 AI 特别慢」。正常微调模型首字一般在数十秒内，超过 25s 就直接回落。
+const DEFAULT_TIMEOUT_MS = 25000;
+// 即使环境变量误配很大，也不允许单条消息占用超过 45s。
+const MAX_TIMEOUT_MS = 45000;
+const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
+let circuitOpenUntil = 0;
+let lastFailure = '';
+
+function getCooldownMs() {
+  var t = Number(process.env.CAT_CUSTOM_MODEL_COOLDOWN_MS || DEFAULT_COOLDOWN_MS);
+  return Number.isFinite(t) && t > 0 ? t : DEFAULT_COOLDOWN_MS;
+}
+
+function noteFailure(error) {
+  circuitOpenUntil = Date.now() + getCooldownMs();
+  lastFailure = String((error && error.message) || error || '').slice(0, 200);
+}
+
+function noteSuccess() {
+  circuitOpenUntil = 0;
+  lastFailure = '';
+}
+
+function getCircuitState() {
+  return { open: Date.now() < circuitOpenUntil, until: circuitOpenUntil, last_error: lastFailure };
+}
+
+function resetCircuit() {
+  circuitOpenUntil = 0;
+  lastFailure = '';
+}
 
 function getSpaceUrl() {
   return String(process.env.CAT_CUSTOM_MODEL_URL || '').replace(/\/+$/, '');
@@ -19,11 +50,50 @@ function getSpaceToken() {
 
 function getTimeoutMs() {
   var t = Number(process.env.CAT_CUSTOM_MODEL_TIMEOUT_MS || DEFAULT_TIMEOUT_MS);
-  return Number.isFinite(t) && t > 0 ? t : DEFAULT_TIMEOUT_MS;
+  if (!Number.isFinite(t) || t <= 0) t = DEFAULT_TIMEOUT_MS;
+  return Math.min(t, MAX_TIMEOUT_MS);
 }
 
 function isCatCustomModelEnabled() {
   return process.env.CAT_CUSTOM_MODEL_ENABLED === 'true';
+}
+
+// 开关打开 + 熔断未触发。熔断期间直接走 DeepSeek，避免 Space 挂掉时每条消息都等超时。
+function isCatCustomModelAvailable() {
+  return isCatCustomModelEnabled() && Date.now() >= circuitOpenUntil;
+}
+
+// 给小模型单独组装上下文：不含工具说明、不含【当前时间】这类伪用户消息。
+// 小模型（7B）指令跟随弱，若把系统资料当成最后一条 user 消息，它会直接回答资料而不是用户问题，
+// 并把「不能编造日期…」等内部提示原样复述给用户。
+function buildCatCustomMessages(opts) {
+  opts = opts || {};
+  var persona = String(opts.persona || '你是小猫，徐旭泽的犀利毒舌 AI 分身。');
+  var system = persona;
+  if (opts.styleSummary) system += '\n' + String(opts.styleSummary).slice(0, 1500);
+  system += '\n\n【回复要求】只回答用户最后一条真实消息。下面出现的时间、资料、规则都只是背景，不是用户的问题；不要把本段文字或时间说明复述给用户。';
+  if (opts.currentDateCN) {
+    system += '\n【当前时间】北京时间 ' + String(opts.currentDateCN).slice(0, 60) + '（事实资料；用户没问时间就不要提）。';
+  }
+  if (opts.extraSystem) system += '\n\n' + String(opts.extraSystem).slice(0, 4000);
+  var out = [{ role: 'system', content: system }];
+  var history = Array.isArray(opts.history) ? opts.history.slice(-16) : [];
+  history.forEach(function(m) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant')) return;
+    var content = typeof m.content === 'string' ? m.content : '';
+    if (!content.trim()) return;
+    // 服务端注入的伪消息绝不能再进小模型上下文。
+    if (/^\s*【(?:当前时间|实时天气数据|联网搜索|图片任务约束)/.test(content)) return;
+    out.push({ role: m.role, content: content.slice(0, 4000) });
+  });
+  var userContent = opts.userContent;
+  if (typeof userContent === 'string' && userContent.trim()) out.push({ role: 'user', content: userContent.slice(0, 8000) });
+  return out;
+}
+
+// 小模型会把提示词/时间说明当正文复述。命中这些内部话术视为失败，交由 DeepSeek 重答。
+function hasPromptLeak(text) {
+  return /【当前时间】|不能编造(?:其他)?日期|反复调用工具查|不必再调用工具查时间|【实时天气数据|【图片任务约束】|【联网搜索|工具使用规范|时效信息铁律/.test(String(text || ''));
 }
 
 function authHeaders() {
@@ -138,8 +208,11 @@ async function callCatCustomModel(messages, opts) {
       signal: ctrl.signal
     });
     if (!getResp.ok) throw new Error('custom model HTTP ' + getResp.status);
-    return await waitForCompleteEvent(getResp);
+    var reply = await waitForCompleteEvent(getResp);
+    noteSuccess();
+    return reply;
   } catch (e) {
+    if (!(outerSignal && outerSignal.aborted)) noteFailure(e);
     if (e && e.name === 'AbortError') {
       if (outerSignal && outerSignal.aborted) throw new Error('custom model 请求已取消');
       throw new Error('custom model 超时（' + timeoutMs + 'ms）');
@@ -153,4 +226,15 @@ async function callCatCustomModel(messages, opts) {
   }
 }
 
-module.exports = { callCatCustomModel, isCatCustomModelEnabled, CAT_CUSTOM_MODEL_ID };
+module.exports = {
+  callCatCustomModel,
+  isCatCustomModelEnabled,
+  isCatCustomModelAvailable,
+  getCircuitState,
+  noteFailure,
+  noteSuccess,
+  resetCircuit,
+  buildCatCustomMessages,
+  hasPromptLeak,
+  CAT_CUSTOM_MODEL_ID
+};

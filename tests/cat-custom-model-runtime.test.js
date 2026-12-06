@@ -3,6 +3,7 @@
 // 跑法：node --test tests/cat-custom-model-runtime.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const mod = require('../render-api/cat-custom-model');
 
 const BASE = 'https://xutingjiang1004-xtj-cat-vl.hf.space';
@@ -174,4 +175,53 @@ test('URL 末尾斜杠会被去掉；没配 token 就不带 Authorization；开�
       assert.equal(m.calls[1].url, BASE + '/gradio_api/call/chat/evt-1');
     } finally { m.restore(); }
   });
+});
+
+test('小模型上下文：不含工具说明/伪时间 user 消息，最后一条必须是用户问题', () => {
+  const msgs = mod.buildCatCustomMessages({
+    persona: '你是小猫。',
+    styleSummary: '犀利',
+    currentDateCN: '2026-12-06 10:00',
+    history: [
+      { role: 'user', content: '你是谁' },
+      { role: 'assistant', content: '我是小猫。' },
+      { role: 'system', content: '【当前时间】北京时间：2026-12-05' },
+      { role: 'user', content: '【当前时间】北京时间：2026-12-05' }
+    ],
+    userContent: '?'
+  });
+  assert.equal(msgs[0].role, 'system');
+  assert.match(msgs[0].content, /只回答用户最后一条真实消息/);
+  assert.match(msgs[0].content, /2026-12-06/);
+  assert.equal(msgs[msgs.length - 1].role, 'user');
+  assert.equal(msgs[msgs.length - 1].content, '?');
+  assert.ok(!msgs.some(m => m.role === 'user' && /【当前时间】/.test(m.content)));
+  assert.ok(msgs.length <= 4);
+});
+
+test('提示词泄露识别：内部话术命中，正常回复不命中', () => {
+  assert.equal(mod.hasPromptLeak('assistant 不能编造日期，也不会反复调用工具查。'), true);
+  assert.equal(mod.hasPromptLeak('【当前时间】北京时间：2026-12-05'), true);
+  assert.equal(mod.hasPromptLeak('今天福州 20 度，挺舒服。'), false);
+});
+
+test('熔断：失败后不再选中自定义模型，成功后恢复', async () => {
+  await withEnv({ CAT_CUSTOM_MODEL_ENABLED: 'true', CAT_CUSTOM_MODEL_COOLDOWN_MS: '5000' }, async () => {
+    mod.resetCircuit();
+    assert.equal(mod.isCatCustomModelAvailable(), true);
+    mod.noteFailure(new Error('space down'));
+    assert.equal(mod.isCatCustomModelAvailable(), false);
+    assert.equal(mod.getCircuitState().open, true);
+    mod.noteSuccess();
+    assert.equal(mod.isCatCustomModelAvailable(), true);
+  });
+});
+
+test('服务端时间/天气资料必须以 system 追加，不能伪装成新的 user 提问', () => {
+  const server = fs.readFileSync('render-api/server.js', 'utf8');
+  assert.match(server, /messages\.push\(\{ role: 'system', content: timeContext \}\)/);
+  assert.match(server, /messages\.push\(\{ role: 'system', content: weatherResult \}\)/);
+  assert.doesNotMatch(server, /messages\.push\(\{ role: 'user', content: timeContext \}\)/);
+  assert.doesNotMatch(server, /messages\.push\(\{ role: 'user', content: weatherResult \}\)/);
+  assert.match(server, /catCustomModel\.buildCatCustomMessages\(/);
 });
