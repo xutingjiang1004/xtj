@@ -6774,30 +6774,45 @@ function rateLimitPathKey(req) {
 //   把放大倍数收敛成常数，同时不影响"边等边发"的正常体感。
 //   释放挂在 res 的 close/finish 上：SSE 正常结束或客户端断开都会触发，且只释放
 //   一次，避免异常路径漏放导致用户被永久 429。
-var AI_CHAT_MAX_CONCURRENT_PER_USER = Math.max(1, parseInt(process.env.AI_CHAT_MAX_CONCURRENT_PER_USER || '2', 10) || 2);
-var aiChatActiveByUser = new Map(); // userName -> 在途请求数
+var AI_CHAT_MAX_CONCURRENT_PER_USER = Math.max(1, parseInt(process.env.AI_CHAT_MAX_CONCURRENT_PER_USER || '6', 10) || 6);
+var AI_CHAT_SLOT_STALE_MS = 180000;
+var aiChatActiveByUser = new Map(); // userName -> Array<{ id, at }>
+var _aiChatSlotSeq = 0;
+function pruneStaleAiChatSlots(list, now) {
+  if (!Array.isArray(list) || !list.length) return [];
+  return list.filter(function(item) { return item && (now - item.at) < AI_CHAT_SLOT_STALE_MS; });
+}
 function tryAcquireAiChatSlot(userName) {
   var key = String(userName || '').toLowerCase();
-  if (!key) return true; // 未认证请求由 authenticateUser 拦截，这里不额外限制
-  var cur = aiChatActiveByUser.get(key) || 0;
-  if (cur >= AI_CHAT_MAX_CONCURRENT_PER_USER) return false;
-  aiChatActiveByUser.set(key, cur + 1);
-  return true;
+  if (!key) return 1; // 未认证请求由 authenticateUser 拦截，这里不额外限制
+  var now = Date.now();
+  var list = pruneStaleAiChatSlots(aiChatActiveByUser.get(key), now);
+  if (list.length >= AI_CHAT_MAX_CONCURRENT_PER_USER) {
+    aiChatActiveByUser.set(key, list);
+    return 0;
+  }
+  var slotId = ++_aiChatSlotSeq;
+  list.push({ id: slotId, at: now });
+  aiChatActiveByUser.set(key, list);
+  return slotId;
 }
-function releaseAiChatSlot(userName) {
+function releaseAiChatSlot(userName, slotId) {
   var key = String(userName || '').toLowerCase();
   if (!key) return;
-  var cur = aiChatActiveByUser.get(key) || 0;
-  if (cur <= 1) aiChatActiveByUser.delete(key);
-  else aiChatActiveByUser.set(key, cur - 1);
+  var list = aiChatActiveByUser.get(key);
+  if (!Array.isArray(list) || !list.length) { aiChatActiveByUser.delete(key); return; }
+  var next = slotId ? list.filter(function(item) { return item && item.id !== slotId; }) : list.slice(1);
+  if (!next.length) aiChatActiveByUser.delete(key);
+  else aiChatActiveByUser.set(key, next);
 }
 function aiChatConcurrencyGate(req, res, next) {
-  if (!tryAcquireAiChatSlot(req.userName)) {
+  var slotId = tryAcquireAiChatSlot(req.userName);
+  if (!slotId) {
     res.setHeader('Retry-After', '5');
     return res.status(429).json({ error: '已有进行中的 AI 请求，请等它完成后再发下一条', code: 'ai_concurrent_limit', retry_after: 5 });
   }
   var released = false;
-  var release = function() { if (released) return; released = true; releaseAiChatSlot(req.userName); };
+  var release = function() { if (released) return; released = true; releaseAiChatSlot(req.userName, slotId); };
   res.on('close', release);
   res.on('finish', release);
   next();
@@ -10369,9 +10384,9 @@ async function callDeepSeekViaResponses(messages, options) {
               continue;
             }
           }
-          if (resp && resp.status >= 500 && !retried5xx) {
+          if (resp && (resp.status >= 500 || resp.status === 429) && !retried5xx) {
             retried5xx = true;
-            console.error('[RESPONSES] upstream 5xx (' + resp.status + '), retrying once, round', round);
+            console.error('[RESPONSES] upstream ' + resp.status + ', retrying once, round', round);
             await new Promise(function(r) { setTimeout(r, 900); });
             continue;
           }
@@ -11889,6 +11904,12 @@ async function runDeepThinkWorker(opts) {
 // shared by all Render instances.
 async function checkAiUserRateLimit(userName) {
   if (!userName) return { allowed: false, reason: 'no_user' };
+  // ★ 2026-12-06（用户决定）：用户已有 5 小时/每周 Token 额度体系，默认不再额外施加
+  //   50 次/小时、300 次/天的消息条数限制（同时省去每条消息一次 Supabase RPC 往返）。
+  //   如需临时开启条数兜底，显式设置 AI_AGENT_ENFORCE_COUNT_LIMIT=true。
+  if (process.env.AI_AGENT_ENFORCE_COUNT_LIMIT !== 'true') {
+    return { allowed: true, reason: null, remainingHour: -1, remainingDay: -1 };
+  }
   try {
     var result = await supabase.rpc('consume_ai_chat_quota', {
       p_user_name: userName,
@@ -21216,7 +21237,7 @@ const AI_CHAT_HISTORY_LIMIT = 256;
 const AI_CHAT_HISTORY_MSG_MAX_CHARS = 4000;
 const AI_CHAT_HISTORY_LIMIT_MAX = 2048;
 const AI_CHAT_HISTORY_MSG_MAX_CHARS_MAX = 32000;
-const AI_CHAT_HOURLY_IP_LIMIT = 200;
+const AI_CHAT_HOURLY_IP_LIMIT = 1000;
 const AI_CHAT_HISTORY_FETCH_BUFFER = 24;
 const AI_CHAT_LATEST_CONVERSATION_SCAN_LIMIT = 60;
 
@@ -21302,6 +21323,9 @@ function guestAiAdmission(req, res, next) {
 var _guestAwareChatBaseLimiter = rateLimit(3600000, AI_CHAT_HOURLY_IP_LIMIT);
 var guestChatMinuteStore = new Map(); // ip -> { minute, count }
 function guestAwareChatRateLimit(req, res, next) {
+  // ★ 2026-12-06（用户决定）：已登录账号已有严格的 5 小时/每周 Token 额度控制，
+  //   不再额外套用按 IP 的 1 小时消息次数硬上限，避免正常高频对话或共享出口 IP 被误拦「请求过于频繁」。
+  if (req && req.userName) return next();
   if (!(req.guestAi && guestAiPublicWindowOpen())) {
     return _guestAwareChatBaseLimiter(req, res, next);
   }
@@ -26453,8 +26477,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
             : '当前模型请求参数无效，请换模型后重试，或稍后再试';
         } else if (/401|403|key|auth|unauthorized/i.test(_respErrMsg)) {
           _friendly = 'AI 服务鉴权失败，请联系管理员';
-        } else if (/429|rate/i.test(_respErrMsg)) {
-          _friendly = 'AI 请求过于频繁，请稍后再试';
+        } else if (/\b429\b|\brate[\s_-]*limit|\btoo many requests/i.test(_respErrMsg)) {
+          _friendly = 'AI 上游模型当前繁忙，请稍后再试';
         } else if (/HTTP 4\d\d/.test(_respErrMsg)) {
           // 已关闭思考时不要再提示「请关闭思考」
           // ★ 遗留 2：优先用 provider 的具体错误说明判定原因，比猜状态码准得多。
@@ -27268,12 +27292,18 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     
     var streamResp;
     try {
-      streamResp = await fetch(DEEPSEEK_API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + DEEPSEEK_API_KEY },
-        body: JSON.stringify(apiBody),
-        signal: controller.signal
-      });
+      for (var _dsAttempt = 0; _dsAttempt < 2; _dsAttempt++) {
+        streamResp = await fetch(DEEPSEEK_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + DEEPSEEK_API_KEY },
+          body: JSON.stringify(apiBody),
+          signal: controller.signal
+        });
+        if (streamResp.status !== 429 || _dsAttempt >= 1 || aborted) break;
+        try { if (streamResp.body && typeof streamResp.body.cancel === 'function') streamResp.body.cancel(); } catch (_) {}
+        await new Promise(function(resolve) { setTimeout(resolve, 1000); });
+        if (aborted) return safeEnd();
+      }
     } catch (fetchErr) {
       clearTimeout(timer);
       if (aborted) return safeEnd();
@@ -27296,7 +27326,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
         if (useThinking && (errMsg.indexOf('thinking') >= 0 || errMsg.indexOf('reasoning_effort') >= 0)) {
           return terminateWithError({ type: 'error', error: '当前模型不支持思考模式，请关闭思考模式后重试' });
         } else if (streamResp.status === 429) {
-          return terminateWithError({ type: 'error', error: 'AI 请求过于频繁，请稍后再试' });
+          return terminateWithError({ type: 'error', error: 'AI 上游模型当前繁忙，请稍后再试' });
         } else if (streamResp.status === 401 || streamResp.status === 403) {
           return terminateWithError({ type: 'error', error: 'AI 服务鉴权失败，请联系管理员' });
         } else if (streamResp.status >= 400 && streamResp.status < 500) {
