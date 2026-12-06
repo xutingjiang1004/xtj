@@ -211,3 +211,11 @@ test('全屏弹窗安全区：遮罩留出安全区内边距，盒子高度封�
   assert.match(author, /#userProfileModal \.user-profile-card-modal \{ width:calc\(100vw - 20px\)!important; height:calc\(100dvh - 24px\); max-height:100%; \}/);
   assert.doesNotMatch(author, /--xtj-viewport-height/);
 });
+
+test('状态行不被服务状态轮询覆盖：updateAiStatus 写入独立 id', () => {
+  const agent = fs.readFileSync(path.join(root, 'js', 'ai-agent.js'), 'utf8');
+  const fn = /function updateAiStatus\(\) \{[\s\S]*?\n  \}/.exec(agent);
+  assert.ok(fn, 'updateAiStatus 应存在');
+  assert.ok(!fn[0].includes("getElementById('aiChatHeaderStatus')"), '不能与实时状态行共用 id');
+  assert.match(fn[0], /getElementById\('aiChatServiceStatus'\)/);
+});

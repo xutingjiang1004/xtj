@@ -1098,7 +1098,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   }
 
   function updateAiStatus() {
-    var el = document.getElementById('aiChatHeaderStatus');
+    // ★ 2026-12-06：改用独立 id。原先写的是 #aiChatHeaderStatus（历史上并不存在该元素，等于空转），
+    //   而那个 id 现在是头像下方的实时状态行（正在思考中/正在搜索中/工具调用中），
+    //   若共用会被这里的「在线/服务离线」每 60 秒覆盖掉。
+    var el = document.getElementById('aiChatServiceStatus');
     if (el) el.textContent = getAiStatusText();
   }
 
