@@ -26042,7 +26042,10 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // （小模型没有搜索工具，答了就是编的）。学习模式照常走自定义模型（产品决定 2026-11-12）。
     // 注意：此分支在 runRequiredSearch 之前，成功后直接 return，跳过搜索成本。
     var _customToolRoute = req.aiRequestScope && req.aiRequestScope.toolRoute;
-    var _customNeedsTools = !!(_customToolRoute && Array.from(_customToolRoute).some(function(g) { return g !== 'core'; }))
+    // route=null 表示长消息/附件/重任务/已粘性放大，无法确认只是闲聊；小模型没有工具，直接回落。
+    var _customRouteUnknown = !!(req.aiRequestScope && req.aiRequestScope.toolRoute === null);
+    var _customNeedsTools = _customRouteUnknown
+      || !!(_customToolRoute && Array.from(_customToolRoute).some(function(g) { return g !== 'core'; }))
       || _visionEngaged
       || _visionImageUrls.length > 0
       || !!(req.body && Array.isArray(req.body.attachments) && req.body.attachments.length)
