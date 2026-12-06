@@ -282,7 +282,7 @@ async function searchSearxng(query, maxResults, options) {
     return fetch(url, {
       redirect: 'manual',
       headers: { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-      signal: providerSignal(options, 15000)
+      signal: providerSignal(options, 3500)
     }).then(function(r) {
       if (!r.ok) {
         try { if (r.body && typeof r.body.cancel === 'function') r.body.cancel().catch(function(){}); } catch (_) {}
@@ -365,9 +365,10 @@ function parseRssSearchItems(xml, sourceLabel, maxResults) {
     var descM = blk.match(/<description[^>]*>([\s\S]*?)<\/description>/i);
     var pubM = blk.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i);
     var srcM = blk.match(/<(?:news:)?source[^>]*>([\s\S]*?)<\/(?:news:)?source>/i);
-    var title = decodeBasicSearchEntities((titleM ? titleM[1] : '').replace(/<[^>]+>/g, ' ')).slice(0, 200);
+    // 先解实体再剥 HTML 标签（Google News RSS 会把 <a href=...> 转义成 &lt;a href=...&gt;），避免摘要残留原始标签。
+    var title = decodeBasicSearchEntities(decodeBasicSearchEntities(titleM ? titleM[1] : '').replace(/<[^>]+>/g, ' ')).slice(0, 200);
     var urlVal = unwrapBingRedirectUrl(linkM ? linkM[1] : '');
-    var snippet = decodeBasicSearchEntities((descM ? descM[1] : '').replace(/<[^>]+>/g, ' ')).slice(0, 500);
+    var snippet = decodeBasicSearchEntities(decodeBasicSearchEntities(descM ? descM[1] : '').replace(/<[^>]+>/g, ' ')).slice(0, 500);
     var source = decodeBasicSearchEntities(srcM ? srcM[1] : '') || sourceLabel;
     var pub = decodeBasicSearchEntities(pubM ? pubM[1] : '').slice(0, 80);
     if (title && urlVal) {
@@ -375,6 +376,21 @@ function parseRssSearchItems(xml, sourceLabel, maxResults) {
     }
   }
   return out;
+}
+
+function relaxSearchQuery(query) {
+  var raw = String(query || '').trim();
+  if (!raw) return '';
+  var stripped = raw
+    .replace(/\bsite:\S+/gi, ' ')
+    .replace(/\b(?:19|20)\d{2}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?\b/g, ' ')
+    .replace(/["""'()（）【】[\],，。！？!?:：;；]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  var tokens = stripped.split(' ').filter(function(t) { return t && t.length >= 2; });
+  var candidate = tokens.slice(0, 3).join(' ').trim();
+  if (!candidate || candidate === raw) return '';
+  return candidate;
 }
 
 function bingHtmlLooksLikeCjkDecoy(query, items) {
@@ -405,7 +421,7 @@ function bingHtmlLooksLikeCjkDecoy(query, items) {
   return true;
 }
 
-async function searchFreeRssFallback(query, maxResults, options) {
+async function fetchRssFeedsForQuery(query, maxResults, options, timeoutMs) {
   var hasCjk = /[\u3400-\u9fff]/.test(String(query || ''));
   var feeds = [
     {
@@ -420,7 +436,7 @@ async function searchFreeRssFallback(query, maxResults, options) {
   var settled = await Promise.allSettled(feeds.map(async function(feed) {
     if (options && options.signal && options.signal.aborted) return [];
     var resp = await fetch(feed.url, {
-      signal: providerSignal(options, 3200),
+      signal: providerSignal(options, timeoutMs || 3200),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
         'Accept': 'application/rss+xml, application/xml, text/xml, */*;q=0.5'
@@ -448,14 +464,99 @@ async function searchFreeRssFallback(query, maxResults, options) {
   return merged;
 }
 
-// Provider 6: Bing HTML 解析（最后兜底，主抓取限 3.5s 防止耗尽单源 7s 预算；HTML 不可用/空结果/反爬假页时自动并行回落 RSS）
+async function searchFreeRssFallback(query, maxResults, options) {
+  var items = await fetchRssFeedsForQuery(query, maxResults, options, 2600);
+  if (items.length > 0) return items;
+  if (options && options.signal && options.signal.aborted) return [];
+  var relaxed = relaxSearchQuery(query);
+  if (!relaxed) return [];
+  return fetchRssFeedsForQuery(relaxed, maxResults, options, 1800);
+}
+
+// 零密钥知识兜底（仅在所有网页/新闻源均返回 0 时调用）：Wikipedia OpenSearch + DuckDuckGo Instant Answer
+async function searchFreeKnowledgeFallback(query, maxResults, options) {
+  var q = String(query || '').trim();
+  if (!q || (options && options.signal && options.signal.aborted)) return { results: [], error: null };
+  var hasCjk = /[\u3400-\u9fff]/.test(q);
+  var coreQ = relaxSearchQuery(q) || q;
+  var wikiLang = hasCjk ? 'zh' : 'en';
+  var tasks = [
+    (async function() {
+      var url = 'https://' + wikiLang + '.wikipedia.org/w/api.php?action=opensearch&search=' + encodeURIComponent(coreQ.slice(0, 80)) + '&limit=' + Math.min(maxResults || 5, 6) + '&format=json';
+      var resp = await fetch(url, {
+        signal: providerSignal(options, 2200),
+        headers: { 'User-Agent': 'XTJ-Site-Search/1.0 (https://xtj.onrender.com)', 'Accept': 'application/json' }
+      });
+      if (!resp || !resp.ok) return [];
+      var data = await resp.json();
+      if (!Array.isArray(data) || !Array.isArray(data[1]) || !Array.isArray(data[3])) return [];
+      var titles = data[1], descs = Array.isArray(data[2]) ? data[2] : [], urls = data[3];
+      var out = [];
+      for (var i = 0; i < titles.length; i++) {
+        var u = String(urls[i] || '').trim();
+        var t = String(titles[i] || '').trim();
+        if (t && /^https?:\/\//i.test(u)) {
+          out.push({ title: t.slice(0, 200), url: u, snippet: String(descs[i] || '').trim().slice(0, 500), source: 'wikipedia', published_at: '' });
+        }
+      }
+      return out;
+    })(),
+    (async function() {
+      var url = 'https://api.duckduckgo.com/?q=' + encodeURIComponent(coreQ.slice(0, 100)) + '&format=json&no_html=1&skip_disambig=1';
+      var resp = await fetch(url, {
+        signal: providerSignal(options, 2200),
+        headers: { 'User-Agent': 'XTJ-Site-Search/1.0', 'Accept': 'application/json' }
+      });
+      if (!resp || !resp.ok) return [];
+      var data = await resp.json();
+      var out = [];
+      if (data && data.AbstractText && /^https?:\/\//i.test(String(data.AbstractURL || ''))) {
+        out.push({
+          title: String(data.Heading || coreQ).trim().slice(0, 200),
+          url: String(data.AbstractURL).trim(),
+          snippet: String(data.AbstractText).trim().slice(0, 500),
+          source: String(data.AbstractSource || 'duckduckgo').toLowerCase(),
+          published_at: ''
+        });
+      }
+      var topics = Array.isArray(data && data.RelatedTopics) ? data.RelatedTopics : [];
+      for (var i = 0; i < topics.length && out.length < (maxResults || 5); i++) {
+        var row = topics[i];
+        if (!row) continue;
+        if (row.FirstURL && row.Text && /^https?:\/\//i.test(String(row.FirstURL))) {
+          var txt = String(row.Text).trim();
+          out.push({ title: txt.slice(0, 80), url: String(row.FirstURL).trim(), snippet: txt.slice(0, 500), source: 'duckduckgo', published_at: '' });
+        }
+      }
+      return out;
+    })()
+  ];
+  var settled = await Promise.allSettled(tasks);
+  var merged = [];
+  var seen = new Set();
+  var okCount = 0;
+  for (var i = 0; i < settled.length; i++) {
+    if (settled[i].status !== 'fulfilled' || !Array.isArray(settled[i].value)) continue;
+    okCount++;
+    for (var j = 0; j < settled[i].value.length && merged.length < (maxResults || 5); j++) {
+      var it = settled[i].value[j];
+      var key = String(it.url || '').toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(it);
+    }
+  }
+  return { results: merged, error: okCount === 0 ? 'KnowledgeFallback error: all sources failed' : null };
+}
+
+// Provider 6: Bing HTML 解析（最后兜底，主抓取限 3s 防止耗尽单源 7s 预算；HTML 不可用/空结果/反爬假页时自动并行回落 RSS）
 async function searchBingHtml(query, maxResults, options) {
   var primaryError = null;
   var decoyItems = null;
   try {
     var url = 'https://www.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5);
     var resp = await fetch(url, {
-      signal: providerSignal(options, 3500),
+      signal: providerSignal(options, 3000),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
         'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
@@ -668,6 +769,29 @@ async function searchWeb(query, maxResults, options) {
   }
 
   if(options.signal && options.signal.aborted){clearTimeout(searchTimer);throw Object.assign(new Error('Search cancelled'),{name:'AbortError'});}
+  // 最后兜底：若前面所有网页/新闻源均无结果（常见于非新闻类的概念/实体查询被 Bing 反爬且新闻 RSS 无命中），
+  // 用零密钥 Wikipedia + DuckDuckGo Instant Answer 抢救，不占用付费配额且不影响官方专用模式。
+  if (mergedResults.length === 0 && !officialOnly && !searchTimedOut && Date.now() < deadline - 400) {
+    diagnostics.enabled_providers.push('KnowledgeFallback');
+    try {
+      var kbRes = await withSearchProviderTimeout(
+        function(signal) { return searchFreeKnowledgeFallback(searchQuery, maxResults, { signal: signal }); },
+        Math.max(400, Math.min(3000, deadline - Date.now())),
+        options.signal
+      );
+      if (kbRes && kbRes.error) {
+        diagnostics.provider_errors.push({ provider: 'KnowledgeFallback', error: kbRes.error });
+      } else if (kbRes && Array.isArray(kbRes.results) && kbRes.results.length > 0) {
+        diagnostics.provider_results.push({ provider: 'KnowledgeFallback', count: kbRes.results.length });
+        mergedResults = kbRes.results.slice(0, maxResults);
+        usedProvider = 'KnowledgeFallback';
+      }
+    } catch (eKb) {
+      if (options.signal && options.signal.aborted) { clearTimeout(searchTimer); throw eKb; }
+      diagnostics.provider_errors.push({ provider: 'KnowledgeFallback', error: '知识兜底请求失败' });
+    }
+  }
+  if(options.signal && options.signal.aborted){clearTimeout(searchTimer);throw Object.assign(new Error('Search cancelled'),{name:'AbortError'});}
   if (officialOnly && !usedProvider && diagnostics.provider_results.some(item => item.provider === 'DeepSeek')) usedProvider = 'DeepSeek';
   var finalResult = {
     results: mergedResults,
@@ -705,6 +829,9 @@ module.exports = {
   searchCustomApi: searchCustomApi,
   searchSearxng: searchSearxng,
   searchBingHtml: searchBingHtml,
+  searchFreeKnowledgeFallback: searchFreeKnowledgeFallback,
+  parseRssSearchItems: parseRssSearchItems,
+  relaxSearchQuery: relaxSearchQuery,
   buildSearchQuery: buildSearchQuery,
   cleanSearchResults: cleanSearchResults,
   withSearchProviderTimeout: withSearchProviderTimeout,

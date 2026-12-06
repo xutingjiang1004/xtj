@@ -3224,11 +3224,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       // 两个层级都读取，否则 429 永远只显示通用文案。
       var _quotaCode = r.code || (r.data && r.data.code);
       var _quotaData = r.quota || (r.data && r.data.quota);
-      if (_quotaCode === 'token_limit' || (_quotaData && _quotaData.can_chat === false)) {
-        return '今日 AI 额度已用完，开通 Pro 可获得 10 倍额度';
+      var _raw429Msg = String(r.error || (r.data && r.data.error) || '').trim();
+      if (_quotaCode === 'token_limit_week') {
+        return _raw429Msg || '本周 AI 额度已用完，开通 Pro 可获得更高每周额度';
+      }
+      if (_quotaCode === 'token_limit_5h' || _quotaCode === 'token_limit' || (_quotaData && _quotaData.can_chat === false)) {
+        return _raw429Msg || '当前 AI 额度已用完，开通 Pro 可获得更高额度';
       }
       if (_quotaCode === 'search_limit') {
-        return '今日网页搜索次数已达上限，开通 Pro 可无限搜索';
+        return _raw429Msg || '今日网页搜索次数已达上限，开通 Pro 可无限搜索';
       }
       // 并发闸 / 按 IP 的频率限制不是「额度」：额度无限的账号也会遇到，文案要如实说。
       if (_quotaCode === 'ai_concurrent_limit') return '上一个 AI 请求还在进行中，等它结束后再试';
@@ -3236,12 +3240,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         var _retryAfter = Math.max(0, Math.round(Number(r.retry_after || (r.data && r.data.retry_after)) || 0));
         return '请求有点频繁，请' + (_retryAfter ? (_retryAfter > 90 ? Math.ceil(_retryAfter / 60) + ' 分钟' : _retryAfter + ' 秒') : '稍等一会') + '后再试';
       }
-      var _raw429Msg = String(r.error || (r.data && r.data.error) || '').trim();
       if (_raw429Msg) return _raw429Msg;
       // ★ 2026-12-05 修复「额度误报」：裸 429（无 error / 无已知额度码）不能断言
       //   "额度已达上限"——429 也可能是频率限制、并发闸、上游繁忙。此前回复已成功
       //   却弹出"额度耗尽"横幅，就是这条兜底误判。改为如实的中性文案。
-      return '请求有点频繁或服务繁忙，请稍后再试';
+      return '当前服务繁忙，请稍后再试';
     }
     if (r.status === 502) return 'AI 服务调用失败，请检查配置或服务日志';
     if (r.status === 500) return '服务端错误，请稍后再试';
@@ -12485,6 +12488,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (!resp.ok) {
         var responseMessage = 'AI 服务暂时不可用，请稍后重试';
         var errorCode = '';
+        var hasBackendCopy = false;
         try {
           var rawErrText = await resp.text().catch(function(){ return ''; });
           var errJson = null;
@@ -12493,13 +12497,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               console.warn('[AI] Non-JSON error response', { status: resp.status, contentType: resp.headers.get('content-type'), bodyPreview: rawErrText.slice(0, 200) });
             }
           }
-          if (errJson && errJson.error) responseMessage = String(errJson.error);
+          if (errJson && errJson.error) { responseMessage = String(errJson.error); hasBackendCopy = true; }
           if (errJson && errJson.code) errorCode = String(errJson.code);
           if (errJson && errJson.quota) applyQuota(errJson.quota);
-          if (errorCode === 'token_limit') {
-            responseMessage = '今日 AI 额度已用完，开通 Pro 可获得 10 倍额度';
+          if (errorCode === 'token_limit_week') {
+            if (!hasBackendCopy) responseMessage = '本周 AI 额度已用完，开通 Pro 可获得更高每周额度';
+          } else if (errorCode === 'token_limit' || errorCode === 'token_limit_5h') {
+            if (!hasBackendCopy) responseMessage = '当前 AI 额度已用完，开通 Pro 可获得更高额度';
           } else if (errorCode === 'search_limit') {
-            responseMessage = '今日网页搜索次数已达上限，开通 Pro 可无限搜索';
+            if (!hasBackendCopy) responseMessage = '今日网页搜索次数已达上限，开通 Pro 可无限搜索';
           } else if (resp.status === 401) {
             // ★ 2026-09-29（审计 S3）：401 走到这里说明上面刷新+重发也失败了，
             //   此时别再回落通用的「AI 服务暂时不可用」（用户会以为 AI 坏了，
@@ -12508,12 +12514,21 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           }
         } catch(e) {}
         // Phase 3: Use shared error classification when enabled
-        // （额度类 429 保留专用文案，不被通用分类覆盖）
-        // ★ 2026-12-05：并发闸（ai_concurrent_limit）与 IP 限流（RATE_LIMITED）也保留后端文案——
-        //   errors.js 对任何 httpStatus===429 一律判成 RATE_LIMITED 并写死「请求过于频繁，请稍后重试」，
-        //   会把后端明确的「已有进行中的 AI 请求，请等它完成后再发下一条」覆盖掉。
-        var keepBackendCopy = errorCode === 'ai_concurrent_limit' || errorCode === 'RATE_LIMITED';
-        if (!keepBackendCopy && errorCode !== 'token_limit' && errorCode !== 'search_limit' &&
+        // ★ 2026-12-06：后端已返回明确中文错误文案或额度/并发/限流码时一律保留原话，
+        //   禁止 errors.js 把 token_limit_5h / token_limit_week / quota_unavailable / ai_body_busy
+        //   等 HTTP 429 一刀切覆写成「请求过于频繁，请稍后重试」。
+        var keepBackendCopy = hasBackendCopy
+          || errorCode === 'ai_concurrent_limit'
+          || errorCode === 'RATE_LIMITED'
+          || errorCode === 'token_limit'
+          || errorCode === 'token_limit_5h'
+          || errorCode === 'token_limit_week'
+          || errorCode === 'search_limit'
+          || errorCode === 'quota_unavailable'
+          || errorCode === 'guest_daily_limit'
+          || errorCode === 'guest_rate_limit'
+          || errorCode === 'ai_body_busy';
+        if (!keepBackendCopy &&
             window.XtjAiCore && window.XtjAiCore.Errors && window.XtjAiCore.RequestController && window.XtjAiCore.RequestController.FEATURE_FLAG) {
           var classified = window.XtjAiCore.Errors.classify(new Error(responseMessage), {
             httpStatus: resp.status,
@@ -12573,6 +12588,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var _thinkingSettledOnContent = false;
       var usageResult = null;
       var finalModel = sendSettings.model;
+      var catFallbackReason = '';
       var finalThinkingMode = _sendThinkingMode;
       var streamContextMemory=null,streamContextBudget=null;
       // ★ 工作模式追踪：记录本次请求是否处于工作模式、实际调用了多少次工具。
@@ -13038,6 +13054,21 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           }
           if (finalThinkingMode && finalThinkingMode !== 'off') {
             footer.appendChild(el('span', { class: 'ai-msg-thinking-badge', text: '思考 ' + finalThinkingMode }));
+          }
+          if (finalModel === 'xtj-cat-qwen2.5-vl-7b') {
+            footer.appendChild(el('span', { class: 'ai-msg-model-badge', text: '小猫 7B（自训练）' }));
+          } else if (String(sendSettings.model || '') === 'xtj-cat-qwen2.5-vl-7b') {
+            var _fbMap = {
+              disabled: '服务未启用',
+              circuit_open: '服务冷却中',
+              enhanced_profile: '增强思考',
+              search_or_live: '需联网/实时',
+              needs_tools: '需工具/附件',
+              upstream_error: '服务超时/不可用',
+              prompt_leak: '输出异常重答'
+            };
+            var _fbText = _fbMap[catFallbackReason] || '自动回退';
+            footer.appendChild(el('span', { class: 'ai-msg-model-badge is-fallback', text: 'DeepSeek（7B 回退：' + _fbText + '）' }));
           }
           if (usageResult || finalModel) {
             var usageLine = buildUsageLine(aiMsg.usage);
@@ -14812,11 +14843,26 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             try {
               usageResult = evt.usage || null;
               finalModel = evt.model || '';
-              // ★ 2026-12-06：用户选了自训练 7B 但服务端不可用时会静默回落 DeepSeek。
-              //   每个会话提示一次，避免用户以为一直在用自己训练的模型。
-              if (String(S.selectedModel || '') === 'xtj-cat-qwen2.5-vl-7b' && finalModel && finalModel !== 'xtj-cat-qwen2.5-vl-7b' && !S._catFallbackNotified) {
-                S._catFallbackNotified = true;
-                try { notify('小猫 7B 当前不可用，已自动改用 DeepSeek'); } catch (_) {}
+              if (evt.fallback_from === 'xtj-cat-qwen2.5-vl-7b' && evt.fallback_reason) {
+                catFallbackReason = String(evt.fallback_reason);
+              }
+              // ★ 2026-12-06：用户选了自训练 7B 但实际由 DeepSeek 回复时，按真实原因明确提示，
+              //   不再静默或笼统报「不可用」，让用户清楚知道是「未启用/超时」还是「本轮需联网/工具」。
+              if (String(sendSettings.model || '') === 'xtj-cat-qwen2.5-vl-7b' && finalModel && finalModel !== 'xtj-cat-qwen2.5-vl-7b') {
+                var _fbToastMap = {
+                  disabled: '小猫 7B 未在服务端启用，已自动改用 DeepSeek',
+                  circuit_open: '小猫 7B 服务短暂冷却中，已自动改用 DeepSeek',
+                  enhanced_profile: '增强思考模式已自动改用 DeepSeek',
+                  search_or_live: '本轮涉及联网/实时信息，已自动改用 DeepSeek',
+                  needs_tools: '本轮需使用工具或附件，已自动改用 DeepSeek',
+                  upstream_error: '小猫 7B 服务超时或异常，已自动改用 DeepSeek',
+                  prompt_leak: '小猫 7B 本轮回复异常，已自动改用 DeepSeek 重答'
+                };
+                var _fbNoticeKey = catFallbackReason || 'generic';
+                if (S._catFallbackNotified !== _fbNoticeKey) {
+                  S._catFallbackNotified = _fbNoticeKey;
+                  try { notify(_fbToastMap[catFallbackReason] || '小猫 7B 本轮不可用，已自动改用 DeepSeek'); } catch (_) {}
+                }
               }
               finalThinkingMode = evt.thinking_mode || evt.applied_thinking_mode || _sendThinkingMode;
               // ★ 工作模式：以后端实际回传为准（后端才真正知道这次是否按工作模式跑的）
@@ -17746,34 +17792,24 @@ function showChatMessages() {
       panelShell.classList.toggle('ai-dm-sheet--mobile', isMobileSheet);
       if (plusScrim) plusScrim.classList.toggle('ai-dm-scrim--mobile', isMobileSheet);
       var contentBox = panelShell.querySelector('.ai-plus-panel-content');
-      if (isMobileSheet) {
-        var sheetBottom = Math.max(8, Math.round(window.innerHeight - bar.top + 8));
-        var sheetTopMin = Math.max(vpTop + 8, headerBottom ? headerBottom + 8 : vpTop + 88);
-        var availH = Math.max(200, Math.round(bar.top - sheetTopMin - 8));
-        var sheetMaxH = Math.min(availH, Math.max(240, Math.round(vpH * 0.72)));
-        panelShell.style.position = 'fixed';
-        panelShell.style.top = 'auto';
-        panelShell.style.bottom = sheetBottom + 'px';
-        panelShell.style.left = '12px';
-        panelShell.style.right = '12px';
-        panelShell.style.width = 'calc(100% - 24px)';
-        panelShell.style.maxHeight = sheetMaxH + 'px';
-        panelShell.style.overflow = 'hidden';
-        panelShell.style.transformOrigin = '50% 100%';
-        if (contentBox) contentBox.style.maxHeight = '';
-        return btnRect;
-      }
-      var top = Math.max(vpTop + 8, headerBottom ? headerBottom + 8 : 0);
-      var maxH = Math.max(180, Math.round(bar.top - top - 10));
-      var panelW = Math.min(372, Math.max(304, Math.round(Math.min(bar.width, vpW) - 16)));
-      // 菜单左缘尽量贴 + 按钮，并约束在输入栏 / 可视视口内
-      var minLeft = Math.max(vpLeft + 8, bar.left + 8);
-      var maxLeft = Math.max(minLeft, Math.min(vpLeft + vpW - panelW - 8, bar.right - panelW - 8));
-      var left = Math.round(Math.min(maxLeft, Math.max(minLeft, btnRect.left)));
-      var bottom = Math.max(8, Math.round(window.innerHeight - bar.top + 10));
+      // ★ 2026-12-06（用户要求）：手机与桌面统一采用紧贴「+」按钮的精致浮层，
+      //   从「+」圆心直接弹开并收回「+」圆心，告别宽大生硬的底部弹窗滑入动画。
+      var topMin = Math.max(vpTop + 10, headerBottom ? headerBottom + 10 : (isMobileSheet ? vpTop + 72 : 10));
+      var gap = isMobileSheet ? 8 : 10;
+      var availH = Math.max(180, Math.round(bar.top - topMin - gap));
+      var maxH = isMobileSheet ? Math.min(availH, Math.max(240, Math.round(vpH * 0.72))) : availH;
+      var panelW = isMobileSheet
+        ? Math.min(340, Math.max(280, Math.round(vpW - 24)))
+        : Math.min(352, Math.max(300, Math.round(Math.min(bar.width, vpW) - 16)));
+      var minLeft = isMobileSheet ? Math.round(vpLeft + 12) : Math.max(vpLeft + 8, bar.left + 8);
+      var maxLeft = isMobileSheet
+        ? Math.max(minLeft, Math.round(vpLeft + vpW - panelW - 12))
+        : Math.max(minLeft, Math.min(vpLeft + vpW - panelW - 8, bar.right - panelW - 8));
+      var left = Math.round(Math.min(maxLeft, Math.max(minLeft, btnRect.left - 4)));
+      var bottom = Math.max(8, Math.round(window.innerHeight - bar.top + gap));
       var originX = Math.round(btnRect.left + btnRect.width / 2 - left);
-      if (originX < 12) originX = 12;
-      if (originX > panelW - 12) originX = panelW - 12;
+      if (originX < 16) originX = 16;
+      if (originX > panelW - 16) originX = panelW - 16;
       panelShell.style.position = 'fixed';
       panelShell.style.top = 'auto';
       panelShell.style.bottom = bottom + 'px';
@@ -18004,6 +18040,7 @@ function showChatMessages() {
       if (window.xtjMorph && typeof window.xtjMorph.abort === 'function') {
         try { window.xtjMorph.abort(panelShell, { suppressHide: true }); } catch (_eAbort) {}
       }
+      var wasClosing = panelClosing || panelShell.classList.contains('is-closing');
       panelOpen = true;
       panelClosing = false;
       showPanelPage('primary');
@@ -18012,10 +18049,10 @@ function showChatMessages() {
       updateSearchStatus();
       renderQuotaUI(true);
       fetchAiQuota(true);
-      var btnRect = positionPanel();
-      var isMobileSheetOpen = panelShell.classList.contains('ai-dm-sheet--mobile');
-      if (isMobileSheetOpen && !prefersReducedMotion()) {
-        // 首次打开时先提交初始收起态样式再切 .open，确保第 1 次点击也有平滑弹入动画
+      positionPanel();
+      if (!wasClosing && !prefersReducedMotion()) {
+        // 首次从完全关闭态展开前提交一次收起态布局，保证第 1 次点击也能从「+」圆心平滑弹开；
+        // 若正在收回中途重新点击，则不重置，让 CSS 从当前缩放姿态自然反向弹回。
         panelShell.classList.remove('is-closing', 'open');
         void panelShell.offsetWidth;
       }
@@ -18032,18 +18069,10 @@ function showChatMessages() {
       if (taskSw) taskSw.classList.toggle('on', S.workMode !== false);
       var studySw = panelShell.querySelector('#aiStudySwitch');
       if (studySw) studySw.classList.toggle('on', studyActive());
-      // Clear the temporary motion hint after the continuous spring transition.
       closeTimer = setTimeout(function() {
         panelShell.classList.remove('is-opening');
         closeTimer = null;
-      }, isMobileSheetOpen ? 270 : 272);
-      // 桌面端从「+」按钮 morph 展开；移动端走原生底部上滑 Sheet（更贴合 Dots + Muse 体验）。
-      try {
-        var morphFrom = !isMobileSheetOpen && window.xtjMorph && !prefersReducedMotion() && window.xtjMorph.motionOk()
-          ? (btnRect && btnRect.width >= 4 && btnRect.height >= 4 ? btnRect : window.xtjMorph.rectOfElement(plusBtn))
-          : null;
-        if (morphFrom) { window.xtjMorph.open(panelShell, { rect: morphFrom, speed: 0.8, cover: false }); }
-      } catch (eMorph) {}
+      }, 280);
     }
 
     function closePanel(animate) {
@@ -18059,23 +18088,10 @@ function showChatMessages() {
       plusBtn.classList.remove('active');
       plusWrap.classList.remove('is-open');
       plusBtn.setAttribute('aria-expanded', 'false');
-      // 桌面端收回「+」按钮，移动端平滑收起。
-      var isMobileSheet = panelShell.classList.contains('ai-dm-sheet--mobile');
-      if (!isMobileSheet && animate !== false && !prefersReducedMotion() && window.xtjMorph && window.xtjMorph.motionOk()) {
-        var morphTo = window.xtjMorph.rectOfElement(plusBtn);
-        if (morphTo) {
-          panelShell.classList.remove('is-opening', 'is-closing');
-          panelShell.classList.add('open');
-          var morphHandle = window.xtjMorph.close(panelShell, { rect: morphTo, speed: 0.8, cover: false, hide: function() {
-            panelShell.style.pointerEvents = '';
-            panelShell.classList.remove('open', 'is-closing');
-            panelClosing = false;
-            if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
-            showPanelPage('primary');
-          } });
-          if (morphHandle) return;
-        }
+      if (window.xtjMorph && typeof window.xtjMorph.abort === 'function') {
+        try { window.xtjMorph.abort(panelShell, { suppressHide: true }); } catch (_eAbortC) {}
       }
+      // 手机与桌面统一从当前位置沿 transform-origin（+ 按钮圆心）收缩放回「+」按钮。
       panelShell.style.pointerEvents = '';
       panelShell.classList.remove('is-opening', 'open');
       panelShell.classList.add('is-closing');
@@ -18095,7 +18111,7 @@ function showChatMessages() {
         panelShell.classList.remove('is-closing');
         panelClosing = false;
         closeTimer = null;
-      }, isMobileSheet ? 190 : 184);
+      }, 200);
     }
 
     function closeInviteModal() {

@@ -225,3 +225,15 @@ test('服务端时间/天气资料必须以 system 追加，不能伪装成新�
   assert.doesNotMatch(server, /messages\.push\(\{ role: 'user', content: weatherResult \}\)/);
   assert.match(server, /catCustomModel\.buildCatCustomMessages\(/);
 });
+
+test('needsToolsForCatCustomModel 不误伤普通聊天与长句，只放行真实工具任务回退 DeepSeek', () => {
+  assert.equal(mod.needsToolsForCatCustomModel({ message: '你是什么模型？' }), false);
+  assert.equal(mod.needsToolsForCatCustomModel({ message: '我怀疑你是假的，真的假的？' }), false);
+  assert.equal(mod.needsToolsForCatCustomModel({ message: '我的心情有点差，讲个笑话吧' }), false);
+  assert.equal(mod.needsToolsForCatCustomModel({ message: '不对啊，你刚才说的那个观点我觉得很有意思，咱们继续顺着这个话题多聊几句吧，顺便说说你对这件事的看法。' }), false);
+  assert.equal(mod.needsToolsForCatCustomModel({ message: '帮我查一下今天福州天气' }), true);
+  assert.equal(mod.needsToolsForCatCustomModel({ message: '查一下我的帖子和评论' }), true);
+  assert.equal(mod.needsToolsForCatCustomModel({ message: '帮我打开 https://example.com 看看' }), true);
+  assert.equal(mod.needsToolsForCatCustomModel({ message: '你好', hasAttachments: true }), true);
+  assert.equal(mod.needsToolsForCatCustomModel({ message: '你好', webSearchPref: true }), true);
+});

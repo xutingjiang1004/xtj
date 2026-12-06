@@ -38,9 +38,9 @@ function toolFeedback(result, callId, normalizeItems, fallbackName) {
   if (SEARCH_TOOLS.has(name)) {
     event.summary = count === null ? '检索完成，服务未提供结果数量' : '找到 ' + count + ' 个网页';
     const provider = result.used_provider || result.provider;
-    if (['DeepSeek','Tavily','Brave','Serper','CustomApi','BingHtml','SearXNG'].includes(provider)) {
+    if (['DeepSeek','Tavily','Brave','Serper','CustomApi','BingHtml','SearXNG','KnowledgeFallback'].includes(provider)) {
       event.provider = provider;
-      event.summary += ' · ' + (provider === 'DeepSeek' ? 'DeepSeek 官方搜索' : provider);
+      event.summary += ' · ' + (provider === 'DeepSeek' ? 'DeepSeek 官方搜索' : provider === 'KnowledgeFallback' ? '知识库兜底' : provider);
     }
   } else {
     const card = Array.isArray(result.cards) && result.cards[0];

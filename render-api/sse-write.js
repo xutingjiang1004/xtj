@@ -131,7 +131,14 @@ function endSse(res, options = {}) {
   return state.promise;
 }
 function writeSseRaw(res, payload, eventName) {
-  if(payload && payload.type === 'done') payload = Object.assign({},payload,{usage:deepseekWeb.enrichUsage(payload.usage)});
+  if (payload && payload.type === 'done') {
+    var doneExtra = { usage: deepseekWeb.enrichUsage(payload.usage) };
+    if (res && res._aiCatFallbackFrom && res._aiCatFallbackReason && payload.model !== res._aiCatFallbackFrom) {
+      doneExtra.fallback_from = res._aiCatFallbackFrom;
+      doneExtra.fallback_reason = res._aiCatFallbackReason;
+    }
+    payload = Object.assign({}, payload, doneExtra);
+  }
   try {
     if (!res || res.writableEnded || res.destroyed || !res.headersSent) return false;
     const state = sseState(res);

@@ -133,7 +133,8 @@ function install(app,deps){
   //   窗口外 guestAiAuth 自动回落 authenticateUser；游客 owner 与中间件一致按 IP 隔离。
   const attachAuth=deps.guestAiAuth||deps.authenticateUser;
   const ownerOfRequest=(req)=>req.guestAi?resolveGuestOwner(req,deps):ownerOf(req);
-  app.post('/api/agent/attachments',attachAuth,deps.rateLimit(60000,30),json,(req,res)=>{
+  const attachLimit = deps.rateLimit(60000, 60);
+  app.post('/api/agent/attachments',attachAuth,(req,res,next)=>req.userName?next():attachLimit(req,res,next),json,(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     try{res.json({ok:true,...store.add(ownerOfRequest(req),String(req.body.conversation_id||''),req.body.attachment||{})});}
     catch(error){res.status(error.status||400).json({ok:false,code:error.code||'attachment_invalid',error:error.message});}

@@ -452,12 +452,77 @@ test('thinking-off mode drives top header live tool status, hides inline tool ro
 
 test('Cat AI removes redundant per-user message-count & logged-in IP rate caps and avoids /rate/i false positives', () => {
   const srv = require('node:fs').readFileSync('render-api/server.js', 'utf8');
+  const aiJs = require('node:fs').readFileSync('js/ai-agent.js', 'utf8');
   assert.match(srv, /AI_AGENT_ENFORCE_COUNT_LIMIT !== 'true'/, 'checkAiUserRateLimit defaults to token-quota-only without 50/h message cap');
   assert.match(srv, /function guestAwareChatRateLimit\(req, res, next\)\s*\{[\s\S]{0,260}?if \(req && req\.userName\) return next\(\);/, 'logged-in users bypass redundant IP chat rate cap');
+  assert.match(srv, /function guestAwareRateLimit\(limiter\)\s*\{[\s\S]{0,160}?if \(req && req\.userName\) return next\(\);/, 'logged-in users bypass redundant per-IP AI helper rate caps');
   assert.match(srv, /AI_CHAT_MAX_CONCURRENT_PER_USER \|\| '6'/, 'concurrency gate allows 6 slots with stale pruning');
   assert.match(srv, /function pruneStaleAiChatSlots\(/, 'abandoned mobile SSE slots are auto-reclaimed');
   assert.doesNotMatch(srv, /\/429\|rate\/i\.test\(_respErrMsg\)/, 'must not match generic words like generate/moderate as rate-limited');
   assert.match(srv, /\\b429\\b\|\\brate\[\\s_-\]\*limit\|\\btoo many requests\/i\.test\(_respErrMsg\)/, 'uses strict rate-limit regex');
+  assert.match(aiJs, /hasBackendCopy[\s\S]{0,400}token_limit_5h[\s\S]{0,200}token_limit_week/, 'frontend preserves real backend 429 copy instead of overwriting with generic rate-limit text');
+});
+
+test('RSS entity stripping removes escaped HTML tags and searchWeb falls back to KnowledgeFallback when web/news return 0', async t => {
+  const realFetch = global.fetch;
+  t.after(() => { global.fetch = realFetch; });
+  for (const id of Object.keys(require.cache)) if (/render-api[\\/](search-providers|deepseek-web)\.js$/.test(id)) delete require.cache[id];
+  const sp = require('../render-api/search-providers');
+  sp._searchCache.clear();
+
+  const escapedRss = '<rss><channel><item><title>福州新闻</title><link>https://example.com/fz</link><description>&lt;a href="https://example.com/fz"&gt;福州今日多云&lt;/a&gt;&amp;nbsp;&lt;font color="#666"&gt;新闻网&lt;/font&gt;</description></item></channel></rss>';
+  const parsed = sp.parseRssSearchItems(escapedRss, 'google-news', 5);
+  assert.equal(parsed.length, 1);
+  assert.ok(!/<a\b|<font\b/i.test(parsed[0].snippet), 'escaped HTML tags must be stripped from RSS snippet: ' + parsed[0].snippet);
+  assert.match(parsed[0].snippet, /福州今日多云/);
+
+  assert.equal(sp.relaxSearchQuery('福州 2026-12-06 天气 鼓楼区 空气质量'), '福州 天气 鼓楼区');
+
+  global.fetch = async (url) => {
+    const s = String(url);
+    if (s.includes('wikipedia.org/w/api.php')) {
+      return new Response(JSON.stringify(['福州', ['福州市'], ['福建省省会'], ['https://zh.wikipedia.org/wiki/%E7%A6%8F%E5%B7%9E%E5%B8%82']]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      });
+    }
+    if (s.includes('api.duckduckgo.com')) {
+      return new Response(JSON.stringify({ AbstractText: '', AbstractURL: '', RelatedTopics: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('<html>empty</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+  };
+  const rescued = await sp.searchWeb('福州 历史沿革 ' + Date.now(), 3, { freeOnly: true });
+  assert.equal(rescued.used_provider, 'KnowledgeFallback');
+  assert.equal(rescued.results.length, 1);
+  assert.match(rescued.results[0].url, /zh\.wikipedia\.org/);
+});
+
+test('mobile + popover anchors transform-origin directly to #aiPlusBtn instead of centered bottom sheet', { timeout: 30000 }, async () => {
+  const f = await aiPolishFixture({ theme: 'light', viewport: { width: 390, height: 844 } });
+  const p = f.page;
+  try {
+    await p.locator('#aiPlusBtn').click();
+    await p.waitForSelector('#aiPlusPanelShell.open');
+    const geo = await p.evaluate(() => {
+      const shell = document.getElementById('aiPlusPanelShell');
+      const btn = document.getElementById('aiPlusBtn').getBoundingClientRect();
+      const s = shell.getBoundingClientRect();
+      const grab = shell.querySelector('.ai-dm-grab');
+      return {
+        origin: shell.style.transformOrigin,
+        btnCenterOffset: Math.round(btn.left + btn.width / 2 - parseFloat(shell.style.left || '0')),
+        grabDisplay: grab ? getComputedStyle(grab).display : 'none',
+        width: parseFloat(shell.style.width || '0')
+      };
+    });
+    assert.ok(/^\d+px 100%$/.test(geo.origin), 'mobile popover uses exact +-button pixel transformOrigin, got: ' + geo.origin);
+    assert.ok(Math.abs(parseInt(geo.origin, 10) - geo.btnCenterOffset) <= 4, 'transformOrigin aligns with #aiPlusBtn center');
+    assert.equal(geo.grabDisplay, 'none', 'clunky bottom-sheet grab bar stays hidden');
+    assert.ok(geo.width <= 344, 'popover keeps compact floating width on mobile');
+    assert.deepEqual(f.errors, []);
+  } finally {
+    await f.close();
+  }
 });
 
 

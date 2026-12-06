@@ -2078,6 +2078,7 @@ async function executeToolCallInner(toolCall, context) {
       //   并发工具调用同时读到旧计数、一次性打穿额度的超发窗口。
       var swGate = await claimSearchSlot(context);
       if (!swGate.allowed) {
+        try { console.warn('[SEARCH-CREDIT-FAIL] search_web blocked reason=%s', String(swGate.reason || 'unknown')); } catch (_) {}
         var swQErr = searchQuotaErrorPayload(swGate.reason);
         return Object.assign({ tool_name: name, query: q }, swQErr, { quota: swGate.quota || null });
       }
@@ -2085,9 +2086,13 @@ async function executeToolCallInner(toolCall, context) {
       try {
         var result = await searchWeb(q, maxR, {signal:context.signal,context:context,deepseekKey:context.deepseekKey,freeOnly:context.freeOnly});
         var resultsArr = result && Array.isArray(result.results) ? result.results : [];
-        if (result && result.code === 'official_search_unavailable') return {tool_name:name,query:q,error:result.error,code:result.code};
+        if (result && result.code === 'official_search_unavailable') {
+          try { console.warn('[SEARCH-WEB-FAIL] official_only rejected query_len=%d errors=%s', q.length, JSON.stringify((result.diagnostics && result.diagnostics.provider_errors || []).slice(0, 4))); } catch (_) {}
+          return {tool_name:name,query:q,error:result.error,code:result.code};
+        }
         var searchDiagnostics = result && result.diagnostics;
         if (!resultsArr.length && (result && result.error || searchDiagnostics && searchDiagnostics.provider_errors && searchDiagnostics.provider_errors.length && !(searchDiagnostics.provider_results || []).length)) {
+          try { console.warn('[SEARCH-WEB-FAIL] all providers failed enabled=%s errors=%s', JSON.stringify(searchDiagnostics && searchDiagnostics.enabled_providers || []), JSON.stringify((searchDiagnostics && searchDiagnostics.provider_errors || []).slice(0, 6))); } catch (_) {}
           return { tool_name: name, query: q, error: '搜索服务暂时不可用，请稍后重试' };
         }
         var webModelItems = resultsArr.slice(0, 20).map(function(r) {
@@ -6833,6 +6838,7 @@ function rateLimit(windowMs, maxRequests) {
       // ★ M4：首参必须为纯 IP（logAttack 落库到 posts.user_name），path 放 detail，
       //   避免 "IP:path" 污染攻击日志 IP 字段导致聚合告警失效
       logAttack(getClientIp(req), 'RATE_LIMIT', req.method + ' ' + req.path);
+      try { console.warn('[RATE-LIMIT-429] %s %s user=%s limit=%d/%dms', req.method, req.path, req.userName || 'anon', maxRequests, windowMs); } catch (_) {}
       res.setHeader('X-RateLimit-Limit', maxRequests);
       res.setHeader('X-RateLimit-Remaining', 0);
       res.setHeader('X-RateLimit-Reset', Math.ceil(record.resetAt / 1000));
@@ -8256,7 +8262,7 @@ setInterval(function() {
 }, 60 * 60 * 1000).unref(); // ★ 审计修复：配额表兜底清理不应阻止进程退出
 
 // 小猫 AI 回复状态查询接口（★ M11：补 rateLimit，防 comment_id 高频遍历放大 DB）
-app.get('/api/comments/ai-reply-status', rateLimit(60000, 30), authenticateUser, async (req, res) => {
+app.get('/api/comments/ai-reply-status', rateLimit(60000, 120), authenticateUser, async (req, res) => {
   try {
     var commentIdRaw = String(req.query.comment_id || '').trim();
     // ★ comments.id 是 bigint，不是 UUID。必须按正整数校验
@@ -10331,8 +10337,8 @@ async function callDeepSeekViaResponses(messages, options) {
       //   Render 出口到 api.deepseek.com 偶发连接重置直接整轮失败。
       //   这里对「fetch 网络异常」与「HTTP 5xx」做一次短退避重试（仅每轮一次）。
       var resp = null;
-      var nativeDown = false, retried5xx = false, retriedNet = false;
-      for (var _fetchAttempt = 0; _fetchAttempt < 3; _fetchAttempt++) {
+      var nativeDown = false, retried5xx = 0, retriedNet = false;
+      for (var _fetchAttempt = 0; _fetchAttempt < 4; _fetchAttempt++) {
         try {
           resp = await fetch(DEEPSEEK_RESPONSES_URL, {
             method: 'POST',
@@ -10384,10 +10390,11 @@ async function callDeepSeekViaResponses(messages, options) {
               continue;
             }
           }
-          if (resp && (resp.status >= 500 || resp.status === 429) && !retried5xx) {
-            retried5xx = true;
-            console.error('[RESPONSES] upstream ' + resp.status + ', retrying once, round', round);
-            await new Promise(function(r) { setTimeout(r, 900); });
+          var _maxUpRetries = (resp && resp.status === 429) ? 2 : 1;
+          if (resp && (resp.status >= 500 || resp.status === 429) && retried5xx < _maxUpRetries) {
+            retried5xx++;
+            console.error('[RESPONSES] upstream ' + resp.status + ', retrying #' + retried5xx + ', round', round);
+            await new Promise(function(r) { setTimeout(r, retried5xx === 1 ? 900 : 2000); });
             continue;
           }
           break;
@@ -21347,11 +21354,12 @@ function guestAwareChatRateLimit(req, res, next) {
   return next();
 }
 
-// ★ 2026-11-13 限时开放 15 天：AI 功能路由限流的通用包装。
-//   窗口内游客（含 guest-mode 这类未挂鉴权、无凭证的请求）直接放行、不限次数；
-//   已登录用户与窗口外一律走原 limiter，到期自动失效，无需人工干预。
+// ★ 2026-12-06（用户决定）：已登录账号已有 5 小时/每周 Token 额度约束，AI 辅助接口
+//   （帖子翻译/锐评、模型列表、定时任务、历史、删除等）不再对其额外叠加按 IP 的每分钟限流，
+//   避免 5G/蜂窝 CGNAT 出口或正常高频操作频繁弹出「请求过于频繁」。未登录游客仍受限流保护。
 function guestAwareRateLimit(limiter) {
   return function(req, res, next) {
+    if (req && req.userName) return next();
     if (guestAiPublicWindowOpen() && (req.guestAi || (!req.userName && !_getTokenFromRequest(req)))) return next();
     return limiter(req, res, next);
   };
@@ -26066,29 +26074,34 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
 
     if(req.body.context_estimate===true&&req.body.context_management!==true)writeSse(res,{type:'meta',conversation_id:convId,context_budget:require('./ai-assistant-output').contextEstimate(messages,{supplied:Array.isArray(req.body.messages)?req.body.messages.length:ctx.history.length,retained:histSlice.length})});
 
-    // ★ 2026-12-05 自定义模型（小猫微调 7B，Space + ZeroGPU）：只有前端显式选中它才试，
-    // 失败立刻回落 DeepSeek。只接普通聊天：增强思考、开搜索开关、搜索/时效意图都不走这里
-    // （小模型没有搜索工具，答了就是编的）。学习模式照常走自定义模型（产品决定 2026-11-12）。
-    // 注意：此分支在 runRequiredSearch 之前，成功后直接 return，跳过搜索成本。
-    var _customToolRoute = req.aiRequestScope && req.aiRequestScope.toolRoute;
-    // route=null 表示长消息/附件/重任务/已粘性放大，无法确认只是闲聊；小模型没有工具，直接回落。
-    var _customRouteUnknown = !!(req.aiRequestScope && req.aiRequestScope.toolRoute === null);
-    var _customNeedsTools = _customRouteUnknown
-      || !!(_customToolRoute && Array.from(_customToolRoute).some(function(g) { return g !== 'core'; }))
-      || _visionEngaged
-      || _visionImageUrls.length > 0
-      || !!(req.body && Array.isArray(req.body.attachments) && req.body.attachments.length)
-      || hasImageOcrMsg
-      || !!(linkPrefetch.messagesInject && linkPrefetch.messagesInject.length);
-    var _customSkip = !_customModelRequested
-    || !catCustomModel.isCatCustomModelAvailable()
-    || responseProfile === 'enhanced'
-    || webSearchPref === true
-    || explicitSearchIntent
-    || liveInfoIntent
-    // ★ 2026-12-06：小模型没有工具，凡是本轮需要站点/文件/图片/链接工具的任务一律回落 DeepSeek，
-    //   否则用户会看到「其他工具无法使用」。
-    || _customNeedsTools;
+    // ★ 2026-12-05 / 2026-12-06 自定义模型（小猫微调 7B，Space + ZeroGPU）：
+    //   只有前端显式选中它才试，失败立刻回落 DeepSeek，并把回退原因透传给前端 done 事件。
+    //   改用 catCustomModel.needsToolsForCatCustomModel 做「单轮精准工具判定」，
+    //   不再复用 ai-tool-router 的 stickyRoutes（否则「我的/是什么/真的假的」或 ≥60 字长句
+    //   会把整个会话锁死在 DeepSeek 长达 2 小时）。学习模式照常走自定义模型（产品决定 2026-11-12）。
+    var _customNeedsTools = catCustomModel.needsToolsForCatCustomModel({
+      message: searchCleanMessage || message,
+      hasVision: _visionEngaged || _visionImageUrls.length > 0,
+      hasAttachments: !!(req.body && Array.isArray(req.body.attachments) && req.body.attachments.length),
+      hasImageOcr: hasImageOcrMsg,
+      hasLinks: !!(linkPrefetch.messagesInject && linkPrefetch.messagesInject.length),
+      webSearchPref: webSearchPref === true,
+      explicitSearchIntent: explicitSearchIntent,
+      liveInfoIntent: liveInfoIntent
+    });
+    var _customSkipReason = '';
+    if (_customModelRequested) {
+      if (!catCustomModel.isCatCustomModelEnabled()) _customSkipReason = 'disabled';
+      else if (!catCustomModel.isCatCustomModelAvailable()) _customSkipReason = 'circuit_open';
+      else if (responseProfile === 'enhanced') _customSkipReason = 'enhanced_profile';
+      else if (webSearchPref === true || explicitSearchIntent || liveInfoIntent) _customSkipReason = 'search_or_live';
+      else if (_customNeedsTools) _customSkipReason = 'needs_tools';
+    }
+    var _customSkip = !_customModelRequested || !!_customSkipReason;
+    if (_customModelRequested && _customSkipReason) {
+      res._aiCatFallbackFrom = catCustomModel.CAT_CUSTOM_MODEL_ID;
+      res._aiCatFallbackReason = _customSkipReason;
+    }
     if (!_customSkip &&!aborted) {
     var _customReply = null;
     try {
@@ -26102,6 +26115,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     });
     _customReply = await catCustomModel.callCatCustomModel(_customMessages, { signal: requestAbortCtrl.signal});
     } catch (eCustom) {
+    res._aiCatFallbackFrom = catCustomModel.CAT_CUSTOM_MODEL_ID;
+    res._aiCatFallbackReason = 'upstream_error';
     console.warn('[CAT-CUSTOM] 自定义模型失败，回落 DeepSeek：', eCustom && eCustom.message);
     }
     if (_customReply &&!aborted) {
@@ -26120,6 +26135,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     if (_customLeak
       || (_customSanitized.trim().length > 30 && _customSanitized.trim() === _lastAssistant)) {
       try { console.warn('[CAT-CUSTOM] 命中提示词泄露/重复回复，回落 DeepSeek'); } catch (_) {}
+      res._aiCatFallbackFrom = catCustomModel.CAT_CUSTOM_MODEL_ID;
+      res._aiCatFallbackReason = 'prompt_leak';
       _customSanitized = '';
     }
     var _customFollowups = res._aiFollowupEnabled && _customSanitized.trim()
@@ -26194,6 +26211,10 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     return safeEnd();
     }
     // 消毒后内容为空：当作失败，回落 DeepSeek（尚未落库/发 done，不影响后面的流程）。
+    if (!res._aiCatFallbackReason) {
+      res._aiCatFallbackFrom = catCustomModel.CAT_CUSTOM_MODEL_ID;
+      res._aiCatFallbackReason = 'upstream_error';
+    }
     }
     // 自定义模型失败/空回复：不 return，继续走下面的 DeepSeek 流程。
     if (aborted) return safeEnd();
@@ -27292,16 +27313,16 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     
     var streamResp;
     try {
-      for (var _dsAttempt = 0; _dsAttempt < 2; _dsAttempt++) {
+      for (var _dsAttempt = 0; _dsAttempt < 3; _dsAttempt++) {
         streamResp = await fetch(DEEPSEEK_API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + DEEPSEEK_API_KEY },
           body: JSON.stringify(apiBody),
           signal: controller.signal
         });
-        if (streamResp.status !== 429 || _dsAttempt >= 1 || aborted) break;
+        if (streamResp.status !== 429 || _dsAttempt >= 2 || aborted) break;
         try { if (streamResp.body && typeof streamResp.body.cancel === 'function') streamResp.body.cancel(); } catch (_) {}
-        await new Promise(function(resolve) { setTimeout(resolve, 1000); });
+        await new Promise(function(resolve) { setTimeout(resolve, _dsAttempt === 0 ? 1000 : 2200); });
         if (aborted) return safeEnd();
       }
     } catch (fetchErr) {

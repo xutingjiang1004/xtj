@@ -7,12 +7,13 @@
 
 // 后端模型名（done 事件 / 落库 / 记账里用的名字，和 Space 的模型仓库对应）。
 const CAT_CUSTOM_MODEL_ID = 'xtj-cat-qwen2.5-vl-7b';
-// ★ 2026-12-06：Space 冷启动/故障时，旧默认 180s 会让每条消息都先卡三分钟才回落 DeepSeek，
-//   在用户侧表现为「整个 AI 特别慢」。正常微调模型首字一般在数十秒内，超过 25s 就直接回落。
-const DEFAULT_TIMEOUT_MS = 25000;
+// ★ 2026-12-06：Space 冷启动/故障时，旧默认 180s 会让每条消息都先卡三分钟才回落 DeepSeek；
+//   ZeroGPU 冷启动通常需要 20-35s，单次超时设为 35s（上限 45s），冷却缩到 90s，
+//   既避免长时间卡死，也不会因一次冷启动就把 7B 熔断整整 5 分钟。
+const DEFAULT_TIMEOUT_MS = 35000;
 // 即使环境变量误配很大，也不允许单条消息占用超过 45s。
 const MAX_TIMEOUT_MS = 45000;
-const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
+const DEFAULT_COOLDOWN_MS = 90 * 1000;
 let circuitOpenUntil = 0;
 let lastFailure = '';
 
@@ -94,6 +95,36 @@ function buildCatCustomMessages(opts) {
 // 小模型会把提示词/时间说明当正文复述。命中这些内部话术视为失败，交由 DeepSeek 重答。
 function hasPromptLeak(text) {
   return /【当前时间】|不能编造(?:其他)?日期|反复调用工具查|不必再调用工具查时间|【实时天气数据|【图片任务约束】|【联网搜索|工具使用规范|时效信息铁律/.test(String(text || ''));
+}
+
+// ★ 2026-12-06：专门为自训练 7B 判定「本轮是否真需要外部工具」，取代直接复用
+//   ai-tool-router 的 stickyRoutes（旧逻辑把「我的」「是什么」「真的假的」「不对」
+//   以及 ≥60 字长句都判成需要工具，且粘性锁定整个会话 2 小时，导致用户一问「你是什么模型」
+//   或发稍长的聊天就直接静默切到 DeepSeek）。
+const CUSTOM_MODEL_STRICT_TOOL_RE = new RegExp([
+  // 链接 / 读网页 / 联网检索
+  'https?:\\/\\/',
+  '(?:打开|读取|抓取|提取|解析).{0,6}(?:网页|链接|网址|页面)',
+  // 实时天气 / 金融行情 / 汇率
+  '(?:查|看|问|今天|明天|现在|当前|实时|最近).{0,6}(?:天气|气温|预报|降雨|台风|空气质量|股价|行情|汇率|币价|比特币)',
+  '(?:天气预报|空气质量|美元汇率|人民币汇率|实时股价)',
+  // 站内检索与操作（仅限明确指向站点实体，绝不误伤日常口语「我的」「动态」）
+  '(?:查|搜|找|翻|看|列|统计|打开|跳转|带我去|发|写).{0,8}(?:帖子|评论|私信|照片墙|相册|聊天记录|历史对话|站内|额度|配额|用量|余额|定时任务|后台任务)',
+  '(?:发一条?私信|查一下?额度|查我的额度|我的\\s*AI\\s*额度|定时提醒|每天.{0,8}提醒|创建.{0,4}任务)',
+  // 文件 / 图表 / PDF / 二维码 / 运行代码
+  '(?:导出|生成|制作|画一?张?|做一?个?).{0,6}(?:pdf|excel|xlsx|csv|图表|折线图|柱状图|饼图|散点图|二维码|压缩包|zip|文件)',
+  '(?:运行|执行).{0,6}(?:代码|脚本|python|javascript)',
+  // 学术论文 / 仓库 / 漏洞库
+  '(?:查|搜|看).{0,6}(?:论文|文献|arxiv|doi|github\\s*仓库|npm|pypi|cve|漏洞)'
+].join('|'), 'i');
+
+function needsToolsForCatCustomModel(opts) {
+  opts = opts || {};
+  if (opts.hasVision || opts.hasAttachments || opts.hasImageOcr || opts.hasLinks) return true;
+  if (opts.webSearchPref === true || opts.explicitSearchIntent || opts.liveInfoIntent) return true;
+  var text = String(opts.message || '').trim();
+  if (!text) return false;
+  return CUSTOM_MODEL_STRICT_TOOL_RE.test(text);
 }
 
 function authHeaders() {
@@ -236,5 +267,6 @@ module.exports = {
   resetCircuit,
   buildCatCustomMessages,
   hasPromptLeak,
+  needsToolsForCatCustomModel,
   CAT_CUSTOM_MODEL_ID
 };
