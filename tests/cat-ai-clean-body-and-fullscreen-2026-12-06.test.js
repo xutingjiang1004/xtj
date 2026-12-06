@@ -157,7 +157,7 @@ test('头像下方状态行：开启思考时写「正在思考中」，工具�
   await p.waitForFunction(() => document.getElementById('aiChatHeaderStatus')?.textContent.trim() === '正在思考中');
   await p.evaluate(() => aiPolishEmit({ type: 'tool_calls', tools: [{ id: 't1', name: 'search_web', args: { query: 'x' } }] }));
   await p.waitForFunction(() => document.getElementById('aiChatHeaderStatus')?.textContent.trim() === '正在搜索中');
-  await p.evaluate(() => aiPolishEmit({ type: 'tool_result', call_id: 't1', tool_name: 'search_web', success: true, count: 1, items: ITEMS.slice(0, 1) }));
+  await p.evaluate(items => aiPolishEmit({ type: 'tool_result', call_id: 't1', tool_name: 'search_web', success: true, count: 1, items }), ITEMS.slice(0, 1));
   await p.evaluate(() => aiPolishEmit({ type: 'tool_calls', tools: [{ id: 't2', name: 'run_code', args: { code: 'print(1)' } }] }));
   await p.waitForFunction(() => document.getElementById('aiChatHeaderStatus')?.textContent.trim() === '工具调用中');
   await p.evaluate(() => {
