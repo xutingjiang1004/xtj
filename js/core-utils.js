@@ -145,8 +145,10 @@
         '.post-location-remove',
         '.post-content-toggle',
         '.post-all-comments',
-        '.comment-delete-btn',
-        '.post-image-retry',
+        /* 2026-12-06 帖子板块 P0-6：这两个选择器写错了，真实类名是 .comment-del-btn /
+           .post-media-cell.post-image-failed（原来这两类按钮拿不到 iOS 触感遮罩）。 */
+        '.comment-del-btn',
+        '.post-media-cell.post-image-failed',
         '.post-share-copy',
         '.post-share-close',
         '.post-vis-option',

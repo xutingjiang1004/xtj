@@ -1488,7 +1488,8 @@ function renderProfileActivityList(kind) {
                 try {
                     if (btn) {
                         btn.disabled = true;
-                        btn.textContent = '删除中..';
+                        if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(btn, '删除中..');
+                        else btn.textContent = '删除中..';
                     }
                     var response = await window.xtjProtectedFetch('/api/post/comment/' + encodeURIComponent(commentId), {
                         method: 'DELETE', authOwner: owner, authEpoch: epoch,
@@ -1549,7 +1550,8 @@ function renderProfileActivityList(kind) {
                 try {
                     if (btn) {
                         btn.disabled = true;
-                        btn.textContent = '删除中..';
+                        if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(btn, '删除中..');
+                        else btn.textContent = '删除中..';
                     }
                     var response = await window.xtjProtectedFetch('/api/post/comment/' + encodeURIComponent(commentId), {
                         method: 'DELETE', authOwner: owner, authEpoch: epoch

@@ -66,7 +66,7 @@
             }
         } catch (_) {}
     </script>
-    <link rel="stylesheet" href="css/style.min.css?v=0f223b71eb" />
+    <link rel="stylesheet" href="css/style.min.css?v=ce3ee88376" />
     <!-- 次要样式异步加载，避免阻塞首屏（style.min.css 已可达 300KB+） -->
     <!-- ★ 2026-09-22 响应式修复：下面两个 CSS 是「media="print" onload 切 all」的异步加载，
          浏览器要等 onload 后才知道它们是样式表 → 应用前后存在两阶段布局跳变（CLS）。
@@ -75,15 +75,15 @@
     <link rel="preload" as="style" href="css/visual-refinements.min.css?v=3fd6a30cd9" />
     <link rel="preload" as="style" href="css/ui-enhance.min.css?v=4458010354" />
     <link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" media="print" onload="this.media='all'" />
-    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=8486cd87dd" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=ae2ae385ac" /></noscript>
+    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=8486cd87dd" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=0af0248194" /></noscript>
     <!-- ★ 2026-09-22 响应式修复（补完）：desktop.css 自身首条断点就是 @media (min-width: 768px)，
          只按宽度加载会让「横屏手机」（宽 ≥768、高 ≈390）也套上桌面两列栅格，与 ui-shell.css 侧
          已加的 min-height:480px 门禁不一致（会出现"桌面栅格 + 移动外壳"的混合布局）。
          故加载条件补上同一高度门禁，让横屏手机真正落回移动布局。 -->
     <link rel="stylesheet" media="(min-width: 768px) and (min-height: 480px)" href="css/desktop.min.css?v=a05e0a5a7c" />
     <link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/ui-shell.min.css?v=ae2ae385ac">
-    <link rel="stylesheet" href="css/post-feed.min.css?v=372312d8e6">
+    <link rel="stylesheet" href="css/ui-shell.min.css?v=0af0248194">
+    <link rel="stylesheet" href="css/post-feed.min.css?v=d9c8d9e0d1">
     <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb">
     <link rel="stylesheet" href="css/author-posts.min.css?v=add9467b31">
     <link rel="stylesheet" href="css/chat-groups.min.css?v=a21c90c951">
@@ -92,7 +92,7 @@
          DCL 因此推迟到 4s 量级。preload 只提前「下载」，不改变执行顺序
          （defer 仍按文档顺序执行），构建脚本会同步刷新 ?v= 指纹。 -->
     <link rel="preload" as="script" href="js/vendor/supabase.min.js?v=e8c548fa1b" />
-    <link rel="preload" as="script" href="js/core.min.js?v=e7bbc0d1d9" />
+    <link rel="preload" as="script" href="js/core.min.js?v=f03c0c3779" />
     <!-- 修复(P0-01)：删除 ai-agent.js 未压缩版的强制 preload（1MB 阻塞首屏，
          且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载。 -->
     <!-- 照片墙与图片预览改为低优先级 prefetch，不再抢占首屏 style.min.css / core.min.js / /api/feed 的并发连接 -->
@@ -112,7 +112,7 @@
     <meta name="xtj-module-photo-data" content="js/photo-wall/data.min.js?v=1260d9e66e">
     <meta name="xtj-module-photo-render" content="js/photo-wall/render.min.js?v=5e242d2119">
     <meta name="xtj-module-photo-main" content="js/photo-wall/photo-wall.min.js?v=412f91a2d2">
-    <meta name="xtj-module-core-animations" content="js/core-animations.min.js?v=3e2514d352">
+    <meta name="xtj-module-core-animations" content="js/core-animations.min.js?v=fef1840b77">
     <meta name="xtj-module-features" content="js/features.min.js?v=93266150b7">
     <meta name="xtj-module-ui-effects" content="js/ui-effects.min.js?v=91dbf623d2">
 
@@ -1285,10 +1285,10 @@
     <script defer src="js/author-posts.min.js?v=331e6d3735"></script>
     <script defer src="js/ip-city-data.min.js?v=84becef210"></script>
     <script defer src="js/ip-location.min.js?v=ab51fe25f2"></script>
-    <script defer src="js/core-utils.min.js?v=0533c9a6be"></script>
+    <script defer src="js/core-utils.min.js?v=57e8c252cb"></script>
     <script defer src="js/photo-wall/story.min.js?v=ddc57e9127"></script>
     <script defer src="js/voice-transcription.min.js?v=bcd5497d33"></script>
-    <script defer src="js/core.min.js?v=e7bbc0d1d9"></script>
+    <script defer src="js/core.min.js?v=f03c0c3779"></script>
     <script defer src="js/ai-core/errors.min.js?v=6c29359562"></script>
     <script defer src="js/ai-core/request-controller.min.js?v=b064f8e5bf"></script>
     <script defer src="js/ai-core/transport.min.js?v=3b1144db43"></script>
@@ -1302,7 +1302,7 @@
     <script defer src="js/login-device.min.js?v=0e908dc5b1"></script>
     <script defer src="js/theme-toggle.min.js?v=79a30b6ba8"></script>
     <script defer src="js/desktop-shell.min.js?v=6d1ab656fe"></script>
-    <script defer src="js/ux-features.min.js?v=ca117e770f"></script>
+    <script defer src="js/ux-features.min.js?v=a7c1cdcb3d"></script>
     <script defer src="js/chat-groups.min.js?v=423c445137"></script>
 
 <!-- 深入研究二级页面：直接放在 body 下，确保真全屏覆盖 -->

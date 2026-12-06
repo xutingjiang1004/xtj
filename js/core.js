@@ -5122,7 +5122,8 @@ function renderProfileActivityList(kind) {
                 try {
                     if (btn) {
                         btn.disabled = true;
-                        btn.textContent = '删除中..';
+                        if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(btn, '删除中..');
+                        else btn.textContent = '删除中..';
                     }
                     var response = await window.xtjProtectedFetch('/api/post/comment/' + encodeURIComponent(commentId), {
                         method: 'DELETE', authOwner: owner, authEpoch: epoch,
@@ -5183,7 +5184,8 @@ function renderProfileActivityList(kind) {
                 try {
                     if (btn) {
                         btn.disabled = true;
-                        btn.textContent = '删除中..';
+                        if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(btn, '删除中..');
+                        else btn.textContent = '删除中..';
                     }
                     var response = await window.xtjProtectedFetch('/api/post/comment/' + encodeURIComponent(commentId), {
                         method: 'DELETE', authOwner: owner, authEpoch: epoch
@@ -6365,7 +6367,8 @@ function renderProfileActivityList(kind) {
                 if (input) input.value = "";
                 if (btn) {
                     btn.disabled = false;
-                    btn.textContent = "发布评论";
+                    if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(btn, "发布评论");
+                    else btn.textContent = "发布评论";
                 }
             }
 
@@ -6879,6 +6882,12 @@ function renderProfileActivityList(kind) {
                     postEl.appendChild(box);
                 }
                 
+                // 2026-12-06 帖子板块 P0-4：iOS 只在用户手势的同步回合里允许弹键盘。
+                // 原来等展开动画播完（~330ms）才 focus()，早就脱离手势窗口 → iPhone 要点两次才出键盘。
+                try {
+                    var _isTouch = window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+                    if (_isTouch) { try { inp.focus({ preventScroll: true }); } catch (_) { inp.focus(); } }
+                } catch (_) {}
                 // 触发展开动画
                 requestAnimationFrame(() => {
                     requestAnimationFrame(() => {
@@ -11979,12 +11988,14 @@ function renderProfileActivityList(kind) {
                 var done = function(copied) {
                     button.disabled = false;
                     if (copied) {
-                        button.textContent = '已复制';
+                        if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(button, '已复制');
+                        else button.textContent = '已复制';
                         button.classList.add('is-copied');
                         showToast('链接已复制，去微信粘贴给好友吧');
                         setTimeout(function() {
                             if (!button.isConnected) return;
-                            button.textContent = '复制链接';
+                            if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(button, '复制链接');
+                            else button.textContent = '复制链接';
                             button.classList.remove('is-copied');
                         }, 2200);
                     } else {
@@ -12370,7 +12381,8 @@ function renderProfileActivityList(kind) {
                     }
                     saving = true;
                     saveBtn.disabled = true;
-                    saveBtn.textContent = '保存中…';
+                    if (window.XTJHaptics && typeof window.XTJHaptics.setButtonText === 'function') window.XTJHaptics.setButtonText(saveBtn, '保存中…');
+                    else saveBtn.textContent = '保存中…';
                     try {
                         var resp = await window.xtjProtectedFetch('/api/post/visibility', {
                             method: 'POST',
@@ -12506,8 +12518,36 @@ function renderProfileActivityList(kind) {
                 wrap.classList.add('is-expanded');
                 player.controls = true;
                 try { if (player.ended) player.currentTime = 0; } catch (_) {}
+                // 2026-12-06 帖子板块 P0-7：点播前先停掉其它正在播的信息流视频（原来多段会互相叠音）
+                if (typeof window.__xtjPauseOtherFeedVideos === 'function') window.__xtjPauseOtherFeedVideos(player);
+                if (typeof window.__xtjObserveFeedVideos === 'function') window.__xtjObserveFeedVideos();
                 try { player.play(); } catch (_) {}
             });
+            // 2026-12-06 帖子板块 P0-7：信息流视频离屏自动暂停（原来滚出视野/切 Tab/关详情都不停）。
+            (function installFeedVideoGuard() {
+                if (window.__xtjFeedVideoGuard) return;
+                window.__xtjFeedVideoGuard = true;
+                window.__xtjPauseOtherFeedVideos = function(current) {
+                    var list = document.querySelectorAll('.media--video.is-feed video');
+                    for (var i = 0; i < list.length; i++) {
+                        var v = list[i];
+                        if (v === current || v.paused) continue;
+                        try { v.pause(); } catch (_) {}
+                    }
+                };
+                if (typeof IntersectionObserver !== 'function') return;
+                var io = new IntersectionObserver(function(entries) {
+                    entries.forEach(function(entry) {
+                        var v = entry.target;
+                        if (!entry.isIntersecting && !v.paused) { try { v.pause(); } catch (_) {} }
+                    });
+                }, { threshold: 0.01 });
+                window.__xtjObserveFeedVideos = function() {
+                    var list = document.querySelectorAll('.media--video.is-feed video');
+                    for (var i = 0; i < list.length; i++) { try { io.observe(list[i]); } catch (_) {} }
+                };
+                window.__xtjObserveFeedVideos();
+            })();
             // ★ 2026-11-02：播放结束必须收回画中画状态。
             //   以前 is-expanded 加上去就再没人移除，播过一次的视频永久满宽：
             //   竖屏视频占满整屏、最后一帧被放大所以看着糊，而且停在原生控件的
@@ -15857,6 +15897,7 @@ function renderProfileActivityList(kind) {
 
             var _dockExpandTimer = 0;
             var _dockCollapseToggleAt = 0;
+            var _dockDirCache = { at: 0, column: false };
             var _dockScrollStates = typeof WeakMap === 'function' ? new WeakMap() : null;
 
             function isMobileHorizontalDockBar(dockBar) {
@@ -15866,9 +15907,14 @@ function renderProfileActivityList(kind) {
                 var w = window.innerWidth || (root ? root.clientWidth : 0);
                 var h = window.innerHeight || (root ? root.clientHeight : 0);
                 if (w >= 768 && h >= 480) return false;
-                try {
-                    if (getComputedStyle(dockBar).flexDirection === 'column') return false;
-                } catch (_) {}
+                // 2026-12-06 帖子板块 P0-5：这里原来每个滚动事件都调一次 getComputedStyle（强制样式重算）。
+                // flexDirection 只在布局变化时才会变 → 400ms 缓存即可。
+                var _now = Date.now();
+                if (_now - _dockDirCache.at > 400) {
+                    try { _dockDirCache.column = getComputedStyle(dockBar).flexDirection === 'column'; } catch (_) {}
+                    _dockDirCache.at = _now;
+                }
+                if (_dockDirCache.column) return false;
                 return true;
             }
 
@@ -15895,12 +15941,16 @@ function renderProfileActivityList(kind) {
                     return t && t.offsetWidth > 0 && t.offsetHeight > 0;
                 });
                 if (tabs.length < 2) return false;
-                var anchor = tabs[tabs.length - 1];
-                var anchorCenter = anchor.offsetLeft + anchor.offsetWidth / 2;
+                // 2026-12-06 帖子板块 P0-5：原来读 offsetLeft/offsetWidth 与写 --dock-fold-x 交错在同一个
+                // 循环里，每次写都会让下一次读强制同步布局 → 改成「先全部读完，再全部写」。
+                var metrics = [];
                 for (var i = 0; i < tabs.length; i++) {
-                    var tab = tabs[i];
-                    var foldX = Math.round((anchorCenter - (tab.offsetLeft + tab.offsetWidth / 2)) * 100) / 100;
-                    tab.style.setProperty('--dock-fold-x', foldX + 'px');
+                    metrics.push({ tab: tabs[i], center: tabs[i].offsetLeft + tabs[i].offsetWidth / 2 });
+                }
+                var anchorCenter = metrics[metrics.length - 1].center;
+                for (var j = 0; j < metrics.length; j++) {
+                    var foldX = Math.round((anchorCenter - metrics[j].center) * 100) / 100;
+                    metrics[j].tab.style.setProperty('--dock-fold-x', foldX + 'px');
                 }
                 return true;
             }
@@ -15978,6 +16028,8 @@ function renderProfileActivityList(kind) {
                 function handleScrollerScroll(event) {
                     var target = event && event.currentTarget;
                     if (!target) return;
+                    // 2026-12-06 帖子板块 P0-5：滚停回弹等程序化滚动不算用户手势，别误收缩 Dock。
+                    if (window.__xtjProgrammaticScrollUntil && Date.now() < window.__xtjProgrammaticScrollUntil) return;
                     if (!isDockScrollerActive(target)) return;
                     if (!isMobileHorizontalDockBar(dockBar) || !canDockCollapseOnActiveView()) {
                         if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar({ immediate: true });
@@ -26888,42 +26940,9 @@ function renderProfileActivityList(kind) {
                     }
                 }, true);
 
-                var pressedBtn = null;
-                function releasePressedBtn(animateBack) {
-                    var el = pressedBtn;
-                    pressedBtn = null;
-                    if (!el) return;
-                    if (animateBack) {
-                        el.style.transition = 'transform 0.25s cubic-bezier(.34,1.4,.64,1)';
-                        el.style.transform = 'scale(1)';
-                        window.setTimeout(function(){
-                            if (el && pressedBtn !== el) { el.style.transition = ''; el.style.transform = ''; }
-                        }, 280);
-                    } else {
-                        el.style.transform = '';
-                        el.style.transition = '';
-                    }
-                }
-                document.addEventListener('pointerdown', function(event) {
-                    var target = event.target;
-                    if (!target || !target.closest || isDock(target)) return;
-                    if (target.closest('button:not(.dock-tab),[role="button"]:not(.dock-tab),.action-btn,.send-btn,.chat-img-btn,.photo-wall-btn,.file-label')) {
-                        var btn = target.closest('button,[role="button"],.action-btn,.send-btn,.chat-img-btn,.photo-wall-btn,.file-label');
-                        if (!btn || isDock(btn)) return;
-                        if (pressedBtn && pressedBtn !== btn) releasePressedBtn(false);
-                        pressedBtn = btn;
-                        btn.style.transition = 'transform 0.12s ease';
-                        btn.style.transform = 'scale(0.96)';
-                    }
-                }, true);
-
-                window.addEventListener('pointerup', function() {
-                    if (pressedBtn) releasePressedBtn(true);
-                }, true);
-
-                window.addEventListener('pointercancel', function() {
-                    if (pressedBtn) releasePressedBtn(false);
-                }, true);
+                // 2026-12-06 帖子板块 P0-2：这套「pointerdown 写内联 transform:scale(.96) + 松手弹簧回弹」
+                // 已退役。根因：它无视减动效，且 pointerup 回弹的 250ms 期间 xtjMorph 正好在读
+                // getBoundingClientRect() 算飞出起点 → 弹窗展开起点被搞歪。按压反馈统一交给 CSS :active。
             })();
 
             renderPostFilterUserLoader = function() {

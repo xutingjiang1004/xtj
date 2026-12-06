@@ -7545,6 +7545,27 @@
             transform: translateZ(0);
             overflow: hidden;
         }
+        /* 2026-12-06 帖子板块 P0-1：平铺按钮不再各自开实时毛玻璃 + 独立合成层。
+           根因：上面这套全局按钮系统给几乎所有 <button> 套了 backdrop-filter: var(--button-glass-blur)
+           （=blur(22px) saturate(160%)）+ translateZ(0) + transition: all .3s，信息流里每张图片按钮、
+           每条评论的回复/删除、视频封面都是一块实时高斯模糊 + 独立合成层
+           （实测 4 条帖 31 层，20 条帖上百层）→ iPhone 滑动掉帧发烫。
+           只关模糊与合成层，不动任何版面结构与按压反馈。 */
+        #panelPosts #feed,
+        #publishBox,
+        #postDetailModal,
+        #postFilterPanel,
+        #postStatsModal,
+        #postShareOverlay,
+        #postVisibilityModal,
+        .post-tools-menu {
+            --button-glass-blur: none;
+        }
+        #panelPosts #feed :is(button.post-media-cell, .comment-reply-btn, .comment-del-btn, .video-cover),
+        #postDetailModal :is(button.post-media-cell, .comment-reply-btn, .comment-del-btn) {
+            transform: none;
+            transition: opacity .16s ease, background-color .16s ease;
+        }
         :is(
             button:not(.dock-tab),
             input[type="button"],
@@ -17389,6 +17410,8 @@ html.perf-lite .profile-detail-info-item {
   background: transparent;
   transition: width .24s ease;
   cursor: pointer;
+  /* 2026-12-06：展开动画直接改 width → 每帧整条信息流重排。contain 把重排范围锁在自身。 */
+  contain: layout style;
 }
 .media.media--video.is-feed video {
   width: 100%;

@@ -3006,6 +3006,21 @@ html :is(#panelPosts, #postDetailModal) .actions .action-btn {
   color: var(--text-muted) !important;
   transition: color 120ms ease;
 }
+/* 2026-12-06 帖子板块 P0-2：上面这条 transform:none !important 把帖子操作键的按压反馈一刀全杀了
+   （style.css 的 .action-btn:active 权重更低，背景变化也被 transparent !important 盖掉）。
+   这里补回单一按压反馈：极轻缩放 + 压暗背景；减动效时只留背景变化。 */
+html :is(#panelPosts, #postDetailModal) .actions .action-btn:not(:disabled):active {
+  transform: scale(0.96) !important;
+  background: rgba(140, 196, 158, 0.14) !important;
+}
+html :is(#panelPosts, #postDetailModal) .actions .action-btn.liked:not(:disabled):active {
+  background: rgba(255, 59, 96, 0.14) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html :is(#panelPosts, #postDetailModal) .actions .action-btn:not(:disabled):active {
+    transform: none !important;
+  }
+}
 html :is(#panelPosts, #postDetailModal) .actions .action-btn::before,
 html :is(#panelPosts, #postDetailModal) .actions .action-btn::after { display: none !important; }
 html :is(#panelPosts, #postDetailModal) .actions .action-btn.liked { color: #e85577 !important; }

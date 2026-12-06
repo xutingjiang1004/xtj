@@ -27,6 +27,9 @@
       var top = nav.offsetTop - panel.scrollTop;
       var height = nav.offsetHeight;
       if (top >= 0 || top + height <= 0) return;
+      // 2026-12-06：这是程序化滚动，写 scrollTop 会触发 scroll 事件 → Dock 收缩逻辑误判成用户下滑。
+      // 打一个短窗口标记，Dock 侧据此忽略。
+      window.__xtjProgrammaticScrollUntil = Date.now() + 260;
       panel.scrollTop = top + height >= height / 2 ? 0 : nav.offsetTop + height + 1;
     }
     function schedule() {
@@ -185,6 +188,10 @@
         var btn = t.closest && t.closest('button:not(.dock-tab), .btn, .action-btn, .send-btn, .ai-chat-send, .dt-action-btn, .desktop-nav-item');
         if (!btn || isDock(btn)) return;
         if (window.__xtjPerfProfile === 'lite') return;
+        // 2026-12-06：减动效时不再加按压类（原来无视 prefers-reduced-motion / data-xtj-motion="off"）
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        var _motionMode = document.documentElement && document.documentElement.getAttribute('data-xtj-motion');
+        if (_motionMode === 'off') return;
         var previous = pressed.get(e.pointerId);
         if (previous) previous.classList.remove('xtj-pressing');
         pressed.set(e.pointerId, btn);

@@ -1860,6 +1860,7 @@
 
             var _dockExpandTimer = 0;
             var _dockCollapseToggleAt = 0;
+            var _dockDirCache = { at: 0, column: false };
             var _dockScrollStates = typeof WeakMap === 'function' ? new WeakMap() : null;
 
             function isMobileHorizontalDockBar(dockBar) {
@@ -1869,9 +1870,14 @@
                 var w = window.innerWidth || (root ? root.clientWidth : 0);
                 var h = window.innerHeight || (root ? root.clientHeight : 0);
                 if (w >= 768 && h >= 480) return false;
-                try {
-                    if (getComputedStyle(dockBar).flexDirection === 'column') return false;
-                } catch (_) {}
+                // 2026-12-06 帖子板块 P0-5：这里原来每个滚动事件都调一次 getComputedStyle（强制样式重算）。
+                // flexDirection 只在布局变化时才会变 → 400ms 缓存即可。
+                var _now = Date.now();
+                if (_now - _dockDirCache.at > 400) {
+                    try { _dockDirCache.column = getComputedStyle(dockBar).flexDirection === 'column'; } catch (_) {}
+                    _dockDirCache.at = _now;
+                }
+                if (_dockDirCache.column) return false;
                 return true;
             }
 
@@ -1898,12 +1904,16 @@
                     return t && t.offsetWidth > 0 && t.offsetHeight > 0;
                 });
                 if (tabs.length < 2) return false;
-                var anchor = tabs[tabs.length - 1];
-                var anchorCenter = anchor.offsetLeft + anchor.offsetWidth / 2;
+                // 2026-12-06 帖子板块 P0-5：原来读 offsetLeft/offsetWidth 与写 --dock-fold-x 交错在同一个
+                // 循环里，每次写都会让下一次读强制同步布局 → 改成「先全部读完，再全部写」。
+                var metrics = [];
                 for (var i = 0; i < tabs.length; i++) {
-                    var tab = tabs[i];
-                    var foldX = Math.round((anchorCenter - (tab.offsetLeft + tab.offsetWidth / 2)) * 100) / 100;
-                    tab.style.setProperty('--dock-fold-x', foldX + 'px');
+                    metrics.push({ tab: tabs[i], center: tabs[i].offsetLeft + tabs[i].offsetWidth / 2 });
+                }
+                var anchorCenter = metrics[metrics.length - 1].center;
+                for (var j = 0; j < metrics.length; j++) {
+                    var foldX = Math.round((anchorCenter - metrics[j].center) * 100) / 100;
+                    metrics[j].tab.style.setProperty('--dock-fold-x', foldX + 'px');
                 }
                 return true;
             }
@@ -1981,6 +1991,8 @@
                 function handleScrollerScroll(event) {
                     var target = event && event.currentTarget;
                     if (!target) return;
+                    // 2026-12-06 帖子板块 P0-5：滚停回弹等程序化滚动不算用户手势，别误收缩 Dock。
+                    if (window.__xtjProgrammaticScrollUntil && Date.now() < window.__xtjProgrammaticScrollUntil) return;
                     if (!isDockScrollerActive(target)) return;
                     if (!isMobileHorizontalDockBar(dockBar) || !canDockCollapseOnActiveView()) {
                         if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar({ immediate: true });

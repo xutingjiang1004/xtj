@@ -268,7 +268,10 @@ html[data-xtj-motion="off"] #pubBtn .post-publish-progress-copy { animation:none
 
 #panelPosts .comment-replies, #postDetailBody .comment-replies { margin:2px 0 0 42px!important; }
 #panelPosts .comment-replies .comment-replies, #postDetailBody .comment-replies .comment-replies { margin-left:0!important; }
-#panelPosts .inline-comment-box, #postDetailBody .inline-comment-box { margin-top:8px!important; padding:4px 0!important; border:0!important; border-radius:0!important; background:transparent!important; box-shadow:none!important; backdrop-filter:none!important; -webkit-backdrop-filter:none!important; }
+/* 2026-12-06 帖子板块 P0-4：去掉 margin-top/padding 的 !important —— 它们把 JS 的收起过渡
+   （grid-template-rows 0fr + marginTop 0）压死，关闭时卡住 300ms 再瞬间塌陷 16px。
+   展开/收起的几何完全交给 JS 内联样式。 */
+#panelPosts .inline-comment-box, #postDetailBody .inline-comment-box { border:0!important; border-radius:0!important; background:transparent!important; box-shadow:none!important; backdrop-filter:none!important; -webkit-backdrop-filter:none!important; }
 #panelPosts .inline-comment-inp, #postDetailBody .inline-comment-inp { background:var(--bg-secondary)!important; box-shadow:none!important; border-radius:20px!important; border:1px solid var(--border)!important; padding:8px 14px!important; }
 
 /* Recover failed originals without replacing the grid or its reserved geometry. */

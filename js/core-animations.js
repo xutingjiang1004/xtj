@@ -204,37 +204,17 @@
     else expandPost(post);
   }
 
+  // 2026-12-06 帖子板块 P0-3：旧版 GSAP 放大（scale 1.01 + y -2，clearProps 收尾）已退役。
+  // 根因：桌面端上抬 280ms 后 1 帧硬摔回原位（clearProps 把 transform 一次性清掉），
+  // 且它和点击打开帖子详情的 xtjMorph 抢同一个元素的 transform。
+  // 展开态本身（.post.xtj-expanded 的抬升样式）保留，只是不再动 transform。
   function expandPost(post) {
     var already = document.querySelector('.post.xtj-expanded');
     if (already && already !== post) collapsePost(already);
     post.classList.add('xtj-expanded');
-    if (perfMode() === 'lite') return;
-    runWithGSAP(function() {
-    var cleanup = withTransientWillChange(post, 'transform');
-    gsap.to(post, {
-      scale: 1.01,
-      y: -2,
-      duration: perfMode() === 'balanced' ? 0.18 : 0.28,
-      ease: 'power2.out',
-      clearProps: 'transform',
-      onComplete: cleanup
-    });
-    });
   }
 
   function collapsePost(post) {
     post.classList.remove('xtj-expanded');
-    if (perfMode() === 'lite') return;
-    runWithGSAP(function() {
-    var cleanup = withTransientWillChange(post, 'transform');
-    gsap.to(post, {
-      scale: 1,
-      y: 0,
-      duration: perfMode() === 'balanced' ? 0.16 : 0.22,
-      ease: 'power2.out',
-      clearProps: 'transform',
-      onComplete: cleanup
-    });
-    });
   }
 })();

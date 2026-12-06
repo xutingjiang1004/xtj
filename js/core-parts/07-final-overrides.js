@@ -817,42 +817,9 @@
                     }
                 }, true);
 
-                var pressedBtn = null;
-                function releasePressedBtn(animateBack) {
-                    var el = pressedBtn;
-                    pressedBtn = null;
-                    if (!el) return;
-                    if (animateBack) {
-                        el.style.transition = 'transform 0.25s cubic-bezier(.34,1.4,.64,1)';
-                        el.style.transform = 'scale(1)';
-                        window.setTimeout(function(){
-                            if (el && pressedBtn !== el) { el.style.transition = ''; el.style.transform = ''; }
-                        }, 280);
-                    } else {
-                        el.style.transform = '';
-                        el.style.transition = '';
-                    }
-                }
-                document.addEventListener('pointerdown', function(event) {
-                    var target = event.target;
-                    if (!target || !target.closest || isDock(target)) return;
-                    if (target.closest('button:not(.dock-tab),[role="button"]:not(.dock-tab),.action-btn,.send-btn,.chat-img-btn,.photo-wall-btn,.file-label')) {
-                        var btn = target.closest('button,[role="button"],.action-btn,.send-btn,.chat-img-btn,.photo-wall-btn,.file-label');
-                        if (!btn || isDock(btn)) return;
-                        if (pressedBtn && pressedBtn !== btn) releasePressedBtn(false);
-                        pressedBtn = btn;
-                        btn.style.transition = 'transform 0.12s ease';
-                        btn.style.transform = 'scale(0.96)';
-                    }
-                }, true);
-
-                window.addEventListener('pointerup', function() {
-                    if (pressedBtn) releasePressedBtn(true);
-                }, true);
-
-                window.addEventListener('pointercancel', function() {
-                    if (pressedBtn) releasePressedBtn(false);
-                }, true);
+                // 2026-12-06 帖子板块 P0-2：这套「pointerdown 写内联 transform:scale(.96) + 松手弹簧回弹」
+                // 已退役。根因：它无视减动效，且 pointerup 回弹的 250ms 期间 xtjMorph 正好在读
+                // getBoundingClientRect() 算飞出起点 → 弹窗展开起点被搞歪。按压反馈统一交给 CSS :active。
             })();
 
             renderPostFilterUserLoader = function() {
