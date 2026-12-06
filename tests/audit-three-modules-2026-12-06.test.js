@@ -96,13 +96,13 @@ test('Cat AI audit fixes (browser): thinking-off interrupt clears placeholder & 
     await p.evaluate(() => {
       aiPolishEmit({ type: 'tool_calls', tools: [{ id: 't1', name: 'search_web', args: { query: 'test' } }] });
     });
-    await p.waitForFunction(() => document.getElementById('aiChatHeaderName')?.textContent.trim() === '搜索中…');
+    await p.waitForFunction(() => document.getElementById('aiChatHeaderStatus')?.textContent.trim() === '正在搜索中');
 
     // Tool error with no other running tools resets header live status to 输入中…
     await p.evaluate(() => {
       aiPolishEmit({ type: 'tool_error', id: 't1', tool_name: 'search_web', error: 'timeout' });
     });
-    await p.waitForFunction(() => document.getElementById('aiChatHeaderName')?.textContent.trim() === '输入中…');
+    await p.waitForFunction(() => document.getElementById('aiChatHeaderStatus')?.textContent.trim() === '输入中…');
 
     // Interrupt mid-stream before any answer arrives
     await p.locator('#aiChatPauseBtn').click();
@@ -110,6 +110,7 @@ test('Cat AI audit fixes (browser): thinking-off interrupt clears placeholder & 
 
     const postAbort = await p.evaluate(() => {
       const hdr = document.getElementById('aiChatHeaderName');
+      const status = document.getElementById('aiChatHeaderStatus');
       const bubbles = Array.from(document.querySelectorAll('.ai-msg.assistant .ai-msg-bubble'));
       const hasPlaceholderLeak = bubbles.some(b => {
         const visible = getComputedStyle(b).display !== 'none';
@@ -117,11 +118,13 @@ test('Cat AI audit fixes (browser): thinking-off interrupt clears placeholder & 
       });
       return {
         headerText: hdr ? hdr.textContent.trim() : '',
-        hasLiveClass: !!(hdr && hdr.classList.contains('is-live-status')),
+        statusText: status ? status.textContent.trim() : '',
+        hasLiveClass: !!(status && status.classList.contains('is-live-status')),
         hasPlaceholderLeak
       };
     });
-    assert.equal(postAbort.headerText, '小猫', 'abort clears live header status back to 小猫');
+    assert.equal(postAbort.headerText, '小猫', '标题始终是 小猫');
+    assert.equal(postAbort.statusText, '', 'abort clears the live status line under the avatar');
     assert.equal(postAbort.hasLiveClass, false, 'abort removes .is-live-status pulse class');
     assert.equal(postAbort.hasPlaceholderLeak, false, 'interrupted thinking-off turn must never leave visible 正在回复… placeholder bubble');
 

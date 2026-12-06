@@ -1281,6 +1281,9 @@
         [data-theme="dark"] .comment-del-btn:hover { background: rgba(248, 113, 113, 0.15); }
 .modal-overlay {
             position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+            /* 安全区内边距：盒子再高也不会被状态栏/灵动岛/横条盖住头部与关闭按钮 */
+            box-sizing: border-box;
+            padding: max(12px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
             display: flex; align-items: center; justify-content: center; z-index: 100;
             opacity: 0; pointer-events: none;
             transition: opacity 0.16s ease;
@@ -3965,7 +3968,8 @@
             display: none;
             align-items: center;
             justify-content: center;
-            padding: 20px;
+            box-sizing: border-box;
+            padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
         }
         .announcement-modal-overlay.active {
             display: flex;
@@ -3977,7 +3981,7 @@
             border-radius: var(--radius-lg);
             width: 100%;
             max-width: 500px;
-            max-height: 85vh;
+            max-height: min(85vh, 100%);
             display: flex;
             flex-direction: column;
             box-shadow: 0 20px 60px rgba(0,0,0,0.2);
@@ -4418,7 +4422,8 @@
             display: none;
             align-items: center;
             justify-content: center;
-            padding: 20px;
+            box-sizing: border-box;
+            padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
         }
         .report-modal-overlay.active {
             display: flex;
@@ -4430,7 +4435,7 @@
             border-radius: var(--radius-lg);
             width: 100%;
             max-width: 520px;
-            max-height: 85vh;
+            max-height: min(85vh, 100%);
             display: flex;
             flex-direction: column;
             box-shadow: 0 20px 60px rgba(0,0,0,0.2);

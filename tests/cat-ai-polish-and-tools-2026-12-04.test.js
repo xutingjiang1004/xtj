@@ -378,26 +378,29 @@ test('thinking-off mode drives top header live tool status, hides inline tool ro
     // Immediately after send in thinking-off: header shows live status & quiet-tools class applied
     const afterSend = await p.evaluate(() => {
       const hdrName = document.getElementById('aiChatHeaderName');
+      const hdrStatus = document.getElementById('aiChatHeaderStatus');
       const msg = document.querySelector('.ai-msg.assistant.generating');
       return {
         headerText: hdrName ? hdrName.textContent.trim() : '',
-        hasLiveClass: !!(hdrName && hdrName.classList.contains('is-live-status')),
+        statusText: hdrStatus ? hdrStatus.textContent.trim() : '',
+        hasLiveClass: !!(hdrStatus && hdrStatus.classList.contains('is-live-status')),
         hasQuietTools: !!(msg && msg.classList.contains('ai-off-quiet-tools')),
         hapticsSoFar: window.__hapticLog.slice()
       };
     });
-    assert.equal(afterSend.headerText, '输入中…');
+    assert.equal(afterSend.headerText, '小猫');
+    assert.equal(afterSend.statusText, '输入中…');
     assert.equal(afterSend.hasLiveClass, true);
     assert.equal(afterSend.hasQuietTools, true);
     assert.ok(afterSend.hapticsSoFar.includes('impact'), 'Beat 1 send haptic fires impact: ' + JSON.stringify(afterSend.hapticsSoFar));
 
-    // Emit tool_calls (search_web) and verify header switches to 搜索中… while inline tool UI stays hidden
+    // Emit tool_calls (search_web) and verify the status line switches to 正在搜索中 while inline tool UI stays hidden
     await p.evaluate(() => {
       aiPolishEmit({ type: 'tool_calls', tools: [{ id: 'tc1', name: 'search_web', args: { query: '今日新闻' } }] });
     });
     await p.waitForFunction(() => {
-      const n = document.getElementById('aiChatHeaderName');
-      return n && n.textContent.trim() === '搜索中…';
+      const n = document.getElementById('aiChatHeaderStatus');
+      return n && n.textContent.trim() === '正在搜索中';
     });
     const searchPhase = await p.evaluate(() => {
       const rail = document.querySelector('.ai-msg.assistant.ai-off-quiet-tools .ai-process-rail');
@@ -410,14 +413,14 @@ test('thinking-off mode drives top header live tool status, hides inline tool ro
     assert.equal(searchPhase.railHidden, true, 'inline process rail stays hidden in thinking-off mode');
     assert.equal(searchPhase.tlHidden, true, 'inline tool activity stays hidden in thinking-off mode');
 
-    // Emit second tool (run_code) -> header switches to 执行代码中…
+    // Emit second tool (run_code) -> status line switches to 工具调用中
     await p.evaluate(() => {
       aiPolishEmit({ type: 'tool_result', id: 'tc1', name: 'search_web', summary: 'ok', result_count: 3 });
       aiPolishEmit({ type: 'tool_calls', tools: [{ id: 'tc2', name: 'run_code', args: { code: 'print(1)' } }] });
     });
     await p.waitForFunction(() => {
-      const n = document.getElementById('aiChatHeaderName');
-      return n && n.textContent.trim() === '执行代码中…';
+      const n = document.getElementById('aiChatHeaderStatus');
+      return n && n.textContent.trim() === '工具调用中';
     });
 
     // Complete stream and verify header resets to 小猫 & Beat 2 (selection) + Beat 3 (success) fire
@@ -428,8 +431,9 @@ test('thinking-off mode drives top header live tool status, hides inline tool ro
       aiPolish.streams[0].controller.close();
     });
     await p.waitForFunction(() => {
-      const n = document.getElementById('aiChatHeaderName');
-      return n && n.textContent.trim() === '小猫' && !n.classList.contains('is-live-status');
+      const name = document.getElementById('aiChatHeaderName');
+      const status = document.getElementById('aiChatHeaderStatus');
+      return name && name.textContent.trim() === '小猫' && status && !status.textContent.trim() && !status.classList.contains('is-live-status');
     });
     await p.waitForTimeout(160);
     const finalLog = await p.evaluate(() => window.__hapticLog.slice());

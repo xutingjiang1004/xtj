@@ -25915,8 +25915,13 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     //   false → 优先模型内置搜索；需要时仍可借助第三方作补充（不禁止）
     var allowSearch = adminSearchAllowed;
     var webSearchPref = req.body && req.body.web_search;
+    // ★ 2026-12-06：联网三档（自动 / 全网深搜 / 仅当前资料）。
+    //   仅当前资料：一律不预搜、不强制搜（工具层 assertNetwork 仍是硬闸）；
+    //   自动：模型自己决定，带搜索/时效意图时也要真搜（见下方强制检索）；
+    //   全网深搜：先让模型提取关键词/意图再全网检索。
+    var networkMode = (req.aiRequestScope && req.aiRequestScope.policy && req.aiRequestScope.policy.mode) || (webSearchPref === true ? 'required' : 'auto');
     // 主动预搜：开开关，或消息有搜索/时效意图；图片 OCR 默认不预搜
-    var proactiveSearch = allowSearch && !blockAutoSearchForOcr && (webSearchPref === true || explicitSearchIntent || liveInfoIntent);
+    var proactiveSearch = allowSearch && !blockAutoSearchForOcr && networkMode !== 'off' && (webSearchPref === true || explicitSearchIntent || liveInfoIntent);
     // 第三方搜索日额度（免费默认 10 次）；用尽后仅保留模型内置 web_search。
     // 复用本轮额度校验结果，避免模型调用前再多一次 getQuota 往返。
     var thirdPartySearchOkEarly;
@@ -26249,12 +26254,56 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // 第三方搜索受日额度约束：用尽后 force 关闭第三方，仅保留模型内置 web_search
     var thirdPartySearchOk = thirdPartySearchOkEarly;
     var useTavilyCluster = thirdPartySearchOk && ((webSearchPref === true) || (webSearchPref === false && proactiveSearch));
-    var webSearchEnabled = (webSearchPref === true);
+    var webSearchEnabled = (webSearchPref === true) && networkMode !== 'off';
     var useBuiltInSearch = !_visionEngaged && validatedModel === DEEPSEEK_RESPONSES_MODEL;
+    // ★ 2026-12-06：全网深搜先让模型从上下文提取搜索关键词/意图（10s 超时，失败回退用户原话）。
+    //   Responses 路径（原生 web_tools）本来就由模型自己发查询，不需要这一步。
+    async function deriveSearchQueryForDeepSearch(text) {
+      var base = String(text || '').trim().slice(0, 400);
+      if (base.length < 2) return '';
+      var dqCtrl = new AbortController();
+      var dqTimer = setTimeout(function() { try { dqCtrl.abort(); } catch (_) {} }, 10000);
+      try {
+        var dqResp = await fetch(DEEPSEEK_API_URL, {
+          method: 'POST',
+          signal: dqCtrl.signal,
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + DEEPSEEK_API_KEY },
+          body: JSON.stringify({
+            model: DEEPSEEK_MODEL_FLASH,
+            stream: false,
+            temperature: 0.2,
+            max_tokens: 120,
+            messages: [
+              { role: 'system', content: '你是搜索助手。请结合用户消息的上下文，提取 1 个最合适的网页搜索关键词短语，用于全网深度搜索。只输出关键词本身，不要解释、不要引号、不要标点结尾。' },
+              { role: 'user', content: base }
+            ]
+          })
+        });
+        if (!dqResp.ok) return '';
+        var dqJson = await dqResp.json();
+        var dqText = String((dqJson && dqJson.choices && dqJson.choices[0] && dqJson.choices[0].message && dqJson.choices[0].message.content) || '').trim();
+        dqText = dqText.split('\n')[0].replace(/^["'“”「『]+|["'“”」』]+$/g, '').trim().slice(0, 120);
+        return dqText.length >= 2 ? dqText : '';
+      } catch (eDq) {
+        try { console.error('[AGENT-STREAM] derive search query error:', eDq && eDq.message); } catch (_) {}
+        return '';
+      } finally {
+        clearTimeout(dqTimer);
+      }
+    }
     // ★ 2026-12-02 修复（工作模式断搜）：nativeWebActive 必须与实际下发 web_tools 的条件保持一致，
     //   避免 workModeEnabled=true 时一边禁掉原生 web_tools 一边又跳过 runRequiredSearch。
     var nativeWebActive = useBuiltInSearch && req.body && req.body.web_search === true && req.body.native_web !== false;
-    await runRequiredSearch({ enabled: webSearchEnabled && !nativeWebActive, text: searchCleanMessage || message, messages: messages, execute: executeToolCall, context: Object.assign(requestSearchCtx(req, userName), { signal: requestAbortCtrl.signal }), write: event => writeSse(res, event), normalizeItems: normalizeToolResultItems });
+    // ★ 2026-12-06：关闭思考时也要真联网——带搜索/时效意图（自动档）或全网深搜时强制检索，
+    //   并把结果注入模型输入（runRequiredSearch 会真执行 search_web、推进 messages 并发工具事件）。
+    //   思考开启时沿用原有「服务端预搜 + 模型工具」路径，不重复检索。
+    var forceInjectedSearch = !nativeWebActive && (webSearchEnabled || (!useThinking && proactiveSearch));
+    var requiredSearchQuery = searchCleanMessage || message;
+    if (webSearchEnabled && !nativeWebActive && !aborted && !(requestAbortCtrl.signal && requestAbortCtrl.signal.aborted)) {
+      var derivedSearchQuery = await deriveSearchQueryForDeepSearch(requiredSearchQuery);
+      if (derivedSearchQuery) requiredSearchQuery = derivedSearchQuery;
+    }
+    await runRequiredSearch({ enabled: forceInjectedSearch, text: requiredSearchQuery, messages: messages, execute: executeToolCall, context: Object.assign(requestSearchCtx(req, userName), { signal: requestAbortCtrl.signal }), write: event => writeSse(res, event), normalizeItems: normalizeToolResultItems });
     if(req.body.context_management===true){var _histStart=1;while(_histStart<messages.length&&messages[_histStart]&&messages[_histStart].role==='system')_histStart++;for(var managedIndex=0;managedIndex<histSlice.length;managedIndex++){messages[_histStart+managedIndex].context_id=histSlice[managedIndex].context_id;messages[_histStart+managedIndex].context_truncated=histSlice[managedIndex].context_truncated;}manageAiContextWindow(messages,histSlice.length,req,res,convId,requestAbortCtrl.signal);}
     if (aborted || res.writableEnded) return safeEnd();
     try {
@@ -26284,7 +26333,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       var tavilyPromise = null;
       var tavilyResults = null;
       var presearchProvider = null;
-      var shouldServerSearch = !nativeWebActive && !workModeEnabled && webSearchPref !== true && thirdPartySearchOk && allowSearch && !blockAutoSearchForOcr && (
+      // ★ 2026-12-06：关闭思考时不再单独做「只展示、没注入模型」的第三方检索
+      //   （那种来源模型没用过），改由上面的强制检索注入；仅当前资料一律不搜。
+      var shouldServerSearch = useThinking && networkMode !== 'off' && !nativeWebActive && !workModeEnabled && webSearchPref !== true && thirdPartySearchOk && allowSearch && !blockAutoSearchForOcr && (
         (useTavilyCluster && !hasImageOcrMsg)
         || (useThinking && proactiveSearch)
         || (explicitSearchIntent || liveInfoIntent)
@@ -27087,7 +27138,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // 需要管理员在后台开启 multi_agent，思考/非思考模式均可
     var multiAgentEnabled = config && config.model && config.model.multi_agent === true;
     // 思考模式下，先不阻塞stream，让 AI 立即开始思考，搜索并行进行
-    if (multiAgentEnabled && allowSearch && !aborted && messages.length > 0 && !useThinking) {
+    if (multiAgentEnabled && allowSearch && networkMode !== 'off' && !aborted && messages.length > 0 && !useThinking) {
       var daMsg = [
         { role: 'system', content: '你是一个问题分析专家。你的任务是把用户的问题拆解成2-3个最适合联网搜索的关键词短语，每个短语独立、具体、可直接用于搜索引擎。只返回JSON数组，不要多余内容。格式：["关键词1", "关键词2", "关键词3"]' },
         { role: 'user', content: message }
