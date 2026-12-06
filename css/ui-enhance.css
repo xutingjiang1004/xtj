@@ -1916,7 +1916,10 @@ html[data-xtj-motion=off] .ai-tool-round-list-wrap { transition: none !important
 }
 .ai-process-timeline .ai-tool-inline-result[hidden] { display:none!important; }
 .ai-process-timeline .ai-tool-result-card-title { font-size:11px;font-weight:400;display:inline;color:var(--primary); }
-.ai-process-timeline .ai-tool-result-error { font-size:11px;color:var(--ai-muted);overflow-wrap:anywhere; }
+/* 2026-12-06：--ai-muted 全局没定义，var() 失效 → color 整条被丢弃、报错文案继承正文色。
+   补柔和语义红灰兜底，深色模式单独提亮。 */
+.ai-process-timeline .ai-tool-result-error { font-size:11px;color:var(--ai-muted, #a8564e);overflow-wrap:anywhere; }
+[data-theme="dark"] .ai-process-timeline .ai-tool-result-error { color:#e39a92; }
 .ai-process-timeline .ai-search-detail { white-space:normal; }
 .ai-process-timeline .ai-tool-round-list-wrap { transition:none!important; }
 

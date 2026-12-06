@@ -2734,12 +2734,17 @@ html[data-xtj-motion="off"] .ai-chat-input-bar {
   padding: 20px;
   /* 遮罩透明度减半 */
   background: rgba(20, 36, 32, 0.2);
-  backdrop-filter: blur(8px) saturate(115%);
-  -webkit-backdrop-filter: blur(8px) saturate(115%);
+  /* 2026-12-06：关闭态（opacity:0）原来也一直挂着 blur，合成层每帧重绘 → 只在可见时开。 */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   opacity: 0;
   transition: opacity 180ms ease;
 }
-.ai-invite-modal.is-ready { opacity: 1; }
+.ai-invite-modal.is-ready {
+  opacity: 1;
+  backdrop-filter: blur(8px) saturate(115%);
+  -webkit-backdrop-filter: blur(8px) saturate(115%);
+}
 .ai-invite-modal.is-leaving { opacity: 0; }
 .ai-invite-modal-box {
   position: relative;
@@ -8215,6 +8220,18 @@ html[data-xtj-motion="weak"] .ai-stream-cursor { animation: none !important; opa
   flex-wrap: wrap;
   row-gap: 0;
 }
+/* 2026-12-06：报错行错位——.ai-tool-inline-result 是 display:contents，错误文案和「重试这一步」
+   会变成同一个 flex 行里的两个子项，文案被压成窄柱、按钮还抢在前面。
+   → 有报错时整行折行：文案独占一行（order 2），重试按钮排最后（order 4）。 */
+.ai-process-rail .ai-process-timeline .ai-tool-step-body:has(> .ai-tool-inline-result > .ai-tool-result-error) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.ai-process-rail .ai-process-timeline .ai-tool-step-body > .ai-tool-inline-result > .ai-tool-result-error {
+  order: 2;
+  flex: 1 1 100%;
+  min-width: 0;
+}
 /* details 本身和它的匿名内容盒都不能生成布局盒，否则条数和网页列表
    会被关在 details 内部，无法跟标题同一行、也无法占满整行。 */
 .ai-process-rail .ai-process-timeline details.ai-tool-data-details::details-content { display: contents; }
@@ -8254,6 +8271,7 @@ html[data-xtj-motion="weak"] .ai-stream-cursor { animation: none !important; opa
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
+  order: 4;
   gap: 4px;
   min-height: 30px;
   margin: 4px 0 0;
@@ -9178,6 +9196,15 @@ html[data-theme="dark"] .ai-msg.assistant .ai-msg-bubble {
   background: #fff; color: inherit;
 }
 .ai-auto-field textarea { resize: vertical; min-height: 68px; line-height: 1.55; }
+/* 2026-12-06：触屏上 <16px 的输入框会被 iOS 自动放大整页 → 触屏统一 16px。 */
+@media (hover: none) and (pointer: coarse) {
+  .ai-auto-field input[type="text"],
+  .ai-auto-field input[type="time"],
+  .ai-auto-field input[type="number"],
+  .ai-auto-field input[type="datetime-local"],
+  .ai-auto-field textarea,
+  .ai-auto-field select { font-size: 16px; }
+}
 .ai-auto-week { display: flex; flex-wrap: wrap; gap: 6px; }
 .ai-auto-week button {
   border: 1px solid rgba(78, 168, 142, 0.3); background: #fff;
@@ -9363,7 +9390,9 @@ html[data-xtj-motion="weak"] .ai-ink,
 html[data-xtj-motion="off"] .ai-block-enter,
 html[data-xtj-motion="weak"] .ai-block-enter { animation: none; }
 
-.ai-settled:not(.ai-settled-done) > :not(.ai-ink) {
+/* 2026-12-06：收束动画原来给气泡里每个块都排一遍（最多 14 个、错峰 312ms），
+   已读段落会在重排/重挂 DOM 时整片回弹 → 只让最后一块入场，其余保持静止。 */
+.ai-settled:not(.ai-settled-done) > :last-child:not(.ai-ink) {
   animation: aiSettledIn 280ms cubic-bezier(.22, 1, .36, 1) backwards;
 }
 .ai-settled.ai-settled-done > :not(.ai-ink) {
@@ -9383,6 +9412,8 @@ html[data-xtj-motion="weak"] .ai-block-enter { animation: none; }
 .ai-settled:not(.ai-settled-done) > :nth-child(12):not(.ai-ink) { animation-delay: 264ms; }
 .ai-settled:not(.ai-settled-done) > :nth-child(13):not(.ai-ink) { animation-delay: 288ms; }
 .ai-settled:not(.ai-settled-done) > :nth-child(14):not(.ai-ink) { animation-delay: 312ms; }
+/* 最后一块是唯一会动的块，不再等 nth-child 错峰延迟。 */
+.ai-settled:not(.ai-settled-done) > :last-child:not(.ai-ink) { animation-delay: 0ms; }
 @keyframes aiSettledIn {
   from { opacity: .82; transform: translate3d(0, 3px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }

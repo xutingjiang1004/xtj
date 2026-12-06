@@ -6774,6 +6774,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         root.style.setProperty('--ai-keyboard-offset', '0px'); root.style.setProperty('--ai-viewport-height', '100%');
         if (!researchViewport) updateInputMetrics();
         else requestAnimationFrame(function() { if (!disposed) fitResearchComposer(); });
+        // 2026-12-06：iOS 分支原来直接 return，键盘抬起后最后 2~3 条消息被输入栏盖住 →
+        // 键盘开着且用户本来就在底部时补一次滚底（用户正在往上读历史则不打断）。
+        if (document.documentElement.classList.contains('xtj-keyboard-open') && isNearBottom(messagesEl, 120)) {
+          S.autoScrollPinned = true;
+          scrollToBottom(messagesEl, true);
+        }
         return;
       }
       // ★ U3: clamp keyboardHeight 防某些浏览器算出异常值

@@ -158,7 +158,11 @@ html[data-xtj-motion="weak"] :is(#panelAiChat .ai-new-content, #panelDeepThink .
   content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
   background: linear-gradient(112deg,rgba(255,255,255,.1),transparent 24%,transparent 76%,rgba(216,248,237,.08));
 }
-#panelAiChat #aiChatRoot > .ai-chat-input-bar :is(.ai-chat-input,.ai-plus-btn,.ai-voice-btn,.ai-chat-send,.ai-chat-pause) {
+/* 2026-12-06：停止键从玻璃胶囊列表里摘掉。根因：这条规则权重 (2,2,0) 高于停止键自己的
+   墨色规则 (2,1,0)，rgba(255,255,255,.12) !important 把 --dm-ink 背景覆盖成半透明白，
+   加上 ::before 方块用 currentColor(=--dm-bg) → 白底白方块，停止键直接「隐身」。
+   （槽位本身没问题：停止键 z-index 7 已在麦克风 z-index 2 之上，无需再隐藏麦克风。） */
+#panelAiChat #aiChatRoot > .ai-chat-input-bar :is(.ai-chat-input,.ai-plus-btn,.ai-voice-btn,.ai-chat-send) {
   background: rgba(255,255,255,.12)!important;
   border-color: rgba(255,255,255,.5);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 2px 10px rgba(40,90,70,.04);
@@ -168,7 +172,7 @@ html[data-xtj-motion="weak"] :is(#panelAiChat .ai-new-content, #panelDeepThink .
   background: rgba(18,42,36,.12); border-color: rgba(184,224,201,.18);
   box-shadow: inset 0 1px 0 rgba(223,239,229,.4), inset 0 -1px 0 rgba(223,239,229,.13), 0 3px 14px rgba(0,0,0,.08);
 }
-[data-theme=dark] #panelAiChat #aiChatRoot > .ai-chat-input-bar :is(.ai-chat-input,.ai-plus-btn,.ai-voice-btn,.ai-chat-send,.ai-chat-pause) {
+[data-theme=dark] #panelAiChat #aiChatRoot > .ai-chat-input-bar :is(.ai-chat-input,.ai-plus-btn,.ai-voice-btn,.ai-chat-send) {
   background: rgba(36,74,56,.12)!important; border-color: rgba(184,224,201,.24);
   box-shadow: inset 0 1px 0 rgba(223,239,229,.18), 0 2px 10px rgba(0,0,0,.08);
 }
@@ -410,7 +414,10 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 #panelAiChat #aiChatRoot > .ai-chat-header {
   position: relative;
   z-index: 20;
-  min-height: 86px !important;
+  /* 2026-12-06：标题块从安全区下 8px 起排，猫 54px + 标题 + 状态行约 102px；旧 86px 会让
+     第一条气泡顶进标题区（刘海/灵动岛机型更明显）。--ai-header-height 由 JS 实测回填，
+     消息区 padding-top 自动跟着变。 */
+  min-height: calc(env(safe-area-inset-top, 0px) + 102px) !important;
   height: auto !important;
   overflow: visible !important;
   box-shadow: none !important;
@@ -429,14 +436,15 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 
 /* Compact keyboard mode: shrink header so composer & attachments stay comfortably visible */
 #panelAiChat #aiChatRoot.ai-composer-compact > .ai-chat-header {
-  min-height: 46px !important;
-  padding-top: 4px !important;
+  /* 2026-12-06：紧凑态原来把 safe-area 一起压掉，灵动岛机型标题会钻到岛下面 → 补回安全区。 */
+  min-height: calc(env(safe-area-inset-top, 0px) + 46px) !important;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 4px) !important;
   padding-bottom: 4px !important;
 }
 #panelAiChat #aiChatRoot.ai-composer-compact .ai-chat-header-title {
   flex-direction: row !important;
   gap: 6px !important;
-  top: 8px !important;
+  top: calc(env(safe-area-inset-top, 0px) + 8px) !important;
 }
 #panelAiChat #aiChatRoot.ai-composer-compact .ai-chat-header-cat,
 #panelAiChat #aiChatRoot.ai-composer-compact .ai-chat-header-cat svg {
@@ -522,6 +530,11 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 #panelAiChat .ai-msg.assistant .ai-msg-bubble:has(pre),
 #panelAiChat .ai-msg.assistant .ai-msg-bubble:has(table) {
   max-width: min(94%, 720px) !important;
+}
+/* 2026-12-06：宽表在窄屏比气泡还宽时以前直接被裁掉 → 气泡自己横向滚动。 */
+#panelAiChat .ai-msg.assistant .ai-msg-bubble:has(table) {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 #panelAiChat .ai-msg.typing .ai-msg-bubble,
 #panelAiChat .ai-msg.typing .ai-typing-bubble {

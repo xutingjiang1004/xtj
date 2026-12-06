@@ -393,6 +393,11 @@
             width: auto;
             max-width: 90vw;
         }
+        /* 2026-12-06：小猫页顶栏现在高约 safe-area+102px，Toast 停在 70px 会直接盖住标题/状态行
+           → 小猫页打开时整体下移到顶栏下方。 */
+        body:has(#panelAiChat.active:not(.hidden)) .toast-container {
+            top: calc(env(safe-area-inset-top, 0px) + 114px);
+        }
         .toast {
             background: rgba(0, 0, 0, 0.85);
             color: white;

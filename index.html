@@ -66,22 +66,22 @@
             }
         } catch (_) {}
     </script>
-    <link rel="stylesheet" href="css/style.min.css?v=a960f0e9a5" />
+    <link rel="stylesheet" href="css/style.min.css?v=0f223b71eb" />
     <!-- 次要样式异步加载，避免阻塞首屏（style.min.css 已可达 300KB+） -->
     <!-- ★ 2026-09-22 响应式修复：下面两个 CSS 是「media="print" onload 切 all」的异步加载，
          浏览器要等 onload 后才知道它们是样式表 → 应用前后存在两阶段布局跳变（CLS）。
          这里加 preload 让浏览器解析到本行就立即高优先级抓取，缩短空窗期。
          注意：href 必须与下方异步 link 完全一致（含 ?v= 指纹），构建脚本会统一刷新。 -->
     <link rel="preload" as="style" href="css/visual-refinements.min.css?v=3fd6a30cd9" />
-    <link rel="preload" as="style" href="css/ui-enhance.min.css?v=a921692a91" />
+    <link rel="preload" as="style" href="css/ui-enhance.min.css?v=4458010354" />
     <link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" media="print" onload="this.media='all'" />
-    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=783efe2e72" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=a921692a91" /><link rel="stylesheet" href="css/ui-shell.min.css?v=ae2ae385ac" /></noscript>
+    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=8486cd87dd" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=ae2ae385ac" /></noscript>
     <!-- ★ 2026-09-22 响应式修复（补完）：desktop.css 自身首条断点就是 @media (min-width: 768px)，
          只按宽度加载会让「横屏手机」（宽 ≥768、高 ≈390）也套上桌面两列栅格，与 ui-shell.css 侧
          已加的 min-height:480px 门禁不一致（会出现"桌面栅格 + 移动外壳"的混合布局）。
          故加载条件补上同一高度门禁，让横屏手机真正落回移动布局。 -->
     <link rel="stylesheet" media="(min-width: 768px) and (min-height: 480px)" href="css/desktop.min.css?v=a05e0a5a7c" />
-    <link rel="stylesheet" href="css/ui-enhance.min.css?v=a921692a91" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="css/ui-shell.min.css?v=ae2ae385ac">
     <link rel="stylesheet" href="css/post-feed.min.css?v=372312d8e6">
     <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb">
@@ -101,10 +101,10 @@
     <link rel="prefetch" as="script" href="js/photo-wall/photo-wall.min.js?v=412f91a2d2" />
     <link rel="prefetch" as="script" href="js/photo-wall/preview.min.js?v=cea07ecdaf" />
     <link rel="prefetch" as="script" href="js/photo-wall/preview-hotfix.min.js?v=3e8e430268" />
-    <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=783efe2e72">
+    <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=8486cd87dd">
     <meta name="xtj-module-ai-reading-style" content="css/ai-reading.min.css?v=69f38f78de">
-    <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=e563ab8a2c">
-    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=c53fedd5a4">
+    <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=b863a6cd69">
+    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=00a29f54d6">
     <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=fd891d9189">
     <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=cea07ecdaf">
     <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=3e8e430268">
