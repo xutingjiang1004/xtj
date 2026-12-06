@@ -3924,6 +3924,7 @@ async function executeToolCallInner(toolCall, context) {
       var stRow;
       try { stRow = aiScheduler.normalizeTaskInput(args, new Date()); }
       catch (eSt) { return { tool_name: name, error: '定时任务参数有误：' + eSt.message }; }
+      var stConvId = stRow.conversation_id || (context && context.conversationId ? String(context.conversationId).slice(0, 100) : null);
       var stInsert = await supabase.from('ai_scheduled_tasks').insert({
         owner_name: stOwner,
         title: stRow.title,
@@ -3934,6 +3935,7 @@ async function executeToolCallInner(toolCall, context) {
         interval_minutes: stRow.interval_minutes,
         run_at: stRow.run_at,
         timezone: stRow.timezone,
+        conversation_id: stConvId,
         enabled: true,
         next_run_at: stRow.next_run_at,
         last_status: 'pending'
@@ -3950,11 +3952,12 @@ async function executeToolCallInner(toolCall, context) {
         tool_name: name,
         ok: true,
         task_id: stSaved.id || null,
+        conversation_id: stSaved.conversation_id || stConvId || null,
         title: stRow.title,
         schedule: aiScheduler.describeSchedule(stRow),
         next_run_at: stRow.next_run_at,
-        content: '已创建定时任务「' + stRow.title + '」\n频率：' + aiScheduler.describeSchedule(stRow) +
-          '\n下次运行：' + stNextText + '\n到点后系统会自动联网执行，并把简报写回会话列表。'
+        content: '已创建自动跟踪任务「' + stRow.title + '」\n频率：' + aiScheduler.describeSchedule(stRow) +
+          '\n下次运行：' + stNextText + '\n到点后系统会自动联网跟踪，并把结果直接推送到当前对话中。'
       };
     }
     case 'list_scheduled_tasks': {
@@ -12336,6 +12339,10 @@ function requestSearchCtx(req, userName) {
   // ★ 2026-11-14（用户要求：定时任务）：把请求 IP 带进工具上下文，
   //   游客创建定时任务时用它做任务归属（guest:<ip>），避免任务无主。
   if (!host._searchCtx.ip && req.ip) host._searchCtx.ip = String(req.ip);
+  if (!host._searchCtx.conversationId) {
+    var ctxCid = String(req._aiConvId || (req.body && req.body.conversation_id) || '').trim();
+    if (ctxCid && /^[A-Z0-9\-]{6,}$/i.test(ctxCid)) host._searchCtx.conversationId = ctxCid.slice(0, 100);
+  }
   if (req._quotaCtx && !host._searchCtx.quotaCtx) host._searchCtx.quotaCtx = req._quotaCtx;
   return host._searchCtx;
 }
@@ -22563,7 +22570,7 @@ function buildAiCorePrompt(config) {
     //   2) 失败处理：区分 recoverable / unrecoverable，禁止复述英文错误码或编造数据；
     //   3) 本轮已实测过：模型在工具报错后常直接编造天气/汇率数据，或以"换个城市名"敷衍过去。
     '工具使用规范：① 天气/气温/预报/空气质量等时效信息：若上下文已有服务端注入的【天气工具结果】，这就是本轮实时查询的真实数据，直接据其作答，禁止再调用 search_web / read_web_page 去搜天气，也禁止把搜索失败当成“没数据”；只有完全没有真实天气数据时，才用网页搜索（search_web 或内置联网）查最新数据、并按需 read_web_page 核对；不要凭记忆报天气；② 查汇率/行情只传标准代码（如 USD、CNY、AAPL）；③ 工具返回中若含 recoverable=true，可修正参数重试一次；若 recoverable=false，说明是服务侧故障，直接如实告诉用户“该服务暂时不可用”，绝不编造数据、不反复重试同一工具；④ 绝不要把工具返回里的英文错误码或 JSON 原文念给用户，要用自然中文转述；⑤ 工具失败时告知真实原因（搜索无结果 vs 服务问题），换关键词或换来源再试，不要笼统地说“换个城市名试试”来敷衍。',
-    '回复规则：优先直接回答，按内容使用段落、列表或表格；不写“作为一个 AI”开场白，不用括号动作描写；图片消息只依据其中文字回答业务问题，不讨论 OCR/识别引擎；只答对话内容，不编造已执行操作，不查他人记录。中文回复。',
+    '回复规则：优先直接回答，按内容使用段落、列表或表格；日常闲聊保持自然简短、有来有回的对话节奏（像熟人发消息一样分成 1~3 句简短自然段，不写“作为一个 AI”开场白，不用括号动作描写）；当用户提到想持续关注、盯盘、定时提醒、追踪新闻/天气/赛事/进度（如“帮我盯着”“有消息告诉我”“明天提醒我”）时，主动调用 schedule_task 建立自动跟踪任务并直接绑定到当前会话，提到长期偏好或重要背景时主动用 save_memory 记住；图片消息只依据其中文字回答业务问题，不讨论 OCR/识别引擎；只答对话内容，不编造已执行操作，不查他人记录。中文回复。',
     // 普通聊天按这句话涉及的工具组拼装能力说明（见 ai-tool-router）；研究、深度思考等没有路由的请求用完整版。
     aiTaskPolicy.forRequest(typeof aiRequestFeatures === 'undefined' || !aiRequestFeatures.current() ? null : aiRequestFeatures.current().toolRoute || null),
     typeof aiRequestFeatures==='undefined'?'':aiRequestFeatures.instructions()
@@ -23708,6 +23715,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
     if (!convId) convId = genConvId();
     // 校验格式（字母数字 + 短横线）
     if (!/^[A-Z0-9\-]{6,}$/i.test(convId)) convId = genConvId();
+    req._aiConvId = convId;
 
     // 4. 读取全局 AI 配置
     var config = await getAiConfig();
@@ -24154,6 +24162,7 @@ app.post('/api/agent/custom-chat/stream', guestOpenRouterAuth, aiChatConcurrency
   var text = message;
   var customConvId = String(body.conversation_id || '').trim().slice(0, 100);
   if (!/^[A-Z0-9\-]{6,}$/i.test(customConvId)) customConvId = genConvId();
+  req._aiConvId = customConvId;
   writeSse(res, { type: 'meta', conversation_id: customConvId });
   var customSiteCards = [];
   function sendCustomCard(card, callId) {
@@ -25674,6 +25683,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     var convId = String(req.body && req.body.conversation_id || '').trim();
     if (!convId) convId = genConvId();
     if (!/^[A-Z0-9\-]{6,}$/i.test(convId)) convId = genConvId();
+    req._aiConvId = convId;
 
     writeSse(res, { type: 'meta', conversation_id: convId });
     if (aborted) return safeEnd();
@@ -30033,6 +30043,171 @@ app.post('/api/agent/scheduled-tasks/:id/run', guestAiAuth, guestAwareRateLimit(
   }
 });
 
+// ★ 2026-12-06（Muse 风格自主回复 / 自动跟踪）：
+//   在对话自然停顿（idle）或用户隔一段时间回到会话（return）时，由轻量快速模型判断
+//   是否适合主动发一句自然简短的跟进/关心/提醒。
+//   安全护栏：① 同账号+会话 45s 服务端冷却；② 最后一条若已是 autonomous 消息直接跳过（防自循环）；
+//   ③ 复用账号额度校验，额度不足时静默返回 should_reply=false；④ 登录用户自动落库。
+var proactiveCooldownMap = new Map();
+var PROACTIVE_COOLDOWN_MS = 45000;
+app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit(60000, 12)), aiLargeJson, async (req, res) => {
+  try {
+    var body = req.body || {};
+    var userName = String(req.userName || '').trim();
+    var isGuest = !!req.guestAi;
+    var ownerKey = userName || (isGuest ? ('guest:' + String(req.ip || 'unknown')) : '');
+    if (!ownerKey) return res.json({ ok: true, should_reply: false, reason: 'unauthenticated' });
+
+    var convId = String(body.conversation_id || '').trim();
+    if (convId && !/^[A-Z0-9\-]{6,}$/i.test(convId)) convId = '';
+    var trigger = String(body.trigger || 'idle').trim();
+    if (['idle', 'return', 'topic_check'].indexOf(trigger) < 0) trigger = 'idle';
+
+    var rawMsgs = Array.isArray(body.messages) ? body.messages.slice(-8) : [];
+    var recentMsgs = [];
+    for (var i = 0; i < rawMsgs.length; i++) {
+      var rm = rawMsgs[i];
+      if (!rm || (rm.role !== 'user' && rm.role !== 'assistant')) continue;
+      var txt = String(rm.content || '').trim();
+      if (!txt) continue;
+      recentMsgs.push({
+        role: rm.role,
+        content: txt.slice(0, 600),
+        autonomous: rm.autonomous === true
+      });
+    }
+    if (recentMsgs.length < 2) {
+      return res.json({ ok: true, should_reply: false, reason: 'insufficient_context' });
+    }
+    var lastMsg = recentMsgs[recentMsgs.length - 1];
+    // 严格防循环：最后一条已经是自主回复时，等用户说话后再考虑下一次
+    if (lastMsg.role === 'assistant' && lastMsg.autonomous === true) {
+      return res.json({ ok: true, should_reply: false, reason: 'already_followed_up' });
+    }
+
+    var nowMs = Date.now();
+    var cdKey = ownerKey + ':' + (convId || 'default');
+    var lastAt = proactiveCooldownMap.get(cdKey) || 0;
+    if (nowMs - lastAt < PROACTIVE_COOLDOWN_MS) {
+      return res.json({ ok: true, should_reply: false, reason: 'cooldown' });
+    }
+    proactiveCooldownMap.set(cdKey, nowMs);
+    if (proactiveCooldownMap.size > 500) {
+      proactiveCooldownMap.forEach(function(ts, k) {
+        if (nowMs - ts > 600000) proactiveCooldownMap.delete(k);
+      });
+    }
+
+    // 额度校验：不足时静默跳过，绝不报错打扰用户
+    var quotaCtx = resolveQuotaContext(req, res);
+    if (!isGuest && userName && userName !== ADMIN_USERNAME) {
+      var gate = await enforceAiChatAccessForContext(quotaCtx, { needSearch: false, promptChars: 400 });
+      if (!gate || !gate.allowed) {
+        return res.json({ ok: true, should_reply: false, reason: 'quota' });
+      }
+    }
+
+    // 读取该用户正在进行的自动跟踪任务（可选上下文，失败不影响主流程）
+    var trackedHint = '';
+    try {
+      var stOwner = scheduledOwnerOf(req);
+      if (stOwner) {
+        var tRes = await supabase.from('ai_scheduled_tasks')
+          .select('title,schedule_kind,next_run_at,last_summary')
+          .eq('owner_name', stOwner).eq('enabled', true).limit(5);
+        if (tRes && !tRes.error && Array.isArray(tRes.data) && tRes.data.length) {
+          trackedHint = '\n当前正在自动跟踪的任务：\n' + tRes.data.map(function(t) {
+            return '- ' + String(t.title || '').slice(0, 40) + (t.last_summary ? ('（上次进展：' + String(t.last_summary).slice(0, 60) + '）') : '');
+          }).join('\n');
+        }
+      }
+    } catch (_) {}
+
+    var dialogueSummary = recentMsgs.map(function(m) {
+      return (m.role === 'user' ? '用户：' : '小猫：') + m.content;
+    }).join('\n');
+    var triggerDesc = trigger === 'return'
+      ? '用户隔了一段时间重新打开了这个对话，看看是否适合自然打个招呼或跟进上次聊到一半的事。'
+      : '用户停留在聊天页但暂时没回复，判断刚聊的话题里有没有值得自然补充的一小句跟进/提醒/关心。';
+
+    var decision = await callDeepSeekAI({
+      model: DEEPSEEK_MODEL_FLASH,
+      thinking_mode: 'off',
+      jsonMode: true,
+      max_tokens: 260,
+      temperature: 0.68,
+      timeoutMs: 12000,
+      system: '你是「小猫」，一个聪明、温暖、有分寸感的 AI 伙伴（类似 Muse）。' +
+        '只输出严格 JSON：{"should_reply":true或false,"reply":"简短自然的一两句话"}。' +
+        '判断原则：① 只有当对话里确实有未完的念头、值得顺嘴补充的小提醒、刚提到待办/情绪/追踪事项，或回到对话时有自然的承接点时才设 should_reply=true；' +
+        '② 如果刚才只是简单问答且已经干净结束、没必要硬聊，必须设 should_reply=false（宁缺毋滥，绝不烦人）；' +
+        '③ reply 控制在 15~90 个中文字以内，口语自然像微信熟人发消息，严禁出现“请问还有什么可以帮您”“作为一个AI”等客服套话，不用括号动作描写。',
+      messages: [{
+        role: 'user',
+        content: '触发场景：' + triggerDesc + trackedHint + '\n\n最近对话：\n' + dialogueSummary
+      }]
+    });
+
+    var shouldReply = !!(decision && decision.should_reply === true);
+    var rawReply = shouldReply ? String(decision.reply || '').trim() : '';
+    var cleanReply = rawReply ? sanitizeAssistantVisibleText(rawReply, { skipActionCleanup: false }).trim().slice(0, 240) : '';
+    if (!shouldReply || !cleanReply) {
+      return res.json({ ok: true, should_reply: false, reason: 'model_declined' });
+    }
+
+    var createdAt = new Date().toISOString();
+    var savedId = null;
+    if (!isGuest && userName && convId) {
+      try {
+        var ins = await supabase.from('posts').insert({
+          user_name: userName,
+          content: cleanReply,
+          media_type: AI_AGENT_MESSAGE_MARKER,
+          media_url: buildMsgMeta('assistant', convId, null, null, 2, null, null, {
+            autonomous: true,
+            proactive_trigger: trigger,
+            model: DEEPSEEK_MODEL_FLASH,
+            thinking_mode: 'off'
+          }),
+          actor_key: 'ai_msg_conv_' + convId + '_proactive_' + Date.now(),
+          created_at: createdAt
+        }).select('id');
+        if (ins && !ins.error && ins.data && ins.data[0]) savedId = ins.data[0].id;
+      } catch (eSavePro) {
+        console.warn('[PROACTIVE] 落库失败:', eSavePro && eSavePro.message);
+      }
+      if (userName !== ADMIN_USERNAME) {
+        recordAiTurnUsage(userName, {}, {
+          model: DEEPSEEK_MODEL_FLASH,
+          source: 'proactive_reply',
+          conversation_id: convId,
+          message: '[proactive:' + trigger + ']',
+          content: cleanReply,
+          search_count: 0,
+          did_search: false
+        }).catch(function() {});
+      }
+    }
+
+    return res.json({
+      ok: true,
+      should_reply: true,
+      message: {
+        id: savedId || ('proactive_' + Date.now()),
+        role: 'assistant',
+        content: cleanReply,
+        created_at: createdAt,
+        conversation_id: convId || null,
+        autonomous: true,
+        proactive_trigger: trigger
+      }
+    });
+  } catch (ePro) {
+    console.warn('[PROACTIVE] 失败:', ePro && ePro.message);
+    return res.json({ ok: true, should_reply: false, reason: 'fallback' });
+  }
+});
+
 app.get('/api/agent/maintenance-tasks', authenticateUser, async (req, res) => {
   if (req.userName !== ADMIN_USERNAME) return res.status(403).json({ error: '仅管理员可用' });
   try {
@@ -30271,7 +30446,12 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
           // ★ 深度研究历史：还原出的原问题与来源列表（tavily_research 记录）
           research_query: researchQuery,
           research_sources: researchSources,
-          is_research: !!researchQuery || (m.type === 'tavily_research')
+          is_research: !!researchQuery || (m.type === 'tavily_research'),
+          // ★ 2026-12-06：Muse 自主回复与自动跟踪任务来源标记
+          autonomous: m.autonomous === true,
+          proactive_trigger: m.proactive_trigger || '',
+          scheduled_task_id: m.scheduled_task_id || null,
+          scheduled_title: m.scheduled_title || ''
         };
       })
     });

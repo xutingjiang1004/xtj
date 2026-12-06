@@ -413,26 +413,30 @@ test('a completion-only answer finishes promptly and a new conversation cannot r
  assert.equal(await page.locator('.ai-msg.assistant').count(),1);assert.equal(await page.locator('.ai-msg.assistant .ai-msg-bubble').textContent(),'新会话的回答。');assert.equal(await page.locator('.ai-stream-cursor').count(),0);
 });
 
-for(const model of ['deepseek-flash','custom:test-custom'])test(model+': sending a new question interrupts the old stream, preserves partial context and ignores late output',async t=>{
+for(const model of ['deepseek-flash','custom:test-custom'])test(model+': sending a second message while replying runs concurrently without interrupting the first turn',async t=>{
  const page=await fixture(t,'max',model);
- await page.locator('#aiChatMsgInput').fill('旧问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.turns?.length===1);
- await page.evaluate(()=>{emit({type:'reasoning',text:'未完成的思考过程。'});emit({type:'content',text:'旧回复的部分内容。'});});
- // 2026-10-31：正文第一个字就直接进气泡，不再先挂成时间轴上的句子。
- await page.waitForFunction(()=>document.querySelector('.ai-msg.assistant .ai-msg-bubble')?.textContent.includes('旧回复'));
+ await page.locator('#aiChatMsgInput').fill('第一条问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.turns?.length===1);
+ await page.evaluate(()=>{emit({type:'reasoning',text:'第一条的思考过程。'});emit({type:'content',text:'第一条的部分内容。'});});
+ await page.waitForFunction(()=>document.querySelector('.ai-msg.assistant .ai-msg-bubble')?.textContent.includes('第一条'));
  assert.equal(await page.locator('#aiChatSendBtn').isEnabled(),true);
- await page.locator('#aiChatMsgInput').fill('改成回答新问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>turns.length===2);
- assert.equal(await page.evaluate(()=>turns[0].signal.aborted&&turns[0].cancelled),true);
- const history=await page.evaluate(()=>sent.messages);
- assert.ok(history.some(m=>m.role==='user'&&m.content==='旧问题'));
- assert.ok(history.some(m=>m.role==='assistant'&&m.content==='旧回复的部分内容。'));
- assert.equal(await page.locator('.ai-msg.generating').count(),1);
- assert.match(await page.locator('.ai-thinking-body').first().textContent(),/未完成的思考过程/);
- await page.evaluate(()=>{try{turns[0].stream.enqueue(new TextEncoder().encode('data: {"type":"done","content":"不应出现的旧结果"}\n\n'));}catch(_){}emit({type:'done',content:'新问题的答案。',complete:true,saved:true});stream.close();});
+ await page.locator('#aiChatMsgInput').fill('紧接着发第二条');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>turns.length===2);
+ assert.equal(await page.evaluate(()=>turns[0].signal.aborted||turns[0].cancelled),false);
+ assert.equal(await page.locator('.ai-msg.generating').count(),2);
+ await page.evaluate(()=>{
+  const enc=new TextEncoder();
+  const emitFor=(turn,evt)=>{turn.events.push(evt);if(evt.type==='done'&&evt.saved===true)turn.save(false);turn.stream.enqueue(enc.encode('data: '+JSON.stringify(evt)+'\n\n'));};
+  emitFor(turns[0],{type:'done',content:'第一条完整回复。',complete:true,saved:true});
+  turns[0].stream.close();
+  emitFor(turns[1],{type:'done',content:'第二条完整回复。',complete:true,saved:true});
+  turns[1].stream.close();
+ });
  await page.waitForFunction(()=>!document.querySelector('.ai-msg.generating'));
- assert.equal(await page.locator('.ai-msg.assistant').count(),2);assert.doesNotMatch(await page.locator('#panelAiChat').textContent(),/不应出现的旧结果/);
+ assert.equal(await page.locator('.ai-msg.assistant').count(),2);
+ assert.equal(await page.locator('.ai-msg.assistant').first().locator('.ai-msg-bubble').textContent(),'第一条完整回复。');
+ assert.equal(await page.locator('.ai-msg.assistant').last().locator('.ai-msg-bubble').textContent(),'第二条完整回复。');
  await page.evaluate(()=>__xtjAiAgent.close());await page.evaluate(()=>__xtjAiAgent.open());await page.waitForFunction(()=>document.querySelectorAll('.ai-msg.user').length===2);
- assert.match(await page.locator('#panelAiChat').textContent(),/旧回复的部分内容/);
- assert.equal(await page.locator('.ai-msg.assistant').last().locator('.ai-msg-bubble').textContent(),'新问题的答案。');
+ assert.equal(await page.locator('.ai-msg.assistant').first().locator('.ai-msg-bubble').textContent(),'第一条完整回复。');
+ assert.equal(await page.locator('.ai-msg.assistant').last().locator('.ai-msg-bubble').textContent(),'第二条完整回复。');
 });
 
 test('pause actually cancels a reasoning-only stream and keeps the question and reasoning available after reopening',async t=>{
@@ -446,14 +450,20 @@ test('pause actually cancels a reasoning-only stream and keeps the question and 
  assert.ok((await page.evaluate(()=>sent.messages)).some(m=>m.content==='没有完成的问题'));
 });
 
-test('a new send supersedes pending authentication and retains the unanswered question without allowing a late request',async t=>{
+test('a second send during pending authentication lets both independent turns complete without dropping either message',async t=>{
  const page=await fixture(t,'off');await page.evaluate(()=>{let first=true;window.ensureProtectedOperationAuth=()=>{if(first){first=false;return new Promise(resolve=>window.releaseOldAuth=resolve);}return Promise.resolve({ok:true,token:'test-token'});};});
- await page.locator('#aiChatMsgInput').fill('鉴权时等待的旧问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.releaseOldAuth);
- await page.locator('#aiChatMsgInput').fill('现在的新问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.turns?.length===1);
- assert.equal(await page.evaluate(()=>sent.message),'现在的新问题');assert.ok((await page.evaluate(()=>sent.messages)).some(m=>m.content==='鉴权时等待的旧问题'));
- await page.evaluate(()=>releaseOldAuth({ok:true,token:'test-token'}));await page.waitForTimeout(200);assert.equal(await page.evaluate(()=>turns.length),1);
- assert.equal(await page.locator('.ai-msg.generating').count(),1);
- await page.evaluate(()=>{emit({type:'done',content:'新的回答',complete:true,saved:true});stream.close();});await page.waitForFunction(()=>!document.querySelector('.ai-msg.generating'));
+ await page.locator('#aiChatMsgInput').fill('鉴权时等待的第一条');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.releaseOldAuth);
+ await page.locator('#aiChatMsgInput').fill('立刻发的第二条');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.turns?.length===1);
+ assert.equal(await page.evaluate(()=>sent.message),'立刻发的第二条');assert.ok((await page.evaluate(()=>sent.messages)).some(m=>m.content==='鉴权时等待的第一条'));
+ await page.evaluate(()=>releaseOldAuth({ok:true,token:'test-token'}));await page.waitForFunction(()=>window.turns?.length===2);
+ assert.equal(await page.locator('.ai-msg.generating').count(),2);
+ await page.evaluate(()=>{
+  const enc=new TextEncoder();
+  turns[0].stream.enqueue(enc.encode('data: '+JSON.stringify({type:'done',content:'第二条先答完',complete:true,saved:true})+'\n\n'));turns[0].stream.close();
+  turns[1].stream.enqueue(enc.encode('data: '+JSON.stringify({type:'done',content:'第一条也答完',complete:true,saved:true})+'\n\n'));turns[1].stream.close();
+ });
+ await page.waitForFunction(()=>!document.querySelector('.ai-msg.generating'));
+ assert.equal(await page.locator('.ai-msg.assistant').count(),2);
 });
 
 test('an unexpected empty stream preserves the unanswered question in the next request context',async t=>{

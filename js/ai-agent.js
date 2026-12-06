@@ -583,6 +583,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     return DEFAULT_AI_MODEL;
   }
 
+  function resolveInitialAutonomousMode() {
+    try {
+      var saved = scopedStorageGet('xtj_ai_autonomous');
+      if (saved === '0' || saved === 'false') return false;
+    } catch (e) {}
+    return true;
+  }
+
   var S = {
     config: null,
     configFetchedAt: 0,
@@ -591,6 +599,16 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     oldestCursor: null,
     hasMore: false,
     sending: false,
+    // ★ 2026-12-06（用户要求：回复进行中发第二条不打断第一条，各发各的）：
+    //   用按 reqId 索引的并发轮次表管理所有活跃流；S.sending === (S.activeTurns.size > 0)。
+    activeTurns: new Map(),
+    // ★ 2026-12-06（Muse 风格自主回复与自动跟踪）：默认开启，可在「+」菜单随时切换
+    autonomousMode: resolveInitialAutonomousMode(),
+    _autonomousIdleTimer: null,
+    _autonomousReturnTimer: null,
+    _autonomousBusy: false,
+    _liveSyncTimer: null,
+    _liveSyncInFlight: false,
     // ★ A-M1：访客预检窄窗口锁，只覆盖 ensureGuestAiMode() 的 await 期间。
     _sendPreflight: false,
     deletingConversations: new Set(),
@@ -1006,6 +1024,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     S.statusTimer = setInterval(updateAiStatus, 60000);
     if (S._configRefreshTimer) { try { clearInterval(S._configRefreshTimer); } catch (e) {} }
     S._configRefreshTimer = setInterval(function() { ensureConfig().then(applyConfigToUI).catch(function(){}); }, CONFIG_REFRESH_INTERVAL);
+    if (S._liveSyncTimer) { try { clearInterval(S._liveSyncTimer); } catch (e) {} }
+    S._liveSyncTimer = setInterval(function() {
+      if (typeof syncLiveBackgroundMessages === 'function') syncLiveBackgroundMessages(false);
+    }, 25000);
     startQuotaPolling();
   }
 
@@ -1019,6 +1041,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       try { clearInterval(S._configRefreshTimer); } catch (e) {}
       S._configRefreshTimer = null;
     }
+    if (S._liveSyncTimer) {
+      try { clearInterval(S._liveSyncTimer); } catch (e) {}
+      S._liveSyncTimer = null;
+    }
+    if (typeof cancelAutonomousTimers === 'function') cancelAutonomousTimers();
   }
 
   function isSearchUnlimited(q) {
@@ -1943,6 +1970,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var _bubbleAbort = new AbortController();
 
     function getBubbleText() {
+      try {
+        var hostMsg = bubbleEl && bubbleEl.closest ? bubbleEl.closest('.ai-msg.assistant') : null;
+        if (hostMsg && hostMsg.dataset && hostMsg.dataset.fullCopyText) {
+          return String(hostMsg.dataset.fullCopyText).trim();
+        }
+      } catch (_) {}
       return (bubbleEl.textContent || '').trim();
     }
 
@@ -2804,28 +2837,31 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     S.activeRenderers = keep;
   }
 
-  function interruptCurrentChat() {
-    var turn = S._interruptChat;
-    S._interruptChat = null;
-    // Snapshot the old turn while it still owns the UI, before a new send can
-    // append messages. Its late fetch/reader callbacks lose ownership below.
-    if (turn && typeof turn.stop === 'function') turn.stop();
-    S.sendSeq = (S.sendSeq || 0) + 1;
-    S._currentReqId = null;
-    abortCurrentRequest('chat');
-    if(S._contextCapacity)S._contextCapacity.settle();
-    setAiSendBtnDisabled(false);
-    setAiRootState('ai-idle');
+  function hasActiveChatTurns() {
+    return !!(S.activeTurns && S.activeTurns.size > 0);
   }
 
-  function setAiHeaderLiveStatus(statusText, expectedReqId) {
-    if (statusText && expectedReqId && S._currentReqId !== expectedReqId) return;
-    var text = String(statusText || '').trim();
-    S._headerLiveStatus = text;
+  function removeTurnRenderers(turnRenderers) {
+    if (!turnRenderers || !turnRenderers.length) return;
+    var arr = S.activeRenderers || [];
+    for (var i = 0; i < turnRenderers.length; i++) {
+      var r = turnRenderers[i];
+      if (!r) continue;
+      if (typeof r.cancel === 'function') {
+        try { r.cancel(); } catch (_) {}
+      }
+      var idx = arr.indexOf(r);
+      if (idx >= 0) arr.splice(idx, 1);
+    }
+  }
+
+  function applyHeaderLiveStatusText(text) {
+    var clean = String(text || '').trim();
+    S._headerLiveStatus = clean;
     var nameEl = document.getElementById('aiChatHeaderName');
     if (!nameEl) return;
-    if (text) {
-      if (nameEl.textContent !== text) nameEl.textContent = text;
+    if (clean) {
+      if (nameEl.textContent !== clean) nameEl.textContent = clean;
       nameEl.classList.add('is-live-status');
     } else {
       var idleLabel = (typeof studyActive === 'function' && studyActive()) ? '学习' : AI_DISPLAY_NAME;
@@ -2833,14 +2869,328 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       nameEl.classList.remove('is-live-status');
     }
   }
+
+  function recomputeHeaderLiveStatus() {
+    if (S.activeTurns && S.activeTurns.size > 0) {
+      var latest = '';
+      S.activeTurns.forEach(function(entry) {
+        if (entry && entry.liveStatus) latest = entry.liveStatus;
+      });
+      applyHeaderLiveStatusText(latest);
+      return;
+    }
+    applyHeaderLiveStatusText('');
+  }
+
+  function syncActiveTurnsUiState() {
+    var active = hasActiveChatTurns();
+    S.sending = active;
+    if (active) {
+      if (S.pauseBtnEl) S.pauseBtnEl.style.display = '';
+      recomputeHeaderLiveStatus();
+    } else {
+      S.paused = false;
+      S.abortController = null;
+      S._interruptChat = null;
+      setAiSendBtnDisabled(false);
+      setAiRootState('ai-idle');
+      applyHeaderLiveStatusText('');
+      if (S._contextCapacity) S._contextCapacity.settle();
+      if (S.pauseBtnEl) { S.pauseBtnEl.style.display = 'none'; S.pauseBtnEl.textContent = '停止'; }
+    }
+    if (typeof S._syncComposerAction === 'function') S._syncComposerAction();
+  }
+
+  function cancelAutonomousTimers() {
+    if (S._autonomousIdleTimer) {
+      try { clearTimeout(S._autonomousIdleTimer); } catch (_) {}
+      S._autonomousIdleTimer = null;
+    }
+    if (S._autonomousReturnTimer) {
+      try { clearTimeout(S._autonomousReturnTimer); } catch (_) {}
+      S._autonomousReturnTimer = null;
+    }
+  }
+
+  function recordConversationActivity(cid) {
+    if (!cid) return;
+    try { scopedStorageSet('xtj_ai_last_active_' + String(cid), String(Date.now())); } catch (_) {}
+  }
+  function getConversationLastActivity(cid) {
+    if (!cid) return 0;
+    try {
+      var raw = scopedStorageGet('xtj_ai_last_active_' + String(cid));
+      var n = parseInt(raw || '0', 10);
+      return isFinite(n) && n > 0 ? n : 0;
+    } catch (_) { return 0; }
+  }
+
+  function isMotionReducedNow() {
+    try {
+      var html = document.documentElement;
+      if (html && (html.getAttribute('data-xtj-motion') === 'off' || html.classList.contains('xtj-reduce-motion'))) return true;
+      if (window.matchMedia && window.matchMedia(REDUCED_MOTION_QUERY).matches) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function appendLiveAutonomousMessage(msg, opts) {
+    opts = opts || {};
+    var host = S.messagesEl;
+    if (!S.active || !host || !msg || !String(msg.content || '').trim()) return null;
+    // 防重：同 id 或近时间完全同文案不重复插入
+    var dup = (S.messages || []).some(function(existing) {
+      if (!existing) return false;
+      if (msg.id && existing.id && String(existing.id) === String(msg.id)) return true;
+      if (existing.role === msg.role && String(existing.content || '').trim() === String(msg.content || '').trim()) {
+        var t1 = new Date(existing.created_at || 0).getTime() || 0;
+        var t2 = new Date(msg.created_at || 0).getTime() || 0;
+        if (!t1 || !t2 || Math.abs(t1 - t2) < 120000) return true;
+      }
+      return false;
+    });
+    if (dup) return null;
+    var emptyNode = host.querySelector('.ai-chat-empty');
+    if (emptyNode) { try { emptyNode.remove(); } catch (_) {} }
+    S.messages.push(msg);
+    try { pruneAiHistory(host, []); } catch (_) {}
+    try { setAiHistoryCache(S.conversationId, S.messages); } catch (_) {}
+    var node = buildMessageNode(msg, host);
+    var bubble = node && node.querySelector ? node.querySelector('.ai-msg-bubble') : null;
+    if (bubble) {
+      bubble.dataset.dmPopped = '1';
+      bubble.classList.add('ai-dm-bubble-pop');
+      bubble.addEventListener('animationend', function onAutoPop(ev) {
+        if (ev && ev.target !== bubble) return;
+        bubble.classList.remove('ai-dm-bubble-pop');
+        bubble.removeEventListener('animationend', onAutoPop);
+      });
+    }
+    host.appendChild(node);
+    if (window.XTJHaptics) window.XTJHaptics.play('selection');
+    if (S.autoScrollPinned && !_aiUserPinnedUp) {
+      scrollToBottom(host, true);
+    } else if (opts.toastWhenScrolled) {
+      notify(msg.scheduled_task_id ? '自动跟踪有新进展' : '小猫发来一条新消息');
+    }
+    return node;
+  }
+
+  async function syncLiveBackgroundMessages(force) {
+    if (!S.active || !S.conversationId || !readUserName()) return 0;
+    if (!force && (typeof document !== 'undefined' && document.hidden)) return 0;
+    if (hasActiveChatTurns() || S.loading || S.loadingMore || S._liveSyncInFlight) return 0;
+    var convId = S.conversationId;
+    var lifeId = S.lifecycleId;
+    S._liveSyncInFlight = true;
+    try {
+      var r = await apiRequest('GET', '/chat/history?conversation_id=' + encodeURIComponent(convId) + '&limit=8&mode=normal', null, { background: true, timeoutMs: 8000 });
+      if (!r || !r.ok || !r.data || !Array.isArray(r.data.messages)) return 0;
+      if (!S.active || S.lifecycleId !== lifeId || S.conversationId !== convId || hasActiveChatTurns()) return 0;
+      var remoteMsgs = r.data.messages;
+      if (!remoteMsgs.length) return 0;
+      var latestKnownTs = 0;
+      for (var i = 0; i < S.messages.length; i++) {
+        var mt = new Date((S.messages[i] && S.messages[i].created_at) || 0).getTime() || 0;
+        if (mt > latestKnownTs) latestKnownTs = mt;
+      }
+      var added = 0;
+      for (var j = 0; j < remoteMsgs.length; j++) {
+        var rm = remoteMsgs[j];
+        if (!rm || !String(rm.content || '').trim()) continue;
+        var rts = new Date(rm.created_at || 0).getTime() || 0;
+        var isTrackedOrProactive = !!(rm.scheduled_task_id || rm.autonomous);
+        if (!isTrackedOrProactive && latestKnownTs > 0 && rts > 0 && rts <= latestKnownTs) continue;
+        var already = (S.messages || []).some(function(em) {
+          if (!em) return false;
+          if (rm.id && em.id && String(em.id) === String(rm.id)) return true;
+          if (rm.client_request_id && em.client_request_id && rm.client_request_id === em.client_request_id && rm.role === em.role) return true;
+          if (em.role === rm.role && String(em.content || '').trim() === String(rm.content || '').trim()) return true;
+          return false;
+        });
+        if (already) continue;
+        if (appendLiveAutonomousMessage(rm, { toastWhenScrolled: true })) added++;
+      }
+      return added;
+    } catch (_) {
+      return 0;
+    } finally {
+      S._liveSyncInFlight = false;
+    }
+  }
+
+  async function runAutonomousCheck(trigger) {
+    if (!S.active || S.autonomousMode === false || S._autonomousBusy) return false;
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    if (hasActiveChatTurns() || S.loading || S.loadingMore) return false;
+    if (typeof studyActive === 'function' && studyActive()) return false;
+    if (S.inputEl && String(S.inputEl.value || '').trim()) return false;
+    var msgs = Array.isArray(S.messages) ? S.messages : [];
+    if (msgs.length < 2) return false;
+    var lastMsg = msgs[msgs.length - 1];
+    if (!lastMsg || lastMsg.role !== 'assistant' || lastMsg.autonomous === true || lastMsg.interrupted === true) return false;
+
+    var checkConvId = S.conversationId || '';
+    var checkLifeId = S.lifecycleId;
+    var checkCount = msgs.length;
+    S._autonomousBusy = true;
+    try {
+      var payload = {
+        conversation_id: checkConvId || undefined,
+        trigger: trigger || 'idle',
+        messages: msgs.slice(-8).map(function(m) {
+          return {
+            role: m.role,
+            content: String(m.content || '').slice(0, 600),
+            autonomous: m.autonomous === true
+          };
+        })
+      };
+      var r = await apiRequest('POST', '/chat/proactive', payload, { background: true, timeoutMs: 14000 });
+      if (!r || !r.ok || !r.data || r.data.should_reply !== true || !r.data.message || !String(r.data.message.content || '').trim()) {
+        return false;
+      }
+      // 再次校验：用户期间未发新消息、未开始打字、未切会话、未关闭面板
+      if (!S.active || S.lifecycleId !== checkLifeId || (S.conversationId || '') !== checkConvId) return false;
+      if (hasActiveChatTurns() || S.messages.length !== checkCount) return false;
+      if (S.inputEl && String(S.inputEl.value || '').trim()) return false;
+
+      var proMsg = Object.assign({
+        role: 'assistant',
+        created_at: new Date().toISOString(),
+        autonomous: true,
+        proactive_trigger: trigger || 'idle'
+      }, r.data.message);
+      if (proMsg.conversation_id && !S.conversationId) {
+        S.conversationId = proMsg.conversation_id;
+        writeConvId(proMsg.conversation_id);
+      }
+      // Muse 自然节拍：非降动效下先闪 260ms 轻量输入提示，再弹出自主回复气泡（绝不碰输入框焦点）
+      var host = S.messagesEl;
+      if (host && !isMotionReducedNow()) {
+        applyHeaderLiveStatusText('输入中…');
+        var typingNode = el('div', { class: 'ai-msg assistant entering generating ai-autonomous-typing' });
+        var typingBubble = el('div', { class: 'ai-msg-bubble ai-reply-pending ai-dm-typing', text: '正在回复…' });
+        typingNode.appendChild(typingBubble);
+        host.appendChild(typingNode);
+        if (S.autoScrollPinned && !_aiUserPinnedUp) scrollToBottom(host, true);
+        await new Promise(function(resolve) { setTimeout(resolve, 260); });
+        try { typingNode.remove(); } catch (_) {}
+        if (!hasActiveChatTurns()) applyHeaderLiveStatusText('');
+        if (!S.active || S.lifecycleId !== checkLifeId || (S.conversationId || '') !== checkConvId || hasActiveChatTurns()) return false;
+      }
+      appendLiveAutonomousMessage(proMsg, { toastWhenScrolled: true });
+      recordConversationActivity(S.conversationId);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      S._autonomousBusy = false;
+      if (!hasActiveChatTurns()) applyHeaderLiveStatusText('');
+    }
+  }
+
+  function scheduleAutonomousIdleCheck(delayMs) {
+    cancelAutonomousTimers();
+    if (!S.active || S.autonomousMode === false) return;
+    if (typeof studyActive === 'function' && studyActive()) return;
+    var wait = typeof delayMs === 'number' && delayMs >= 0 ? delayMs : 45000;
+    S._autonomousIdleTimer = setTimeout(function() {
+      S._autonomousIdleTimer = null;
+      runAutonomousCheck('idle');
+    }, wait);
+  }
+
+  function scheduleAutonomousReturnCheck(delayMs) {
+    if (S._autonomousReturnTimer) {
+      try { clearTimeout(S._autonomousReturnTimer); } catch (_) {}
+      S._autonomousReturnTimer = null;
+    }
+    if (!S.active || S.autonomousMode === false) return;
+    if (typeof studyActive === 'function' && studyActive()) return;
+    var cid = S.conversationId;
+    if (!cid) return;
+    var lastAct = getConversationLastActivity(cid);
+    if (!lastAct || (Date.now() - lastAct) < 15 * 60 * 1000) return;
+    var wait = typeof delayMs === 'number' && delayMs >= 0 ? delayMs : 2500;
+    S._autonomousReturnTimer = setTimeout(function() {
+      S._autonomousReturnTimer = null;
+      runAutonomousCheck('return');
+    }, wait);
+  }
+
+  function interruptCurrentChat() {
+    cancelAutonomousTimers();
+    var turns = S.activeTurns ? Array.from(S.activeTurns.values()) : [];
+    var legacyTurn = S._interruptChat;
+    S._interruptChat = null;
+    // Snapshot every active turn while it still owns its DOM node so partial outputs
+    // are cleanly preserved before aborting their controllers.
+    for (var i = 0; i < turns.length; i++) {
+      var t = turns[i];
+      if (t && typeof t.stop === 'function') {
+        try { t.stop(); } catch (_) {}
+      }
+    }
+    if (legacyTurn && typeof legacyTurn.stop === 'function' && !turns.some(function(t) { return t && t.reqId === legacyTurn.reqId; })) {
+      try { legacyTurn.stop(); } catch (_) {}
+    }
+    S.sendSeq = (S.sendSeq || 0) + 1;
+    S._currentReqId = null;
+    abortCurrentRequest('chat');
+    if (S._contextCapacity) S._contextCapacity.settle();
+    setAiSendBtnDisabled(false);
+    setAiRootState('ai-idle');
+  }
+
+  function setAiHeaderLiveStatus(statusText, expectedReqId) {
+    var text = String(statusText || '').trim();
+    if (expectedReqId) {
+      if (S.activeTurns && S.activeTurns.has(expectedReqId)) {
+        S.activeTurns.get(expectedReqId).liveStatus = text;
+        recomputeHeaderLiveStatus();
+        return;
+      }
+      // Late update from an already-finished or aborted turn: ignore non-empty text
+      if (text) return;
+      recomputeHeaderLiveStatus();
+      return;
+    }
+    if (text) applyHeaderLiveStatusText(text);
+    else recomputeHeaderLiveStatus();
+  }
   function clearAiHeaderLiveStatus() {
-    setAiHeaderLiveStatus('');
+    if (S.activeTurns) {
+      S.activeTurns.forEach(function(entry) { if (entry) entry.liveStatus = ''; });
+    }
+    applyHeaderLiveStatusText('');
   }
 
   function abortCurrentRequest(channelOnly) {
+    cancelAutonomousTimers();
     if (!channelOnly || channelOnly === 'chat') clearAiHeaderLiveStatus();
     clearStreamCleanup();
-    // Phase 1: Cancel shared controller in-flight request
+    // Abort every concurrent active chat turn cleanly
+    if (S.activeTurns && S.activeTurns.size > 0) {
+      var entries = Array.from(S.activeTurns.values());
+      S.activeTurns.clear();
+      for (var ti = 0; ti < entries.length; ti++) {
+        var ent = entries[ti];
+        if (!ent) continue;
+        if (ent.sharedCtrl && window.XtjAiCore && window.XtjAiCore.RequestController) {
+          try { if (ent.sharedCtrl.isActive()) ent.sharedCtrl.cancel('aborted'); } catch (_) {}
+          try { window.XtjAiCore.RequestController.unregisterInFlight(ent.sharedCtrlKey || 'cat_ai', ent.sharedCtrl); } catch (_) {}
+          try { ent.sharedCtrl.dispose(); } catch (_) {}
+        }
+        if (ent.controller) {
+          try {
+            ent.controller._abortReason = 'aborted';
+            if (typeof ent.controller.abort === 'function') ent.controller.abort('aborted');
+          } catch (_) {}
+        }
+      }
+    }
+    // Phase 1: Cancel legacy shared controller in-flight request if present
     if (window.XtjAiCore && window.XtjAiCore.RequestController) {
       var inFlight = window.XtjAiCore.RequestController.getInFlight('cat_ai');
       if (inFlight && inFlight.isActive()) {
@@ -2867,6 +3217,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     S.paused = false;
     S.loading = false;
     S.loadingMore = false;
+    S._interruptChat = null;
     // ★ 修复：显式 cancel 所有活跃渲染器，防止未完成的 rAF 帧继续写入
     // 旧 DOM（仅清空数组会让渲染器后台继续运行，快速打断+新消息时产生
     // 交叉渲染/光标残留）
@@ -4962,6 +5313,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }));
       }
       // 搜索到此结束
+      if (msg.scheduled_task_id) {
+        footer.appendChild(el('span', { class: 'ai-msg-muse-badge is-tracked', text: msg.scheduled_title ? ('自动跟踪 · ' + String(msg.scheduled_title).slice(0, 18)) : '自动跟踪' }));
+      } else if (msg.autonomous === true) {
+        footer.appendChild(el('span', { class: 'ai-msg-muse-badge', text: '自主回复' }));
+      }
       var thinkingMode = getMessageThinkingMode(msg);
       if (thinkingMode && thinkingMode !== 'off') {
         var badgeText = '思考 ' + thinkingMode;
@@ -9852,8 +10208,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (sendOptions.preserveDraft || input.value !== submittedComposerText || _dtFileSelectionSeq !== submittedFileVersion) return;
       input.value = '';
       input.style.height = 'auto';
-      if (_isTouchMobile) { try { input.blur(); } catch (e) {} }
-      else { try { input.focus(); } catch (e) {} }
+      if (!_isTouchMobile) { try { input.focus(); } catch (e) {} }
     }
 
     var originalUserText = text || '';
@@ -10011,7 +10366,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (tavilyOutcome !== 'fallback') {
         // 成功 / 取消 / 超时: Tavily 流程已收尾, 结束本次发送
         resetSendingIfCurrent();
-        if (_isTouchMobile) { try { input.blur(); } catch (e) {} }
         updateInputMetrics();
         scrollToBottom(dtMessagesEl, false);
         return;
@@ -10402,7 +10756,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
     }
     resetSendingIfCurrent();
-    if (_isTouchMobile) { try { input.blur(); } catch (e) {} }
     updateInputMetrics();
     scrollToBottom(dtMessagesEl, false);
   }
@@ -11851,17 +12204,23 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (!readUserName() && !S.guestAi) { S._sendPreflight = false; notify('请先登录后再和小猫聊天'); return; }
     if (!S.active) { S._sendPreflight = false; notify('聊天面板未就绪，请重新打开后再发送'); return; }
     if (text.length > 50000) { S._sendPreflight = false; notify('消息过长，最多 50000 字符，请精简后重试'); return; }
-    // ★ 2026-10-29（按用户确认恢复旧行为）：小猫 AI 正在回复时再次发送，
-    //   语义是「打断上一条，直接回答新问题」，不做排队。
-    //   被打断的回复保留已生成的部分内容（preserveInterruptedTurn），用户问题不丢。
-    //   这与 tests/ai-process-runtime.test.js 的既有契约一致。
-    if (S.sending || S._interruptChat) interruptCurrentChat();
+    // ★ 2026-12-06（用户明确要求：发完消息后可立刻发第二条，各发各的、绝不打断第一条）：
+    //   不再在发送新消息时调用 interruptCurrentChat()；每轮独立登记进 S.activeTurns，
+    //   并发流式回复互不干扰，只有点击「停止」按钮、切换会话、新建对话或关闭面板时才中止。
+    cancelAutonomousTimers();
+    if (S.activeTurns && S.activeTurns.size >= 5) {
+      S._sendPreflight = false;
+      notify('同时进行中的回复较多，请稍候一条完成');
+      return;
+    }
+    if (!S.conversationId && readUserName()) {
+      S.conversationId = genLocalConvId();
+      writeConvId(S.conversationId);
+    }
     S.lastSendFingerprint = sendFingerprint;
     S.lastSendAt = Date.now();
-    // ★ 修复（H5/并发重复请求）：认证/配额窗口期间第二个请求不会中止第一个（此时
-    // S.abortController 尚未创建），两个 /chat/stream 会并行。使用发送令牌：
-    // 新发送自增 S.sendSeq；旧发送在创建流之前发现令牌已过期即让位退出。
     var sendToken = (S.sendSeq = (S.sendSeq || 0) + 1);
+    var sendLifecycleId = S.lifecycleId;
     var sendIdentity = customModelIdentity();
     var _sendThinkingMode = (ALLOWED_THINKING_MODES.indexOf(S.thinkingMode) >= 0)
       ? S.thinkingMode
@@ -11869,8 +12228,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var sendSettings = Object.assign(networkSettings(),{ model: S.selectedModel, thinkMax: S.thinkMax === true, workMode: S.workMode === true, webSearch: S.webSearchEnabled === true, responseProfile: S.responseProfile,contextManaged:S._contextManaged===true,contextWindowTokens:S._contextWindowTokens?S._contextWindowTokens():65536,contextMemory:S._contextMemoryResolver?S._contextMemoryResolver():null });
     sendSettings.study = studyRequestPayload();
     var sendCustomCfg = isCustomModelId(sendSettings.model) ? Object.assign({}, resolveCustomModelConfig(sendSettings.model)) : null;
-    // Lock synchronously before the first await (auth/token acquisition), so
-    // two clicks in the same event loop cannot create two streams.
     // ★ A-M1：S.sending 接管后释放访客预检锁（S._sendPreflight）。
     S.sending = true;
     S._sendPreflight = false;
@@ -11908,34 +12265,39 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var hasDocAttachment = !!(attachmentPayload && attachmentPayload.some(function(a) { return a && !/^image\//i.test(String(a.type || '')); }));
     var initialThinkingStatus = hasImageAttachment ? '正在查看照片…' : '正在思考中';
     var initialReplyPlaceholder = hasImageAttachment ? '正在查看照片…' : '正在回复…';
-    if (!text) { S.sending = false; setAiSendBtnDisabled(false); return; }
+    if (!text) { syncActiveTurnsUiState(); return; }
     if (text.length > 50000) {
       notify('消息过长，最多 50000 字符，请精简后重试');
-      S.sending = false;
-      setAiSendBtnDisabled(false);
+      syncActiveTurnsUiState();
       return;
     }
 
-    // ★ 立即标记发送中，防止并发竞态
-    // P1: UI立即显示，认证异步执行
-    // ★★ 2026-09-29（审计 S4「过期发送令牌把 S.sending 错误清零」）：
-    //   现象：新发送自增 S.sendSeq 后，旧发送在 await fetchAiQuota() 之后的令牌
-    //   校验处 return 前执行了 `S.sending = false` —— 此时**新发送正在流式进行**，
-    //   全局发送锁被错误清零，后续 triggerRegenerate / 继续生成等基于 S.sending
-    //   的并发保护全部失效，于是能并行开多条流、额度按次重复扣。
-    //   修法：过期令牌分支只 return，**不动 S.sending**（复位统一交给
-    //   resetSendingIfCurrent() 按 reqId 比对后执行）。
-    if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity))) { return; } // 已有更新的发送接管
+    if (!customModelIdentityCurrent(sendIdentity) || S.lifecycleId !== sendLifecycleId) { syncActiveTurnsUiState(); return; }
     S.sending = true;
     if (S.pauseBtnEl) S.pauseBtnEl.style.display = '';
     clearReplyTimer();
 
-    if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity))) { return; } // 已有更新的发送接管（同上，不清 S.sending）
-
     S.clientRequestId++;
     var reqId = 'cr_' + S.clientRequestId + '_' + Date.now();
+    var sharedCtrlKey = 'cat_ai:' + reqId;
     S._currentReqId = reqId;
+    var turnEntry = {
+      reqId: reqId,
+      sendToken: sendToken,
+      sendIdentity: sendIdentity,
+      lifecycleId: sendLifecycleId,
+      controller: null,
+      sharedCtrl: null,
+      sharedCtrlKey: sharedCtrlKey,
+      stop: null,
+      liveStatus: ''
+    };
+    if (!S.activeTurns) S.activeTurns = new Map();
+    S.activeTurns.set(reqId, turnEntry);
     var replyStartHapticAt = 0;
+    function isTurnOwned() {
+      return !!(S.activeTurns && S.activeTurns.has(reqId) && S.lifecycleId === sendLifecycleId && customModelIdentityCurrent(sendIdentity));
+    }
     function setHeaderLiveStatus(statusText) {
       setAiHeaderLiveStatus(statusText, reqId);
     }
@@ -11946,6 +12308,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (/^(read_web_page|wayback|web_extract|page_meta|extract_links)$/.test(n)) return '阅读网页中…';
       if (/^(run_code|execute_code|python|run_python|run_js|code_exec)$/.test(n)) return '执行代码中…';
       if (/weather/.test(n)) return '查询天气中…';
+      if (n === 'schedule_task') return '设置自动跟踪中…';
+      if (n === 'list_scheduled_tasks') return '查看跟踪任务中…';
+      if (n === 'cancel_scheduled_task') return '取消跟踪任务中…';
+      if (n === 'save_memory') return '记住这件事…';
+      if (/^(list_memories|delete_memory)$/.test(n)) return '回忆中…';
+      if (/^(calculate|convert_units|analyze_data)$/.test(n)) return '计算分析中…';
+      if (/^(get_stock_quote|get_exchange_rate|crypto_price)$/.test(n)) return '查询行情中…';
+      if (/^(get_current_time|holiday_info)$/.test(n)) return '查询时间中…';
       if (/^(make_chart|render_artifact|image_process|generate_pdf|make_file)$/.test(n)) return '生成内容中…';
       if (/^(search_papers|paper_by_doi|wiki_summary|wikidata_facts|dictionary|cite_format)$/.test(n)) return '查阅资料中…';
       if (/^(search_document|read_document|read_document_section|read_zip)$/.test(n)) return '阅读文档中…';
@@ -11954,26 +12324,28 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     // 第一拍触感（对标 ChatGPT）：用户发出消息瞬间轻震（iOS 直接点击已原生触发由 inDirectTapTurn 自动去重，回车/语音发送也能补齐）
     if (window.XTJHaptics) window.XTJHaptics.play('impact');
+    var turnCleanupFn = null;
     function resetSendingIfCurrent() {
-      if ((S._currentReqId === reqId && customModelIdentityCurrent(sendIdentity))) {
-        S.sending = false;
-        setHeaderLiveStatus('');
-        // ★ 2026-09-29（审计 S4）：发送锁释放处统一重新启用发送按钮，
-        //   保证任何收尾路径（成功/失败/中止/超时）都不会把按钮永久禁用。
-        setAiSendBtnDisabled(false);
-        S.abortController = null;
-        if (S._interruptChat && S._interruptChat.reqId === reqId) S._interruptChat = null;
-        S.paused = false;
+      var hadTurn = !!(S.activeTurns && S.activeTurns.has(reqId));
+      if (hadTurn) S.activeTurns.delete(reqId);
+      if (turnCleanupFn) {
+        try { turnCleanupFn(); } catch (_) {}
+      }
+      if (controller && S.abortController === controller) S.abortController = null;
+      if (S._interruptChat && S._interruptChat.reqId === reqId) S._interruptChat = null;
+      if (S._currentReqId === reqId) S._currentReqId = null;
+      if (!hasActiveChatTurns()) {
         resetActiveRenderersByChannel('chat');
-        if(S._contextCapacity)S._contextCapacity.settle();
-        if (S.pauseBtnEl) { S.pauseBtnEl.style.display = 'none'; S.pauseBtnEl.textContent = '停止'; }
+      }
+      if (hadTurn || customModelIdentityCurrent(sendIdentity)) {
+        syncActiveTurnsUiState();
       }
     }
 
     var originalText = originalUserText;
     var draftFileVersion = null;
     function restoreInputText() {
-      if (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) return;
+      if (!isTurnOwned()) return;
       if (String(input.value || '').trim()) return;
       if (draftFileVersion !== null && S._aiChatFileSelectionVersion && S._aiChatFileSelectionVersion() !== draftFileVersion) return;
       if (originalText) input.value = originalText;
@@ -11984,11 +12356,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       } catch (e) {}
       updateInputMetrics();
       // ★ 2026-09-29（审计 M5「发送失败只回填文字，已选附件不可恢复」）：
-      //   现象：选好图片/PDF 后发送，遇到鉴权失败/HTTP 错误/断网/45s 超时，
-      //   输入框文字回来了但附件预览已经没了，用户必须重新选一遍文件。
-      //   根因：doSend 在调用 async 的 handleSendMessage 后立即清空预览，
-      //   而所有失败路径只有本函数在恢复文字，没有对应的附件恢复。
-      //   修法：回填文字的同时把本次附件副本交还输入区重新渲染预览。
       try {
         if (typeof S._restoreAiChatFiles === 'function' && fileList && fileList.length && !(S._aiChatFiles && S._aiChatFiles.length)) {
           S._restoreAiChatFiles(fileList.slice(0, 10));
@@ -11996,14 +12363,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       } catch (eRestoreFiles) {}
     }
 
-    // ★ 2026-09-29（审计 M12「失败路径 S.messages.pop() 不校验目标」）：
-    //   现象：竞态下（首屏历史覆盖、切会话、旧请求迟到）失败收尾会把**当前会话
-    //   最后一条无关消息**从内存数组里弹掉，同时删掉 DOM 里最后一个用户气泡
-    //   —— 用户看到历史里最后一条问答凭空消失。
-    //   根因：pop() 只保证"弹最后一个"，但那一条未必是本次发送压入的 userMsg
-    //   （loadHistory 会整体替换 S.messages，switchConversation 会清空它）。
-    //   修法：按引用定位本次的 userMsg 再 splice，DOM 侧删除它对应的节点；
-    //   找不到时才回退到原来的"删最后一个用户气泡"。
     function removeThisUserMessage() {
       // Remove only this send's pending reference and exact DOM node. Other local
       // turns may still be waiting for the history endpoint to catch up.
@@ -12023,32 +12382,33 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     // (e.g. opening the panel failed auth). Without this cleanup S.sending stays
     // true forever and every later send is blocked.
     function abandonInactiveSend() {
-      if (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) return;
+      if (!S.activeTurns || !S.activeTurns.has(reqId)) return;
       try { assistantNode.remove(); } catch (_) {}
       removeThisUserMessage();
       restoreInputText();
       resetSendingIfCurrent();
     }
-    // ★ A-M6：令牌/身份过期早退时清理孤儿「生成中」节点。触发：用户在额度/
-    //   鉴权 await 的短暂窗口内切换模型（身份过期），且没有新发送接管本轮。
-    //   只清理「本轮仍是当前发送」的情形（sendToken 仍最新且 _currentReqId
-    //   未变）：被新发送接管时，新发送的 interruptCurrentChat 已同步调过
-    //   preserveInterruptedTurn 收尾节点，这里再删会误删已保留的部分回复；
-    //   用户主动停止（controller 已 abort）时中断路径同样已收尾，不动。
-    //   注意 resetSendingIfCurrent() 要求身份仍有效才复位，身份过期时它会
-    //   直接 no-op，所以这里直接复位 S.sending（本轮仍持有锁才安全）。
+    // ★ A-M6：身份过期/失效早退时清理本轮孤儿「生成中」节点（并发轮次隔离）：
+    //   仅当本轮仍在 S.activeTurns 中且 controller 未被用户主动停止时才清理本轮节点，
+    //   随后同步 S.sending = (S.activeTurns.size > 0)（不能走身份门控，保证无残留锁）。
     function abandonStaleSend() {
-      if (sendToken !== S.sendSeq || S._currentReqId !== reqId) return false;
+      if (!S.activeTurns || !S.activeTurns.has(reqId)) return false;
       if (controller && controller.signal && controller.signal.aborted) return false;
       try { assistantNode.remove(); } catch (eStaleNode) {}
       removeThisUserMessage();
       restoreInputText();
+      S.activeTurns.delete(reqId);
       if (S._interruptChat && S._interruptChat.reqId === reqId) S._interruptChat = null;
-      S.sending = false;
-      clearAiHeaderLiveStatus();
-      setAiSendBtnDisabled(false);
+      if (S._currentReqId === reqId) S._currentReqId = null;
       if (controller && S.abortController === controller) S.abortController = null;
-      if (S.pauseBtnEl) { S.pauseBtnEl.style.display = 'none'; S.pauseBtnEl.textContent = '停止'; }
+      S.sending = hasActiveChatTurns();
+      if (!S.sending) {
+        clearAiHeaderLiveStatus();
+        setAiSendBtnDisabled(false);
+        if (S.pauseBtnEl) { S.pauseBtnEl.style.display = 'none'; S.pauseBtnEl.textContent = '停止'; }
+      } else {
+        recomputeHeaderLiveStatus();
+      }
       return true;
     }
 
@@ -12059,19 +12419,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var nowIso = new Date().toISOString();
     // ★ 记录附件（含图片 data URL），供「重新生成」时原样复用
     var userMsg = { role: 'user', content: displayText, created_at: nowIso, attachments: attachmentPayload || null, client_request_id: reqId, _pendingSync: true };
-    // ★ A-M2：继续生成是内部续写请求，模板句不是真实用户轮次——不进
-    //   S.messages、不画用户气泡、不写历史缓存；只作为本次请求的 message
-    //   发给模型（服务端见 continuation 标记也不把它存为用户轮次）。
-    //   userMsg 本身仍保留为本次请求的“当前轮次”对象，供上下文拼装
-    //   （buildAiConversationHistory 本就会排除 currentUserMsg）与收尾
-    //   引用；失败移除时它不在数组里，按引用查找自然跳过。
     var userNode = null;
     if (isContinuation) {
       userMsg._continuation = true;
     } else {
       S.messages.push(userMsg);
-      // ★ 2026-09-29（审计 S1/S2）：登记"本轮本地消息"，供首屏历史到达时保留、
-      //   以及失败收尾时精确定位（不再盲 pop / 盲删最后一个用户气泡）。
       S._pendingLocalMsgs = (Array.isArray(S._pendingLocalMsgs) ? S._pendingLocalMsgs : []).filter(function(m) { return m && S.messages.indexOf(m) >= 0; });
       S._pendingLocalMsgs.push(userMsg);
       if (S._pendingLocalMsgs.length > 40) S._pendingLocalMsgs = S._pendingLocalMsgs.slice(-40);
@@ -12082,13 +12434,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       playUserSendFlight(userNode, sendFlightFrom);
     }
 
-    // ★ 全网深搜（required 态）：只在普通对话里强制深度联网，不渲染研究卡。
-    //   研究卡流程属于「深入研究」页，深搜不复用它。下方内置/第三方链路会发送
-    //   web_search:true + network_mode:'required'，由后端深度检索后流式回复到当前对话。
-
     // P5 修复: 创建单一助手节点，typing dots 放在节点内部
-    // 从发送到完成，始终使用同一个 DOM 节点
-    // ★ 优化：发送后立刻展示「思考中」占位，不等服务端首包（降低感知延迟）
     var assistantNode = el('div', { class: 'ai-msg assistant entering generating' });
     var assistantBubble = el('div', { class: 'ai-msg-bubble' });
     // 气泡先隐藏，等 content 到达再显示；思考占位单独可见
@@ -12098,7 +12444,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var _earlyThinkingShown = false;
     if (_sendThinkingMode !== 'off') {
       try {
-        // 发送后立刻展示思考/看图节点；带图片时先展示「正在查看照片…」，待模型真正输出思考或正文后再切换
         var earlyRn = buildReasoningNode('', messagesEl);
         var earlyLabel = earlyRn.querySelector('.ai-thinking-label');
         if (earlyLabel) earlyLabel.textContent = initialThinkingStatus;
@@ -12116,8 +12461,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         setHeaderLiveStatus(hasImageAttachment ? '查看照片中…' : '输入中…');
         assistantBubble.style.display = 'block';
         assistantBubble.classList.add('ai-reply-pending');
-        // 纯文字提问：视觉上显示三点「…」呼吸省略号（文本仍保留 '正在回复…' 供无障碍与既有逻辑判断）；
-        // 带图片时仍显示「正在查看照片…」文案。
         if (!hasImageAttachment) assistantBubble.classList.add('ai-dm-typing');
         assistantBubble.textContent = initialReplyPlaceholder;
       } catch (ePending) {}
@@ -12163,7 +12506,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       return true;
     }
     function preserveInterruptedTurn() {
-      if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || assistantNode.isConnected === false) return;
+      if (!isTurnOwned() || assistantNode.isConnected === false) return;
       userMsg.interrupted = true;
       if (interruptedFinalizer) interruptedFinalizer();
       else if (!keepInterruptedPlaceholder(stopNoteKind)) {
@@ -12172,11 +12515,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
       try { setAiHistoryCache(S.conversationId, S.messages); } catch (eInterruptedCache) {}
     }
+    turnEntry.stop = preserveInterruptedTurn;
     S._interruptChat = { reqId: reqId, stop: preserveInterruptedTurn };
 
     function preserveFailedTurn() {
       if (turnSettled) return;
-      if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity))) return;
+      if (!isTurnOwned()) return;
       userMsg.interrupted = true;
       if (interruptedFinalizer && (aiContent || aiReasoning || assistantNode.querySelector('.ai-thinking, .ai-process-timeline, .ai-content-segment'))) interruptedFinalizer();
       else if (!keepInterruptedPlaceholder(stopNoteKind)) {
@@ -12193,11 +12537,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (assistantBubble.classList.contains('ai-reply-pending') && (assistantBubble.textContent === '正在回复…' || assistantBubble.textContent === '正在查看照片…')) {
           assistantBubble.textContent = '';
         }
-        // ★ 2026-12-05 修复「正文气泡永久呼吸」：
-        //   界面改版给 .ai-reply-pending:not(:empty) 挂了 aiDmPendingPulse infinite，
-        //   成功收尾 done 也会调用本函数——此时正文已渲染完，若照样无条件加回
-        //   ai-reply-pending，气泡就会一直若隐若现地呼吸。
-        //   只有「空占位」状态才需要这个呼吸类；正文已出现时绝不再加回，并主动清掉残留。
         var bubbleHasBody = assistantBubble.classList.contains('ai-content-segment') ||
           assistantBubble.childNodes.length > 0 ||
           !!String(assistantBubble.textContent || '').trim();
@@ -12217,9 +12556,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     // restore it. Rejected duplicate/oversized/busy sends retain their files.
     if (typeof onAccepted === 'function') onAccepted();
     if (S._aiChatFileSelectionVersion) draftFileVersion = S._aiChatFileSelectionVersion();
-    if (_isTouchMobile) {
-      try { input.blur(); } catch (e2) {}
-    } else {
+    // ★ 2026-12-06（用户明确要求：绝对不打断手机键盘输入）：
+    //   发送后不再在触屏端强制 input.blur()，让用户可紧接着直接打第二条消息！
+    if (!_isTouchMobile) {
       try { input.focus(); } catch (e2) {}
     }
 
@@ -12230,16 +12569,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     try {
       if (!S.quota || (Date.now() - S.quotaFetchedAt) > 120000) {
         var quotaRefresh = fetchAiQuota(true);
-        // The server checks quota before any model call. An optional UI refresh
-        // must not serialize a healthy ordinary send behind another HTTP trip.
-        // Keep waiting when the known gate needs a fresh result to allow it.
-        // BYOK 自定义模型跳过 token 额度拦截，仅本站联网搜索仍受搜索额度约束
         if (!canSendWithQuota({ skipTokenCheck: !!sendCustomCfg }).ok) await quotaRefresh;
       }
     } catch (eQ) {}
-    // A close/reopen can start a new send while this quota request is pending.
-    // The stale send must not clear or reuse the newer send's state.
-    if (sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) { abandonStaleSend(); return; }
+    if (!isTurnOwned()) { abandonStaleSend(); return; }
     if (!S.active) { abandonInactiveSend(); return; }
     var qGate = canSendWithQuota({ skipTokenCheck: !!sendCustomCfg });
     if (!qGate.ok) {
@@ -12252,7 +12585,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
 
     var authOk = await ensureUserAuthOrNotify({ allowGuest: true, fastPath: true });
-    if (sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity) || S._currentReqId !== reqId) { abandonStaleSend(); return; }
+    if (!isTurnOwned()) { abandonStaleSend(); return; }
     if (!S.active) { abandonInactiveSend(); return; }
     if (!authOk) {
       // 认证失败 => 清理UI，恢复状态
@@ -12265,16 +12598,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
     var aborted = false;
     var quotaAppliedInTurn = false;
-    // ★ A-H3：SSE 溢出截断标记。单行事件 >2MB 被丢弃、或未闭合缓冲 >4MB
-    //   被迫中断时置位；收尾据此保留已收内容并提示，而不是整条删掉无提示。
     var sseTruncated = false;
 
-    // 创建 AbortController
+    // 创建每轮独立 AbortController（互不覆盖）
     var controller = new AbortController();
+    turnEntry.controller = controller;
     S.abortController = controller;
     S.currentStreamAborted = false;
 
-    // Phase 1: Shared request controller + telemetry (feature-flagged)
+    // Phase 1: Shared request controller + telemetry (feature-flagged, per-turn key)
     var sharedCtrl = null;
     var telemetry = null;
     var sharedAbortHandler = null;
@@ -12282,21 +12614,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       sharedCtrl = window.XtjAiCore.RequestController.create({
         requestId: reqId,
         clientRequestId: 'cr_' + S.clientRequestId,
-        // ★ 第二轮修复（点-2）：绝对超时改回 1800000ms（30 分钟），与服务端
-        // callDeepSeek 的 TOTAL_TIMEOUT_MS 对齐。上一轮砍到 300s 会掐断
-        // 超过 5 分钟的正常长思考；真正假死仍由 SSE idle 看门狗
-        //（首包 120s、收到数据后 300s 无意义事件）负责检测。
         timeoutMs: 1800000
       });
       sharedCtrl.start();
-      window.XtjAiCore.RequestController.registerInFlight('cat_ai', sharedCtrl);
+      turnEntry.sharedCtrl = sharedCtrl;
+      window.XtjAiCore.RequestController.registerInFlight(sharedCtrlKey, sharedCtrl);
       if (window.XtjAiCore.Telemetry) {
         telemetry = window.XtjAiCore.Telemetry.create();
         telemetry.start(reqId, 'cr_' + S.clientRequestId);
       }
-      // ★ 双 AbortController 统一：fetch 始终绑定本地 controller.signal，
-      // sharedCtrl 的超时/取消通过 externalSignal 转发到同一个 controller（参考 sendOnce 转发模式），
-      // 避免看门狗 abort 落空导致 1800s 绝对超时失效。
       if (sharedCtrl && sharedCtrl.signal) {
         sharedAbortHandler = function() {
           try {
@@ -12309,10 +12635,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
     }
 
-    // ★ 2026-11-22 修复（资源泄漏）：sharedCtrl 创建之后的所有早退 return
-    //   （鉴权失败/额度不足/被新请求抢占/超时等）此前会跳过函数尾部的
-    //   unregisterInFlight + dispose，泄漏 1800s 绝对超时定时器与闭包。
-    //   用 try/finally 包住请求主体，将上述清理统一迁入 finally，幂等安全。
     try {
     // ★ 自定义第三方模型：走独立转发路由，不消耗本站配额
     var isCustomModel = isCustomModelId(sendSettings.model);
@@ -12329,31 +12651,25 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     try { await ensureHistoryLoadedForSend(sendSettings.contextManaged); } catch (eHistEnsure) {}
     var auth = await _authPromise;
     if (!S.active) { abandonInactiveSend(); return; }
-    if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || controller.signal.aborted) { abandonStaleSend(); return; }
+    if (!isTurnOwned() || controller.signal.aborted) { abandonStaleSend(); return; }
     var headers = withOpenRouterHint(auth.headers || {}, isCustomModel ? customCfg : null);
     var waitingThinking = assistantNode.querySelector('.ai-thinking[data-phase]');
     if (waitingThinking) {
       waitingThinking.dataset.phase = hasImageAttachment ? 'viewing_image' : 'waiting';
       setThinkingStatus(waitingThinking, initialThinkingStatus);
     }
-    // ★ 2026-11-14：内置模型发送前先解析文档（UI 已立即显示，这里只等待解析结果）。
-    //   上传失败不阻断发送；第三方自定义模型不经过 DeepSeek，不需要 file_id；纯图片附件不闪「正在解析文件…」。
     if (!isCustomModel && attachmentPayload && attachmentPayload.length && hasDocAttachment) {
       var _fileHint = assistantNode.querySelector('.ai-thinking[data-phase]');
       if (_fileHint) { try { setThinkingStatus(_fileHint, '正在解析文件…'); } catch (_) {} }
       try { await ensureDeepSeekFileIds(attachmentPayload, headers, controller.signal); } catch (_) {}
-      if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId) || !S.active || controller.signal.aborted) { if (!S.active) abandonInactiveSend(); else abandonStaleSend(); return; }
+      if (!isTurnOwned() || !S.active || controller.signal.aborted) { if (!S.active) abandonInactiveSend(); else abandonStaleSend(); return; }
       if (_fileHint) { try { setThinkingStatus(_fileHint, initialThinkingStatus); } catch (_) {} }
     }
     var fetchBody;
     if (isCustomModel && customCfg) {
-      // ★ 思考Max 上下文拼装：开启时尽量保留全部上下文不压缩（榨干性能）；
-      //   关闭时限制在 CONTEXT_LIMIT_NORMAL 条（256），超过即自动压缩丢弃更早内容，
-      //   每条再按字符上限截断防止超长，兼顾便宜与稳定。
       var _ctxCap = sendSettings.contextManaged?256:sendSettings.thinkMax ? CONTEXT_LIMIT_MAX : CONTEXT_LIMIT_NORMAL;
       var _ctxChars = sendSettings.contextManaged?32000:sendSettings.thinkMax ? MSG_MAX_CHARS_MAX : MSG_MAX_CHARS_NORMAL;
       var hl = buildAiConversationHistory(_ctxCap, _ctxChars, userMsg, attachmentPayload,sendSettings.contextManaged);
-      // ★ 2026-12-02：首轮新对话让官方免费生成会话标题（无历史 assistant 回复时）。
       var _titleFirst = !(hl || []).some(function(m){return m && m.role === 'assistant';});
       fetchBody = JSON.stringify({
         title_enabled: _titleFirst,
@@ -12372,42 +12688,26 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         thinking_max: sendSettings.thinkMax === true,
         work_mode: sendSettings.workMode === true,
         web_search: sendSettings.webSearch === true,network_mode:sendSettings.networkMode,
-        // 修复(bug5)：auto 模式（network_mode!=='off'）下也要给自定义模型挂载工具，
-        // 否则自动联网工具永远不触发（旧逻辑只有 required/webSearch=true 才 tools_enabled）。
         tools_enabled: (sendSettings.networkMode !== 'off' || sendSettings.webSearch === true || sendSettings.thinkMax === true || sendSettings.workMode === true),
         study: sendSettings.study,
-        // ★ 修复：自定义模型通道此前漏发 attachments，文件内容无法传给模型
         attachments: attachmentPayload || undefined,
         client_request_id: reqId,
-        // ★ A-M2：内部续写请求带标记，服务端不把模板句存为用户轮次。
         continuation: isContinuation || undefined,
         timeout_ms: 1800000
       });
     } else {
-      // ★★★ 2026-09-17 修复（P0「内置模型上下文丢失」）：
-      //   内置链路此前**只发当前一条 message + conversation_id**，历史完全依赖
-      //   服务端按 convId 查库还原。这条链路太脆弱：convId 一旦在前端丢失/被重置/
-      //   未持久化，或 Supabase 查询失败，历史就静默变空 —— 用户感知为"每条消息
-      //   都是独立对话"，而第三方链路（显式带 messages）却一切正常。
-      //   现改为：与第三方链路对齐，把本地已有的对话历史一并发送；
-      //   服务端优先使用它，前端未传时才回退查库。
-      //   复用与自定义模型相同的裁剪策略（条数 + 每条字符上限），
-      //   避免超长历史撑爆 prompt。
       var _bCtxCap = sendSettings.contextManaged?256:sendSettings.thinkMax ? CONTEXT_LIMIT_MAX : CONTEXT_LIMIT_NORMAL;
       var _bCtxChars = sendSettings.contextManaged?32000:sendSettings.thinkMax ? MSG_MAX_CHARS_MAX : MSG_MAX_CHARS_NORMAL;
       var _builtinHist = buildAiConversationHistory(_bCtxCap, _bCtxChars, userMsg, attachmentPayload,sendSettings.contextManaged);
-      // ★ 2026-12-02：首轮新对话让官方免费生成会话标题。
       var _titleFirstBuiltin = !(_builtinHist || []).some(function(m){return m && m.role === 'assistant';});
       fetchBody = JSON.stringify({
         title_enabled: _titleFirstBuiltin,
         message: text,
         conversation_id: S.conversationId,
-        // ★ 关键修复：携带历史，服务端优先使用（不再强依赖 convId 查库）
         messages: _builtinHist,
         messages_include_current: false,followup_suggestions:false,context_estimate:true,
         context_management:sendSettings.contextManaged||undefined,context_window_tokens:sendSettings.contextManaged?sendSettings.contextWindowTokens:undefined,context_memory:sendSettings.contextManaged?sendSettings.contextMemory:undefined,
         client_request_id: reqId,
-        // ★ A-M2：内部续写请求带标记，服务端不把模板句存为用户轮次。
         continuation: isContinuation || undefined,
         thinking_mode: _sendThinkingMode,
         thinking_max: sendSettings.thinkMax === true,
@@ -12428,24 +12728,17 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         body: fetchBody,
         signal: controller.signal
       });
-      if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || !S.active || controller.signal.aborted) {
+      if (!isTurnOwned() || !S.active || controller.signal.aborted) {
         if (resp && resp.body) { try { resp.body.cancel().catch(function() {}); } catch (_) {} }
         if (!S.active) abandonInactiveSend();
         else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
         return;
       }
 
-      // ★★ 2026-09-29（审计 S3「聊天流 401 不做 token 刷新，凭证失效永久卡住」）：
-      //   现象：登录态过期后发消息，只弹一句「AI 服务暂时不可用，请稍后重试」，
-      //   之后每次发送都失败；不提示重新登录也不跳转登录页，只有刷新页面才恢复。
-      //   根因：本函数走原生 fetch，绕过了 apiRequest 里已有的
-      //   「401 → refreshUserToken(true) → 重发一次」链路，!resp.ok 一律回落通用文案。
-      //   修法：401 时先刷新 token，成功则携带新凭证**重发一次**（仅一次，防死循环）；
-      //   刷新失败/重发仍 401 则交给 handleProtectedAuthFailure 并给出明确登录提示。
       if (resp && resp.status === 401 && typeof window.refreshUserToken === 'function') {
         var _refreshed = false;
         try { _refreshed = await window.refreshUserToken(true); } catch (eRefresh) {}
-        if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || !S.active || controller.signal.aborted) {
+        if (!isTurnOwned() || !S.active || controller.signal.aborted) {
           if (resp && resp.body) { try { resp.body.cancel().catch(function() {}); } catch (_) {} }
           if (!S.active) abandonInactiveSend();
           else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
@@ -12454,7 +12747,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (_refreshed) {
           try {
             var _auth2 = await getUserAuthPayload({ forceNoToken: false });
-            if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || !S.active || controller.signal.aborted) {
+            if (!isTurnOwned() || !S.active || controller.signal.aborted) {
               if (resp && resp.body) { try { resp.body.cancel().catch(function() {}); } catch (_) {} }
               if (!S.active) abandonInactiveSend();
               else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
@@ -12471,10 +12764,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               resp = _resp2;
             }
           } catch (eRetry401) {
-            // 重发本身失败（网络/中断）：保留原始 401 响应走下方统一错误分支
           }
         }
-        if ((sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) || (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || !S.active || controller.signal.aborted) {
+        if (!isTurnOwned() || !S.active || controller.signal.aborted) {
           if (resp && resp.body) { try { resp.body.cancel().catch(function() {}); } catch (_) {} }
           if (!S.active) abandonInactiveSend();
           else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
@@ -12507,16 +12799,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           } else if (errorCode === 'search_limit') {
             if (!hasBackendCopy) responseMessage = '今日网页搜索次数已达上限，开通 Pro 可无限搜索';
           } else if (resp.status === 401) {
-            // ★ 2026-09-29（审计 S3）：401 走到这里说明上面刷新+重发也失败了，
-            //   此时别再回落通用的「AI 服务暂时不可用」（用户会以为 AI 坏了，
-            //   其实是登录态失效），给出可操作的文案。
             responseMessage = '登录已失效，请重新登录';
           }
         } catch(e) {}
-        // Phase 3: Use shared error classification when enabled
-        // ★ 2026-12-06：后端已返回明确中文错误文案或额度/并发/限流码时一律保留原话，
-        //   禁止 errors.js 把 token_limit_5h / token_limit_week / quota_unavailable / ai_body_busy
-        //   等 HTTP 429 一刀切覆写成「请求过于频繁，请稍后重试」。
         var keepBackendCopy = hasBackendCopy
           || errorCode === 'ai_concurrent_limit'
           || errorCode === 'RATE_LIMITED'
@@ -12538,7 +12823,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           responseMessage = classified.message;
           errorCode = classified.code;
         }
-        if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity))) {
+        if (!isTurnOwned()) {
           abandonStaleSend();
           return;
         }
@@ -12825,7 +13110,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         //   注意用 `isConnected === false` 而非 `!isConnected`：某些非标准 DOM 实现
         //   上没有该属性，取反会误伤（宁可放过，不可错杀）。
         if (!node || node.isConnected === false) return;
-        if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity))) return;
+        if (!isTurnOwned()) return;
         _finalized = true;
         // A stage is only a live progress indicator. Keeping it after the
         // answer is rendered makes a completed answer look permanently stuck.
@@ -12907,7 +13192,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           // inline size would rewrap every mobile paragraph at the last frame.
           assistantBubble.style.removeProperty('font-size');
         }
-        setAiRootState('ai-idle');
+        if (!S.activeTurns || S.activeTurns.size <= 1) setAiRootState('ai-idle');
         
         var thinkingBodyHasText = false;
         try {
@@ -13011,7 +13296,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             thinking_mode: finalThinkingMode
           })
         };
-        S.messages.push(aiMsg);
+        var uPairIdx = S.messages.indexOf(userMsg);
+        if (uPairIdx >= 0 && uPairIdx < S.messages.length - 1) {
+          S.messages.splice(uPairIdx + 1, 0, aiMsg);
+        } else {
+          S.messages.push(aiMsg);
+        }
         // ★ D-H3：长会话实时发送也会无限追加，收尾同样按 500 条剪最旧的。
         pruneAiHistory(messagesEl, []);
         if (hasContent && !(evt && evt.interrupted) && S._voiceConversation) S._voiceConversation.reply(content);
@@ -13021,10 +13311,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (node){node._msgRef=aiMsg;attachAiFollowups(node,aiMsg);var completedReader=aiReading(messagesEl,false);if(completedReader){completedReader.track(node,aiMsg,{pin:false});if(content.length>4000)completedReader.decorateReport({node:node,contentEl:assistantBubble,text:content});}}
         // 流式完成后立刻写本地缓存，避免关面板/重进时服务端尚未落库导致「上一条不见了」
         try { setAiHistoryCache(S.conversationId, S.messages); } catch (eCache) {}
-        // ★ 2026-09-29（审计 S1 收尾）：本轮已成功落定，清空"本地待同步"引用。
-        //   否则若之后又触发 loadHistory(!before)（如重进会话），服务端已落库的
-        //   等价消息会和这里的本地引用被 concat 成两条，造成重复问答。
-        //   只在流式进行中保留 _pendingLocalMsgs，落定即清，生命周期严格对齐。
         if (S._pendingLocalMsgs.length > 40) S._pendingLocalMsgs = S._pendingLocalMsgs.slice(-40);
         
         if (node) {
@@ -13045,9 +13331,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           // ★ 2026-11-14：收尾尾部节点轻淡入，避免按钮/时间「突然闪现」。
           var footer = el('div', { class: 'ai-msg-footer ai-tail-reveal' });
           if (aiMsg.created_at) footer.appendChild(el('span', { class: 'ai-msg-time', text: fmtTime(aiMsg.created_at) }));
-          // ★ 工作模式徽标：让用户能明确看到「这条回复是工作模式产出的」，
-          //   避免开了工作模式却因为界面无变化而误以为没生效。
-          //   优先用本次流式实时记录（streamWorkMode），历史回看回退到消息持久化字段。
 
           if (streamToolCount > 0) {
             footer.appendChild(el('span', { class: 'ai-msg-agent-badge', text: '调用工具 ' + streamToolCount + ' 次' }));
@@ -13081,6 +13364,46 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               : (assistantBubble && assistantBubble.closest ? assistantBubble.closest('.ai-msg') : null);
             if (_realNode && footer && !footer.isConnected) _realNode.appendChild(footer);
           } catch (eEnsureActs) {}
+
+          // ★ 2026-12-06（Muse 自然多气泡节拍）：
+          //   关闭思考的日常短闲聊（2~3 段简短口语、无代码/表格/列表/标题、总长 <=220 字），
+          //   拆成连续弹出的 2~3 个自然短气泡，完整原文记在 node.dataset.fullCopyText 供一键复制。
+          try {
+            var rawCasual = String(content || '').trim();
+            if (_sendThinkingMode === 'off' && hasContent && !stoppedEarly && !hasSealed && !sendSettings.study && streamToolCount === 0
+                && rawCasual.length > 0 && rawCasual.length <= 220
+                && !/```|(^|\n)\s*(?:#|\*|-|\d+\.|>|\|)/.test(rawCasual)) {
+              var casualParts = rawCasual.split(/\n{2,}/).map(function(s) { return s.trim(); }).filter(Boolean);
+              if (casualParts.length >= 2 && casualParts.length <= 3 && casualParts.every(function(s) { return s.length >= 2 && s.length <= 120; })) {
+                node.dataset.fullCopyText = rawCasual;
+                assistantBubble.innerHTML = renderMarkdown(casualParts[0]);
+                var cascadeAnchor = footer && footer.parentNode === node ? footer : null;
+                var reducedCascade = isMotionReducedNow();
+                var insertCascadeBubble = function(partText) {
+                  if (!node || node.isConnected === false) return;
+                  var extraBubble = el('div', { class: 'ai-msg-bubble ai-msg-bubble--cascade ai-dm-bubble-pop' });
+                  extraBubble.dataset.dmPopped = '1';
+                  extraBubble.innerHTML = renderMarkdown(partText);
+                  extraBubble.addEventListener('animationend', function onCascEnd(ev) {
+                    if (ev && ev.target !== extraBubble) return;
+                    extraBubble.classList.remove('ai-dm-bubble-pop');
+                    extraBubble.removeEventListener('animationend', onCascEnd);
+                  });
+                  if (cascadeAnchor && cascadeAnchor.parentNode === node) node.insertBefore(extraBubble, cascadeAnchor);
+                  else node.appendChild(extraBubble);
+                  setupBubbleCopy(extraBubble, messagesEl);
+                  if (window.XTJHaptics) window.XTJHaptics.play('selection');
+                  if (S.autoScrollPinned && !_aiUserPinnedUp) scrollToBottom(messagesEl, false);
+                };
+                for (var cpIdx = 1; cpIdx < casualParts.length; cpIdx++) {
+                  (function(partText, delayMs) {
+                    if (reducedCascade) insertCascadeBubble(partText);
+                    else setTimeout(function() { insertCascadeBubble(partText); }, delayMs);
+                  })(casualParts[cpIdx], cpIdx * 220);
+                }
+              }
+            }
+          } catch (eCascade) {}
         }
       }
 
@@ -13144,6 +13467,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           S.streamCleanup = null;
         }
       }
+      turnCleanupFn = cleanupRenderers;
       S.streamCleanup = cleanupRenderers;
 
       function ensureAssistantReady() {
@@ -13289,10 +13613,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
       function scheduleAnswerPromote(evtReceivedAt, delayMs) {
         if (_sendThinkingMode === 'off' || answerCommitted || answerPromoteTimer) return;
-        var scheduledReq = reqId;
         answerPromoteTimer = setTimeout(function() {
           answerPromoteTimer = null;
-          if (scheduledReq !== S._currentReqId || !customModelIdentityCurrent(sendIdentity)) return;
+          if (!isTurnOwned()) return;
           promoteRunningAnswer(evtReceivedAt);
         }, delayMs || 280);
       }
@@ -13638,7 +13961,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }, 5000);
 
       while (true) {
-        if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || controller.signal.aborted) {
+        if (!isTurnOwned() || controller.signal.aborted) {
           aborted = true;
           cancelAiStreamReader(reader);
           break;
@@ -13648,19 +13971,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         try { readResult = await reader.read(); } catch (e) { throw e; }
         if (readResult.done) {
           if (!S.active) { aborted = true; cancelAiStreamReader(reader); break; }
-          // ★ 修复（M55）：EOF 时 flush 解码器残留与半行缓冲，避免最后事件（done/error）
-          // 非换行结尾时被静默丢弃（同文件 DT/Tavily 读取器均有 EOF flush）。
           buffer += decoder.decode();
-          // ★ 2026-09-26（审计 AI 前端 P2-1）：补上真正的"半行派发"。原实现只 flush 了
-          //   解码器，若最后一行没有换行结尾，split('\n') 后它会留在 buffer 里被丢弃 →
-          //   前端收不到最后一条 done/error（表现为"回复完整却提示未保存/连接中断"）。
-          //   这里补一个换行符，让它进入下面的行处理循环；buffer 已被消费为空。
           if (buffer && buffer.charAt(buffer.length - 1) !== '\n') buffer += '\n';
           _eofReached = true;
         }
         if (!readResult.done && !S.active) {
-          // ★ 修复 M10：break 前必须置 aborted，否则下方 `(S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || aborted`
-          // 判定可能走"完成处理"分支保留半成品节点（回答闪现后消失）。
           aborted = true;
           reader.cancel().catch(function(){});
           break;
@@ -13669,39 +13984,28 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         buffer += decoder.decode(readResult.value, { stream: true });
         var lines = buffer.split('\n');
         buffer = lines.pop() || '';
-        // ★ 2026-09-13 修复（P-12）：第三处缓冲同样补上限（前两处已加）。
-        //   单行 512KB 上限只拦"已闭合的行"，残留在 buffer 的尾部才是无界增长点。
         if (buffer.length > 4 * 1024 * 1024) {
           console.warn('[AI] SSE buffer overflow, aborting stream, length=' + buffer.length);
-          // ★ A-H3 修复：记下截断，收尾保留已收到的内容并提示，不静默删整条。
           sseTruncated = true;
           aborted = true;
           reader.cancel().catch(function(){});
           break;
         }
-        // ★ A-H1 修复：原始 chunk 到达不再刷新看门狗——chunk 里可能只有
-        //   心跳/注释行，上游卡住时心跳仍会持续到达。
         
         for (var li = 0; li < lines.length; li++) {
           var line = lines[li].trim();
           if (!line || !line.startsWith('data: ')) continue;
           
-          // ★ 修复：标准 [DONE] 结尾识别（此前被 JSON.parse 静默吞掉，收尾误判）
           if (line === 'data: [DONE]' || line === 'done') { doneReceived = true; break; }
           var eventStr = line.slice(6);
-          // ★ 修复：单行事件大小上限（深页循环有 512KB 上限，主循环此前没有）
-          // ★ A-H3：超大单行事件丢弃时记下截断，done 收尾时提示用户内容被截断。
           if (eventStr.length > 2 * 1024 * 1024) { console.warn('[AI] oversized SSE line dropped, length=' + eventStr.length); sseTruncated = true; continue; }
           var evtReceivedAt = typeof window !== 'undefined' && window.performance && performance.now ? performance.now() : Date.now();
           var evt;
           try { evt = JSON.parse(eventStr); } catch (e) { continue; }
           if (!evt) continue;
-          // ★ A-H1 修复：只有有意义的事件（content/reasoning/meta 等）才刷新
-          //   看门狗；心跳事件不算——否则服务端每 2.5s 的心跳会让看门狗永不触发。
           if (evt.type !== 'heartbeat') { _lastDataTime = Date.now(); _receivedAny = true; }
           
-          // 检查是否被新请求取代
-          if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity))) { aborted = true; break; }
+          if (!isTurnOwned()) { aborted = true; break; }
           
           if (evt.type === 'meta') {
             streamConvId = evt.conversation_id;
@@ -14820,18 +15124,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             }
             if(evt.content && S._newContentPrompt)S._newContentPrompt();
             hideAssistantTyping();
-            S.paused = false;
-            // ★★ 2026-09-29（审计 M11「done 先取消渲染器致气泡清空，长回复收尾闪一下」）：
-            //   现象：一条长回复写到最后时，气泡内容瞬间消失再整段重绘（"闪一下"），
-            //   低端机更明显，偶发整段空白停留。
-            //   根因：这里原先**先** resetActiveRenderersByChannel('chat')，
-            //   渲染器的 cancel() 在 !finished 时会执行 targetEl.innerHTML = ''，
-            //   随后 finishAiMessage 只能走 assistantBubble.innerHTML = renderMarkdown(...)
-            //   的兜底重绘 —— 中间存在一帧空气泡。
-            //   修法：把渲染器清理**挪到 finishAiMessage 之后**；finish() 已把最终内容
-            //   写进气泡并置 finished=true，此后的 cancel() 不会再清空 DOM。
-            if (S.pauseBtnEl) { S.pauseBtnEl.style.display = 'none'; S.pauseBtnEl.textContent = '停止'; }
-            if (_isTouchMobile) { try { input.blur(); } catch (e) {} }
+            // ★ 2026-12-06：不再在 done 处强制 blur 手机键盘，也不提前隐藏停止键（由 resetSendingIfCurrent 按活跃轮次统一收口）。
             if (thinkingTimer) {
               finalThinkingElapsedMs = thinkingTimer.stop();
             }
@@ -14937,11 +15230,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                   }
                 }
               }
-              if (S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) {
-                // Superseded while draining: release this request's controller and
-                // reader even though another turn owns the UI now.
+              if (!isTurnOwned()) {
                 if (sharedCtrl) {
-                  try { window.XtjAiCore.RequestController.unregisterInFlight('cat_ai', sharedCtrl); } catch (eUnregStale) {}
+                  try { window.XtjAiCore.RequestController.unregisterInFlight(sharedCtrlKey, sharedCtrl); } catch (eUnregStale) {}
                   try { sharedCtrl.dispose(); } catch (eDisposeStale) {}
                 }
                 try { cancelAiStreamReader(reader); } catch (eReaderStale) {}
@@ -14949,13 +15240,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                 return;
               }
               if (assistantNode.isConnected === false) {
-                // ★ 修复（P1 发送锁永久卡死）：气泡被移除（切换/清空/重建会话）时，
-                //   原实现直接 return，跳过了 S.sending=false、unregisterInFlight、
-                //   resetSendingIfCurrent() 等收尾 —— 之后所有发送都被
-                //   `if (S.sending) return` 拦住，只能刷新页面。
-                //   这里补齐与正常收尾一致的并发控制器注销，再释放本轮锁。
                 if (sharedCtrl) {
-                  try { window.XtjAiCore.RequestController.unregisterInFlight('cat_ai', sharedCtrl); } catch (eUnreg) {}
+                  try { window.XtjAiCore.RequestController.unregisterInFlight(sharedCtrlKey, sharedCtrl); } catch (eUnreg) {}
                   try { sharedCtrl.dispose(); } catch (eDispose) {}
                 }
                 try { cancelAiStreamReader(reader); } catch (eDetached) {}
@@ -14975,18 +15261,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               }
             }
             setHeaderLiveStatus('');
-            S.sending = false;
+            // ★ 2026-12-06：按轮次独立释放渲染器与状态，不干扰其它并发回复中的轮次
+            cleanupRenderers();
+            resetSendingIfCurrent();
             if(S._updateContextCapacity)S._updateContextCapacity();
-            S.abortController = null;
-            // ★ 2026-09-29（审计 M11，接上方注释）：收尾渲染完成后再清理渲染器，
-            //   避免"先清空气泡再兜底重绘"造成的收尾闪烁。
-            resetActiveRenderersByChannel('chat');
-            // Attachments are single-use: remove the preview only after a
-            // successful terminal event; errors and aborts remain retryable.
             consumeAiAttachment(fileData);
             if(S.autoScrollPinned&&!_aiUserPinnedUp)scrollToBottom(messagesEl,true);
             
-            // 中断提示（保留）；未保存提示按用户要求移除，避免收尾瞬间闪现。
             if (streamInterrupted && aiContent) {
               var interrNote = el('div', { class: 'ai-interrupt-note ai-tail-reveal' }, '回复中断，内容可能不完整');
               if (assistantNode) {
@@ -14995,14 +15276,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               }
             }
             
-            // 显示清洗提示
             if (evt.filtered && aiContent) {
               var filteredNote = el('div', { class: 'ai-filtered-note ai-tail-reveal' }, '已自动清理动作描述');
               if (assistantNode) assistantNode.appendChild(filteredNote);
             }
             
-            // ★ 修复（"已搜完仍显示正在搜索中"）：无论 done 包里有没有搜索信息，
-            //   都在终态把残留的进行中状态条收敛掉，避免动画永久闪烁。
             try { settleSearchStatus(assistantNode); } catch (eSettle) {}
 
             doneReceived = true;
@@ -15014,6 +15292,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                 telemetry.finalize('done');
               }
             }
+            // ★ 2026-12-06（Muse 自主跟进）：本轮顺利结束且没有其它活跃并发轮次时，记录活动时间并安排一次温和的空闲检查
+            if (!streamInterrupted && aiContent.trim() && !hasActiveChatTurns()) {
+              recordConversationActivity(S.conversationId);
+              if (S.autonomousMode !== false && !sendSettings.study) {
+                scheduleAutonomousIdleCheck(45000);
+              }
+            }
             break;
           }
         }
@@ -15023,10 +15308,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       
       try { clearInterval(_idleCheckTimer); } catch (e) {}
       cancelAnswerPromote();
-      // Normal done/EOF path: release the reader/body instead of waiting for GC.
       try { if (reader && typeof reader.cancel === 'function') cancelAiStreamReader(reader); } catch (eReaderDone) {}
 
-      // H-25: 45s 无数据超时 — 清理节点、复位状态并提示，避免永久"处理中"
       if (timedOut) {
         hideAssistantTyping();
         stopNoteKind = 'timeout';
@@ -15044,11 +15327,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         return;
       }
 
-      if (((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity)) || aborted) && !_finalized && !turnSettled) {
-        // ★ A-H3 修复：SSE 溢出截断不是用户取消/被新请求取代——已收到的内容要
-        //   保留落定并提示“内容过长已截断”，而不是整条删掉无提示。只有本轮
-        //   仍是当前请求时才落定；已被取代时仍走旧的删节点路径。
-        if (sseTruncated && (S._currentReqId === reqId && customModelIdentityCurrent(sendIdentity)) && (aiContent || aiReasoning || (sealedContents && sealedContents.length) || (assistantNode && assistantNode.querySelector('.ai-thinking, .ai-content-segment')))) {
+      if ((!isTurnOwned() || aborted) && !_finalized && !turnSettled) {
+        if (sseTruncated && isTurnOwned() && (aiContent || aiReasoning || (sealedContents && sealedContents.length) || (assistantNode && assistantNode.querySelector('.ai-thinking, .ai-content-segment')))) {
           hideAssistantTyping();
           if (!_finalized) finishAiMessage(assistantNode, aiContent, aiReasoning, { interrupted: true });
           appendTruncatedNote(assistantNode);
@@ -15059,12 +15339,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           return;
         }
         if (sseTruncated) {
-          // 溢出时尚未收到任何内容：无内容可保留，但仍要明确提示而非静默消失。
           notify('回复内容过长，已截断，请换个更短的问法重试');
         }
-        // 被新请求取代，删除当前创建的任何节点
-        // ★ 修复：若 error 事件已 finishAiMessage（_finalized=true，部分回复已保留并写入
-        // S.messages），不得再删除节点，否则已渲染的回复会闪现后消失且服务端未保存。
         cleanupRenderers();
         if (assistantNode) try { assistantNode.remove(); } catch (e) {}
         hideAssistantTyping();
@@ -15072,43 +15348,30 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         return;
       }
       
-      // 完成处理
       hideAssistantTyping();
       
       if (evtHandled) {
-        // 已在 done/error 事件中完成渲染
       } else if (assistantNode && (aiContent || aiReasoning)) {
         finishAiMessage(assistantNode, aiContent, aiReasoning, null);
       } else if (doneReceived) {
-        // ★ 2026-09-22：此分支不经过 finishAiMessage，需显式收敛"整理中"占位，
-        //   否则流已结束但那个旋转环会一直转下去（用户报障的路径之一）。
         try { settleOrganizingStep(assistantNode); } catch (eOrgD) {}
         cleanupRenderers();
       } else if (terminalErrorSeen) {
-        // ★ 2026-09-17 修复：服务端已明确报错（error 事件已展示真实原因），
-        //   此处只做清理，**不得**再弹出"AI 连接中断"覆盖真实错误。
-        // ★ 2026-09-22：同样需要收敛工具/整理占位动画。
         try { if (assistantNode) clearAssistantTransientStatus(assistantNode); } catch (eOrgE) {}
         cleanupRenderers();
       } else if (!doneReceived && !turnSettled) {
         cleanupRenderers();
         preserveFailedTurn();
         restoreInputText();
-        // 流意外结束且未收到任何内容，且服务端**未**报错过：才是真的连接中断
-        // （多半是连接被代理/网络切断，而非 AI 拒绝回答）。
-        // 用户消息已回填输入框，可直接重发。
         notify('AI 连接中断或长时间未响应，请重试');
       }
-      // ★ A-H3：单行超限事件被丢弃、但流随后正常 done/EOF 收尾时，也要让
-      //   用户知道回复被截断过（aborted 溢出分支已在上方单独处理并 return）。
       if (sseTruncated && assistantNode && assistantNode.isConnected !== false) {
         appendTruncatedNote(assistantNode);
         notify('回复内容过长，已截断显示已收到的部分');
       }
     } catch (fetchErr) {
-      if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity))) { try { clearInterval(_idleCheckTimer); } catch (e) {} return; }
+      if (!isTurnOwned()) { try { clearInterval(_idleCheckTimer); } catch (e) {} return; }
       try { clearInterval(_idleCheckTimer); } catch (e) {}
-      // H-25: 超时中止触发的 AbortError 也走超时清理，避免被误判为"用户主动停止"
       if (timedOut) {
         hideAssistantTyping();
         if (aiContent || aiReasoning || (sealedContents && sealedContents.length) || (assistantNode && assistantNode.querySelector('.ai-thinking, .ai-content-segment'))) {
@@ -15126,24 +15389,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         resetSendingIfCurrent();
         return;
       }
-      // 网络错误或 abort（controller.abort('timeout') 在浏览器中可能抛字符串而非 DOMException）
       var isAbortLike = (fetchErr && fetchErr.name === 'AbortError') ||
         !!(controller && controller.signal && controller.signal.aborted) ||
         !!(sharedCtrl && sharedCtrl.signal && sharedCtrl.signal.aborted);
       if (fetchErr && !isAbortLike) {
         hideAssistantTyping();
-        // ★★★ 2026-09-15 修复（P1-6「回复已完整却显示 AI 生成中断」）：
-        //   症状（用户截图实证）：AI 把完整回复给完了，底下仍有一行小字
-        //   "连接中断，已保留部分回复" / "AI 连接中断，请稍后重试"。
-        //   根因：后端发完 `done` 事件后**立即关闭 SSE 连接**，此时前端
-        //   reader.read() 会因连接关闭抛出网络错误（非 AbortError），
-        //   于是走进本分支。但**本分支此前没有检查 `doneReceived`**，
-        //   不区分"流是否已正常收尾"，只要 aiContent 非空就无条件追加中断提示。
-        //   修复：只要已经收到 done 事件（doneReceived === true），说明本轮
-        //   响应已正常完成，此时任何后续读取异常都是"服务端正常关闭连接"的
-        //   副产物，必须静默忽略，不得渲染任何中断文案。
         if (doneReceived) {
-          // 已完成：静默收尾，不加任何中断提示（内容已完整推送给用户）。
           try { clearInterval(_idleCheckTimer); } catch (e) {}
           if (!_finalized && aiContent) {
             finishAiMessage(assistantNode, aiContent, aiReasoning, null);
@@ -15152,7 +15403,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           return;
         }
         if (aiContent) {
-          // 已有部分回复，保留并提示连接中断
           var connNote = el('div', { class: 'ai-error-note' }, '连接中断，已保留部分回复');
           try { assistantNode.appendChild(connNote); } catch (e) {}
           finishAiMessage(assistantNode, aiContent, aiReasoning, null);
@@ -15160,7 +15410,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         } else {
           preserveFailedTurn();
           restoreInputText();
-          // Phase 3: Use shared error classification
           var netErrMsg = '网络连接异常，请检查网络后重试';
           if (window.XtjAiCore && window.XtjAiCore.Errors && window.XtjAiCore.RequestController && window.XtjAiCore.RequestController.FEATURE_FLAG) {
             var netClassified = window.XtjAiCore.Errors.classify(fetchErr, { phase: 'stream_read', requestId: reqId });
@@ -15173,7 +15422,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           if (telemetry) { telemetry.finalize('error', { code: 'STREAM_INTERRUPTED', phase: 'stream_read', message: String(fetchErr && fetchErr.message || '') }); }
         }
       } else {
-        // AbortError: 用户主动停止，或 sharedCtrl 1800s 绝对超时
         var sharedTimedOut = !!(sharedCtrl && typeof sharedCtrl.getCancelReason === 'function' && sharedCtrl.getCancelReason() === 'timeout');
         var ctrlReason = (controller && controller._abortReason) || '';
         var timedOutAbs = sharedTimedOut || ctrlReason === 'timeout';
@@ -15181,9 +15429,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           sharedCtrl.cancel(timedOutAbs ? 'timeout' : 'user_cancelled');
           if (telemetry) { telemetry.finalize(timedOutAbs ? 'timeout' : 'cancelled', { code: timedOutAbs ? 'REQUEST_TIMEOUT' : 'REQUEST_CANCELLED', phase: 'stream_read', message: timedOutAbs ? '思考超时' : '用户取消' }); }
         }
-        // ★ 1800s 绝对超时与用户取消区分：给出明确提示，避免用户误以为
-        //   是自己点的停止。
-        // AI 未回复而重发导致重复扣费/重复请求。
         stopNoteKind = timedOutAbs ? 'timeout' : 'stopped';
         if (aiContent || aiReasoning || (sealedContents && sealedContents.length) || (assistantNode && assistantNode.querySelector('.ai-thinking, .ai-content-segment'))) {
           if (!_finalized) finishAiMessage(assistantNode, aiContent, aiReasoning, { interrupted: true });
@@ -15192,8 +15437,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         } else {
           hideAssistantTyping();
           preserveFailedTurn();
-          // ★ 与其他中止/失败分支保持一致：无内容中断时也要回填输入框原文与附件，
-          //   否则用户主动停止/超时后输入框内容丢失（preserveFailedTurn 只处理消息节点）。
           restoreInputText();
           if (timedOutAbs) notify('请求超时，可点击继续');
         }
@@ -15201,27 +15444,23 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     
     } finally {
-      // 若本轮已产生上游调用但未通过 SSE done/error 收到最新额度（例如用户中途停止、超时、断连或非流式兜底），
-      // 延迟 450ms 强制同步一次，让后端 recordAbortedStreamUsage 落库后的最新双窗口额度立刻反映到界面。
       if (!quotaAppliedInTurn && !sendCustomCfg && (doneReceived || aiContent || aiReasoning || aborted || timedOut)) {
         var _qDelay = doneReceived ? 0 : 450;
         setTimeout(function() { try { fetchAiQuota(true); } catch (_) {} }, _qDelay);
       }
-      // 无论正常收尾还是任意早退 return，都在此统一释放共享控制器，杜绝泄漏
       if (sharedCtrl) {
         if (sharedAbortHandler && typeof sharedCtrl.signal.removeEventListener === 'function') {
           try { sharedCtrl.signal.removeEventListener('abort', sharedAbortHandler); } catch (eRemoveShared) {}
         }
-        try { window.XtjAiCore.RequestController.unregisterInFlight('cat_ai', sharedCtrl); } catch (eUnregFinal) {}
+        try { window.XtjAiCore.RequestController.unregisterInFlight(sharedCtrlKey, sharedCtrl); } catch (eUnregFinal) {}
         try { sharedCtrl.dispose(); } catch (eDisposeFinal) {}
         sharedCtrl = null;
       }
     }
     resetSendingIfCurrent();
-    if ((S._currentReqId !== reqId || !customModelIdentityCurrent(sendIdentity))) return;
-    if (_isTouchMobile) { try { input.blur(); } catch (e) {} }
+    // ★ 2026-12-06：严禁在回复结束时调用 input.blur()，防止打断用户正在进行的打字输入！
     updateInputMetrics();
-    scrollToBottom(messagesEl, false);
+    if (S.autoScrollPinned && !_aiUserPinnedUp) scrollToBottom(messagesEl, false);
   }
 
   // 「正在加载聊天记录」占位：转圈指示 + 4 秒还没回来就换成明确的慢网提示，
@@ -17269,6 +17508,14 @@ function showChatMessages() {
                   '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>'
                 ) +
               '</button>' +
+              '<button type="button" class="ai-panel-row" id="aiAutonomousToggle" data-action="autonomous-mode" role="switch" aria-checked="' + (S.autonomousMode !== false ? 'true' : 'false') + '">' +
+                '<span class="ai-panel-row-icon ai-panel-row-icon--autonomous" aria-hidden="true"><svg class="ai-panel-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8-4.7-1.7 4.7-1.7L12 3z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg></span>' +
+                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">自主回复与跟踪</span></span>' +
+                rowEnd(
+                  '<span class="ai-panel-row-value ai-dm-sr-meta" id="aiAutonomousStatus">' + (S.autonomousMode !== false ? '开启' : '关闭') + '</span>',
+                  '<i class="ai-dm-sw' + (S.autonomousMode !== false ? ' on' : '') + '" id="aiAutonomousSwitch" aria-hidden="true"></i>'
+                ) +
+              '</button>' +
               '<button type="button" class="ai-panel-row ai-panel-row--pro" data-action="pro" id="aiProOpenBtn">' +
                 '<span class="ai-panel-row-icon ai-panel-row-icon--pro" aria-hidden="true">' + ICO.pro + '</span>' +
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title" id="aiProCardTitle">开通 Pro</span></span>' +
@@ -18913,8 +19160,9 @@ function showChatMessages() {
               opBtn.disabled = false;
               opBtn.textContent = '试跑';
               if (r && r.ok && r.data && r.data.ok) {
-                notify('已执行完成，简报已写回会话');
+                notify('已执行完成，简报已推送到会话');
                 loadTasks();
+                setTimeout(function() { syncLiveBackgroundMessages(true); }, 250);
               } else {
                 notify((r && r.data && r.data.error) || '执行失败，请稍后再试');
               }
@@ -18932,7 +19180,8 @@ function showChatMessages() {
           var payload = {
             prompt: prompt,
             title: (modal.querySelector('#aiAutoTitle').value || '').trim(),
-            schedule_kind: kind
+            schedule_kind: kind,
+            conversation_id: S.conversationId || undefined
           };
           if (kind === 'daily' || kind === 'weekly') {
             payload.daily_time = modal.querySelector('#aiAutoTime').value || '09:00';
@@ -18956,7 +19205,7 @@ function showChatMessages() {
             if (!modalOwner.current()) return;
             submit.disabled = false;
             if (r && r.ok && r.data && r.data.ok) {
-              notify('定时任务已创建');
+              notify('自动跟踪任务已创建，结果将推送到当前对话');
               form.hidden = true;
               modal.querySelector('#aiAutoPrompt').value = '';
               modal.querySelector('#aiAutoTitle').value = '';
@@ -19034,6 +19283,19 @@ function showChatMessages() {
         t.setAttribute('aria-pressed', S.workMode !== false ? 'true' : 'false');
         if (window.XTJHaptics) window.XTJHaptics.play('selection');
         notify(S.workMode !== false ? '已开启任务模式，复杂任务将自动拆解步骤' : '已关闭任务模式');
+        return;
+      }
+      if (action === 'autonomous-mode') {
+        S.autonomousMode = S.autonomousMode === false ? true : false;
+        try { scopedStorageSet('xtj_ai_autonomous', S.autonomousMode ? '1' : '0'); } catch (_) {}
+        var autoSw = panelShell.querySelector('#aiAutonomousSwitch');
+        if (autoSw) autoSw.classList.toggle('on', S.autonomousMode !== false);
+        var autoSt = panelShell.querySelector('#aiAutonomousStatus');
+        if (autoSt) autoSt.textContent = S.autonomousMode !== false ? '开启' : '关闭';
+        t.setAttribute('aria-checked', S.autonomousMode !== false ? 'true' : 'false');
+        if (!S.autonomousMode) cancelAutonomousTimers();
+        if (window.XTJHaptics) window.XTJHaptics.play('selection');
+        notify(S.autonomousMode !== false ? '已开启自主回复与自动跟踪，小猫会在合适时机主动跟进' : '已关闭自主回复与自动跟踪');
         return;
       }
       if (action === 'automation') {
@@ -19211,12 +19473,12 @@ function showChatMessages() {
     }
 
     function doSend() {
-      // The send handler replaces an active reply; duplicate/empty drafts are
-      // rejected before cancellation, so Enter remains safe while streaming.
-      if (_isTouchMobile) { try { input.blur(); } catch (e) {} }
+      // ★ 2026-12-06：不再强制 blur 手机键盘，也绝不打断正在进行的上一条回复，
+      //   用户发完一条可立刻继续打字发第二条，各发各的。
       var text = String(input.value || '').trim();
       var fileList = (_aiChatFiles && _aiChatFiles.length) ? _aiChatFiles.slice(0, 10) : [];
       if (!text && !fileList.length) return;
+      cancelAutonomousTimers();
       cleanupVoiceInput();
       if (voiceController) voiceController.stopSpeech();
       // ★ 多文件：附件已在 handleSendMessage 同步复制进请求体，
@@ -19280,7 +19542,7 @@ function showChatMessages() {
     }
     var capacityFeatures=assistantFeatures();if(capacityFeatures&&capacityFeatures.createCapacity)capacityWidget=capacityFeatures.createCapacity(capacity,{current:featureCurrent,configuredWindowTokens:contextWindowTokens,onWindowChange:function(value){try{localStorage.setItem('xtj_ai_context_window_'+S.selectedModel+'__'+aiStorageScopeName(),String(value));}catch(_){}updateCapacity();}});
     S._contextCapacity=capacityWidget;S._contextManaged=!!capacityWidget;S._contextWindowTokens=contextWindowTokens;S._contextMemoryResolver=contextMemory;
-    input.addEventListener('input',function(){updateCapacity();});S._updateContextCapacity=updateCapacity;updateCapacity();
+    input.addEventListener('input',function(){cancelAutonomousTimers();updateCapacity();});S._updateContextCapacity=updateCapacity;updateCapacity();
     // ★ D-M3：粘贴超长时给一次提示（不要静默截断无提示）。maxlength 会拦住
     //   超出部分但浏览器不提示；只在「粘贴前未满、粘贴后已满」的跨越时提示一次。
     input.addEventListener('paste', function() {
@@ -19750,6 +20012,7 @@ function showChatMessages() {
       setTimeout(function() {
         if (!document.body.classList.contains('xtj-research-open') && S.active && r.input === S.inputEl) { try { r.input.focus(); } catch (e) {} }
         updateInputMetrics();
+        scheduleAutonomousReturnCheck(2500);
       }, 80);
     });
   }
@@ -19928,6 +20191,13 @@ function showChatMessages() {
       try { clearInterval(S._configRefreshTimer); } catch (e) {}
       S._configRefreshTimer = null;
     }
+    if (S._liveSyncTimer) {
+      try { clearInterval(S._liveSyncTimer); } catch (e) {}
+      S._liveSyncTimer = null;
+    }
+    cancelAutonomousTimers();
+    S._autonomousBusy = false;
+    S._liveSyncInFlight = false;
     if (S.keyboardResetTimer) {
       try { clearTimeout(S.keyboardResetTimer); } catch (e4) {}
       S.keyboardResetTimer = null;
@@ -20097,6 +20367,8 @@ function showChatMessages() {
     getConversationId: function() { return S.conversationId; },
     openDeepThink: openDeepThinkPage,
     openSiteSearch: openSiteSearchPage,
+    triggerAutonomousCheck: function(trigger) { return runAutonomousCheck(trigger || 'idle'); },
+    syncBackgroundMessages: function() { return syncLiveBackgroundMessages(true); },
     openConversation: async function(conversationId, mode) {
       ensureAiAccountState();
       var identity = customModelIdentity();

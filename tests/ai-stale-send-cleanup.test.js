@@ -21,18 +21,19 @@ const fnEnd = src.indexOf('function buildHistoryLoadingState', fnIdx);
 assert.ok(fnEnd > fnIdx, '应能定位 handleSendMessage 结尾');
 const fnSrc = src.slice(fnIdx, fnEnd);
 
-test('A-M6: 有 abandonStaleSend helper，仅当前发送才清理孤儿节点', () => {
+test('A-M6: 有 abandonStaleSend helper，仅本轮仍在 activeTurns 时清理孤儿节点', () => {
   const hIdx = fnSrc.indexOf('function abandonStaleSend()');
   assert.ok(hIdx >= 0, '应有 abandonStaleSend helper');
   const body = fnSrc.slice(hIdx, hIdx + 1500);
-  assert.ok(body.includes('if (sendToken !== S.sendSeq || S._currentReqId !== reqId) return false;'),
-    '被新发送接管（令牌过期或 reqId 已变）时必须直接返回、不碰节点，避免误删已保留的部分回复');
+  assert.ok(body.includes('if (!S.activeTurns || !S.activeTurns.has(reqId)) return false;'),
+    '本轮已被停止/切换移除时必须直接返回、不碰节点，避免误删已保留的部分回复');
   assert.ok(body.includes('assistantNode.remove()'), '应移除孤儿 assistantNode');
   assert.ok(body.includes('removeThisUserMessage()'), '应按中断路径移除本轮用户消息');
   assert.ok(body.includes('restoreInputText()'), '应回填输入框草稿');
-  assert.ok(body.includes('S.sending = false'), '应直接复位 S.sending（不能走身份门控的 resetSendingIfCurrent）');
+  assert.ok(body.includes('S.activeTurns.delete(reqId)') && body.includes('S.sending = hasActiveChatTurns()'),
+    '应移除本轮并按剩余活跃轮次同步 S.sending（不能走身份门控的 resetSendingIfCurrent）');
   assert.ok(!body.includes('resetSendingIfCurrent()'),
-    'helper 内不应调 resetSendingIfCurrent：它要求身份仍有效，身份过期时 no-op，会留下 S.sending=true');
+    'helper 内不应调 resetSendingIfCurrent：身份过期时必须能直接清理本轮锁');
 });
 
 test('A-M6: helper 在 controller 已 abort（用户主动停止）时不动节点', () => {
@@ -41,11 +42,11 @@ test('A-M6: helper 在 controller 已 abort（用户主动停止）时不动节�
   assert.ok(body.includes('controller.signal.aborted'), '用户主动停止时中断路径已收尾，helper 应先排除 aborted 再清理');
 });
 
-test('A-M6: 额度/鉴权/getUserAuthPayload 三处令牌校验早退都走 abandonStaleSend', () => {
+test('A-M6: 额度/鉴权/getUserAuthPayload 三处身份校验早退都走 abandonStaleSend', () => {
   const quotaIdx = fnSrc.indexOf("if (sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity)) return;");
-  assert.ok(quotaIdx < 0, '额度 await 后的裸 return 应改为走 abandonStaleSend');
+  assert.ok(quotaIdx < 0, '额度 await 后不应有裸 return');
   const authIdx = fnSrc.indexOf("if (sendToken !== S.sendSeq || !customModelIdentityCurrent(sendIdentity) || S._currentReqId !== reqId) return;");
-  assert.ok(authIdx < 0, '鉴权 await 后的裸 return 应改为走 abandonStaleSend');
+  assert.ok(authIdx < 0, '鉴权 await 后不应有裸 return');
   const calls = (fnSrc.match(/abandonStaleSend\(\); return;/g) || []).length;
   assert.ok(calls >= 3, '三处早退都应调 abandonStaleSend() 再 return，实得 ' + calls + ' 处');
 });

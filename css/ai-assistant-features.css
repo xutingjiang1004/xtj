@@ -591,13 +591,18 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes aiDmReplyPop {
-  0% { opacity: 0; transform: translate3d(0, 10px, 0) scale(.91); }
-  68% { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.015); }
+  0% { opacity: 0; transform: translate3d(-4px, 10px, 0) scale(.90); }
+  62% { opacity: 1; transform: translate3d(0, -1.5px, 0) scale(1.018); }
   100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes aiDmUserPop {
-  0% { opacity: 0; transform: translate3d(0, 8px, 0) scale(.92); }
-  70% { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.01); }
+  0% { opacity: 0; transform: translate3d(4px, 9px, 0) scale(.91); }
+  64% { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.014); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes aiMuseModalPop {
+  0% { opacity: 0; transform: translate3d(0, 10px, 0) scale(.94); }
+  70% { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.008); }
   100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes aiDmPendingPulse {
@@ -613,21 +618,55 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 }
 #panelAiChat .ai-msg.user.entering .ai-msg-bubble {
   transform-origin: right bottom;
-  animation: aiDmUserPop 250ms cubic-bezier(.22, 1.15, .36, 1) both;
+  animation: aiDmUserPop 240ms cubic-bezier(.18, 1.18, .32, 1) both;
 }
 #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-bubble-pop {
   transform-origin: left bottom;
-  animation: aiDmReplyPop 280ms cubic-bezier(.22, 1.15, .36, 1) both;
+  animation: aiDmReplyPop 290ms cubic-bezier(.18, 1.18, .32, 1) both;
+}
+#panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-msg-bubble--cascade {
+  margin-top: 6px;
+  border-top-left-radius: 9px;
+}
+#panelAiChat .ai-msg.assistant .ai-msg-muse-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  background: rgba(46, 125, 96, .11);
+  color: #24684d;
+}
+html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-muse-badge {
+  background: rgba(156, 226, 193, .14);
+  color: #a9e5c6;
+}
+#panelAiChat .ai-msg.assistant .ai-msg-muse-badge.is-tracked {
+  background: rgba(59, 130, 246, .11);
+  color: #2563eb;
+}
+html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-muse-badge.is-tracked {
+  background: rgba(147, 197, 253, .14);
+  color: #93c5fd;
 }
 #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending:not(:empty) {
   transform-origin: left bottom;
   animation: aiDmReplyPop 240ms cubic-bezier(.22, 1.12, .36, 1) both, aiDmPendingPulse 1.4s ease-in-out 260ms infinite;
 }
-/* 「…」打字指示：关闭思考时气泡先显示三点省略号，答案齐了再整条弹出（文本仍保留供无障碍） */
+/* 「…」打字指示：Muse 波浪跳跃三点，答案齐了再丝滑弹出（文本仍保留供无障碍） */
 @keyframes aiDmTypingDots {
-  0%, 100% { box-shadow: -12px 0 0 0 var(--ai-dm-dot), 0 0 0 0 var(--ai-dm-dot-dim), 12px 0 0 0 var(--ai-dm-dot-dim); }
-  33% { box-shadow: -12px 0 0 0 var(--ai-dm-dot-dim), 0 0 0 0 var(--ai-dm-dot), 12px 0 0 0 var(--ai-dm-dot-dim); }
-  66% { box-shadow: -12px 0 0 0 var(--ai-dm-dot-dim), 0 0 0 0 var(--ai-dm-dot-dim), 12px 0 0 0 var(--ai-dm-dot); }
+  0%, 100% {
+    box-shadow: -12px -2.5px 0 .4px var(--ai-dm-dot), 0 0 0 0 var(--ai-dm-dot-dim), 12px 0 0 0 var(--ai-dm-dot-dim);
+  }
+  33% {
+    box-shadow: -12px 0 0 0 var(--ai-dm-dot-dim), 0 -2.5px 0 .4px var(--ai-dm-dot), 12px 0 0 0 var(--ai-dm-dot-dim);
+  }
+  66% {
+    box-shadow: -12px 0 0 0 var(--ai-dm-dot-dim), 0 0 0 0 var(--ai-dm-dot-dim), 12px -2.5px 0 .4px var(--ai-dm-dot);
+  }
 }
 #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending.ai-dm-typing:not(:empty) {
   --ai-dm-dot: rgba(46, 125, 96, .92);
@@ -642,7 +681,7 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   font-size: 0 !important;
   line-height: 0 !important;
   overflow: hidden;
-  animation: aiDmReplyPop 240ms cubic-bezier(.22, 1.12, .36, 1) both;
+  animation: aiDmReplyPop 240ms cubic-bezier(.18, 1.18, .32, 1) both;
 }
 #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending.ai-dm-typing:not(:empty)::after {
   content: "";
@@ -654,8 +693,8 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   margin: -3px 0 0 -3px;
   border-radius: 50%;
   background: var(--ai-dm-dot-dim);
-  box-shadow: -12px 0 0 0 var(--ai-dm-dot), 0 0 0 0 var(--ai-dm-dot-dim), 12px 0 0 0 var(--ai-dm-dot-dim);
-  animation: aiDmTypingDots 1.1s ease-in-out infinite;
+  box-shadow: -12px -2.5px 0 .4px var(--ai-dm-dot), 0 0 0 0 var(--ai-dm-dot-dim), 12px 0 0 0 var(--ai-dm-dot-dim);
+  animation: aiDmTypingDots 1.05s cubic-bezier(.4, 0, .2, 1) infinite;
 }
 html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending.ai-dm-typing:not(:empty) {
   --ai-dm-dot: rgba(156, 226, 193, .95);
@@ -849,17 +888,16 @@ html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-p
   opacity: 1;
   transform: scale(1);
   pointer-events: auto;
-  z-index: 6 !important;
+  /* ★ 2026-12-06（用户要求：回复进行中可继续发送第二条且不打断第一条）：
+     有输入内容时发送键抬至停止键之上（z-index:8 > 7），1 点即发出新消息；
+     输入框清空后自动回到停止键（z-index:7），随时可一键停止所有进行中的回复。 */
+  z-index: 8 !important;
 }
 #panelAiChat .ai-dm-act-slot > #aiChatPauseBtn {
   background: var(--dm-ink) !important;
   color: var(--dm-bg) !important;
   font-size: 0 !important;
   line-height: 0 !important;
-  /* ★ 2026-12-05 修复「流式生成中输入框有草稿时点不到停止」：
-     三个按钮同槽（position:absolute; inset:0），.has-input 时发送键是 z-index:6，
-     原先停止键只有 5 → 被发送键盖住。生成中应优先保证「停止」可点；
-     停止键空闲时由 JS 内联 display:none（见下方 [style*="display: none"] 规则），不参与层叠。 */
   z-index: 7 !important;
 }
 #panelAiChat .ai-dm-act-slot > #aiChatPauseBtn::before {
@@ -1678,6 +1716,15 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-quota-card.ai-dm-quot
   }
 }
 
+/* ★ 2026-12-06：Muse 风格轻弹动效（回复操作弹层、选项弹窗、自动化面板），仅 transform/opacity 合成 */
+.ai-copy-menu .ai-reply-menu-panel,
+#aiAutomationModal .ai-auto-box {
+  animation: aiMuseModalPop 230ms cubic-bezier(.18, 1.16, .32, 1) both;
+}
+.ai-select-pop.is-open {
+  animation: aiMuseModalPop 210ms cubic-bezier(.18, 1.16, .32, 1) both;
+}
+
 /* Reduced motion & site motion-off compliance */
 @media (prefers-reduced-motion: reduce) {
   #panelAiChat .ai-dm-mascot,
@@ -1687,7 +1734,10 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-quota-card.ai-dm-quot
   #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pending,
   #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-typing::after,
   #panelAiChat .ai-dm-name.is-live-status,
-  #panelAiChat .ai-task-step.is-in_progress .ai-task-step-dot {
+  #panelAiChat .ai-task-step.is-in_progress .ai-task-step-dot,
+  .ai-copy-menu .ai-reply-menu-panel,
+  #aiAutomationModal .ai-auto-box,
+  .ai-select-pop.is-open {
     animation: none !important;
   }
   #panelAiChat #aiPlusPanelShell,
@@ -1717,7 +1767,13 @@ html.xtj-reduce-motion #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-pe
 html[data-xtj-motion="off"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-typing::after,
 html.xtj-reduce-motion #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-dm-typing::after,
 html[data-xtj-motion="off"] #panelAiChat .ai-dm-name.is-live-status,
-html.xtj-reduce-motion #panelAiChat .ai-dm-name.is-live-status {
+html.xtj-reduce-motion #panelAiChat .ai-dm-name.is-live-status,
+html[data-xtj-motion="off"] .ai-copy-menu .ai-reply-menu-panel,
+html.xtj-reduce-motion .ai-copy-menu .ai-reply-menu-panel,
+html[data-xtj-motion="off"] #aiAutomationModal .ai-auto-box,
+html.xtj-reduce-motion #aiAutomationModal .ai-auto-box,
+html[data-xtj-motion="off"] .ai-select-pop.is-open,
+html.xtj-reduce-motion .ai-select-pop.is-open {
   animation: none !important;
 }
 html[data-xtj-motion="off"] #panelAiChat #aiPlusPanelShell,
