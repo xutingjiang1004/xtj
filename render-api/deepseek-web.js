@@ -131,8 +131,11 @@ async function request(kind, body, options = {}) {
       const code = controller.signal.aborted ? 'DEEPSEEK_WEB_ABORTED' : httpStatus && !accepted ? 'DEEPSEEK_WEB_HTTP_' + httpStatus : received ? 'DEEPSEEK_WEB_INVALID_RESPONSE' : 'DEEPSEEK_WEB_NETWORK';
       if (sent && !recorded) record(kind, accepted || !received || controller.signal.aborted ? 'unknown' : 'failed', options, {code,http_status:httpStatus});
       if (options.signal?.aborted) throw abortError();
-      // ★ 2026-12-06：内部 12s 超时 / 网络错误 / 非法响应同样计入连续失败。
-      if (usingDefaultKey && !accepted) noteFailure(kind);
+      // ★ 2026-12-06：内部 12s 超时 / 网络错误同样计入连续失败。
+      //   必须排除「已收到 HTTP 状态码」的失败：那种失败在上面 !response.ok 分支已经计过一次，
+      //   这里再计一次会让单次 503 直接达到阈值触发冷却，把官方源整个跳过
+      //   （officialOnly 模式必须真的去调官方源，见 tests/deepseek-web-runtime.test.js）。
+      if (usingDefaultKey && !accepted && !httpStatus) noteFailure(kind);
       throw Object.assign(new Error('DeepSeek web request failed'),{code,http_status:httpStatus});
     } finally { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); }
   }, options.signal);

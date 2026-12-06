@@ -1440,18 +1440,31 @@
                 if (oe && oe.complete && oe.naturalWidth > 0) {
                     J._ppUrl = S.imageUrl;
                     J.src = originalDisplayUrl(S.imageUrl);
-                    if (J.offsetHeight, D) {
-                        var ne = J.getBoundingClientRect();
-                        if (ne && ne.width > 0) {
-                            var ie = D.left - ne.left, ae = D.top - ne.top, se = D.width / ne.width, te = D.height / ne.height, le = Math.min(se, te);
-                            J.style.transform = "translate(" + ie + "px, " + ae + "px) scale(" + le + ")", J.style.transformOrigin = "top left",
-                            J.style.borderRadius = 14 / le + "px", J.style.opacity = "1";
+                    // 2026-12-06 照片墙 P0-6：共享元素飞入统一到热修复的 WAAPI 单一管线。
+                    // 原来这里对 img 叠第二套 transform 过渡，和 wrap 上的 WAAPI 同帧开打：
+                    // img 的 transform 会和 wrap 的 transform 复合，起点被搞成两倍缩放（像被压扁的纸条）。
+                    // 热修复已装 → 只让 WAAPI 飞；未装（老路径）→ 保持原行为。
+                    if (window.__xtjPhotoPreviewHotfixInstalled) {
+                        J.style.transition = "none";
+                        J.style.transform = "";
+                        J.style.transformOrigin = "";
+                        J.style.borderRadius = "";
+                        J.style.opacity = "1";
+                        $ = setTimeout(re, 150);
+                    } else {
+                        if (J.offsetHeight, D) {
+                            var ne = J.getBoundingClientRect();
+                            if (ne && ne.width > 0) {
+                                var ie = D.left - ne.left, ae = D.top - ne.top, se = D.width / ne.width, te = D.height / ne.height, le = Math.min(se, te);
+                                J.style.transform = "translate(" + ie + "px, " + ae + "px) scale(" + le + ")", J.style.transformOrigin = "top left",
+                                J.style.borderRadius = 14 / le + "px", J.style.opacity = "1";
+                            }
                         }
+                        J.offsetHeight, D && J.getBoundingClientRect().width > 0 ? (_.style.transition = "opacity 0.15s cubic-bezier(0.16, 1, 0.3, 1)",
+                        J.style.transition = "transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-radius 0.2s cubic-bezier(0.16, 1, 0.3, 1)",
+                        J.style.transform = "translate(0, 0) scale(1)", J.style.borderRadius = "0px", $ = setTimeout(re, 220)) : (J.style.opacity = "1",
+                        $ = setTimeout(re, 150));
                     }
-                    J.offsetHeight, D && J.getBoundingClientRect().width > 0 ? (_.style.transition = "opacity 0.15s cubic-bezier(0.16, 1, 0.3, 1)",
-                    J.style.transition = "transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-radius 0.2s cubic-bezier(0.16, 1, 0.3, 1)",
-                    J.style.transform = "translate(0, 0) scale(1)", J.style.borderRadius = "0px", $ = setTimeout(re, 220)) : (J.style.opacity = "1",
-                    $ = setTimeout(re, 150));
                     // ★ 第二轮修复（预-1）：打开动画的收尾只靠 220ms 的 re() 定时器；时序一错
                     //   （定时器被清、切图打断）图片会冻在起始态（小图+大圆角椭圆）。
                     //   600ms 后再强制清一次 inline 起始态——此时动画早该结束，清掉只会

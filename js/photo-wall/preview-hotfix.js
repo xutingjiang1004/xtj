@@ -2039,38 +2039,65 @@
   function reducedMotion(){return document.documentElement.getAttribute('data-xtj-motion')==='off'||(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);}
   function cancelPreviewMotion(){
     motionEpoch++;motionAnimations.forEach(function(animation){animation.cancel();});motionAnimations=[];motionClosing=false;
+    if(typeof restoreMotionOrigin==='function')restoreMotionOrigin();
     var root=overlay();if(root){root.classList.remove('pp-transition-closing','pp-motion-active');root.style.opacity='';root.style.transition='';}
   }
   function originForCurrent(){
     var photo=activePhoto(),grid=document.getElementById('photoGrid'),root=overlay(),node=null;
-    if(photo&&grid){var cards=grid.querySelectorAll('.photo-wall-item');for(var k=0;k<cards.length;k++){if(String(cards[k].getAttribute('data-photo-id'))===String(photo.id)){node=cards[k].querySelector('img');break;}}}
+    // 2026-12-06 P0-6：两边都缺 id 时 String(undefined)===String(undefined) 会假命中第一张卡，
+    // 飞入起点跑到别的照片上。必须两边都有值才比对。
+    if(photo&&grid&&photo.id!=null){var cards=grid.querySelectorAll('.photo-wall-item');for(var k=0;k<cards.length;k++){var cid=cards[k].getAttribute('data-photo-id');if(cid!=null&&String(cid)===String(photo.id)){node=cards[k].querySelector('img');break;}}}
     if(photo&&photo.__xtjSource==='post'){
       var detail=document.getElementById('postDetailModal'),scope=detail&&detail.classList.contains('active')?detail:document.getElementById('feed');
       var candidates=scope?scope.querySelectorAll('img[data-post-id][data-post-media-index]'):[];
-      for(var j=0;j<candidates.length;j++){if(String(candidates[j].getAttribute('data-post-id'))===String(photo.__xtjPostId)&&Number(candidates[j].getAttribute('data-post-media-index'))===photo.__xtjMediaIndex){node=candidates[j];break;}}
+      for(var j=0;j<candidates.length;j++){var pid=candidates[j].getAttribute('data-post-id');if(pid!=null&&photo.__xtjPostId!=null&&String(pid)===String(photo.__xtjPostId)&&Number(candidates[j].getAttribute('data-post-media-index'))===photo.__xtjMediaIndex){node=candidates[j];break;}}
     }
-    if(!node&&root&&root._openOriginImg&&photo&&String(photo.id)===String(root._motionOriginId))node=root._openOriginImg;
+    if(!node&&root&&root._openOriginImg&&photo&&photo.id!=null&&root._motionOriginId!=null&&String(photo.id)===String(root._motionOriginId))node=root._openOriginImg;
     if(!node||!node.isConnected)return null;
     var rect=node.getBoundingClientRect(),screen=overlay().getBoundingClientRect();
     if(!rect.width||!rect.height||rect.bottom<=screen.top||rect.top>=screen.bottom||rect.right<=screen.left||rect.left>=screen.right)return null;
     return {node:node,rect:rect};
   }
-  function motionTransform(origin){
-    var root=overlay(),img=previewImage(),screen=root.getBoundingClientRect();
+  // 2026-12-06 P0-6：共享元素几何。改用 Math.max + clip-path —— 让全屏图「铺满」缩略图方框、
+  // 再把溢出部分裁掉，飞出去是方框→全屏的舒展；原来 Math.min 是「整张图缩进方框里」，
+  // 横/竖图会像被压扁的纸条。任何测量拿不到（0/NaN）就退回原来的纯 transform 行为，绝不产出坏动画。
+  function motionFrame(origin){
+    var root=overlay(),img=previewImage(),wrap=wrapper(),screen=root.getBoundingClientRect();
     var width=img&&img.naturalWidth,height=img&&img.naturalHeight;
     if(!width&&origin){width=origin.node.naturalWidth;height=origin.node.naturalHeight;}
     var photo=activePhoto();width=width||(photo&&photo.width)||screen.width;height=height||(photo&&photo.height)||screen.height;
     var fit=Math.min(screen.width/width,screen.height/height),imageWidth=width*fit,imageHeight=height*fit;
-    var rect=origin.rect,scale=Math.min(rect.width/imageWidth,rect.height/imageHeight);
-    return 'translate('+(rect.left+rect.width/2-screen.left-screen.width/2)+'px,'+(rect.top+rect.height/2-screen.top-screen.height/2)+'px) scale('+scale+')';
+    var rect=origin.rect;
+    var tx=rect.left+rect.width/2-screen.left-screen.width/2,ty=rect.top+rect.height/2-screen.top-screen.height/2;
+    var minScale=Math.min(rect.width/imageWidth,rect.height/imageHeight);
+    var maxScale=Math.max(rect.width/imageWidth,rect.height/imageHeight);
+    var boxW=wrap?wrap.clientWidth:0,boxH=wrap?wrap.clientHeight:0;
+    var clip=null;
+    if(boxW>0&&boxH>0&&isFinite(maxScale)&&maxScale>0){
+      // clip-path 作用在变换前的局部坐标系：可见窗口 = 缩略图方框 / maxScale，居中裁切
+      var visW=rect.width/maxScale,visH=rect.height/maxScale;
+      var insetX=Math.max(0,(boxW-visW)/2),insetY=Math.max(0,(boxH-visH)/2);
+      if(isFinite(insetX)&&isFinite(insetY)){
+        clip='inset('+insetY+'px '+insetX+'px '+insetY+'px '+insetX+'px round '+(14/maxScale)+'px)';
+      }
+    }
+    var scale=clip?maxScale:minScale;
+    return {transform:'translate('+tx+'px,'+ty+'px) scale('+scale+')',clip:clip||'inset(0px)'};
   }
+  function motionTransform(origin){return motionFrame(origin).transform;}
+  // 飞行期间把原缩略图藏起来，否则背后会露出重影；任何收尾路径都要还原。
+  var motionHiddenOrigin=null;
+  function hideMotionOrigin(node){if(!node)return;if(motionHiddenOrigin&&motionHiddenOrigin!==node)motionHiddenOrigin.style.visibility='';motionHiddenOrigin=node;node.style.visibility='hidden';}
+  function restoreMotionOrigin(){if(motionHiddenOrigin){motionHiddenOrigin.style.visibility='';motionHiddenOrigin=null;}}
   function animatePreviewOpen(){
     var root=overlay(),wrap=wrapper();if(!root||!wrap||!wrap.animate||reducedMotion())return;
     root._motionOriginId=activePhoto()&&activePhoto().id;
-    var origin=originForCurrent(),from=origin?motionTransform(origin):'none';
+    var origin=originForCurrent(),frame=origin?motionFrame(origin):null;
     var token=motionEpoch;root.classList.add('pp-motion-active');
-    motionAnimations=[wrap.animate([{transform:from},{transform:'none'}],{duration:240,easing:'cubic-bezier(.22,1,.36,1)'}),root.animate([{opacity:0},{opacity:1}],{duration:180,easing:'ease-out'})];
-    Promise.all(motionAnimations.map(function(a){return a.finished;})).then(function(){if(token===motionEpoch){motionAnimations=[];root.classList.remove('pp-motion-active');}}).catch(function(){});
+    if(origin&&origin.node)hideMotionOrigin(origin.node);
+    var fromKey=frame?{transform:frame.transform,clipPath:frame.clip}:{transform:'none',clipPath:'inset(0px)'};
+    motionAnimations=[wrap.animate([fromKey,{transform:'none',clipPath:'inset(0px)'}],{duration:240,easing:'cubic-bezier(.22,1,.36,1)'}),root.animate([{opacity:0},{opacity:1}],{duration:180,easing:'ease-out'})];
+    Promise.all(motionAnimations.map(function(a){return a.finished;})).then(function(){if(token===motionEpoch){motionAnimations=[];root.classList.remove('pp-motion-active');restoreMotionOrigin();}}).catch(function(){if(token===motionEpoch)restoreMotionOrigin();});
   }
   function animatePreviewClose(){
     var root=overlay(),wrap=wrapper();if(!root||!root.classList.contains('active')||motionClosing)return;
@@ -2079,14 +2106,15 @@
       // Stop navigation before measuring the current photograph's return target.
       var track=slideTrack();if(track&&track._ppAnimationCleanup)track._ppAnimationCleanup();
       syncTrackTransform(0,false);
-      var origin=originForCurrent(),to=origin?motionTransform(origin):'scale(.98)';
+      var origin=originForCurrent(),toFrame=origin?motionFrame(origin):null;
+      var toKey=toFrame?{transform:toFrame.transform,clipPath:toFrame.clip}:{transform:'scale(.98)',clipPath:'inset(0px)'};
       var curImg=previewImage();
       var from=curImg?getComputedStyle(curImg).transform:'none';
       state.scale=1;state.tx=0;state.ty=0;state.rotation=0;applyImageTransform(false);
       var closeImg=previewImage();if(closeImg)syncPreviewImageFit(closeImg);
       if(reducedMotion()||!wrap||!wrap.animate){forceClosePhotoPreview();return;}
       root.classList.add('pp-transition-closing','pp-motion-active');var token=motionEpoch;
-      motionAnimations=[wrap.animate([{transform:from,opacity:1},{transform:to,opacity:.3}],{duration:240,easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'}),root.animate([{opacity:getComputedStyle(root).opacity},{opacity:0}],{duration:240,easing:'ease-in',fill:'forwards'})];
+      motionAnimations=[wrap.animate([{transform:from,opacity:1,clipPath:'inset(0px)'},{transform:toKey.transform,opacity:.3,clipPath:toKey.clip}],{duration:240,easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'}),root.animate([{opacity:getComputedStyle(root).opacity},{opacity:0}],{duration:240,easing:'ease-in',fill:'forwards'})];
       // S1(2026-11-06): animation.finished 在动画被取消、页面隐藏或进 bfcache 时会 reject，
       // 原来的空 catch 会让 overlay 永久停在 pp-transition-closing 半关闭态（全屏遮罩锁死页面）。
       // 注册一次 520ms 强制收尾兜底；forceClosePhotoPreview 内部会清掉这个定时器。

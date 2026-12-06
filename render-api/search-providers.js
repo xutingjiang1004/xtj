@@ -398,17 +398,21 @@ function bingHtmlLooksLikeCjkDecoy(query, items) {
   var q = String(query || '').toLowerCase();
   var cjkRuns = q.match(/[\u3400-\u9fff]{2,}/g) || [];
   if (!cjkRuns.length) return false;
-  // ★ 2026-12-06：不再绑死 baike.baidu.com / zhidao.baidu.com。
-  //   海外机房 IP 上 Bing 的中文假页内容与查询完全无关（实测「贵州专升本分数线」返回
-  //   台湾行事历 / 软件下载站 / GitHub 分支），只认百度域名会全部漏判。
-  //   改为通用判定：查询词的关键词片段在结果标题/摘要/网址里一个都没命中，即视为假页。
+  // ★ 2026-12-06 复查回退：曾试过「零关键词命中即判假页」的通用判定，实测会误杀合法结果
+  //   ——查询词被切成 2 字前后缀后，长查询（如「2026年贵州专升本最低投档控制分数线」）
+  //   的 token 只剩「年贵 / 线」，正常结果页几乎必然「零命中」，于是整页被当成假页，
+  //   白白把 6 个兜底源全打一遍（tests/search-supplement-runtime.test.js 明确要求
+  //   首源够数必须停链、一个多余请求都不许发）。判定保持保守的域名特征。
+  var hasDecoyHost = items.some(function(it) {
+    return /baike\.baidu\.com|zhidao\.baidu\.com/i.test(String(it && it.url || ''));
+  });
+  if (!hasDecoyHost) return false;
   var tokens = [];
   for (var i = 0; i < cjkRuns.length; i++) {
-    var run = cjkRuns[i].replace(/今天|现在|当前|实时|最新|新闻|价格|什么|怎么|如何|需要|请问|可以|吗/g, '');
+    var run = cjkRuns[i].replace(/今天|现在|当前|实时|最新|新闻|价格|什么|怎么|如何/g, '');
     if (run.length >= 2) {
       tokens.push(run.slice(0, 2));
       if (run.length >= 4) tokens.push(run.slice(run.length - 2));
-      if (run.length >= 3 && run.length <= 6) tokens.push(run);
     }
   }
   if (!tokens.length) return false;
