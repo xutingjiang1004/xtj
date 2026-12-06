@@ -63,12 +63,16 @@ html.xtj-photo-preview-ready #photoPreviewOverlay {
   --pp-dur-base: 220ms;
   --pp-dur-slow: 280ms;
   --pp-overlay-opacity: 1;
+  --pp-backdrop-alpha: 1;
   --pp-track-x: 0px;
   --pp-img-x: 0px;
   --pp-img-y: 0px;
   --pp-scale: 1;
   --pp-rotate: 0deg;
-  opacity: var(--pp-overlay-opacity);
+  /* 2026-12-06 照片墙 P0-5：下拉关闭时只让纯黑遮罩变透明，照片本体保持不透明
+     （原来 opacity 挂在根容器上，照片跟着一起变半透明）。关闭动画仍走根容器 opacity。 */
+  background: rgba(0, 0, 0, var(--pp-backdrop-alpha, 1)) !important;
+  opacity: 1;
   contain: layout style;
 }
 

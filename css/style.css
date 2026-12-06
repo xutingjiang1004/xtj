@@ -2770,6 +2770,10 @@
             background: linear-gradient(to bottom, rgba(12, 13, 18, 0.5), rgba(12, 13, 18, 0));
             border-bottom-color: rgba(255, 255, 255, 0.08);
         }
+        /* 2026-12-06 照片墙 P0-2：整屏滚动容器不再挂 blur(8px)（背后只有页面底色，模糊肉眼不可见但每帧重绘）；
+           面板内按钮（上传按钮/相册返回键）不再继承全局 blur(22px)；顶部 16px 渐变条也去掉模糊（保留高度，版面不变）。 */
+        .dock-panel#panelAi { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; --button-glass-blur: none; }
+        .dock-panel#panelAi::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
         .dock-panel::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
         .dock-panel::-webkit-scrollbar-track { display: none !important; }
         .dock-panel::-webkit-scrollbar-thumb { display: none !important; background: transparent !important; }
@@ -6155,16 +6159,18 @@
             background: rgba(255,255,255,.18);
             border: 1px solid rgba(255,255,255,.45);
             box-shadow: 0 24px 44px rgba(15, 23, 42, 0.12), 0 8px 20px rgba(15, 23, 42, 0.08);
-            backdrop-filter: blur(14px);
-            -webkit-backdrop-filter: blur(14px);
+            /* 2026-12-06 照片墙 P0-2：去掉 blur(14px) —— 卡片里图片 100% 铺满，背后的模糊肉眼完全看不到，
+               但每张卡片都多一个实时合成层（手机端一屏十几张）。 */
             transition: transform 0.4s cubic-bezier(0.16,1,0.3,1), box-shadow 0.4s cubic-bezier(0.16,1,0.3,1), filter 0.35s ease, opacity 0.35s ease;
         }
         .photo-wall-item.pw-stagger-enter {
             opacity: 0;
         }
+        /* 2026-12-06 照片墙 P0-7：去掉常驻的 transition 覆写 —— 它权重高于卡片自身的
+           transform/box-shadow 过渡，把 hover/press 动效永久锁死（render.js 写的 animation-delay
+           对 transition 也完全无效）。只保留 opacity: 1。 */
         .photo-wall-item.pw-stagger-done {
             opacity: 1;
-            transition: opacity 200ms cubic-bezier(0.16,1,0.3,1);
         }
         .photo-wall-item::before {
             content: "";
@@ -6187,6 +6193,8 @@
             border: 1px solid rgba(255, 255, 255, 0.18);
             opacity: 0.72;
         }
+        /* 2026-12-06 照片墙 P0-7：补上 transform 过渡，hover 放大 1.045 不再是 0ms 硬跳。 */
+        .photo-wall-item img { transition: transform .4s cubic-bezier(0.16,1,0.3,1); }
 
         .photo-wall-item img {
             width: 100%;
@@ -17222,6 +17230,19 @@ html[data-xtj-motion="off"] #panelChat .chat-typing-dots i { animation: none; }
   --pw-line: rgba(220, 240, 228, .16); --pw-accent: #8cd3aa;
 }
 #pwUploadSheet, #pwUploadProgressOverlay { background: rgba(10, 22, 16, .32); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+/* 2026-12-06 照片墙 P0-1：关闭态原来只靠 opacity:0 + pointer-events:none 隐藏，
+   全屏 blur(6px) 一直在背后白跑（内部 3 颗按钮还继承了全局 blur(22px)）。
+   关闭态直接 visibility:hidden + 关掉模糊；淡出动画用 visibility 延迟保留。 */
+#pwUploadSheet, #pwUploadProgressOverlay { --button-glass-blur: none; }
+#pwUploadSheet:not(.active), #pwUploadProgressOverlay:not(.active) {
+  visibility: hidden;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  transition: opacity 0.16s ease, visibility 0s linear 0.16s;
+}
+#pwUploadSheet.active, #pwUploadProgressOverlay.active {
+  visibility: visible;
+  transition: opacity 0.16s ease, visibility 0s linear 0s;
+}
 #pwUploadSheet { align-items: center; padding: max(20px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom)); }
 #pwUploadSheet .pw-upload-sheet-card, #pwUploadProgressOverlay .pw-upload-progress-container {
   background: var(--pw-surface); border: 1px solid var(--pw-line); border-radius: 20px;

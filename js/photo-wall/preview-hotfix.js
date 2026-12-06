@@ -392,7 +392,7 @@
       // 清除可能被旧路径或中断手势残留的内联 opacity/transition，确保完全由 --pp-overlay-opacity 控制
       root.style.opacity = '';
       root.style.transition = '';
-      setPreviewVars({ '--pp-overlay-opacity': 1 });
+      setPreviewVars({ '--pp-overlay-opacity': 1, '--pp-backdrop-alpha': 1 });
     }
     applyImageTransform(animate);
   }
@@ -611,14 +611,21 @@
 
     if (state.dragAxis === 'dismiss') {
       var root = overlay();
-      var opacity = Math.max(0.35, 1 - dy / viewportHeight());
-      var scale = Math.max(0.82, 1 - dy / 900);
+      // 2026-12-06 照片墙 P0-5：
+      // 1) 只让纯黑遮罩变透明（--pp-backdrop-alpha），照片本体保持不透明；
+      // 2) 上拖不再把照片放大超过 100%（原来缺 Math.min(1,…) 上限）；
+      // 3) 横向也跟手（二维跟随，原来锁死 X=0）；
+      // 4) 记录末次位移时间，用于松手时的速度甩出判定。
+      var backdropAlpha = Math.max(0.35, 1 - dy / viewportHeight());
+      var scale = Math.min(1, Math.max(0.82, 1 - dy / 900));
+      state.lastMoveY = point.y;
+      state.lastMoveAt = Date.now();
       if (root) {
         setGesturing(true);
         root.classList.remove('pp-animate-root', 'pp-animate-image');
         setPreviewVars({
-          '--pp-overlay-opacity': opacity,
-          '--pp-img-x': '0px',
+          '--pp-backdrop-alpha': backdropAlpha,
+          '--pp-img-x': Math.round(dx * 0.35) + 'px',
           '--pp-img-y': dy + 'px',
           '--pp-scale': scale,
           '--pp-rotate': state.rotation + 'deg'
@@ -675,12 +682,18 @@
     if (state.mode === 'swipe-dismiss') {
       if (state.dragAxis === 'dismiss') {
         state.suppressTapUntil = Date.now() + 350;
-        if (dy > 140 && dy > Math.abs(dx) * 1.15) {
+        // 2026-12-06 照片墙 P0-5：加速度阈值（轻甩即关），不再必须拖满 140px。
+        var _vy = state.lastMoveAt ? (point.y - state.lastMoveY) / Math.max(1, Date.now() - state.lastMoveAt) : 0;
+        var _flick = _vy > 0.55 && dy > 40;
+        if ((dy > 110 && dy > Math.abs(dx) * 1.15) || _flick) {
+          // 关闭动画已经接手当前下拉姿态；这里立刻 clearInteractionState() 会把位移/缩放/遮罩
+          // 透明度一把清零 → 关闭首帧照片跳回原位。改为等关闭动画播完再清。
           window.closePhotoPreview();
-        } else {
-          clearDismissVisual(true);
-          syncTrackTransform(0, true);
+          window.setTimeout(clearInteractionState, 280);
+          return;
         }
+        clearDismissVisual(true);
+        syncTrackTransform(0, true);
         clearInteractionState();
         return;
       }
@@ -1097,7 +1110,7 @@
       if (root.classList.contains('active') && !root.classList.contains('pp-transition-closing')) {
         root.style.opacity = '';
         root.style.transition = '';
-        setPreviewVars({ '--pp-overlay-opacity': 1 });
+        setPreviewVars({ '--pp-overlay-opacity': 1, '--pp-backdrop-alpha': 1 });
       }
     }
     if (!modal) return;
@@ -1626,13 +1639,18 @@
       if (commentsPanel && !commentsPanel.hidden && commentsPanel.contains(event.target)) return;
       if (!event.deltaY) return;
       event.preventDefault();
-      var step = event.deltaY < 0 ? 1.18 : (1 / 1.18);
+      // 2026-12-06 照片墙 P0-8：原来每次 wheel 固定乘 1.18，Mac 触控板轻推一毫米直接拉满 5 倍。
+      // 改成按 deltaY 连续指数缩放，跟手且可控。
+      var step = Math.exp(-event.deltaY * 0.0025);
       zoomAt(event.clientX, event.clientY, (state.scale || 1) * step, false);
     }, { passive: false });
 
     window.addEventListener('mouseup', function () {
       var r = overlay();
       if (!r || !r.classList.contains('active')) return;
+      // 2026-12-06 照片墙 P0-8：原来不判 state.mouseDown，点关闭/切换按钮都会触发一次
+      // 240ms 的重设动画。只在真的按下拖过时才收尾。
+      if (!state.mouseDown) return;
       state.mouseDown = false;
       if (state.mode === 'pan' && state.scale > 1.01) reboundScaleIfNeeded(true);
       clearInteractionState();
@@ -1848,7 +1866,9 @@
         loader.hidden=true;
       }
       img.addEventListener('load',sync); img.addEventListener('error',function(){clearTimeout(delayed);loader.hidden=true;});
-      new MutationObserver(sync).observe(img,{attributes:true,attributeFilter:['src','style']});
+      // 2026-12-06 照片墙 P0-4：去掉 style 监听 —— 双指缩放/平移/下拉每帧都在写 4 个 CSS 变量，
+      // 120Hz 手势期间每秒触发 120 次回调去操作一个已废弃的 loading 节点。只监听 src。
+      new MutationObserver(sync).observe(img,{attributes:true,attributeFilter:['src']});
       sync();
     });
   }

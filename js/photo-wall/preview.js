@@ -513,7 +513,11 @@
     }
     function D(e, t, forceReload) {
         if (e) {
-            if (e.id !== 'photoPreviewImage' && window.xtjMediaSaveData && window.xtjMediaSaveData()) t = null;
+            // 2026-12-06 照片墙 P0-3：原来把邻图槽直接置 null → 左右滑动时相邻图永远是纯黑空槽，
+            // 等 260ms 动画停了才「啪」地闪出来。改为绑定轻量预览图（?preview=1），绝不自动下原图。
+            if (e.id !== 'photoPreviewImage' && window.xtjMediaSaveData && window.xtjMediaSaveData() && t) {
+                t = window.xtjMediaPreviewUrl ? window.xtjMediaPreviewUrl(t) : t;
+            }
             if (!t) {
                 clearPreviewImageLoad(e, !0);
                 e.style.opacity = "0";
