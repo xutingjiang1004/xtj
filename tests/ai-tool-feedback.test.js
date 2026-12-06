@@ -37,7 +37,7 @@ test('both built-in transports and third-party protocol adapters use the same se
  assert.match(custom,/var customTools = aiToolsForWorkMode\(\)/);assert.doesNotMatch(custom,/CUSTOM_TOOL_NAMES/);
  assert.match(custom,/toolFeedback\(dRes/);assert.match(custom,/toolFeedback\(tRes/);assert.match(custom,/type: 'card', call_id:/);
  assert.match(custom,/runRequiredSearch\(\{ enabled: _webSearch/);
- const builtin=source.slice(source.indexOf("app.post('/api/agent/chat/stream'"));assert.match(builtin,/runRequiredSearch\(\{ enabled: webSearchEnabled/);assert.match(builtin,/apiBody.tools = aiToolsForWorkMode\(\)/);
+ const builtin=source.slice(source.indexOf("app.post('/api/agent/chat/stream'"));assert.match(builtin,/runRequiredSearch\(\{ enabled: forceInjectedSearch/);assert.match(builtin,/apiBody.tools = aiToolsForWorkMode\(\)/);
  assert.doesNotMatch(builtin,/validatedModel = DEEPSEEK_RESPONSES_MODEL;/);
 });
 

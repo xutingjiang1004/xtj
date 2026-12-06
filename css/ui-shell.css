@@ -3397,7 +3397,7 @@ html[data-theme="dark"] .xtj-prompt-dialog input, html[data-theme="dark"] .xtj-p
 .modal-overlay:not(.active) .xtj-loading-skeleton *::after { animation-play-state: paused !important; }
 
 /* ---- AI chat header: Dots + Muse Mint minimal floating header (left drawer, centered mascot + 小猫, right new chat) ---- */
-html body .ai-chat-header { display: flex !important; align-items: flex-start !important; justify-content: space-between !important; flex-wrap: nowrap !important; gap: 6px !important; padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 6px !important; min-height: 82px; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
+html body .ai-chat-header { display: flex !important; align-items: flex-start !important; justify-content: space-between !important; flex-wrap: nowrap !important; gap: 6px !important; padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 6px !important; min-height: 96px; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
 html body .ai-chat-header .ai-chat-back,
 html body .ai-chat-header .ai-chat-more-btn { display: none !important; }
 /* ★ 2026-12-05 修复「横屏手机 / 矮窗口退不出小猫 AI」：
@@ -3410,6 +3410,15 @@ html body .ai-chat-header .ai-chat-more-btn { display: none !important; }
 }
 html body .ai-chat-header .ai-chat-header-title { position: absolute !important; left: 50% !important; top: calc(env(safe-area-inset-top, 0px) + 8px) !important; transform: translateX(-50%) !important; display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; gap: 1px !important; flex: 0 0 auto !important; min-width: 0; overflow: visible !important; color: #1c2321; font-size: 13px; text-align: center; pointer-events: none; }
 html body .ai-chat-header .ai-chat-header-title b { display: block !important; font-size: 13px !important; font-weight: 600 !important; line-height: 1.25 !important; margin-top: 1px !important; color: #1c2321; }
+/* ★ 2026-12-06：头像下方的独立状态行（正在思考中 / 正在搜索中 / 工具调用中），标题始终是「小猫」。
+   预留 14px 高度，避免状态出现/消失时顶栏高度跳动。 */
+html body .ai-chat-header .ai-chat-header-title .ai-dm-status { display: block; min-height: 14px; max-width: 200px; font-size: 11px; line-height: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #5d6b66; }
+html body .ai-chat-header .ai-chat-header-title .ai-dm-status.is-live-status { color: var(--dm-acc, #2f9d73); font-weight: 600; animation: aiDmLiveStatusPulse 1.5s ease-in-out infinite; }
+html[data-theme="dark"] body .ai-chat-header .ai-chat-header-title .ai-dm-status { color: #9fb3ab; }
+html[data-theme="dark"] body .ai-chat-header .ai-chat-header-title .ai-dm-status.is-live-status { color: #4fd1a5; }
+@media (prefers-reduced-motion: reduce) { html body .ai-chat-header .ai-chat-header-title .ai-dm-status.is-live-status { animation: none !important; } }
+html[data-xtj-motion="off"] body .ai-chat-header .ai-chat-header-title .ai-dm-status.is-live-status,
+html.xtj-reduce-motion body .ai-chat-header .ai-chat-header-title .ai-dm-status.is-live-status { animation: none !important; }
 html body .ai-chat-header .ai-chat-header-cat { display: block !important; width: 58px !important; height: 54px !important; flex: 0 0 auto !important; border-radius: 0 !important; background: transparent !important; color: #1c2321 !important; }
 html body .ai-chat-header .ai-chat-header-cat svg { width: 58px !important; height: 54px !important; display: block; }
 html body .ai-chat-header .ai-chat-hist-btn,

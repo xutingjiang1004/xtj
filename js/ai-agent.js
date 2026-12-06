@@ -1961,6 +1961,146 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     return output.innerHTML;
   }
 
+  // ★ 2026-12-06：长按菜单「思考过程」——底部上滑面板，集中展示这条回复的思考原文、
+  //   搜索来源与工具调用；正文里不再显示这些细节（用户要求正文保持干净）。
+  var _processSheetState = null;
+
+  function closeProcessSheet() {
+    var st = _processSheetState;
+    if (!st) return;
+    _processSheetState = null;
+    try { if (st.abort) st.abort.abort(); } catch (_) {}
+    if (st.scrim && st.scrim.parentNode) st.scrim.parentNode.removeChild(st.scrim);
+    if (st.sheet && st.sheet.parentNode) st.sheet.parentNode.removeChild(st.sheet);
+  }
+
+  function openProcessSheet(host) {
+    closeProcessSheet();
+    if (!host) return;
+    var msg = host._msgRef || {};
+    var events = Array.isArray(msg.process_events) && msg.process_events.length ? msg.process_events : snapshotAiProcess(host);
+    var mount = document.getElementById('aiChatRoot') || document.getElementById('panelAiChat') || document.body;
+
+    var scrim = el('div', { class: 'ai-dm-scrim ai-process-scrim', 'aria-hidden': 'true' });
+    var sheet = el('div', { class: 'ai-process-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': '思考过程' });
+    sheet.innerHTML =
+      '<div class="ai-dm-sheet-head">' +
+        '<div class="ai-dm-grab" aria-hidden="true"></div>' +
+        '<div class="ai-menu-heading"><span>思考过程</span>' +
+          '<button type="button" class="ai-menu-close" data-action="close-process" aria-label="关闭思考过程">' +
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>' +
+          '</button>' +
+        '</div>' +
+      '</div>';
+    var body = el('div', { class: 'ai-plus-panel-content ai-process-sheet-body' });
+
+    function addSection(title) {
+      var wrap = el('section', { class: 'ai-process-sec' });
+      wrap.appendChild(el('h4', { class: 'ai-process-sec-title', text: title }));
+      body.appendChild(wrap);
+      return wrap;
+    }
+    function addEmpty(wrap, text) {
+      wrap.appendChild(el('p', { class: 'ai-process-empty', text: text }));
+    }
+
+    // 1) 思考过程：思考原文 + 过渡句（历史消息读 process_events，实时轮次用 DOM 快照兜底）
+    var thinkSec = addSection('思考过程');
+    var thinkTexts = [];
+    (events || []).forEach(function(ev) {
+      if (!ev) return;
+      if (ev.type === 'reasoning') {
+        var raw = cleanReasoningText(String(ev.text || ''));
+        if (raw) thinkTexts.push(raw);
+      } else if (ev.type === 'narration') {
+        var sentence = String(ev.text || '').trim();
+        if (sentence) thinkTexts.push(sentence);
+        var why = cleanReasoningText(String(ev.reasoning || ''));
+        if (why) thinkTexts.push(why);
+      }
+    });
+    if (!thinkTexts.length) {
+      var fallbackReasoning = cleanReasoningText(String(msg.reasoning || ''));
+      if (fallbackReasoning) thinkTexts.push(fallbackReasoning);
+    }
+    if (thinkTexts.length) {
+      thinkTexts.forEach(function(text) {
+        thinkSec.appendChild(el('div', { class: 'ai-process-think', text: text }));
+      });
+    } else {
+      addEmpty(thinkSec, '这条回复没有思考过程');
+    }
+
+    // 2) 搜索来源：落库的搜索结果 + 工具返回的条目 + 实时轮次累积的来源
+    var sourceSec = addSection('搜索来源');
+    var sources = [], seenSource = Object.create(null);
+    function pushSource(item) {
+      if (!item) return;
+      var url = String(item.url || '').trim();
+      if (!/^https?:\/\//i.test(url) || seenSource[url]) return;
+      seenSource[url] = 1;
+      sources.push({ title: String(item.title || url), url: url, snippet: String(item.snippet || '') });
+    }
+    (Array.isArray(msg.search_results) ? msg.search_results : []).forEach(pushSource);
+    (events || []).forEach(function(ev) {
+      if (!ev || ev.type !== 'tools' || !Array.isArray(ev.tools)) return;
+      ev.tools.forEach(function(tool) { (Array.isArray(tool && tool.items) ? tool.items : []).forEach(pushSource); });
+    });
+    if (Array.isArray(host._aiStreamSources)) host._aiStreamSources.forEach(pushSource);
+    Array.prototype.forEach.call(host.querySelectorAll('.ai-search-detail-item'), function(item) {
+      var link = item.querySelector('a'), snippet = item.querySelector('.ai-search-detail-snippet');
+      pushSource({ title: link ? link.textContent : '', url: link ? link.getAttribute('href') : '', snippet: snippet ? snippet.textContent : '' });
+    });
+    if (sources.length) {
+      var list = el('div', { class: 'ai-process-sources' });
+      sources.slice(0, 50).forEach(function(src) {
+        var link = el('a', { class: 'ai-process-source', href: src.url, target: '_blank', rel: 'noopener noreferrer' });
+        link.appendChild(el('span', { class: 'ai-process-source-title', text: src.title }));
+        var hostName = '';
+        try { hostName = new URL(src.url).hostname.replace(/^www\./, ''); } catch (_) {}
+        if (hostName) link.appendChild(el('span', { class: 'ai-process-source-host', text: hostName }));
+        if (src.snippet) link.appendChild(el('span', { class: 'ai-process-source-snippet', text: src.snippet }));
+        list.appendChild(link);
+      });
+      sourceSec.appendChild(list);
+    } else {
+      addEmpty(sourceSec, '这条回复没有联网搜索');
+    }
+
+    // 3) 工具调用：复用历史消息的工具时间轴渲染
+    var toolSec = addSection('工具调用');
+    var tools = [];
+    (events || []).forEach(function(ev) {
+      if (ev && ev.type === 'tools' && Array.isArray(ev.tools)) tools = tools.concat(ev.tools);
+    });
+    if (tools.length) mountHistoricalTools(toolSec, tools);
+    else addEmpty(toolSec, '这条回复没有调用工具');
+
+    sheet.appendChild(body);
+    mount.appendChild(scrim);
+    mount.appendChild(sheet);
+    scrim.classList.add('on');
+    sheet.classList.add('is-open');
+
+    var abort = new AbortController();
+    _processSheetState = { sheet: sheet, scrim: scrim, abort: abort };
+    scrim.addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeProcessSheet();
+    }, { signal: abort.signal });
+    sheet.addEventListener('click', function(ev) {
+      var closeBtn = ev.target && ev.target.closest ? ev.target.closest('[data-action="close-process"]') : null;
+      if (!closeBtn) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeProcessSheet();
+    }, { signal: abort.signal });
+    document.addEventListener('keydown', function(ev) {
+      if (ev.key === 'Escape') closeProcessSheet();
+    }, { signal: abort.signal });
+  }
+
   function setupBubbleCopy(bubbleEl, containerEl) {
     if (!bubbleEl || !bubbleEl.parentNode) return;
     var _longPressTimer = null;
@@ -1997,7 +2137,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         read: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4a2 2 0 0 0 2 2h2l5 4V4L8 8H6a2 2 0 0 0-2 2z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg>',
         bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-3.5L6 20V5a1 1 0 0 1 1-1z"/></svg>',
         share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M8 8l4-4 4 4"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>',
-        regen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2 5.3"/><path d="M20 5v6h-6"/></svg>'
+        regen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2 5.3"/><path d="M20 5v6h-6"/></svg>',
+        process: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.2a3 3 0 0 0-2.8 4.1A2.7 2.7 0 0 0 5.2 12c0 1.4.9 2.5 2.2 2.9-.1.4-.2.8-.2 1.2 0 1.8 1.3 3.2 3 3.4"/><path d="M14.5 5.2a3 3 0 0 1 2.8 4.1A2.7 2.7 0 0 1 18.8 12c0 1.4-.9 2.5-2.2 2.9.1.4.2.8.2 1.2 0 1.8-1.3 3.2-3 3.4"/><path d="M9.8 18.3h4.4"/><path d="M12 6.2v8.6"/></svg>'
       };
       function addAction(id, label, className, run) {
         var button = el('button', { type: 'button', class: 'ai-reply-menu-item' + (className ? ' ' + className : ''), 'data-ai-action': id });
@@ -2039,6 +2180,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }
         addAction('regen', '重新生成', 'ai-msg-act-regen', function() {
           triggerRegenerate(containerEl, host._msgRef);
+        });
+        // ★ 2026-12-06：思考过程（思考原文 / 搜索来源 / 工具调用），正文里不再显示这些细节。
+        addAction('process', '思考过程', 'ai-msg-act-process', function() {
+          openProcessSheet(host);
         });
       }
       if (!grid.childNodes.length) return;
@@ -2858,16 +3003,18 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   function applyHeaderLiveStatusText(text) {
     var clean = String(text || '').trim();
     S._headerLiveStatus = clean;
+    // ★ 2026-12-06：状态词不再顶替标题，改为写在头像下方的独立状态行（#aiChatHeaderStatus），
+    //   标题始终是「小猫 / 学习」。
     var nameEl = document.getElementById('aiChatHeaderName');
-    if (!nameEl) return;
-    if (clean) {
-      if (nameEl.textContent !== clean) nameEl.textContent = clean;
-      nameEl.classList.add('is-live-status');
-    } else {
+    if (nameEl) {
       var idleLabel = (typeof studyActive === 'function' && studyActive()) ? '学习' : AI_DISPLAY_NAME;
       if (nameEl.textContent !== idleLabel) nameEl.textContent = idleLabel;
-      nameEl.classList.remove('is-live-status');
     }
+    var statusEl = document.getElementById('aiChatHeaderStatus');
+    if (!statusEl) return;
+    if (statusEl.textContent !== clean) statusEl.textContent = clean;
+    if (clean) statusEl.classList.add('is-live-status');
+    else statusEl.classList.remove('is-live-status');
   }
 
   function recomputeHeaderLiveStatus() {
@@ -5305,22 +5452,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       footer.appendChild(el('span', { class: 'ai-msg-time', text: fmtTime(msg.created_at) }));
     }
     if (role === 'assistant') {
-      // ★ P1 关键修：搜索端
-      //   - 1 天内（search_expires_at > now）：完整显示"已联网搜索 · N 条结果 + 可展开结果列表"
-      //   - 1 天后：端保持显示，但标记结果已过期
-      //   - 永远显示端（用户原话：重新进对话才显示已联网搜索搜到多少条信息）
-      if (msg.search_count > 0) {
-        var nowMs = Date.now();
-        var expiresAt = typeof msg.search_expires_at === 'number' ? msg.search_expires_at : 0;
-        var isExpired = expiresAt > 0 && nowMs > expiresAt;
-        node.appendChild(buildSearchStatusBar({
-          count: msg.search_count,
-          query: isExpired ? '' : (msg.search_query || ''),
-          results: isExpired ? [] : (msg.search_results || []),
-          expired: isExpired
-        }));
-      }
-      // 搜索到此结束
+      // ★ 2026-12-06：正文下方不再显示「已联网搜索 · N 条 · 展开」与来源列表（用户要求正文保持干净）。
+      //   搜索条数/查询/来源仍随消息保存（msg.search_count / search_query / search_results /
+      //   search_expires_at），在长按菜单的「思考过程」里展示。
       if (msg.scheduled_task_id) {
         footer.appendChild(el('span', { class: 'ai-msg-muse-badge is-tracked', text: msg.scheduled_title ? ('自动跟踪 · ' + String(msg.scheduled_title).slice(0, 18)) : '自动跟踪' }));
       } else if (msg.autonomous === true) {
@@ -12354,26 +12488,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     function setHeaderLiveStatus(statusText) {
       setAiHeaderLiveStatus(statusText, reqId);
     }
+    // ★ 2026-12-06：头像下方的状态词统一成三档——正在思考中 / 正在搜索中 / 工具调用中。
+    //   工具名与细节仍在过程行与「思考过程」面板里看得到。
     function toolStatusLabelForHeader(toolName) {
       var n = String(toolName || '').toLowerCase();
-      if (/^(search_web|tavily_search|search_social|web_search)$/.test(n)) return '搜索中…';
-      if (/^(news_gdelt|rss_read)$/.test(n)) return '搜索新闻中…';
-      if (/^(read_web_page|wayback|web_extract|page_meta|extract_links)$/.test(n)) return '阅读网页中…';
-      if (/^(run_code|execute_code|python|run_python|run_js|code_exec)$/.test(n)) return '执行代码中…';
-      if (/weather/.test(n)) return '查询天气中…';
-      if (n === 'schedule_task') return '设置自动跟踪中…';
-      if (n === 'list_scheduled_tasks') return '查看跟踪任务中…';
-      if (n === 'cancel_scheduled_task') return '取消跟踪任务中…';
-      if (n === 'save_memory') return '记住这件事…';
-      if (/^(list_memories|delete_memory)$/.test(n)) return '回忆中…';
-      if (/^(calculate|convert_units|analyze_data)$/.test(n)) return '计算分析中…';
-      if (/^(get_stock_quote|get_exchange_rate|crypto_price)$/.test(n)) return '查询行情中…';
-      if (/^(get_current_time|holiday_info)$/.test(n)) return '查询时间中…';
-      if (/^(make_chart|render_artifact|image_process|generate_pdf|make_file)$/.test(n)) return '生成内容中…';
-      if (/^(search_papers|paper_by_doi|wiki_summary|wikidata_facts|dictionary|cite_format)$/.test(n)) return '查阅资料中…';
-      if (/^(search_document|read_document|read_document_section|read_zip)$/.test(n)) return '阅读文档中…';
-      if (/^(inspect_site_content|my_ai_quota|search_posts|search_photos|site_)/.test(n)) return '查询站内信息中…';
-      return '处理中…';
+      if (/^(search_web|tavily_search|search_social|web_search|news_gdelt|rss_read|read_web_page|wayback|web_extract|page_meta|extract_links)$/.test(n)) return '正在搜索中';
+      return '工具调用中';
     }
     // 第一拍触感（对标 ChatGPT）：用户发出消息瞬间轻震（iOS 直接点击已原生触发由 inDirectTapTurn 自动去重，回车/语音发送也能补齐）
     if (window.XTJHaptics) window.XTJHaptics.play('impact');
@@ -13428,20 +13548,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (S._pendingLocalMsgs.length > 40) S._pendingLocalMsgs = S._pendingLocalMsgs.slice(-40);
         
         if (node) {
-          // 如果有搜索结果，把已有的搜索条移入消息节点（而非单独在 container 里）
-          var liveSearchBar = null;
-          if (searchCount > 0) {
-            liveSearchBar = node.querySelector('.ai-search-status');
-          }
-          if (liveSearchBar) {
-            node.appendChild(liveSearchBar);
-          } else if (searchCount > 0) {
-            node.appendChild(buildSearchStatusBar({
-              count: searchCount,
-              query: searchQuery || '',
-              results: searchResults || []
-            }));
-          }
+          // ★ 2026-12-06：正文下方不再挂「已联网搜索 · N 条 · 展开」与来源列表（用户要求正文保持干净）。
+          //   流式期间插在气泡上方的搜索状态条原地保留；搜索条数/查询/来源随消息落库，
+          //   在长按菜单的「思考过程」里展示。
           // ★ 2026-11-14：收尾尾部节点轻淡入，避免按钮/时间「突然闪现」。
           var footer = el('div', { class: 'ai-msg-footer ai-tail-reveal' });
           if (aiMsg.created_at) footer.appendChild(el('span', { class: 'ai-msg-time', text: fmtTime(aiMsg.created_at) }));
@@ -14151,6 +14260,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               var maBar = buildSearchStatusBar({ statusText: maLabel, simple: true });
               if (maStatus && maStatus.parentNode) maStatus.parentNode.replaceChild(maBar, maStatus);
               else assistantNode.insertBefore(maBar, assistantBubble);
+              setHeaderLiveStatus('正在搜索中');
               // 把拆解词放进思考过程，不撑宽状态条
               try {
                 if (qs.length) {
@@ -14171,7 +14281,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
           // 思考后补充搜索：重置内容状态以接收新一轮 stream，保留已显示的思考过程
           if (evt.type === 'search_supplement') {
-            if (_sendThinkingMode === 'off') setHeaderLiveStatus('搜索中…');
+            setHeaderLiveStatus('正在搜索中');
             var searchNote = el('div', { class: 'ai-search-supplement', text: '正在联网补充信息...' });
             if (assistantNode) assistantNode.insertBefore(searchNote, assistantBubble);
             // 清空旧内容，让第二轮 stream 重新生成
@@ -14210,7 +14320,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             // DeepSeek 内置 web_search 状态（黑盒：结果不外吐，仅提示状态）
             var stBar = assistantNode.querySelector('.ai-search-status');
             var isCompleted = evt.status === 'completed';
-            if (_sendThinkingMode === 'off') setHeaderLiveStatus(isCompleted ? '输入中…' : '搜索中…');
+            setHeaderLiveStatus(isCompleted ? '输入中…' : '正在搜索中');
             // 修复(bug5)：completed 时不再把已有的状态条整条替换成 simple 空壳
             // （会丢掉 tool_result 阶段填入的来源数/结果数），而是就地收敛为终态保留信息。
             // 只有不存在状态条时才新建一个 simple 终态条。
@@ -14238,32 +14348,18 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           }
 
           if (evt.type === 'sources' && Array.isArray(evt.items) && evt.items.length) {
-            // ★ 2026-11-14（DeepSeek 原生联网）：官方 web 工具返回的引用来源。
-            //   同一轮可能分多次下发，这里按 URL 去重累积；最多展示 8 条，避免刷屏。
-            var srcWrap = assistantNode.querySelector('.ai-sources');
-            if (!srcWrap) {
-              srcWrap = el('div', { class: 'ai-sources' });
-              srcWrap.appendChild(el('div', { class: 'ai-sources-title', text: '来源' }));
-              srcWrap._seen = Object.create(null);
-              if (assistantBubble && assistantBubble.parentNode === assistantNode) assistantNode.insertBefore(srcWrap, assistantBubble.nextSibling);
-              else assistantNode.appendChild(srcWrap);
-            }
+            // ★ 2026-12-06（DeepSeek 原生联网）：官方 web 工具返回的引用来源不再插到正文下方，
+            //   正文保持干净；这里只按 URL 去重累积进结构化来源数组，收尾落进历史，
+            //   在长按菜单的「思考过程」里展示。上限 50 条，避免刷屏。
             evt.items.forEach(function(item) {
               var srcUrl = String((item && item.url) || '').trim();
-              if (!/^https?:\/\//i.test(srcUrl) || srcWrap._seen[srcUrl]) return;
-              if (srcWrap.querySelectorAll('.ai-source-item').length >= 8) return;
-              srcWrap._seen[srcUrl] = 1;
-              // 修复(bug5)：累积到结构化来源数组（与展示去重一致），收尾落进历史。
-              if (!streamSourceItems.some(function(s) { return String((s && s.url) || '') === srcUrl; })) {
-                streamSourceItems.push({ title: String((item && item.title) || srcUrl), url: srcUrl });
-              }
-              var host = '';
-              try { host = new URL(srcUrl).hostname.replace(/^www\./, ''); } catch (_) {}
-              var link = el('a', { class: 'ai-source-item', href: srcUrl, target: '_blank', rel: 'noopener noreferrer' });
-              link.appendChild(el('span', { class: 'ai-source-title', text: String((item && item.title) || srcUrl) }));
-              if (host) link.appendChild(el('span', { class: 'ai-source-host', text: host }));
-              srcWrap.appendChild(link);
+              if (!/^https?:\/\//i.test(srcUrl)) return;
+              if (streamSourceItems.length >= 50) return;
+              if (streamSourceItems.some(function(s) { return String((s && s.url) || '') === srcUrl; })) return;
+              streamSourceItems.push({ title: String((item && item.title) || srcUrl), url: srcUrl });
             });
+            // 实时轮次：把已累积的来源挂到消息节点上，供长按菜单的「思考过程」面板读取。
+            assistantNode._aiStreamSources = streamSourceItems;
             continue;
           }
 
@@ -14319,7 +14415,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             answerCommitted = false;
             unfoldRunningProcess();
             var toolList = evt.tools || [];
-            if (_sendThinkingMode === 'off' && toolList.length) {
+            if (toolList.length) {
               setHeaderLiveStatus(toolStatusLabelForHeader(toolList[0] && toolList[0].name));
             }
             streamToolCount += toolList.length;
@@ -14554,7 +14650,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             var pendingBar = ensureToolTimeline(false, evt);
             var pendingCallId = String(evt.call_id || evt.tool_call_id || '');
             var pendName = String(evt.tool_name || '');
-            if (_sendThinkingMode === 'off' && pendName) setHeaderLiveStatus(toolStatusLabelForHeader(pendName));
+            if (pendName) setHeaderLiveStatus(toolStatusLabelForHeader(pendName));
             // ★★★ 2026-09-28 修复（必现：同一批两个同名工具＝赤字）：
             //   原式 `pendingBar.querySelector('[data-tool-name="X"]')` 取的是
             //   **全时间线文档序第一条**同名条目，既不限定是否仍在运行、
@@ -14715,10 +14811,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                 updateToolRoundState(errRound2);
               }
             }
-            if (_sendThinkingMode === 'off') {
-              var _stillRunningErr = assistantNode.querySelectorAll('.ai-tool-step.is-running:not(.ai-tool-organizing)');
-              if (_stillRunningErr.length === 0) setHeaderLiveStatus('输入中…');
-            }
+            var _stillRunningErr = assistantNode.querySelectorAll('.ai-tool-step.is-running:not(.ai-tool-organizing)');
+            if (_stillRunningErr.length === 0) setHeaderLiveStatus('输入中…');
             // Do not settle sibling tools or the shared search indicator here; a
             // tool_error can precede successful results from other calls in the round.
             followToolProgress(messagesEl, _aiUserPinnedUp);
@@ -14968,10 +15062,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             //   **落在轮次容器之外** → 样式与轮次条目不一致，且收敛路径覆盖不到。
             //   现改为挂进统一活动区 body，与轮次同层级、共享同一套样式与折叠。
             toolProgressTick = 0;
-            if (_sendThinkingMode === 'off') {
-              var _stillRunningOff = assistantNode.querySelectorAll('.ai-tool-step.is-running:not(.ai-tool-organizing)');
-              if (_stillRunningOff.length === 0) setHeaderLiveStatus('输入中…');
-            }
+            var _stillRunningOff = assistantNode.querySelectorAll('.ai-tool-step.is-running:not(.ai-tool-organizing)');
+            if (_stillRunningOff.length === 0) setHeaderLiveStatus('输入中…');
             followToolProgress(messagesEl, _aiUserPinnedUp);
             continue;
           }
@@ -15055,12 +15147,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               waitingNode.dataset.phase = isViewingPhoto ? 'viewing_image' : 'waiting';
               setThinkingStatus(waitingNode, isViewingPhoto ? '正在查看照片…' : '正在思考中');
             }
+            // ★ 2026-12-06：头像下方状态行——等待模型时也写状态（两种思考模式都写）
+            setHeaderLiveStatus(isViewingPhoto ? '查看照片中…' : (_sendThinkingMode === 'off' ? '输入中…' : '正在思考中'));
             continue;
           }
           if (evt.type === 'reasoning_start' && !reasoningStarted) {
             reasoningStarted = true;
             // C 修复：用户关闭思考时，仅记录状态、不创建/渲染思考节点
             if (_sendThinkingMode === 'off') continue;
+            setHeaderLiveStatus('正在思考中');
             ensureReasoningNode();
             ensureThinkingTimer();
             continue;
@@ -17101,6 +17196,8 @@ function showChatMessages() {
       '</svg>';
     headerTitle.appendChild(headerCat);
     headerTitle.appendChild(el('b', { id: 'aiChatHeaderName', class: 'ai-dm-name', text: '小猫' }));
+    // ★ 2026-12-06：头像下方的独立状态行（正在思考中 / 正在搜索中 / 工具调用中）
+    headerTitle.appendChild(el('span', { id: 'aiChatHeaderStatus', class: 'ai-dm-status', 'aria-live': 'polite' }));
     header.appendChild(headerTitle);
 
 

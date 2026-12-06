@@ -9392,3 +9392,108 @@ html[data-xtj-motion="weak"] .ai-block-enter { animation: none; }
 }
 html[data-xtj-motion="off"] .ai-settled > :not(.ai-ink),
 html[data-xtj-motion="weak"] .ai-settled > :not(.ai-ink) { animation: none; }
+
+/* ★ 2026-12-06：长按菜单「思考过程」底部面板（思考原文 / 搜索来源 / 工具调用）。
+   正文保持干净，这些细节集中在这里；自带关闭按钮、点遮罩与 Esc 可关。 */
+#panelAiChat .ai-process-scrim { z-index: 100120; background: rgba(15, 23, 20, .28); }
+#panelAiChat .ai-process-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 100121;
+  display: flex;
+  flex-direction: column;
+  max-height: min(78dvh, 640px);
+  background: var(--dm-card, #ffffff);
+  color: var(--dm-ink, #1c2321);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -10px 40px rgba(18, 60, 45, .18);
+  padding-bottom: env(safe-area-inset-bottom);
+  transform: translateY(100%);
+  transition: transform .24s cubic-bezier(.22, .8, .28, 1);
+}
+#panelAiChat .ai-process-sheet.is-open { transform: translateY(0); }
+#panelAiChat .ai-process-sheet .ai-dm-sheet-head {
+  flex: 0 0 auto;
+  padding: 11px 14px 9px;
+  border-bottom: 1px solid var(--dm-line, #e7ebe9);
+}
+#panelAiChat .ai-process-sheet .ai-dm-grab {
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--dm-line, #e7ebe9);
+  margin: 0 auto 8px;
+}
+#panelAiChat .ai-process-sheet .ai-menu-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+  font-weight: 600;
+}
+#panelAiChat .ai-process-sheet .ai-menu-close {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--dm-ink, #1c2321) 6%, transparent);
+  color: var(--dm-mute, #8a9490);
+  display: grid;
+  place-items: center;
+}
+#panelAiChat .ai-process-sheet .ai-menu-close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+#panelAiChat .ai-process-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 12px 14px 16px;
+}
+.ai-process-sec { margin: 0 0 16px; }
+.ai-process-sec-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dm-mute, #8a9490);
+  letter-spacing: .04em;
+}
+.ai-process-empty { margin: 0; font-size: 13px; color: var(--dm-mute, #8a9490); }
+.ai-process-think {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dm-ink, #1c2321);
+}
+.ai-process-sources { display: flex; flex-direction: column; gap: 8px; }
+.ai-process-source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--dm-field, #f1f3f2);
+  color: inherit;
+  text-decoration: none;
+}
+.ai-process-source-title { font-size: 13px; font-weight: 600; line-height: 1.4; }
+.ai-process-source-host,
+.ai-process-source-snippet { font-size: 12px; line-height: 1.5; color: var(--dm-mute, #8a9490); }
+@media (prefers-reduced-motion: reduce) {
+  #panelAiChat .ai-process-sheet { transition: none; }
+}
+html[data-xtj-motion="off"] #panelAiChat .ai-process-sheet,
+html.xtj-reduce-motion #panelAiChat .ai-process-sheet { transition: none; }

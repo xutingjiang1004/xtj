@@ -43,18 +43,23 @@ test('主聊天路由：原生联网与 nativeWebActive 同源启用，并透传
   assert.match(server, /type: 'sources', items: sent\.slice\(0, 8\)/);
   // 原生通道生效时跳过本地强制预搜，否则结果已注入、模型不会去联网
   assert.match(server, /var nativeWebActive = useBuiltInSearch && req\.body && req\.body\.web_search === true && req\.body\.native_web !== false;/);
-  assert.match(server, /enabled: webSearchEnabled && !nativeWebActive/);
-  assert.match(server, /var shouldServerSearch = !nativeWebActive && !workModeEnabled/);
+  // ★ 2026-12-06：关闭思考时带搜索/时效意图也强制检索并注入模型输入；仅当前资料一律不搜
+  assert.match(server, /var forceInjectedSearch = !nativeWebActive && \(webSearchEnabled \|\| \(!useThinking && proactiveSearch\)\);/);
+  assert.match(server, /enabled: forceInjectedSearch/);
+  assert.match(server, /var shouldServerSearch = useThinking && networkMode !== 'off' && !nativeWebActive && !workModeEnabled/);
   assert.match(server, /var seenSources = Object\.create\(null\);/);
   // 引用按 URL 去重，避免同一来源重复刷屏
   assert.match(server, /if \(!\/\^https\?:\\\/\\\/\/i\.test\(u\) \|\| seenSources\[u\]\) return;/);
 });
 
-test('前端渲染引用来源，并按 URL 去重、最多 8 条', () => {
+test('前端不再把引用来源插到正文下方，只按 URL 去重累积进结构化来源数组（最多 50 条）', () => {
   assert.match(agent, /if \(evt\.type === 'sources' && Array\.isArray\(evt\.items\)/);
-  assert.match(agent, /class: 'ai-sources'/);
-  assert.match(agent, /srcWrap\._seen\[srcUrl\]/);
-  assert.match(agent, /querySelectorAll\('\.ai-source-item'\)\.length >= 8/);
+  assert.doesNotMatch(agent, /class: 'ai-sources'/);
+  assert.match(agent, /if \(streamSourceItems\.length >= 50\) return;/);
+  assert.match(agent, /streamSourceItems\.push\(\{ title: String\(\(item && item\.title\) \|\| srcUrl\), url: srcUrl \}\)/);
+  assert.match(agent, /assistantNode\._aiStreamSources = streamSourceItems;/);
+  // 来源改在长按菜单的「思考过程」面板里展示
+  assert.match(agent, /addAction\('process', '思考过程'/);
   assert.match(agent, /rel: 'noopener noreferrer'/);
 });
 
