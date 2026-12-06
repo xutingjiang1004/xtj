@@ -4104,6 +4104,7 @@ function generateExpandedQueries(userMessage, existingQueries, maxExtra) {
 // AI 配置缓存
 var aiConfigCache = null;
 var aiConfigFetchedAt = 0;
+var aiConfigInflight = null;
 
 // Web search providers: see ./search-providers.js (imported above)
 
@@ -22697,7 +22698,9 @@ function migrateConfig(config) {
 
 async function getAiConfig() {
   var now = Date.now();
-  if (aiConfigCache && (now - aiConfigFetchedAt) < 30000) return aiConfigCache;
+  if (aiConfigCache && (now - aiConfigFetchedAt) < 60000) return aiConfigCache;
+  if (aiConfigInflight) return aiConfigInflight;
+  aiConfigInflight = (async function() {
   try {
     var { data: row } = await supabase.from('posts')
       .select('id, content, media_url, created_at')
@@ -22735,6 +22738,8 @@ async function getAiConfig() {
   }
   aiConfigFetchedAt = now;
   return aiConfigCache;
+  })().finally(function() { aiConfigInflight = null; });
+  return aiConfigInflight;
 }
 
 
@@ -30308,6 +30313,7 @@ app.post('/admin/ai-agent/config', verifyToken, securityRateLimit(60000, 20, { f
     // 清理配置缓存
     aiConfigCache = null;
     aiConfigFetchedAt = 0;
+    aiConfigInflight = null;
 
     // 高危操作审计：管理员保存 AI 配置（复用既有 logAdminAudit 审计通道）
     try { await logAdminAudit('ai_config_update', req.adminName || 'admin', 'name:' + name + ' version:' + (payload.avatar_version || 0)); } catch (e) { console.warn('[ADMIN-AI] audit log failed:', e && e.message); }
@@ -30417,6 +30423,7 @@ async function handleAvatarUpload(req, res) {
     // 清除配置缓存，使新头像立即可见
     aiConfigCache = null;
     aiConfigFetchedAt = 0;
+    aiConfigInflight = null;
     
     return res.json({
       ok: true,

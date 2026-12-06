@@ -9817,6 +9817,7 @@ function renderProfileActivityList(kind) {
                 postToolFetch({ post_id: postId, action: 'translate' }).then(function(data) {
                     panel.textContent = data.translation || '暂时无法翻译该帖子。';
                     panel.classList.toggle('is-original-chinese', !!data.already_chinese);
+                    if (data && data.translation && window.XTJHaptics) window.XTJHaptics.play('success');
                 }).catch(function(error) {
                     if (error.code === 'identity_changed' || !panel.isConnected) return;
                     panel.textContent = '翻译暂时不可用。'; panel.classList.add('is-error');
@@ -12439,14 +12440,12 @@ function renderProfileActivityList(kind) {
             function handlePostActionClick(e) {
                 var postToolTrigger = e.target.closest('.post-tools-trigger');
                 if (postToolTrigger) {
-                    e.preventDefault();
                     if (window.XTJHaptics) window.XTJHaptics.play('selection');
                     openPostToolsMenu(postToolTrigger);
                     return;
                 }
                 var postToolAction = e.target.closest('[data-post-tool]');
                 if (postToolAction) {
-                    e.preventDefault();
                     if (window.XTJHaptics) window.XTJHaptics.play('selection');
                     var postTool = postToolAction.getAttribute('data-post-tool');
                     var postToolPostId = postToolAction.getAttribute('data-post-id');

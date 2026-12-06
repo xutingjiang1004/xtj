@@ -306,3 +306,148 @@ test('thinking-off mode shows typing dots, buffers answer until done, then pops 
   }
 });
 
+test('thinking-off mode drives top header live tool status, hides inline tool rows, fires 3-beat haptics, and orders + menu cleanly', { timeout: 45000 }, async () => {
+  const f = await aiPolishFixture({ theme: 'light', viewport: { width: 390, height: 844 } });
+  const p = f.page;
+  try {
+    // 1. Verify + menu reorganized groups, Pro last in secondary, Quota at bottom, and Flash/Pro before 7B
+    await p.locator('#aiPlusBtn').click();
+    await p.waitForSelector('#aiPlusPanelShell.open');
+    const menuCheck = await p.evaluate(() => {
+      const shell = document.getElementById('aiPlusPanelShell');
+      const primary = shell.querySelector('.ai-dm-group--primary');
+      const modelGrp = shell.querySelector('.ai-dm-group--model');
+      const secondary = shell.querySelector('.ai-dm-group--secondary');
+      const quota = shell.querySelector('#aiQuotaCard');
+      const modelRows = modelGrp ? Array.from(modelGrp.querySelectorAll(':scope > .ai-panel-row')).map(b => b.dataset.action || b.id) : [];
+      const hasNetBlockInModel = !!(modelGrp && modelGrp.querySelector('.ai-dm-network-block'));
+      const secRows = secondary ? Array.from(secondary.querySelectorAll(':scope > .ai-panel-row')) : [];
+      const lastSecId = secRows.length ? secRows[secRows.length - 1].id : '';
+      const quotaAfterSecondary = !!(secondary && quota && (secondary.compareDocumentPosition(quota) & Node.DOCUMENT_POSITION_FOLLOWING));
+      return {
+        primaryCount: primary ? primary.querySelectorAll('.ai-panel-row').length : 0,
+        modelRows,
+        hasNetBlockInModel,
+        lastSecId,
+        quotaAfterSecondary
+      };
+    });
+    assert.equal(menuCheck.primaryCount, 4);
+    assert.deepEqual(menuCheck.modelRows, ['open-model', 'open-think', 'search']);
+    assert.equal(menuCheck.hasNetBlockInModel, true, 'network detent rail lives directly inside model/search group');
+    assert.equal(menuCheck.lastSecId, 'aiProOpenBtn', '开通 Pro stays neatly as the last row of secondary group');
+    assert.equal(menuCheck.quotaAfterSecondary, true, 'quota card sits at the bottom after secondary group');
+
+    // Verify model order puts DeepSeek Flash & Pro before 7B
+    await p.locator('[data-action="open-model"]').click();
+    await p.waitForSelector('#aiSelectPopup');
+    const modelOrder = await p.evaluate(() =>
+      Array.from(document.querySelectorAll('#aiSelectPopup button')).map(b => b.textContent.trim())
+    );
+    const flashIdx = modelOrder.findIndex(t => t.includes('Flash'));
+    const proIdx = modelOrder.findIndex(t => t.includes('V4 Pro'));
+    const cat7bIdx = modelOrder.findIndex(t => t.includes('7B'));
+    assert.ok(flashIdx >= 0 && proIdx > flashIdx, 'Flash comes before V4 Pro: ' + JSON.stringify(modelOrder));
+    if (cat7bIdx >= 0) assert.ok(cat7bIdx > proIdx, '7B lightweight model comes after V4 Pro: ' + JSON.stringify(modelOrder));
+    await p.locator('#aiSelectPopup .ai-select-pop-close').click();
+
+    // Switch thinking to off (+ panel remains open or reopen if dismissed)
+    if (!(await p.evaluate(() => document.getElementById('aiPlusPanelShell').classList.contains('open')))) {
+      await p.locator('#aiPlusBtn').click();
+      await p.waitForSelector('#aiPlusPanelShell.open');
+    }
+    await p.locator('[data-action="open-think"]').click();
+    await p.locator('#aiSelectPopup button', { hasText: '关闭' }).first().click();
+
+    // Install haptic recorder for 3-beat check
+    await p.evaluate(() => {
+      window.__hapticLog = [];
+      if (window.XTJHaptics && typeof window.XTJHaptics.play === 'function') {
+        const orig = window.XTJHaptics.play.bind(window.XTJHaptics);
+        window.XTJHaptics.play = function(kind, opts) {
+          window.__hapticLog.push(kind);
+          return orig(kind, opts);
+        };
+      }
+    });
+
+    await p.locator('#aiChatMsgInput').fill('帮我查一下今天的天气和新闻');
+    await p.locator('#aiChatSendBtn').click();
+    await p.waitForFunction(() => aiPolish.streams.length === 1);
+
+    // Immediately after send in thinking-off: header shows live status & quiet-tools class applied
+    const afterSend = await p.evaluate(() => {
+      const hdrName = document.getElementById('aiChatHeaderName');
+      const msg = document.querySelector('.ai-msg.assistant.generating');
+      return {
+        headerText: hdrName ? hdrName.textContent.trim() : '',
+        hasLiveClass: !!(hdrName && hdrName.classList.contains('is-live-status')),
+        hasQuietTools: !!(msg && msg.classList.contains('ai-off-quiet-tools')),
+        hapticsSoFar: window.__hapticLog.slice()
+      };
+    });
+    assert.equal(afterSend.headerText, '输入中…');
+    assert.equal(afterSend.hasLiveClass, true);
+    assert.equal(afterSend.hasQuietTools, true);
+    assert.ok(afterSend.hapticsSoFar.includes('impact'), 'Beat 1 send haptic fires impact: ' + JSON.stringify(afterSend.hapticsSoFar));
+
+    // Emit tool_calls (search_web) and verify header switches to 搜索中… while inline tool UI stays hidden
+    await p.evaluate(() => {
+      aiPolishEmit({ type: 'tool_calls', tools: [{ id: 'tc1', name: 'search_web', args: { query: '今日新闻' } }] });
+    });
+    await p.waitForFunction(() => {
+      const n = document.getElementById('aiChatHeaderName');
+      return n && n.textContent.trim() === '搜索中…';
+    });
+    const searchPhase = await p.evaluate(() => {
+      const rail = document.querySelector('.ai-msg.assistant.ai-off-quiet-tools .ai-process-rail');
+      const tl = document.querySelector('.ai-msg.assistant.ai-off-quiet-tools .ai-tool-activity');
+      return {
+        railHidden: !rail || getComputedStyle(rail).display === 'none',
+        tlHidden: !tl || getComputedStyle(tl).display === 'none'
+      };
+    });
+    assert.equal(searchPhase.railHidden, true, 'inline process rail stays hidden in thinking-off mode');
+    assert.equal(searchPhase.tlHidden, true, 'inline tool activity stays hidden in thinking-off mode');
+
+    // Emit second tool (run_code) -> header switches to 执行代码中…
+    await p.evaluate(() => {
+      aiPolishEmit({ type: 'tool_result', id: 'tc1', name: 'search_web', summary: 'ok', result_count: 3 });
+      aiPolishEmit({ type: 'tool_calls', tools: [{ id: 'tc2', name: 'run_code', args: { code: 'print(1)' } }] });
+    });
+    await p.waitForFunction(() => {
+      const n = document.getElementById('aiChatHeaderName');
+      return n && n.textContent.trim() === '执行代码中…';
+    });
+
+    // Complete stream and verify header resets to 小猫 & Beat 2 (selection) + Beat 3 (success) fire
+    await p.evaluate(() => {
+      aiPolishEmit({ type: 'tool_result', id: 'tc2', name: 'run_code', summary: '1' });
+      aiPolishEmit({ type: 'content', text: '今天天气晴朗！' });
+      aiPolishEmit({ type: 'done', content: '今天天气晴朗！', complete: true, saved: true, conversation_id: 'OFFTOOL01' });
+      aiPolish.streams[0].controller.close();
+    });
+    await p.waitForFunction(() => {
+      const n = document.getElementById('aiChatHeaderName');
+      return n && n.textContent.trim() === '小猫' && !n.classList.contains('is-live-status');
+    });
+    await p.waitForTimeout(160);
+    const finalLog = await p.evaluate(() => window.__hapticLog.slice());
+    assert.ok(finalLog.includes('impact'), 'Beat 1 impact fired: ' + JSON.stringify(finalLog));
+    assert.ok(finalLog.includes('selection'), 'Beat 2 reply-start selection fired: ' + JSON.stringify(finalLog));
+    assert.ok(finalLog.includes('success'), 'Beat 3 reply-done success fired: ' + JSON.stringify(finalLog));
+
+    // Verify 04-posts-interactions.js no longer cancels native iOS haptic toggle on 3-dot / translate clicks
+    const postJs = require('node:fs').readFileSync('js/core-parts/04-posts-interactions.js', 'utf8');
+    const trigIdx = postJs.indexOf("e.target.closest('.post-tools-trigger')");
+    assert.ok(trigIdx >= 0);
+    const trigBlock = postJs.slice(trigIdx, trigIdx + 500);
+    assert.ok(!trigBlock.includes('e.preventDefault()'), '3-dot & post tool menu clicks must not call e.preventDefault()');
+
+    assert.deepEqual(f.errors, []);
+  } finally {
+    await f.close();
+  }
+});
+
+

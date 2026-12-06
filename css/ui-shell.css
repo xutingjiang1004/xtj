@@ -3713,7 +3713,7 @@ html[data-theme="dark"] body #postFilterPanel .post-filter-user-reset { color: #
   cursor: inherit;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  z-index: 2;
+  z-index: 4;
 }
 :is([disabled], [aria-disabled="true"], [aria-selected="true"], [role="radio"][aria-checked="true"], .is-disabled, #postFilterPanel .pfp-seg button.on) > .xtj-haptic-overlay {
   pointer-events: none;

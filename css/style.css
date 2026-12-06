@@ -2189,6 +2189,7 @@
         }
 
         .theme-toggle-btn {
+            position: relative;
             width: 52px;
             height: 30px;
             border-radius: 999px;

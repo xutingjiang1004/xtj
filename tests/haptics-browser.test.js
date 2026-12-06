@@ -131,13 +131,23 @@ test('research completion signals once for a real report and preserves its rende
   assert.deepEqual(await pulses(p), [[12, 35, 16]]); assert.match(await p.locator('#dtMessages .ai-think-answer').last().textContent(), /完整报告/); assert.deepEqual(f.errors, []);
 });
 
-for (const outcome of ['complete', 'interrupted', 'empty', 'error', 'cancel', 'stale']) test('AI ' + outcome + ': completion feedback follows real visible body completion', { timeout: 45000 }, async t => {
+for (const outcome of ['complete', 'interrupted', 'empty', 'error', 'cancel', 'stale']) test('AI ' + outcome + ': 3-beat haptics fire send/reveal cleanly and completion feedback follows real visible body completion', { timeout: 45000 }, async t => {
   const f = await aiPolishFixture(); t.after(() => f.close()); const p = f.page; await record(p);
   await p.locator('#aiChatMsgInput').fill('核对后再回复'); await p.locator('#aiChatSendBtn').click(); await p.waitForFunction(() => aiPolish.streams.length === 1);
-  assert.deepEqual(await pulses(p), []);
+  // Beat 1: user send fires impact (10ms), never completion pattern
+  assert.deepEqual(await pulses(p), [10]);
+  await reset(p);
   const content = outcome === 'empty' ? '' : '第一段：已核对。\n\n第二段：保持中文显示顺序。';
-  if (content) { await emit(p, { type: 'content', text: content }); await p.waitForFunction(() => document.querySelector('.ai-msg.assistant .ai-msg-bubble')?.textContent.includes('第一段')); }
-  assert.deepEqual(await pulses(p), [], 'partial body text must not signal completion');
+  if (content) {
+    await p.waitForTimeout(95);
+    await emit(p, { type: 'content', text: content });
+    await p.waitForFunction(() => document.querySelector('.ai-msg.assistant .ai-msg-bubble')?.textContent.includes('第一段'));
+  }
+  const midPulses = await pulses(p);
+  assert.equal(midPulses.some(v => Array.isArray(v)), false, 'partial body text must not signal completion');
+  if (content) assert.deepEqual(midPulses, [6], 'Beat 2: first visible reply reveal fires selection once');
+  else assert.deepEqual(midPulses, []);
+  await reset(p);
   if (outcome === 'stale') { await p.evaluate(() => __xtjCloseAiChat()); await emit(p, { type: 'done', content, complete: true, saved: true }); }
   else if (outcome === 'cancel') { await p.locator('#aiChatPauseBtn').click(); }
   else {
@@ -145,10 +155,14 @@ for (const outcome of ['complete', 'interrupted', 'empty', 'error', 'cancel', 's
     await p.waitForFunction(() => !document.querySelector('.ai-msg.assistant.generating'));
   }
   if (outcome === 'complete') {
+    await p.waitForFunction(() => hapticCalls.some(call => Array.isArray(call.pattern)));
     assert.deepEqual(await pulses(p), [[12, 35, 16]]);
     const call = await p.evaluate(() => hapticCalls.find(call => Array.isArray(call.pattern)));
     assert.equal(call.generating, false); assert.match(call.text, /第一段.*第二段/s);
-  } else assert.deepEqual(await pulses(p), []);
+  } else {
+    await p.waitForTimeout(150);
+    assert.equal((await pulses(p)).some(v => Array.isArray(v)), false, outcome + ' must never signal completion');
+  }
   assert.deepEqual(f.errors, []);
 });
 

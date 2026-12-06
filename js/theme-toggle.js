@@ -410,6 +410,7 @@
     }
     if (motionEnabled() || palette) { preparePalette(); paintProgress(old.progress); }
     setThemeMode(old.progress >= 0.5 ? 'dark' : 'light');
+    if (window.XTJHaptics) window.XTJHaptics.play('selection');
   }
 
   function beginThemeGesture(event) {
