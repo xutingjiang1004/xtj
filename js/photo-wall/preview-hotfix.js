@@ -339,7 +339,8 @@
     imageVarHost = null;
     [root, previewImage(), slideTrack(), previousHost].forEach(function(node) {
       if (!node) return;
-      ['--pp-overlay-opacity', '--pp-track-x', '--pp-img-x', '--pp-img-y', '--pp-scale', '--pp-rotate'].forEach(function(key) { node.style.removeProperty(key); });
+      // 2026-12-06 复检修正：补上 --pp-backdrop-alpha，否则下拉后遮罩会一直停在半透明。
+      ['--pp-overlay-opacity', '--pp-backdrop-alpha', '--pp-track-x', '--pp-img-x', '--pp-img-y', '--pp-scale', '--pp-rotate'].forEach(function(key) { node.style.removeProperty(key); });
     });
   }
 
@@ -1641,7 +1642,12 @@
       event.preventDefault();
       // 2026-12-06 照片墙 P0-8：原来每次 wheel 固定乘 1.18，Mac 触控板轻推一毫米直接拉满 5 倍。
       // 改成按 deltaY 连续指数缩放，跟手且可控。
-      var step = Math.exp(-event.deltaY * 0.0025);
+      // 复检修正：Firefox 的 wheel 是 deltaMode=1（按行，deltaY≈±3），直接套指数几乎缩不动 →
+      // 先归一化成像素量级再算。
+      var _dy = event.deltaY;
+      if (event.deltaMode === 1) _dy *= 40;
+      else if (event.deltaMode === 2) _dy *= 800;
+      var step = Math.exp(-_dy * 0.0025);
       zoomAt(event.clientX, event.clientY, (state.scale || 1) * step, false);
     }, { passive: false });
 

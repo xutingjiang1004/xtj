@@ -66,7 +66,7 @@
             }
         } catch (_) {}
     </script>
-    <link rel="stylesheet" href="css/style.min.css?v=77025dc5cf" />
+    <link rel="stylesheet" href="css/style.min.css?v=ee120b57b0" />
     <!-- 次要样式异步加载，避免阻塞首屏（style.min.css 已可达 300KB+） -->
     <!-- ★ 2026-09-22 响应式修复：下面两个 CSS 是「media="print" onload 切 all」的异步加载，
          浏览器要等 onload 后才知道它们是样式表 → 应用前后存在两阶段布局跳变（CLS）。
@@ -75,7 +75,7 @@
     <link rel="preload" as="style" href="css/visual-refinements.min.css?v=3fd6a30cd9" />
     <link rel="preload" as="style" href="css/ui-enhance.min.css?v=4458010354" />
     <link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" media="print" onload="this.media='all'" />
-    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=8486cd87dd" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=0af0248194" /></noscript>
+    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=ce3835f5e3" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=0af0248194" /></noscript>
     <!-- ★ 2026-09-22 响应式修复（补完）：desktop.css 自身首条断点就是 @media (min-width: 768px)，
          只按宽度加载会让「横屏手机」（宽 ≥768、高 ≈390）也套上桌面两列栅格，与 ui-shell.css 侧
          已加的 min-height:480px 门禁不一致（会出现"桌面栅格 + 移动外壳"的混合布局）。
@@ -100,14 +100,14 @@
     <link rel="prefetch" as="script" href="js/photo-wall/render.min.js?v=5e242d2119" />
     <link rel="prefetch" as="script" href="js/photo-wall/photo-wall.min.js?v=412f91a2d2" />
     <link rel="prefetch" as="script" href="js/photo-wall/preview.min.js?v=abb0b811e7" />
-    <link rel="prefetch" as="script" href="js/photo-wall/preview-hotfix.min.js?v=5c1d0df0c5" />
-    <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=8486cd87dd">
+    <link rel="prefetch" as="script" href="js/photo-wall/preview-hotfix.min.js?v=0c5c5898eb" />
+    <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=ce3835f5e3">
     <meta name="xtj-module-ai-reading-style" content="css/ai-reading.min.css?v=69f38f78de">
     <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=b863a6cd69">
     <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=00a29f54d6">
     <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=71ab3b2d35">
     <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=abb0b811e7">
-    <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=5c1d0df0c5">
+    <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=0c5c5898eb">
     <meta name="xtj-module-photo-upload" content="js/photo-wall/upload-ui.min.js?v=47a5fe67f0">
     <meta name="xtj-module-photo-data" content="js/photo-wall/data.min.js?v=1260d9e66e">
     <meta name="xtj-module-photo-render" content="js/photo-wall/render.min.js?v=5e242d2119">

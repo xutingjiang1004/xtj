@@ -17234,12 +17234,15 @@ html[data-xtj-motion="off"] #panelChat .chat-typing-dots i { animation: none; }
    全屏 blur(6px) 一直在背后白跑（内部 3 颗按钮还继承了全局 blur(22px)）。
    关闭态直接 visibility:hidden + 关掉模糊；淡出动画用 visibility 延迟保留。 */
 #pwUploadSheet, #pwUploadProgressOverlay { --button-glass-blur: none; }
-#pwUploadSheet:not(.active), #pwUploadProgressOverlay:not(.active) {
+/* 2026-12-06 复检修正：#pwUploadProgressOverlay 是 style.display='flex' + .upload-overlay-visible
+   控制的（upload-ui.js），根本不走 .active —— 套 :not(.active){visibility:hidden} 会让上传进度条
+   直接消失。所以 visibility 规则只给 #pwUploadSheet（它才是 .active 开关）。 */
+#pwUploadSheet:not(.active) {
   visibility: hidden;
   backdrop-filter: none; -webkit-backdrop-filter: none;
   transition: opacity 0.16s ease, visibility 0s linear 0.16s;
 }
-#pwUploadSheet.active, #pwUploadProgressOverlay.active {
+#pwUploadSheet.active {
   visibility: visible;
   transition: opacity 0.16s ease, visibility 0s linear 0s;
 }

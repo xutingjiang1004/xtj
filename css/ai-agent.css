@@ -9391,8 +9391,10 @@ html[data-xtj-motion="off"] .ai-block-enter,
 html[data-xtj-motion="weak"] .ai-block-enter { animation: none; }
 
 /* 2026-12-06：收束动画原来给气泡里每个块都排一遍（最多 14 个、错峰 312ms），
-   已读段落会在重排/重挂 DOM 时整片回弹 → 只让最后一块入场，其余保持静止。 */
-.ai-settled:not(.ai-settled-done) > :last-child:not(.ai-ink) {
+   已读段落会在重排/重挂 DOM 时整片回弹 → 只让最后一块入场，其余保持静止。
+   复检修正：最后一块可能是 .ai-ink（逐字入场的 span），那样 :last-child:not(.ai-ink) 一条都匹配不到、
+   收束动画会直接消失 → 改成「最后一个非 ink 的直接子元素」。 */
+.ai-settled:not(.ai-settled-done) > :not(.ai-ink):not(:has(~ :not(.ai-ink))) {
   animation: aiSettledIn 280ms cubic-bezier(.22, 1, .36, 1) backwards;
 }
 .ai-settled.ai-settled-done > :not(.ai-ink) {
@@ -9413,7 +9415,7 @@ html[data-xtj-motion="weak"] .ai-block-enter { animation: none; }
 .ai-settled:not(.ai-settled-done) > :nth-child(13):not(.ai-ink) { animation-delay: 288ms; }
 .ai-settled:not(.ai-settled-done) > :nth-child(14):not(.ai-ink) { animation-delay: 312ms; }
 /* 最后一块是唯一会动的块，不再等 nth-child 错峰延迟。 */
-.ai-settled:not(.ai-settled-done) > :last-child:not(.ai-ink) { animation-delay: 0ms; }
+.ai-settled:not(.ai-settled-done) > :not(.ai-ink):not(:has(~ :not(.ai-ink))) { animation-delay: 0ms; }
 @keyframes aiSettledIn {
   from { opacity: .82; transform: translate3d(0, 3px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
