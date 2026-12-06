@@ -3866,6 +3866,7 @@
             function handlePostToolsOutsideInteraction(e) {
                 if (!activePostToolsMenu) return;
                 var t = e && e.target;
+                if (t && (t.id === 'xtj-ios-haptic-switch' || t.id === 'xtj-ios-haptic-label')) return;
                 if (t && typeof t.closest === 'function') {
                     if (t.closest('.post-tools-menu') || t.closest('.post-tools-trigger')) return;
                 }
@@ -6578,7 +6579,7 @@
                     }
                     return;
                 }
-                if (activePostToolsMenu && !e.target.closest('.post-tools-menu')) closePostToolsMenu();
+                if (activePostToolsMenu && !(e.target && (e.target.id === 'xtj-ios-haptic-switch' || e.target.id === 'xtj-ios-haptic-label')) && !e.target.closest('.post-tools-menu')) closePostToolsMenu();
                 // Pin button: delegate only (no inline onclick)
                 var pinBtn = e.target.closest('.action-btn.pin');
                 if (pinBtn) {

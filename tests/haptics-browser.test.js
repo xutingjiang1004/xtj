@@ -237,6 +237,16 @@ test('iPhone Safari ios-switch mode fires trusted switch toggles for likes, comm
   assert.equal(await p.locator('#feed .like-btn').first().getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
 
+  // 2b. Post three-dot menu (…): tapping opens the menu, stays open despite native switch click, and fires a trusted tick.
+  await clearTicks();
+  await p.locator('#feed .post-tools-trigger').first().click();
+  await p.waitForSelector('.post-tools-menu:not(.is-closing)');
+  await p.waitForTimeout(120);
+  assert.equal(await p.locator('.post-tools-menu:not(.is-closing)').count(), 1, 'post three-dot menu stays open on iPhone Safari ios-switch tap');
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
+  await p.locator('#feed .post-tools-trigger').first().click();
+  await p.waitForFunction(() => !document.querySelector('.post-tools-menu:not(.is-closing)'));
+
   // 3. Inline comment: empty click stays silent, valid comment triggers trusted switch click even while mutating button text.
   await p.locator('#feed .action-btn[onclick^="openComment("]').first().click();
   await p.waitForSelector('.inline-comment-box button.btn-primary');
