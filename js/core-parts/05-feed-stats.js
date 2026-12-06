@@ -1297,10 +1297,21 @@
                     if (mySubEpoch !== window.__likesSubEpoch) return;
                     likesRealtime = sb.channel('feed-likes')
                         .on('postgres_changes', { event: '*', schema: 'public', table: 'likes' }, function(payload) {
-                            var row = payload && (payload.new || payload.old);
-                            if (!row || row.id == null || row.post_id == null) return;
+                            var evType = payload && payload.eventType;
+                            var row = evType === 'DELETE'
+                                ? (payload && payload.old)
+                                : (payload && (payload.new || payload.old));
+                            if (!row || row.id == null) return;
+                            if (evType === 'DELETE' && row.post_id == null) {
+                                var knownLikes = (Array.isArray(feedAllLikes) ? feedAllLikes : []).concat(Array.isArray(window.__xtjPostDetailLikes) ? window.__xtjPostDetailLikes : []);
+                                var matchedLike = knownLikes.find(function(item) { return item && item.id != null && String(item.id) === String(row.id); });
+                                if (matchedLike && matchedLike.post_id != null) {
+                                    row = Object.assign({}, matchedLike, row, { post_id: matchedLike.post_id, user_name: row.user_name || matchedLike.user_name });
+                                }
+                            }
+                            if (row.post_id == null) return;
                             if (typeof window.__xtjApplyRealtimeLike === 'function') {
-                                window.__xtjApplyRealtimeLike(payload.eventType, row);
+                                window.__xtjApplyRealtimeLike(evType, row);
                             }
                         })
                         .subscribe(function(status, err) {
@@ -1333,6 +1344,9 @@
                 if (!document.hidden && window.currentUser) {
                     if (!commentRealtime || commentRealtime.state === 'closed') {
                         subscribeToComments();
+                    }
+                    if (!likesRealtime || likesRealtime.state === 'closed') {
+                        subscribeToLikes();
                     }
                     // ★ 修复：DM 实时订阅（含新版 Broadcast 通道）同样需要在页面恢复可见时重建
                     if (!chatRealtime || chatRealtime.state === 'closed') {
@@ -1390,6 +1404,9 @@
                     if (!commentRealtime || commentRealtime.state === 'closed') {
                         subscribeToComments();
                     }
+                    if (!likesRealtime || likesRealtime.state === 'closed') {
+                        subscribeToLikes();
+                    }
                     // ★ 修复：网络恢复时同时重建 DM 订阅与 Broadcast，并立即补拉一次
                     if (!chatRealtime || chatRealtime.state === 'closed') {
                         subscribeToMessages();
@@ -1409,6 +1426,9 @@
                 if (window.currentUser) {
                     if (!commentRealtime || commentRealtime.state === 'closed') {
                         subscribeToComments();
+                    }
+                    if (!likesRealtime || likesRealtime.state === 'closed') {
+                        subscribeToLikes();
                     }
                     // ★ 修复：页面重新显示时同时重建 DM 订阅与 Broadcast
                     if (!chatRealtime || chatRealtime.state === 'closed') {

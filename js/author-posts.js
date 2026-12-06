@@ -381,7 +381,15 @@
       dropCache({ owner: curId.owner, author: post.user_name });
     }
     if (!state || !current(state) || !post || post.user_name !== state.author) return;
-    state.posts = state.posts.map(function (old) { return String(old.id)===String(post.id) ? Object.assign({}, old, post) : old; });
+    state.posts = state.posts.map(function (old) {
+      if (String(old.id) !== String(post.id)) return old;
+      var merged = Object.assign({}, old, post);
+      if (Array.isArray(old.media_items) && old.media_items.length > 1 &&
+          (!Array.isArray(post.media_items) || (post.media_items.length <= 1 && !post._explicitMediaItems))) {
+        merged.media_items = old.media_items;
+      }
+      return merged;
+    });
     dropCache(state);
     render(state);
   };

@@ -172,6 +172,7 @@
     });
     stop.addEventListener('click',function(){if(abort)abort.abort();});
     function dispose(){if(disposed)return;disposed=true;if(abort)abort.abort();global.removeEventListener('xtj:auth-changed',dispose);root.remove();if(activeCompare&&activeCompare.root===root)activeCompare=null;if(lastFocus&&lastFocus.isConnected)lastFocus.focus({preventScroll:true});}
+    root.__xtjAiDispose=dispose;
     close.addEventListener('click',dispose);root.addEventListener('click',function(event){if(event.target===root)dispose();});root.addEventListener('keydown',function(event){if(event.key==='Escape'){event.stopPropagation();dispose();}if(event.key==='Tab'){var focusable=Array.from(dialog.querySelectorAll('button,select,textarea')).filter(function(n){return !n.disabled;});var first=focusable[0],last=focusable[focusable.length-1];if(event.shiftKey&&global.document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&global.document.activeElement===last){event.preventDefault();first.focus();}}});global.addEventListener('xtj:auth-changed',dispose);close.focus({preventScroll:true});activeCompare={root:root,dispose:dispose};return activeCompare;
   }
   async function downloadHistory(options){

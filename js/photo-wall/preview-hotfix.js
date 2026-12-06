@@ -556,6 +556,7 @@
     state.moved = true;
     state.suppressTapUntil = Date.now() + 350;
     clearDismissVisual(false);
+    syncTrackTransform(0, false);
   }
 
   function updatePinch() {
@@ -1262,10 +1263,15 @@
       if (typeof window.__ppCancelProgress === 'function') { try { window.__ppCancelProgress(); } catch (_) {} }
       var origBtn = document.getElementById('ppOriginalBtn');
       if (origBtn) origBtn.hidden = true;
-    // H-32: 关闭预览时隐藏下载确认弹窗，防止全屏遮罩残留阻塞页面
+    // H-32: 关闭预览时隐藏下载确认弹窗与进行中的下载遮罩，防止全屏遮罩残留或切号串写磁盘
       try {
         var dm = document.getElementById('ppDownloadConfirmModal');
         if (dm) { dm.classList.remove('show'); dm.style.display = 'none'; }
+        var dlOv = document.getElementById('ppDownloadOverlay');
+        if (dlOv && dlOv.style.display !== 'none') {
+          if (typeof window.ppCancelDownload === 'function') window.ppCancelDownload();
+          dlOv.style.display = 'none';
+        }
       } catch (_) {}
       delete window.__xtjPreviewExplicitPhotos;
       window.__xtjPhotoPreviewContext = null;
@@ -1300,6 +1306,7 @@
           if (b) b.style.removeProperty('display');
         });
         root.querySelectorAll('.pp-slide-img').forEach(function (slideImg) {
+          slideImg.style.removeProperty('display');
           slideImg.style.removeProperty('width');
           slideImg.style.removeProperty('height');
           slideImg.style.removeProperty('max-width');
@@ -1780,6 +1787,7 @@
       ['ppPrevImg', 'ppNextImg'].forEach(function(id) {
         var sideImg = document.getElementById(id);
         if (!sideImg) return;
+        sideImg.style.display = '';
         sideImg.classList.remove('pp-placeholder');
         var sidePh = sideImg.parentNode && sideImg.parentNode.querySelector('.pp-error-placeholder');
         if (sidePh) sidePh.remove();

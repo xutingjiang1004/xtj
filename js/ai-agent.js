@@ -2818,7 +2818,27 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     setAiRootState('ai-idle');
   }
 
+  function setAiHeaderLiveStatus(statusText, expectedReqId) {
+    if (statusText && expectedReqId && S._currentReqId !== expectedReqId) return;
+    var text = String(statusText || '').trim();
+    S._headerLiveStatus = text;
+    var nameEl = document.getElementById('aiChatHeaderName');
+    if (!nameEl) return;
+    if (text) {
+      if (nameEl.textContent !== text) nameEl.textContent = text;
+      nameEl.classList.add('is-live-status');
+    } else {
+      var idleLabel = (typeof studyActive === 'function' && studyActive()) ? '学习' : AI_DISPLAY_NAME;
+      if (nameEl.textContent !== idleLabel) nameEl.textContent = idleLabel;
+      nameEl.classList.remove('is-live-status');
+    }
+  }
+  function clearAiHeaderLiveStatus() {
+    setAiHeaderLiveStatus('');
+  }
+
   function abortCurrentRequest(channelOnly) {
+    if (!channelOnly || channelOnly === 'chat') clearAiHeaderLiveStatus();
     clearStreamCleanup();
     // Phase 1: Cancel shared controller in-flight request
     if (window.XtjAiCore && window.XtjAiCore.RequestController) {
@@ -9306,7 +9326,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           try {
             finalModelRef.value = evt.model || DEFAULT_AI_MODEL;
             finalThinkingModeRef.value = evt.thinking_mode || opts.defaultThinkingMode || 'max';
-            aiContentRef.value = evt.sanitized_content || evt.content || '';
+            aiContentRef.value = evt.sanitized_content || evt.content || aiContentRef.value || '';
             if (finalMetaRef) finalMetaRef.value = evt;
           } catch (e) {}
           if (!aiNodeRef.value) ensureThinkCardNode();
@@ -10031,7 +10051,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     try {
       auth = await getUserAuthPayload({ forceNoToken: false });
     } catch (eDeepAuth) {
+      safeRemoveProgressCard();
       if (isCurrentDeepSend()) {
+        removeLastDtUserMessage();
+        restoreInputText();
         notify('认证服务暂时不可用，请稍后重试');
         resetSendingIfCurrent();
       }
@@ -11161,7 +11184,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
       function openArtifactFullscreen() {
         var existing = document.getElementById('aiArtifactModal');
-        if (existing) existing.remove();
+        if (existing) {
+          if (typeof existing.__xtjAiDispose === 'function') existing.__xtjAiDispose(false);
+          else existing.remove();
+        }
         var modal = el('div', { id: 'aiArtifactModal', class: 'ai-artifact-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': artTitle });
         var box = el('div', { class: 'ai-artifact-modal-box' });
         var topBar = el('div', { class: 'ai-artifact-modal-head' });
@@ -11191,11 +11217,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         btnCode.addEventListener('click', function() { setFullMode('code'); });
         btnCopy.addEventListener('click', copyArtifact);
         btnDl.addEventListener('click', downloadArtifact);
-        function closeModal() {
-          document.removeEventListener('keydown', onEsc);
-          if (modal.parentNode) modal.remove();
-        }
         function onEsc(ev) { if (ev.key === 'Escape') { ev.preventDefault(); closeModal(); } }
+        var modalGuard = bindAiModalIdentity(modal, function() {
+          document.removeEventListener('keydown', onEsc);
+        });
+        function closeModal() {
+          modalGuard.close(false);
+        }
         btnClose.addEventListener('click', closeModal);
         modal.addEventListener('click', function(ev) { if (ev.target === modal) closeModal(); });
         document.addEventListener('keydown', onEsc);
@@ -11906,18 +11934,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     S._currentReqId = reqId;
     var replyStartHapticAt = 0;
     function setHeaderLiveStatus(statusText) {
-      if (statusText && S._currentReqId !== reqId) return;
-      var text = String(statusText || '').trim();
-      S._headerLiveStatus = text;
-      var nameEl = document.getElementById('aiChatHeaderName');
-      if (!nameEl) return;
-      if (text) {
-        if (nameEl.textContent !== text) nameEl.textContent = text;
-        nameEl.classList.add('is-live-status');
-      } else {
-        if (nameEl.textContent !== AI_DISPLAY_NAME) nameEl.textContent = AI_DISPLAY_NAME;
-        nameEl.classList.remove('is-live-status');
-      }
+      setAiHeaderLiveStatus(statusText, reqId);
     }
     function toolStatusLabelForHeader(toolName) {
       var n = String(toolName || '').toLowerCase();
@@ -12025,6 +12042,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       restoreInputText();
       if (S._interruptChat && S._interruptChat.reqId === reqId) S._interruptChat = null;
       S.sending = false;
+      clearAiHeaderLiveStatus();
       setAiSendBtnDisabled(false);
       if (controller && S.abortController === controller) S.abortController = null;
       if (S.pauseBtnEl) { S.pauseBtnEl.style.display = 'none'; S.pauseBtnEl.textContent = '停止'; }
@@ -12855,7 +12873,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           //   之后才写进气泡的，那时 pending 已被加回；不摘就会命中
           //   .ai-reply-pending:not(:empty) 的 aiDmPendingPulse infinite，气泡永久呼吸。
           assistantBubble.classList.remove('ai-reply-pending', 'ai-dm-typing');
-          if (thinkingOnly) {
+          if (!hasContent && (thinkingOnly || stoppedEarly || hasSealed)) {
             assistantBubble.style.display = 'none';
             assistantBubble.style.opacity = '1';
             assistantBubble.style.visibility = 'visible';
@@ -13042,9 +13060,17 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         try { if (contentRenderer && contentRenderer.flush) contentRenderer.flush(); } catch (eFlushC) {}
         var bubbleText = assistantBubble ? String(assistantBubble.textContent || '').trim() : '';
         var visibleAnswer = bubbleText && bubbleText !== '正在回复…' && bubbleText !== '正在思考中' && bubbleText !== '正在查看照片…';
+        var quietTools = !!(assistantNode && assistantNode.classList && assistantNode.classList.contains('ai-off-quiet-tools'));
+        var hasVisibleProcess = !quietTools && !!assistantNode.querySelector('.ai-reasoning-segment, .ai-content-segment, .ai-process-timeline, .ai-process-rail, .ai-tool-step');
+        var hasContentSegments = !!assistantNode.querySelector('.ai-content-segment');
         var keptVisible = !!(String(aiContent || '').trim() || String(aiReasoning || '').trim() || sealedContents.length ||
-          visibleAnswer ||
-          assistantNode.querySelector('.ai-reasoning-segment, .ai-content-segment, .ai-process-timeline, .ai-process-rail, .ai-tool-step'));
+          visibleAnswer || hasVisibleProcess || hasContentSegments);
+        if (!visibleAnswer && assistantBubble) {
+          hideAssistantTyping();
+          if (!String(aiContent || '').trim()) {
+            try { assistantBubble.textContent = ''; } catch (eClearPlaceholder) {}
+          }
+        }
         if (keptVisible) {
           finishAiMessage(assistantNode, aiContent, aiReasoning, { interrupted: true });
           // 被打断时还没有任何正文：把空气泡藏起来，只留思考、工具时间轴和「已停止」提示。
@@ -14239,6 +14265,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                 errRound2.querySelector('.ai-tool-round-list').appendChild(errStep);
                 updateToolRoundState(errRound2);
               }
+            }
+            if (_sendThinkingMode === 'off') {
+              var _stillRunningErr = assistantNode.querySelectorAll('.ai-tool-step.is-running:not(.ai-tool-organizing)');
+              if (_stillRunningErr.length === 0) setHeaderLiveStatus('输入中…');
             }
             // Do not settle sibling tools or the shared search indicator here; a
             // tool_error can precede successful results from other calls in the round.
@@ -15620,7 +15650,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             var titleEl = node.querySelector('.ai-conv-title');
             if (!cid || !titleEl || ids.indexOf(cid) < 0) return;
             var override = getConversationTitleOverride(cid);
-            if (override) titleEl.textContent = override;
+            if (override) {
+              var studyTag = titleEl.querySelector('.ai-conv-study-tag');
+              titleEl.textContent = override;
+              if (studyTag) titleEl.appendChild(studyTag);
+            }
           });
         } catch (eTitleSync) {}
       }).catch(function() {});
@@ -15826,6 +15860,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       });
       container.appendChild(more);
     }
+    try {
+      var drawerSearch = document.querySelector('#panelAiChat .ai-dm-drawer-search-inp');
+      if (drawerSearch && String(drawerSearch.value || '').trim()) {
+        drawerSearch.dispatchEvent(new Event('input'));
+      }
+    } catch (eSearchRefilter) {}
   }
 
   async function deleteConversation(cid, itemEl) {
@@ -16334,7 +16374,7 @@ function showChatMessages() {
       drawerStudyPill.classList.toggle('go', on);
     }
     var title = root.querySelector('.ai-chat-header-title b');
-    if (title) title.textContent = on ? '学习' : '小猫';
+    if (title && !S._headerLiveStatus) title.textContent = on ? '学习' : AI_DISPLAY_NAME;
     var inp = document.getElementById('aiChatMsgInput');
     if (inp) inp.placeholder = on ? '输入题目或拍照' : '给小猫发消息';
   }
@@ -19712,7 +19752,7 @@ function showChatMessages() {
     var avatarEl = document.getElementById('aiChatHeaderAvatar');
     var nameEl = document.getElementById('aiChatHeaderName');
     if (avatarEl) renderHeaderAvatar(avatarEl, cfg.avatar_url, cfg.avatar_version);
-    if (nameEl && !S._headerLiveStatus) nameEl.textContent = AI_DISPLAY_NAME;
+    if (nameEl && !S._headerLiveStatus) nameEl.textContent = studyActive() ? '学习' : AI_DISPLAY_NAME;
     updateAiStatus();
 
     var inp = document.getElementById('aiChatMsgInput');
@@ -19758,6 +19798,7 @@ function showChatMessages() {
   }
 
   function closeAiChat(force) {
+    clearAiHeaderLiveStatus();
     if(aiFeatureRequestClient)aiFeatureRequestClient.clear();
     if(S._toolRetryFlights){S._toolRetryFlights.forEach(function(abort){abort.abort();});S._toolRetryFlights.clear();}
     closeAiOwnedModals();

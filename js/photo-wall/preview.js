@@ -193,7 +193,7 @@
         if (!entry) {
             entry = warming[url] = { p: 0, loaded: 0, total: 0, subs: [], killTimer: 0, ctl: window.AbortController ? new AbortController() : null };
             var finish;
-            entry.promise = new Promise(function(resolve) { finish = function(ok) { clearTimeout(entry.stall); if (warming[url] === entry) delete warming[url]; resolve(ok); }; });
+            entry.promise = new Promise(function(resolve) { finish = function(ok) { clearTimeout(entry.stall); if (warming[url] === entry) delete warming[url]; if (t && t.imageUrl === (key || url)) syncOriginalBtn(); resolve(ok); }; });
             if (!url || /^(blob|data):/i.test(url) || typeof fetch !== "function") finish(!1);
             else (function() {
                 var chunks = [], loaded = 0, total = 0, type = "", etag = "", retries = 0, sessionRefreshed = !1;
@@ -283,7 +283,11 @@
                 entry.subs.splice(i, 1);
                 // 没有人再等这条下载了：稍等一下（可能马上有新加载者接手），再中止。
                 if (!entry.subs.length) entry.killTimer = setTimeout(function() {
-                    if (warming[url] === entry && !entry.subs.length) { delete warming[url]; try { entry.ctl && entry.ctl.abort(); } catch (err) {} }
+                    if (warming[url] === entry && !entry.subs.length) {
+                        delete warming[url];
+                        try { entry.ctl && entry.ctl.abort(); } catch (err) {}
+                        if (t && t.imageUrl === (key || url)) syncOriginalBtn();
+                    }
                 }, 400);
             }
         };
@@ -427,9 +431,10 @@
         var host = document.getElementById("photoPreviewOverlay");
         var img = document.getElementById("photoPreviewImage");
         var curUrl = t && t.imageUrl;
+        var _activeWarm = warming[curUrl] && warming[curUrl].subs && warming[curUrl].subs.length > 0;
         var show = !!(e && host && !host.classList.contains("pp-img-error") && curUrl && img &&
             img._ppUrl === curUrl && img._ppShowingPreview === !0 && !img._ppLoadingOriginal &&
-            !warming[curUrl] && !loadedOriginals[curUrl] && typeof img._ppLoadOriginal === "function");
+            !_activeWarm && !loadedOriginals[curUrl] && typeof img._ppLoadOriginal === "function");
         if (btn._ppPlaceTimer) { clearTimeout(btn._ppPlaceTimer); btn._ppPlaceTimer = 0; }
         btn.hidden = !show;
         if (show) {
@@ -932,6 +937,12 @@
         ppBar.cancelAll();
         var _ob = document.getElementById("ppOriginalBtn");
         if (_ob) _ob.hidden = !0;
+        if (immediate === true && (downloadAbort || E)) {
+            try { if (downloadAbort) downloadAbort.abort(); } catch (_) {}
+            downloadAbort = null;
+            $();
+            E = !1;
+        }
         if (e) {
             e = !1;
             var t = document.getElementById("photoPreviewOverlay");
@@ -1602,7 +1613,7 @@
                         }
                     };
                     $ = setTimeout(function() {
-                        _._openLoadGen === ee && (cleanupOpenListeners(), re());
+                        _._openLoadGen === ee && (cleanupOpenListeners(!0), re());
                     }, 8e3);
                     // 没有预览图：先读原图并显示进度条（读完交给 <img> 显示）；读不了就直接让 <img> 去加载。
                     if (!loadedOriginals[plainUrl] && !/^(blob|data):/i.test(originalDisplayUrl(plainUrl))) {
@@ -1918,8 +1929,30 @@
                     }
                     // 响应头（TTFB）同样受 60 秒停滞看门狗保护，防止连接建立后无限挂起。
                     armStallTimer();
-                    var fetchRes = await fetch(e.imageUrl, ctrl ? { signal: ctrl.signal } : undefined);
-                    if (!fetchRes.ok) throw new Error("HTTP error " + fetchRes.status);
+                    var cachedBlobUrl = blobUrls[e.imageUrl] || "";
+                    var fetchUrl = cachedBlobUrl || e.imageUrl;
+                    var fetchOpts = function() {
+                        var o = { credentials: "same-origin" };
+                        if (ctrl) o.signal = ctrl.signal;
+                        return o;
+                    };
+                    if (!cachedBlobUrl && typeof window.xtjEnsureMediaSession === "function") {
+                        try { await window.xtjEnsureMediaSession(e.imageUrl); } catch (_) {}
+                    }
+                    var fetchRes = await fetch(fetchUrl, fetchOpts());
+                    if (!cachedBlobUrl && (fetchRes.status === 401 || fetchRes.status === 403) && typeof window.xtjEnsureMediaSession === "function") {
+                        var refreshed = false;
+                        try { refreshed = await window.xtjEnsureMediaSession(e.imageUrl, { force: true }); } catch (_) {}
+                        if (refreshed) {
+                            armStallTimer();
+                            fetchRes = await fetch(e.imageUrl, fetchOpts());
+                        }
+                    }
+                    if (!fetchRes.ok) {
+                        var httpErr = new Error("HTTP error " + fetchRes.status);
+                        httpErr.status = fetchRes.status;
+                        throw httpErr;
+                    }
                     // G-H1: 流式读取真实进度（有 Content-Length 时按收到字节算，不再
                     // 假推到 85%）；分块拼成 Blob，避免 response.blob() 再持一份全量拷贝。
                     var total = 0;
@@ -1983,6 +2016,10 @@
                     // 取消也不记 console.error，避免每次主动取消都刷一条报错。
                     if (t && t.name === 'AbortError') {
                         window.showToast(stalled ? "下载超时，请重试" : "下载已取消");
+                        return;
+                    }
+                    if (t && (t.status === 401 || t.status === 403)) {
+                        window.showToast("登录或媒体权限已过期，请刷新后重试");
                         return;
                     }
                     console.error("Download error:", t);

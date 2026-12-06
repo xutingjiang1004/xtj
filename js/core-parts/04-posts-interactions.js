@@ -197,7 +197,8 @@
                     var statsEl = postEl.querySelector('.post-stats-text');
                     var stateChanged = !!likeBtn && likeBtn.classList.contains('liked') !== !!liked;
                     setLikeButtonState(likeBtn, liked);
-                    if (stateChanged) updateLikeStatsText(statsEl, liked);
+                    var alreadyPatchedDetail = !!(detailPost && String(detailPost.id) === pid && postEl.closest && postEl.closest('#postDetailBody'));
+                    if (stateChanged && !alreadyPatchedDetail) updateLikeStatsText(statsEl, liked);
                 });
             }
 
@@ -4192,7 +4193,10 @@
                         ' data-file-size="' + escapeHtml(String(item.file_size || '')) + '" data-actor-key="' + escapeHtml(post.actor_key || '') + '" data-can-delete="' + (canDeletePost(post) ? '1' : '0') + '"';
                     var dims = validDims ? ' width="' + width + '" height="' + height + '"' : '';
                     var listUrl = item.preview_url || (window.xtjMediaPreviewUrl ? window.xtjMediaPreviewUrl(url) : url);
-                    var displayUrl = window.XtjPostOriginals ? window.XtjPostOriginals.displayUrl(listUrl) : listUrl;
+                    var localBlob = window.XtjPostOriginals ? window.XtjPostOriginals.displayUrl(url) : url;
+                    var displayUrl = localBlob !== url
+                        ? localBlob
+                        : (window.XtjPostOriginals ? window.XtjPostOriginals.displayUrl(listUrl) : listUrl);
                     // Local upload previews stay immediate. Network originals
                     // start when the image scheduler brings them into view.
                     var source = window.xtjPostImageScheduling && !displayUrl.startsWith('blob:') ? 'data-post-src' : 'src';
@@ -5214,12 +5218,12 @@
                         serverNextOffset = early.next_offset != null ? Number(early.next_offset) : null;
                         serverNextCursor = early.next_cursor || null;
                         usedApi = true;
-                    } else if (page === 0 && mayReuseEarlyFeed && start === 0 && !usedApi && window.__xtjEarlyFeedPromise) {
+                    } else if (page === 0 && mayReuseEarlyFeed && start === 0 && !usedApi && window.__xtjEarlyFeedPromise && !(window.__xtjEarlyFeed && window.__xtjEarlyFeed.stale)) {
                         try {
                             var early2 = await (typeof window.xtjWithTimeout === 'function'
                                 ? window.xtjWithTimeout(window.__xtjEarlyFeedPromise, Math.min(FEED_NET_TIMEOUT_MS, 12000), 'early-feed')
                                 : window.__xtjEarlyFeedPromise);
-                            if (early2 && early2.ok && !earlyIsGuestPage(early2)) {
+                            if (early2 && early2.ok && !(window.__xtjEarlyFeed && window.__xtjEarlyFeed.stale) && !earlyIsGuestPage(early2)) {
                                 posts = normalizePosts(early2.posts || []);
                                 comments = early2.comments || [];
                                 likes = early2.likes || [];
@@ -5937,7 +5941,7 @@
                     writeFeedCacheSnapshot();
                     if (typeof clearEarlyFeedCacheV1 === 'function') clearEarlyFeedCacheV1();
                     if (typeof window.__xtjUpdateAuthorPost === 'function' && result && result.data) {
-                        window.__xtjUpdateAuthorPost(normalizePost(result.data));
+                        window.__xtjUpdateAuthorPost(pinnedRow || normalizePost(result.data));
                     }
                     await rebuildFeedFromCurrentState();
                     assertPostActionIdentity(identity);
@@ -6477,6 +6481,14 @@
                             throw new Error((body && body.error) || '权限保存失败，请重试');
                         }
                         var updatedNormalized = normalizePost(body.data);
+                        var existingForVis = (Array.isArray(feedAllPosts) ? feedAllPosts.find(function(p) { return p && String(p.id) === id; }) : null)
+                            || (window.__xtjPostDetailSnapshot && String(window.__xtjPostDetailSnapshot.id) === id ? window.__xtjPostDetailSnapshot : null)
+                            || (typeof window.__xtjAuthorPostLookup === 'function' ? window.__xtjAuthorPostLookup(id) : null);
+                        var visSyncRow = Object.assign({}, existingForVis || {}, updatedNormalized, {
+                            media_items: (existingForVis && Array.isArray(existingForVis.media_items) && existingForVis.media_items.length)
+                                ? existingForVis.media_items
+                                : updatedNormalized.media_items
+                        });
                         if (Array.isArray(feedAllPosts)) {
                             feedAllPosts = feedAllPosts.map(function(p) {
                                 if (!p || String(p.id) !== id) return p;
@@ -6493,8 +6505,8 @@
                                 media_items: Array.isArray(window.__xtjPostDetailSnapshot.media_items) ? window.__xtjPostDetailSnapshot.media_items : updatedNormalized.media_items
                             });
                         }
-                        if (typeof syncPostInfoCache === 'function') syncPostInfoCache(updatedNormalized);
-                        if (typeof window.__xtjUpdateAuthorPost === 'function') window.__xtjUpdateAuthorPost(updatedNormalized);
+                        if (typeof syncPostInfoCache === 'function') syncPostInfoCache(visSyncRow);
+                        if (typeof window.__xtjUpdateAuthorPost === 'function') window.__xtjUpdateAuthorPost(visSyncRow);
                         markFeedStateChanged();
                         writeFeedCacheSnapshot();
                         if (typeof clearEarlyFeedCacheV1 === 'function') clearEarlyFeedCacheV1();
@@ -7342,12 +7354,15 @@
                     await renderFeedFromMemoryState();
                     window.__xtjCoreFeedReady = true;
                     setupFeedInfiniteScroll();
+                    var coverageStateVersion = feedStateVersion;
                     hydrateDeferredFeedRelations(chunk, requestId).then(function() {
                         if (requestId !== feedLoadRequestId) return;
+                        coverageStateVersion = feedStateVersion;
                         return ensureFeedCoverageForVisibleSlice(FEED_PAGE_SIZE, requestId);
                     }).then(function() {
                         if (requestId !== feedLoadRequestId) return;
                         writeFeedCacheSnapshot();
+                        if (feedStateVersion !== coverageStateVersion) return renderFeedFromMemoryState();
                     }).catch(function(error) {
                         console.warn('[feed] background hydration failed:', error);
                     });

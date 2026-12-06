@@ -1451,9 +1451,15 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-panel-row-icon--pro {
 }
 
 /* Conversation list inside Dots Drawer */
-#panelAiChat .ai-dm-drawer .ai-history-features {
+#panelAiChat .ai-dm-drawer .ai-history-features:not(.is-reading) {
   padding: 2px 4px 4px;
   flex: none;
+}
+#panelAiChat .ai-dm-drawer .ai-history-features.is-reading {
+  padding: 2px 4px 4px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 #panelAiChat .ai-dm-drawer .ai-history-disclosure > summary {
   font-size: 12px;

@@ -704,40 +704,54 @@
     var url = apiUrl('/api/photo/upload') + '?' + qs;
     var resp;
     if (typeof XMLHttpRequest === 'function') {
-      resp = await new Promise(function(resolve, reject){
-        var xhr = new XMLHttpRequest(), settled = false;
-        function finish(error, response){
-          if (settled) return;
-          settled = true;
-          if (signal) signal.removeEventListener('abort', abort);
-          xhr.upload.onprogress = xhr.upload.onload = null;
-          xhr.onload = xhr.onerror = xhr.onabort = xhr.ontimeout = null;
-          if (error) reject(error); else resolve(response);
+      var sendUploadXhr = function(reqHeaders){
+        return new Promise(function(resolve, reject){
+          var xhr = new XMLHttpRequest(), settled = false;
+          function finish(error, response){
+            if (settled) return;
+            settled = true;
+            if (signal) signal.removeEventListener('abort', abort);
+            xhr.upload.onprogress = xhr.upload.onload = null;
+            xhr.onload = xhr.onerror = xhr.onabort = xhr.ontimeout = null;
+            if (error) reject(error); else resolve(response);
+          }
+          function abort(){ xhr.abort(); finish(createPhotoUploadError('cancelled')); }
+          xhr.open('POST', url, true);
+          xhr.withCredentials = true;
+          xhr.timeout = 10 * 60 * 1000;
+          Object.keys(reqHeaders).forEach(function(key){ xhr.setRequestHeader(key, reqHeaders[key]); });
+          xhr.upload.onprogress = function(event){
+            if (!photoIdentityCurrent(identity)){ abort(); return; }
+            if (!event.lengthComputable || settled) return;
+            if (onProgress) onProgress(Math.min(file.size, event.loaded), event.loaded >= event.total);
+          };
+          xhr.upload.onload = function(){ if (!settled && onProgress) onProgress(file.size, true); };
+          xhr.onload = function(){
+            try { assertPhotoIdentity(identity); } catch(error) { finish(error); return; }
+            var status = xhr.status, body = xhr.responseText;
+            finish(null, { ok:status >= 200 && status < 300, status:status,
+              json:function(){ return Promise.resolve().then(function(){ return JSON.parse(body); }); } });
+          };
+          xhr.onerror = function(){ finish(createPhotoUploadError('network_error')); };
+          xhr.ontimeout = function(){ finish(createPhotoUploadError('timeout')); };
+          xhr.onabort = function(){ finish(createPhotoUploadError('cancelled')); };
+          if (signal && signal.aborted) { abort(); return; }
+          if (signal) signal.addEventListener('abort', abort, { once:true });
+          xhr.send(file);
+        });
+      };
+      resp = await sendUploadXhr(headers);
+      if (resp && resp.status === 401 && typeof window.refreshUserToken === 'function' && !(signal && signal.aborted)) {
+        var refreshed = false;
+        try { refreshed = !!(await window.refreshUserToken(true)); } catch (_) { refreshed = false; }
+        assertPhotoIdentity(identity);
+        if (refreshed) {
+          var freshAuth = (typeof window.getUserAuthHeaders === 'function') ? await Promise.resolve(window.getUserAuthHeaders()) : {};
+          assertPhotoIdentity(identity);
+          headers = Object.assign({}, freshAuth, { 'Content-Type': 'application/octet-stream' });
+          resp = await sendUploadXhr(headers);
         }
-        function abort(){ xhr.abort(); finish(createPhotoUploadError('cancelled')); }
-        xhr.open('POST', url, true);
-        xhr.withCredentials = true;
-        xhr.timeout = 10 * 60 * 1000;
-        Object.keys(headers).forEach(function(key){ xhr.setRequestHeader(key, headers[key]); });
-        xhr.upload.onprogress = function(event){
-          if (!photoIdentityCurrent(identity)){ abort(); return; }
-          if (!event.lengthComputable || settled) return;
-          if (onProgress) onProgress(Math.min(file.size, event.loaded), event.loaded >= event.total);
-        };
-        xhr.upload.onload = function(){ if (!settled && onProgress) onProgress(file.size, true); };
-        xhr.onload = function(){
-          try { assertPhotoIdentity(identity); } catch(error) { finish(error); return; }
-          var status = xhr.status, body = xhr.responseText;
-          finish(null, { ok:status >= 200 && status < 300, status:status,
-            json:function(){ return Promise.resolve().then(function(){ return JSON.parse(body); }); } });
-        };
-        xhr.onerror = function(){ finish(createPhotoUploadError('network_error')); };
-        xhr.ontimeout = function(){ finish(createPhotoUploadError('timeout')); };
-        xhr.onabort = function(){ finish(createPhotoUploadError('cancelled')); };
-        if (signal && signal.aborted) { abort(); return; }
-        if (signal) signal.addEventListener('abort', abort, { once:true });
-        xhr.send(file);
-      });
+      }
     } else {
       resp = await photoFetch(url, { method:'POST', headers:headers, body:file, signal:signal || undefined, authIdentity:identity });
     }

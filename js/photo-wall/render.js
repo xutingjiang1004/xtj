@@ -1055,7 +1055,14 @@
     }
 
     window.pwCurrentSortedPhotos = group.photos.slice();
-    grid.__xtjPwSig = computeRenderSignature(group.photos, window.currentUser, photoBatchStart);
+    var _albumSig = computeRenderSignature(group.photos, window.currentUser, photoBatchStart);
+    if (grid.__xtjPwSig === _albumSig && grid.querySelector('.pw-album-toolbar') && grid.querySelector('.photo-wall-item[data-photo-id]')) {
+      var _wantAlbumSentinel = !!(window.hasMorePhotos && window.loadMorePhotos && window.hasMorePhotos());
+      var _existingAlbumSentinel = grid.querySelector('.pw-load-more-sentinel');
+      if (_wantAlbumSentinel !== !!_existingAlbumSentinel) installLoadMoreSentinel(grid);
+      return;
+    }
+    grid.__xtjPwSig = _albumSig;
     // 2026-11-27：相册详情同样全量渲染本组已加载照片，不再按 500 分片。
     grid.innerHTML = '<div class="pw-album-toolbar"><button type="button" class="pw-album-back-btn" aria-label="返回相册" onclick="openPhotoAlbumGroup(\'\')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg><span>相册</span></button><div class="pw-album-toolbar-meta"><strong>' + esc(group.title) + '</strong><span>' + group.photos.length + ' 张照片</span></div></div>' + photoCardHtml(group.photos, photoBatchStart) + photoBatchNavHtml(group.photos);
     revealCards(grid);

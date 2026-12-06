@@ -317,6 +317,7 @@ button.comment-reply-context { min-height:44px;border:0;padding:4px 0;background
 [data-theme="dark"] .xtj-music-cover { background: linear-gradient(135deg, #2c4a3d, #234035); color: #9fdcbc; }
 [data-theme="dark"] .xtj-music-sub { color: #93ada3; }
 [data-theme="dark"] .xtj-music-play { background: #35453f !important; color: #bfeed9; box-shadow: none !important; }
+[data-theme="dark"] .xtj-music-play.on { background: #1f8a68 !important; color: #fff !important; }
 
 /* 2026-11-11 帖子板块检查（用户要求）。
    1) 用户名很长时，右侧「公开/私密/置顶」徽章被挤成竖排两行：徽章不换行、不被压缩，名字自己省略。 */
