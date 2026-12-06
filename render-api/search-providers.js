@@ -398,17 +398,17 @@ function bingHtmlLooksLikeCjkDecoy(query, items) {
   var q = String(query || '').toLowerCase();
   var cjkRuns = q.match(/[\u3400-\u9fff]{2,}/g) || [];
   if (!cjkRuns.length) return false;
-  // Real Bing CJK decoys from US datacenter IPs typically return unrelated baike.baidu.com / zhidao pages
-  var hasDecoyHost = items.some(function(it) {
-    return /baike\.baidu\.com|zhidao\.baidu\.com/i.test(String(it && it.url || ''));
-  });
-  if (!hasDecoyHost) return false;
+  // ★ 2026-12-06：不再绑死 baike.baidu.com / zhidao.baidu.com。
+  //   海外机房 IP 上 Bing 的中文假页内容与查询完全无关（实测「贵州专升本分数线」返回
+  //   台湾行事历 / 软件下载站 / GitHub 分支），只认百度域名会全部漏判。
+  //   改为通用判定：查询词的关键词片段在结果标题/摘要/网址里一个都没命中，即视为假页。
   var tokens = [];
   for (var i = 0; i < cjkRuns.length; i++) {
-    var run = cjkRuns[i].replace(/今天|现在|当前|实时|最新|新闻|价格|什么|怎么|如何/g, '');
+    var run = cjkRuns[i].replace(/今天|现在|当前|实时|最新|新闻|价格|什么|怎么|如何|需要|请问|可以|吗/g, '');
     if (run.length >= 2) {
       tokens.push(run.slice(0, 2));
       if (run.length >= 4) tokens.push(run.slice(run.length - 2));
+      if (run.length >= 3 && run.length <= 6) tokens.push(run);
     }
   }
   if (!tokens.length) return false;
@@ -652,20 +652,28 @@ async function searchDuckDuckGoHtml(query, maxResults, options) {
     }
   ];
   var lastErr = null;
-  for (var i = 0; i < endpoints.length; i++) {
-    if (options && options.signal && options.signal.aborted) break;
-    try {
-      var resp = await fetch(endpoints[i].url, Object.assign({}, endpoints[i].init, { signal: providerSignal(options, 3200) }));
-      if (!resp || !resp.ok) { lastErr = 'DDG status=' + (resp && resp.status || 0); continue; }
-      var len = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
-      if (Number.isFinite(len) && len > 2 * 1024 * 1024) continue;
-      var html = await resp.text();
-      if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) continue;
-      var items = parseDuckDuckGoHtmlItems(html, maxResults);
-      if (items.length > 0) return { results: items.slice(0, maxResults || 5), error: null };
-      lastErr = 'DDG returned 0 results';
-    } catch (e) {
-      lastErr = 'DDG error: ' + (e.message || 'unknown');
+  if (options && options.signal && options.signal.aborted) return { results: [], error: null };
+  // ★ 2026-12-06：两个端点并行 + 单次 2s。原来串行 3.2s + 3.2s = 6.4s，
+  //   会把 BingHtml 的 7s 单源预算吃光，连带作废其他已经拿到结果的兜底源。
+  function attemptEndpoint(ep) {
+    return fetch(ep.url, Object.assign({}, ep.init, { signal: providerSignal(options, 2000) }))
+      .then(function(resp) {
+        if (!resp || !resp.ok) { lastErr = 'DDG status=' + (resp && resp.status || 0); return []; }
+        var len = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
+        if (Number.isFinite(len) && len > 2 * 1024 * 1024) { lastErr = 'DDG response too large'; return []; }
+        return resp.text().then(function(html) {
+          if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) { lastErr = 'DDG response too large'; return []; }
+          var items = parseDuckDuckGoHtmlItems(html, maxResults);
+          if (!items.length) lastErr = 'DDG returned 0 results';
+          return items;
+        });
+      })
+      .catch(function(e) { lastErr = 'DDG error: ' + (e.message || 'unknown'); return []; });
+  }
+  var ddgSettled = await Promise.all(endpoints.map(attemptEndpoint));
+  for (var i = 0; i < ddgSettled.length; i++) {
+    if (ddgSettled[i] && ddgSettled[i].length > 0) {
+      return { results: ddgSettled[i].slice(0, maxResults || 5), error: null };
     }
   }
   return { results: [], error: lastErr || 'DDG returned 0 results' };
@@ -809,6 +817,71 @@ function parseBingHtmlItems(html, maxResults) {
   return items;
 }
 
+// ★ 2026-12-06：查询词是否真的命中（用于早收网与假页判定共用的关键词判定）。
+function queryHasKeywordHit(query, item) {
+  var q = String(query || '').toLowerCase();
+  var hay = (String(item && item.title || '') + ' ' + String(item && item.snippet || '') + ' ' + String(item && item.url || '')).toLowerCase();
+  var cjkRuns = q.match(/[\u3400-\u9fff]{2,}/g) || [];
+  var latinRuns = q.match(/[a-z0-9]{2,}/g) || [];
+  for (var i = 0; i < cjkRuns.length; i++) {
+    var run = cjkRuns[i].replace(/今天|现在|当前|实时|最新|新闻|价格|什么|怎么|如何|需要|请问|可以|吗/g, '');
+    if (run.length < 2) continue;
+    if (hay.indexOf(run.slice(0, 2)) >= 0) return true;
+    if (run.length >= 4 && hay.indexOf(run.slice(run.length - 2)) >= 0) return true;
+  }
+  for (var j = 0; j < latinRuns.length; j++) {
+    if (latinRuns[j] && hay.indexOf(latinRuns[j]) >= 0) return true;
+  }
+  return false;
+}
+
+// ★ 2026-12-06：并行早收网。旧逻辑 Promise.allSettled 必须等最慢的死源跑完，
+//   单源 7s 超时会把已经拿到结果的兜底源一起作废。改为：只要已有 >= minGood 条
+//   「命中查询词」的结果，就只再等 windowMs 合并其余源，立刻返回。
+function settleWithEarlyExit(jobs, query, opts) {
+  var minGood = (opts && opts.minGood) || 3;
+  var windowMs = (opts && opts.windowMs) || 350;
+  return new Promise(function(resolve) {
+    var pool = [];
+    var seen = new Set();
+    var pending = jobs.length;
+    var finished = false;
+    var timer = null;
+    function finish() {
+      if (finished) return;
+      finished = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      resolve(pool);
+    }
+    function addRows(rows) {
+      if (!Array.isArray(rows)) return;
+      for (var i = 0; i < rows.length; i++) {
+        var key = searchResultKey(rows[i]);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        pool.push(Object.assign({}, rows[i], { _rel: queryMatchScore(query, rows[i]) }));
+      }
+    }
+    function maybeEarly() {
+      if (finished || timer) return;
+      var good = 0;
+      for (var i = 0; i < pool.length; i++) if (queryHasKeywordHit(query, pool[i])) good++;
+      if (good >= minGood) timer = setTimeout(finish, windowMs);
+    }
+    if (!pending) { finish(); return; }
+    jobs.forEach(function(job) {
+      Promise.resolve(job).then(function(res) {
+        if (finished) return;
+        addRows(res && Array.isArray(res.results) ? res.results : []);
+        maybeEarly();
+      }, function() {}).then(function() {
+        pending--;
+        if (pending <= 0) finish();
+      });
+    });
+  });
+}
+
 // Provider 6: Bing HTML 解析（先请求 www.bing.com；失败/空结果/中文反爬假页时并行走 cn.bing.com + DDG + Yahoo + 搜狗 + RSS）
 async function searchBingHtml(query, maxResults, options) {
   var primaryError = null;
@@ -856,19 +929,7 @@ async function searchBingHtml(query, maxResults, options) {
       }).catch(function() { return { results: [], error: null }; }));
       fallbackJobs.push(searchSogouWeb(query, maxResults, options));
     }
-    var fbSettled = await Promise.allSettled(fallbackJobs);
-    var fbPool = [];
-    var fbSeen = new Set();
-    for (var fi = 0; fi < fbSettled.length; fi++) {
-      if (fbSettled[fi].status !== 'fulfilled') continue;
-      var fbRows = fbSettled[fi].value && Array.isArray(fbSettled[fi].value.results) ? fbSettled[fi].value.results : [];
-      for (var fj = 0; fj < fbRows.length; fj++) {
-        var fbKey = searchResultKey(fbRows[fj]);
-        if (!fbKey || fbSeen.has(fbKey)) continue;
-        fbSeen.add(fbKey);
-        fbPool.push(Object.assign({}, fbRows[fj], { _rel: queryMatchScore(query, fbRows[fj]) }));
-      }
-    }
+    var fbPool = await settleWithEarlyExit(fallbackJobs, query, { minGood: 3, windowMs: 350 });
     if (fbPool.length > 0) {
       fbPool.sort(function(a, b) { return (b._rel || 0) - (a._rel || 0); });
       return {
@@ -903,43 +964,6 @@ function queryMatchScore(query, item) {
     if (terms[k] && hay.indexOf(terms[k]) >= 0) score += 3;
   }
   return score;
-}
-
-// 零密钥并行通用网页检索：同时拉取 DuckDuckGo HTML/Lite + Yahoo Web + Bing/BingCN + (中文时) Sogou + RSS，
-// 按查询词相关度排序去重，避免美西云主机 IP 上单源 Bing 反爬假页或纯新闻 RSS 漏掉政策/百科/教程类问题。
-async function searchFreeWebParallel(query, maxResults, options) {
-  var limit = maxResults || 5;
-  var hasCjk = /[\u3400-\u9fff]/.test(String(query || ''));
-  var jobs = [
-    searchDuckDuckGoHtml(query, limit, options),
-    searchYahooWeb(query, limit, options),
-    searchBingHtml(query, limit, options)
-  ];
-  if (hasCjk) jobs.push(searchSogouWeb(query, limit, options));
-  var settled = await Promise.allSettled(jobs);
-  var pool = [];
-  var seen = new Set();
-  var errors = [];
-  for (var i = 0; i < settled.length; i++) {
-    if (settled[i].status !== 'fulfilled') {
-      errors.push(String(settled[i].reason && settled[i].reason.message || 'error'));
-      continue;
-    }
-    var res = settled[i].value || {};
-    if (res.error) errors.push(res.error);
-    var rows = Array.isArray(res.results) ? res.results : [];
-    for (var j = 0; j < rows.length; j++) {
-      var key = searchResultKey(rows[j]);
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      pool.push(Object.assign({}, rows[j], { _rel: queryMatchScore(query, rows[j]) }));
-    }
-  }
-  pool.sort(function(a, b) { return (b._rel || 0) - (a._rel || 0); });
-  var finalItems = pool.slice(0, limit).map(function(it) {
-    return { title: it.title, url: it.url, snippet: it.snippet, source: it.source, published_at: it.published_at || '' };
-  });
-  return { results: finalItems, error: finalItems.length ? null : (errors[0] || 'FreeWeb returned 0 results') };
 }
 
 // 主搜索函数：按优先级依次尝试 Provider，取第一个成功的结果（避免浪费 API 配额）
@@ -1158,7 +1182,6 @@ module.exports = {
   searchDuckDuckGoHtml: searchDuckDuckGoHtml,
   searchYahooWeb: searchYahooWeb,
   searchSogouWeb: searchSogouWeb,
-  searchFreeWebParallel: searchFreeWebParallel,
   searchFreeKnowledgeFallback: searchFreeKnowledgeFallback,
   parseDuckDuckGoHtmlItems: parseDuckDuckGoHtmlItems,
   parseYahooHtmlItems: parseYahooHtmlItems,

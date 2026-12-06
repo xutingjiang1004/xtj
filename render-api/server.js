@@ -2088,11 +2088,13 @@ async function executeToolCallInner(toolCall, context) {
         var resultsArr = result && Array.isArray(result.results) ? result.results : [];
         if (result && result.code === 'official_search_unavailable') {
           try { console.warn('[SEARCH-WEB-FAIL] official_only rejected query_len=%d errors=%s', q.length, JSON.stringify((result.diagnostics && result.diagnostics.provider_errors || []).slice(0, 4))); } catch (_) {}
+          context._searchWebFailed = true;
           return {tool_name:name,query:q,error:result.error,code:result.code};
         }
         var searchDiagnostics = result && result.diagnostics;
         if (!resultsArr.length && (result && result.error || searchDiagnostics && searchDiagnostics.provider_errors && searchDiagnostics.provider_errors.length && !(searchDiagnostics.provider_results || []).length)) {
           try { console.warn('[SEARCH-WEB-FAIL] all providers failed enabled=%s errors=%s', JSON.stringify(searchDiagnostics && searchDiagnostics.enabled_providers || []), JSON.stringify((searchDiagnostics && searchDiagnostics.provider_errors || []).slice(0, 6))); } catch (_) {}
+          context._searchWebFailed = true;
           return { tool_name: name, query: q, error: '搜索服务暂时不可用，请稍后重试' };
         }
         var webModelItems = resultsArr.slice(0, 20).map(function(r) {
@@ -2120,11 +2122,17 @@ async function executeToolCallInner(toolCall, context) {
         };
       } catch (e) {
         // 脱敏：不把底层 provider/状态码透传给模型与前端
+        context._searchWebFailed = true;
         return { tool_name: name, query: q, error: '搜索服务暂时不可用' };
       }
     }
     case 'tavily_search': {
-      if (context.preferDeepseek || context.deepseekKey || typeof aiRequestFeatures !== 'undefined' && aiRequestFeatures.current()?.officialOnly) {
+      // ★ 2026-12-06：search_web 已整链失败过、且 Tavily Key 可用时，放行直走 Tavily。
+      //   原来模型「换个源试试」会被强行拐回同一条挂掉的链路（还丢了 search_depth /
+      //   topic / include_answer 参数），于是 tavily_search 报出和 search_web 一模一样的错。
+      var tavilyOfficialOnly = typeof aiRequestFeatures !== 'undefined' && aiRequestFeatures.current()?.officialOnly === true;
+      var allowDirectTavily = !tavilyOfficialOnly && !!process.env.TAVILY_API_KEY && context._searchWebFailed === true;
+      if ((context.preferDeepseek || context.deepseekKey || tavilyOfficialOnly) && !allowDirectTavily) {
         var officialArgs = Object.assign({},args,{max_results:args.max_results||5});
         var timeHints = {day:'最近一天',week:'最近一周',month:'最近一个月',year:'最近一年'};
         if(timeHints[args.time_range])officialArgs.query=String(args.query||'')+' '+timeHints[args.time_range];

@@ -71,8 +71,17 @@ async function readJson(response) {
   } finally { await reader.cancel().catch(() => {}); }
 }
 const TOOL_UNAVAILABLE_COOLDOWN_MS = 5 * 60 * 1000;
+const TOOL_DEGRADED_COOLDOWN_MS = 90 * 1000;
+const DEGRADED_FAIL_THRESHOLD = 2;
 const toolUnavailableUntil = { search: 0, fetch: 0 };
-function resetCircuit() { toolUnavailableUntil.search = 0; toolUnavailableUntil.fetch = 0; }
+const consecutiveFailures = { search: 0, fetch: 0 };
+function resetCircuit() { toolUnavailableUntil.search = 0; toolUnavailableUntil.fetch = 0; consecutiveFailures.search = 0; consecutiveFailures.fetch = 0; }
+function tripCircuit(kind, ms) { toolUnavailableUntil[kind] = Date.now() + ms; }
+// ★ 2026-12-06：连续失败达阈值就短冷却，避免每次都白烧一整个单源预算。
+function noteFailure(kind) {
+  consecutiveFailures[kind] = (consecutiveFailures[kind] || 0) + 1;
+  if (consecutiveFailures[kind] >= DEGRADED_FAIL_THRESHOLD) tripCircuit(kind, TOOL_DEGRADED_COOLDOWN_MS);
+}
 async function request(kind, body, options = {}) {
   const key = credentials(options); if (!key) throw new Error('DeepSeek web not configured');
   const usingDefaultKey = !options.deepseekKey;
@@ -104,13 +113,16 @@ async function request(kind, body, options = {}) {
       httpStatus = response.status;
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
-        if (usingDefaultKey && (httpStatus === 401 || httpStatus === 403 || httpStatus === 404)) {
-          toolUnavailableUntil[kind] = Date.now() + TOOL_UNAVAILABLE_COOLDOWN_MS;
+        if (usingDefaultKey) {
+          // ★ 2026-12-06：401/403/404/402 属于「这个 Key 用不了」，长冷却；
+          //   其余（400/429/5xx）属于「这一下不行」，连续两次才短冷却。
+          if (httpStatus === 401 || httpStatus === 403 || httpStatus === 404 || httpStatus === 402) tripCircuit(kind, TOOL_UNAVAILABLE_COOLDOWN_MS);
+          else noteFailure(kind);
         }
         throw new Error('DeepSeek web status ' + response.status);
       }
       accepted = true;
-      if (usingDefaultKey) toolUnavailableUntil[kind] = 0;
+      if (usingDefaultKey) { toolUnavailableUntil[kind] = 0; consecutiveFailures[kind] = 0; }
       const data = await readJson(response);
       const nonempty = kind === 'search' ? Array.isArray(data.results) && data.results.length > 0 : !!String(data.content || '').trim();
       record(kind, nonempty ? 'successful' : 'empty', options); recorded = true;
@@ -119,6 +131,8 @@ async function request(kind, body, options = {}) {
       const code = controller.signal.aborted ? 'DEEPSEEK_WEB_ABORTED' : httpStatus && !accepted ? 'DEEPSEEK_WEB_HTTP_' + httpStatus : received ? 'DEEPSEEK_WEB_INVALID_RESPONSE' : 'DEEPSEEK_WEB_NETWORK';
       if (sent && !recorded) record(kind, accepted || !received || controller.signal.aborted ? 'unknown' : 'failed', options, {code,http_status:httpStatus});
       if (options.signal?.aborted) throw abortError();
+      // ★ 2026-12-06：内部 12s 超时 / 网络错误 / 非法响应同样计入连续失败。
+      if (usingDefaultKey && !accepted) noteFailure(kind);
       throw Object.assign(new Error('DeepSeek web request failed'),{code,http_status:httpStatus});
     } finally { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); }
   }, options.signal);
