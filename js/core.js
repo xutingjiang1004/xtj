@@ -12583,12 +12583,19 @@ function renderProfileActivityList(kind) {
                 document.removeEventListener('keydown', onPostVisibilityKeydown, true);
                 var back = postVisibilityReturnFocus;
                 postVisibilityReturnFocus = null;
-                animatePostSheetOut(overlay, overlay.querySelector('.post-vis-dialog'), {
-                    to: isPostSheetBottom() ? 'translate3d(0,100%,0)' : 'translate3d(0,14px,0) scale(.97)'
-                }, function() {
+                var finishVisClose = function() {
                     if (typeof window.syncHeaderModalBodyLock === 'function') window.syncHeaderModalBodyLock();
                     if (back && back.isConnected && typeof back.focus === 'function') { try { back.focus(); } catch (_) {} }
-                });
+                };
+                // 权限弹窗可能被单独切片加载（测试/热更），动画助手不属于该切片时直接收尾。
+                if (typeof animatePostSheetOut === 'function' && typeof isPostSheetBottom === 'function') {
+                    animatePostSheetOut(overlay, overlay.querySelector('.post-vis-dialog'), {
+                        to: isPostSheetBottom() ? 'translate3d(0,100%,0)' : 'translate3d(0,14px,0) scale(.97)'
+                    }, finishVisClose);
+                } else {
+                    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                    finishVisClose();
+                }
             }
             function onPostVisibilityKeydown(e) {
                 if (e.key === 'Escape') { e.preventDefault(); closePostVisibilityModal(); }
@@ -12607,7 +12614,9 @@ function renderProfileActivityList(kind) {
                     return;
                 }
                 closePostVisibilityModal();
-                purgePostSheetClosing();
+                // 权限弹窗可能被测试/热更单独切片加载，purge 助手不一定在同一作用域；
+                // 真实页面里它一定存在，这里守卫只为隔离沙箱保持健壮。
+                if (typeof purgePostSheetClosing === 'function') purgePostSheetClosing();
                 postVisibilityReturnFocus = document.activeElement;
 
                 var identity = capturePostActionIdentity();
@@ -12918,9 +12927,11 @@ function renderProfileActivityList(kind) {
                 document.addEventListener('keydown', onPostVisibilityKeydown, true);
                 document.body.appendChild(overlay);
                 postVisibilityModalEl = overlay;
-                animatePostSheetIn(overlay, overlay.querySelector('.post-vis-dialog'), isPostSheetBottom()
-                    ? { from: 'translate3d(0,100%,0)', over: 'translate3d(0,-6px,0) scale(1)', duration: 320 }
-                    : { from: 'translate3d(0,18px,0) scale(.95)', over: 'translate3d(0,-2px,0) scale(1.01)', duration: 300 });
+                if (typeof animatePostSheetIn === 'function' && typeof isPostSheetBottom === 'function') {
+                    animatePostSheetIn(overlay, overlay.querySelector('.post-vis-dialog'), isPostSheetBottom()
+                        ? { from: 'translate3d(0,100%,0)', over: 'translate3d(0,-6px,0) scale(1)', duration: 320 }
+                        : { from: 'translate3d(0,18px,0) scale(.95)', over: 'translate3d(0,-2px,0) scale(1.01)', duration: 300 });
+                }
                 if (typeof window.syncHeaderModalBodyLock === 'function') window.syncHeaderModalBodyLock();
                 syncModeUi(currentMode);
                 var activeRadio = overlay.querySelector('input[name="postVisMode"]:checked');
