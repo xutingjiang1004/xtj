@@ -473,20 +473,42 @@ async function searchFreeRssFallback(query, maxResults, options) {
   return fetchRssFeedsForQuery(relaxed, maxResults, options, 1800);
 }
 
-// 零密钥知识兜底（仅在所有网页/新闻源均返回 0 时调用）：Wikipedia OpenSearch + DuckDuckGo Instant Answer
+// 零密钥知识兜底（在所有网页/新闻源均返回 0 时调用）：Wikipedia 全文搜索 (list=search) + OpenSearch + DuckDuckGo Instant Answer
 async function searchFreeKnowledgeFallback(query, maxResults, options) {
   var q = String(query || '').trim();
   if (!q || (options && options.signal && options.signal.aborted)) return { results: [], error: null };
   var hasCjk = /[\u3400-\u9fff]/.test(q);
   var coreQ = relaxSearchQuery(q) || q;
   var wikiLang = hasCjk ? 'zh' : 'en';
+  var wikiHeaders = { 'User-Agent': 'XTJ-Site-Search/1.0 (https://xtj.onrender.com)', 'Accept': 'application/json' };
+  async function wikiFullText(term) {
+    var url = 'https://' + wikiLang + '.wikipedia.org/w/api.php?action=query&list=search&srsearch=' + encodeURIComponent(term.slice(0, 100)) + '&srlimit=' + Math.min(maxResults || 5, 6) + '&utf8=1&format=json';
+    var resp = await fetch(url, { signal: providerSignal(options, 2600), headers: wikiHeaders });
+    if (!resp || !resp.ok) return [];
+    var data = await resp.json();
+    var rows = data && data.query && Array.isArray(data.query.search) ? data.query.search : [];
+    return rows.map(function(row) {
+      var title = String(row && row.title || '').trim();
+      var snippet = decodeBasicSearchEntities(String(row && row.snippet || '').replace(/<[^>]+>/g, '')).slice(0, 500);
+      if (!title) return null;
+      return {
+        title: title.slice(0, 200),
+        url: 'https://' + wikiLang + '.wikipedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_')),
+        snippet: snippet,
+        source: 'wikipedia',
+        published_at: String(row && row.timestamp || '').slice(0, 40)
+      };
+    }).filter(Boolean);
+  }
   var tasks = [
     (async function() {
+      var hits = await wikiFullText(q);
+      if (hits.length > 0 || coreQ === q) return hits;
+      return wikiFullText(coreQ);
+    })(),
+    (async function() {
       var url = 'https://' + wikiLang + '.wikipedia.org/w/api.php?action=opensearch&search=' + encodeURIComponent(coreQ.slice(0, 80)) + '&limit=' + Math.min(maxResults || 5, 6) + '&format=json';
-      var resp = await fetch(url, {
-        signal: providerSignal(options, 2200),
-        headers: { 'User-Agent': 'XTJ-Site-Search/1.0 (https://xtj.onrender.com)', 'Accept': 'application/json' }
-      });
+      var resp = await fetch(url, { signal: providerSignal(options, 2200), headers: wikiHeaders });
       if (!resp || !resp.ok) return [];
       var data = await resp.json();
       if (!Array.isArray(data) || !Array.isArray(data[1]) || !Array.isArray(data[3])) return [];
@@ -549,71 +571,375 @@ async function searchFreeKnowledgeFallback(query, maxResults, options) {
   return { results: merged, error: okCount === 0 ? 'KnowledgeFallback error: all sources failed' : null };
 }
 
-// Provider 6: Bing HTML 解析（最后兜底，主抓取限 3s 防止耗尽单源 7s 预算；HTML 不可用/空结果/反爬假页时自动并行回落 RSS）
-async function searchBingHtml(query, maxResults, options) {
-  var primaryError = null;
-  var decoyItems = null;
+function unwrapDuckDuckGoRedirectUrl(rawUrl) {
+  var u = decodeBasicSearchEntities(rawUrl);
+  if (!u) return '';
+  if (u.indexOf('//') === 0) u = 'https:' + u;
+  else if (u.charAt(0) === '/') u = 'https://duckduckgo.com' + u;
   try {
-    var url = 'https://www.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5);
+    var parsed = new URL(u);
+    if (/(^|\.)duckduckgo\.com$/i.test(parsed.hostname) && parsed.pathname.indexOf('/l/') === 0) {
+      var target = parsed.searchParams.get('uddg') || '';
+      if (/^https?:\/\//i.test(target)) return target;
+    }
+  } catch (_) {}
+  return /^https?:\/\//i.test(u) ? u : '';
+}
+
+function parseDuckDuckGoHtmlItems(html, maxResults) {
+  var raw = String(html || '');
+  if (!raw || /anomaly-modal|Please complete the following challenge|bots use DuckDuckGo too/i.test(raw)) return [];
+  var out = [];
+  var seen = new Set();
+  // Classic html.duckduckgo.com markup
+  var linkRe = /<a[^>]+class="[^"]*\bresult__a\b[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  var m;
+  while ((m = linkRe.exec(raw)) && out.length < (maxResults || 5)) {
+    var href = unwrapDuckDuckGoRedirectUrl(m[1]);
+    var title = decodeBasicSearchEntities(m[2].replace(/<[^>]+>/g, '')).slice(0, 200);
+    if (!href || !title || seen.has(href.toLowerCase())) continue;
+    var tail = raw.slice(m.index, m.index + 1600);
+    var snipM = tail.match(/class="[^"]*\bresult__snippet\b[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i);
+    var snippet = snipM ? decodeBasicSearchEntities(snipM[1].replace(/<[^>]+>/g, '')).slice(0, 500) : '';
+    seen.add(href.toLowerCase());
+    out.push({ title: title, url: href, snippet: snippet, source: 'duckduckgo', published_at: '' });
+  }
+  if (out.length > 0) return out;
+  // Fallback: lite.duckduckgo.com markup
+  var liteRe = /<a[^>]+class=['"][^'"]*\bresult-link\b[^'"]*['"][^>]+href=['"]([^'"]+)['"][^>]*>([\s\S]*?)<\/a>/gi;
+  while ((m = liteRe.exec(raw)) && out.length < (maxResults || 5)) {
+    var lHref = unwrapDuckDuckGoRedirectUrl(m[1]);
+    var lTitle = decodeBasicSearchEntities(m[2].replace(/<[^>]+>/g, '')).slice(0, 200);
+    if (!lHref || !lTitle || seen.has(lHref.toLowerCase())) continue;
+    var lTail = raw.slice(m.index, m.index + 1400);
+    var lSnip = lTail.match(/class=['"][^'"]*\bresult-snippet\b[^'"]*['"][^>]*>([\s\S]*?)<\/td>/i);
+    var snippet2 = lSnip ? decodeBasicSearchEntities(lSnip[1].replace(/<[^>]+>/g, '')).slice(0, 500) : '';
+    seen.add(lHref.toLowerCase());
+    out.push({ title: lTitle, url: lHref, snippet: snippet2, source: 'duckduckgo-lite', published_at: '' });
+  }
+  return out;
+}
+
+async function searchDuckDuckGoHtml(query, maxResults, options) {
+  var hasCjk = /[\u3400-\u9fff]/.test(String(query || ''));
+  var kl = hasCjk ? 'cn-zh' : 'wt-wt';
+  var endpoints = [
+    {
+      url: 'https://html.duckduckgo.com/html/',
+      init: {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml',
+          'Accept-Language': hasCjk ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en-US,en;q=0.9'
+        },
+        body: 'q=' + encodeURIComponent(query) + '&kl=' + kl
+      }
+    },
+    {
+      url: 'https://lite.duckduckgo.com/lite/',
+      init: {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml',
+          'Accept-Language': hasCjk ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en-US,en;q=0.9'
+        },
+        body: 'q=' + encodeURIComponent(query) + '&kl=' + kl
+      }
+    }
+  ];
+  var lastErr = null;
+  for (var i = 0; i < endpoints.length; i++) {
+    if (options && options.signal && options.signal.aborted) break;
+    try {
+      var resp = await fetch(endpoints[i].url, Object.assign({}, endpoints[i].init, { signal: providerSignal(options, 3200) }));
+      if (!resp || !resp.ok) { lastErr = 'DDG status=' + (resp && resp.status || 0); continue; }
+      var len = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
+      if (Number.isFinite(len) && len > 2 * 1024 * 1024) continue;
+      var html = await resp.text();
+      if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) continue;
+      var items = parseDuckDuckGoHtmlItems(html, maxResults);
+      if (items.length > 0) return { results: items.slice(0, maxResults || 5), error: null };
+      lastErr = 'DDG returned 0 results';
+    } catch (e) {
+      lastErr = 'DDG error: ' + (e.message || 'unknown');
+    }
+  }
+  return { results: [], error: lastErr || 'DDG returned 0 results' };
+}
+
+function unwrapYahooRedirectUrl(rawUrl) {
+  var u = decodeBasicSearchEntities(rawUrl);
+  if (!u) return '';
+  var ruM = u.match(/\/RU=([^\/]+)\/R[KE]=/i);
+  if (ruM) {
+    try {
+      var decoded = decodeURIComponent(ruM[1]);
+      if (/^https?:\/\//i.test(decoded)) return decoded;
+    } catch (_) {}
+  }
+  return /^https?:\/\//i.test(u) ? u : '';
+}
+
+function parseYahooHtmlItems(html, maxResults) {
+  var raw = String(html || '');
+  if (!raw) return [];
+  var out = [];
+  var seen = new Set();
+  function pushYahooItem(rawHref, rawTitle, tailHtml) {
+    var href = unwrapYahooRedirectUrl(rawHref);
+    if (!href || /(^|\.)yahoo\.com$/i.test(function() { try { return new URL(href).hostname; } catch (_) { return ''; } }())) return;
+    var title = decodeBasicSearchEntities(String(rawTitle || '').replace(/<[^>]+>/g, '')).slice(0, 200);
+    if (!title || seen.has(href.toLowerCase())) return;
+    var pM = String(tailHtml || '').match(/<p[^>]*>([\s\S]*?)<\/p>/i)
+      || String(tailHtml || '').match(/class="[^"]*\bcompText\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    var snippet = pM ? decodeBasicSearchEntities(pM[1].replace(/<[^>]+>/g, '')).slice(0, 500) : '';
+    seen.add(href.toLowerCase());
+    out.push({ title: title, url: href, snippet: snippet, source: 'yahoo', published_at: '' });
+  }
+  var blockRe = /<div[^>]+class="[^"]*\b(?:algo|dd algo)\b[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<\/li>/gi;
+  var m;
+  while ((m = blockRe.exec(raw)) && out.length < (maxResults || 5)) {
+    var blk = m[1];
+    var aM = blk.match(/<h3[^>]*>[\s\S]*?<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i)
+      || blk.match(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (aM) pushYahooItem(aM[1], aM[2], blk);
+  }
+  if (out.length > 0) return out;
+  var h3Re = /<h3[^>]*>[\s\S]*?<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<\/h3>/gi;
+  while ((m = h3Re.exec(raw)) && out.length < (maxResults || 5)) {
+    pushYahooItem(m[1], m[2], raw.slice(m.index + m[0].length, m.index + m[0].length + 1400));
+  }
+  return out;
+}
+
+async function searchYahooWeb(query, maxResults, options) {
+  try {
+    var hasCjk = /[\u3400-\u9fff]/.test(String(query || ''));
+    var url = 'https://search.yahoo.com/search?p=' + encodeURIComponent(query) + (hasCjk ? '&vl=lang_zh-Hans' : '');
+    var resp = await fetch(url, {
+      signal: providerSignal(options, 3200),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': hasCjk ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en-US,en;q=0.9'
+      }
+    });
+    if (!resp || !resp.ok) return { results: [], error: 'Yahoo status=' + (resp && resp.status || 0) };
+    var len = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
+    if (Number.isFinite(len) && len > 2 * 1024 * 1024) return { results: [], error: 'Yahoo response too large' };
+    var html = await resp.text();
+    if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return { results: [], error: 'Yahoo response too large' };
+    var items = parseYahooHtmlItems(html, maxResults);
+    return { results: items.slice(0, maxResults || 5), error: items.length ? null : 'Yahoo returned 0 results' };
+  } catch (e) {
+    return { results: [], error: 'Yahoo error: ' + (e.message || 'unknown') };
+  }
+}
+
+function parseSogouMobileItems(html, maxResults) {
+  var raw = String(html || '');
+  if (!raw || /antispider|请输入验证码|seccode/i.test(raw)) return [];
+  var out = [];
+  var seen = new Set();
+  var aRe = /<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  var m;
+  while ((m = aRe.exec(raw)) && out.length < (maxResults || 5)) {
+    var href = decodeBasicSearchEntities(m[1]);
+    if (!href || /(^|\.)sogou\.com$/i.test(function() { try { return new URL(href).hostname; } catch (_) { return ''; } }())) continue;
+    var title = decodeBasicSearchEntities(m[2].replace(/<[^>]+>/g, '')).slice(0, 200);
+    if (title.length < 6 || seen.has(href.toLowerCase())) continue;
+    var tail = raw.slice(m.index, m.index + 900);
+    var pM = tail.match(/<(?:p|div)[^>]*class="[^"]*(?:clamp|abs|summary|space-txt|str-text)[^"]*"[^>]*>([\s\S]*?)<\/(?:p|div)>/i);
+    var snippet = pM ? decodeBasicSearchEntities(pM[1].replace(/<[^>]+>/g, '')).slice(0, 500) : '';
+    seen.add(href.toLowerCase());
+    out.push({ title: title, url: href, snippet: snippet, source: 'sogou', published_at: '' });
+  }
+  return out;
+}
+
+async function searchSogouWeb(query, maxResults, options) {
+  if (!/[\u3400-\u9fff]/.test(String(query || ''))) return { results: [], error: null };
+  try {
+    var url = 'https://m.sogou.com/web/searchList.jsp?keyword=' + encodeURIComponent(query);
     var resp = await fetch(url, {
       signal: providerSignal(options, 3000),
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'zh-CN,zh;q=0.9'
+      }
+    });
+    if (!resp || !resp.ok) return { results: [], error: 'Sogou status=' + (resp && resp.status || 0) };
+    var len = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
+    if (Number.isFinite(len) && len > 2 * 1024 * 1024) return { results: [], error: 'Sogou response too large' };
+    var html = await resp.text();
+    if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) return { results: [], error: 'Sogou response too large' };
+    var items = parseSogouMobileItems(html, maxResults);
+    return { results: items.slice(0, maxResults || 5), error: items.length ? null : 'Sogou returned 0 results' };
+  } catch (e) {
+    return { results: [], error: 'Sogou error: ' + (e.message || 'unknown') };
+  }
+}
+
+function parseBingHtmlItems(html, maxResults) {
+  var items = [];
+  var pos = 0;
+  var limit = Math.max(10, maxResults || 5);
+  while (items.length < limit) {
+    var start = html.indexOf('b_algo', pos);
+    if (start < 0) break;
+    var liStart = html.lastIndexOf('<li', start);
+    if (liStart < 0) { pos = start + 1; continue; }
+    var liEnd = html.indexOf('</li>', liStart);
+    if (liEnd < 0) { pos = start + 1; continue; }
+    var block = html.slice(liStart, liEnd + 5);
+    var aHref = block.match(/<h2[^>]*>[\s\S]*?<a[^>]*href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i)
+      || block.match(/<a[^>]*href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    var title = aHref ? decodeBasicSearchEntities(aHref[2].replace(/<[^>]+>/g, '')) : '';
+    var urlVal = aHref ? unwrapBingRedirectUrl(aHref[1]) : '';
+    var pMatch = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+    var snippet = pMatch ? decodeBasicSearchEntities(pMatch[1].replace(/<[^>]+>/g, '')) : '';
+    if (title && urlVal) items.push({ title: title, url: urlVal, snippet: snippet, source: 'bing', published_at: '' });
+    pos = liEnd + 5;
+  }
+  return items;
+}
+
+// Provider 6: Bing HTML 解析（先请求 www.bing.com；失败/空结果/中文反爬假页时并行走 cn.bing.com + DDG + Yahoo + 搜狗 + RSS）
+async function searchBingHtml(query, maxResults, options) {
+  var primaryError = null;
+  var decoyItems = null;
+  var hasCjk = /[\u3400-\u9fff]/.test(String(query || ''));
+  async function fetchBingHost(url) {
+    var resp = await fetch(url, {
+      signal: providerSignal(options, 3000),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept-Language': hasCjk ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en-US,en;q=0.9',
         'Accept': 'text/html,application/xhtml+xml'
       }
     });
-    if (!resp.ok) {
-      primaryError = 'BingHtml status=' + resp.status;
-    } else {
-      // ★ 审计修复：Bing HTML 整页此前无上限读取入内存后正则扫描；
-      // 限制为最多 2MB，超限直接放弃（Bing 结果页远小于该值）。
-      var bingDeclaredLen = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
-      if (Number.isFinite(bingDeclaredLen) && bingDeclaredLen > 2 * 1024 * 1024) {
-        primaryError = 'BingHtml response too large';
-      } else {
-        var html = await resp.text();
-        if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) {
-          primaryError = 'BingHtml response too large';
-        } else {
-          var items = [];
-          var pos = 0;
-          while (true) {
-            var start = html.indexOf('b_algo', pos);
-            if (start < 0) break;
-            var liStart = html.lastIndexOf('<li', start);
-            if (liStart < 0) { pos = start + 1; continue; }
-            var liEnd = html.indexOf('</li>', liStart);
-            if (liEnd < 0) { pos = start + 1; continue; }
-            var block = html.slice(liStart, liEnd + 5);
-            var aHref = block.match(/<h2[^>]*>[\s\S]*?<a[^>]*href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i)
-              || block.match(/<a[^>]*href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
-            var title = aHref ? decodeBasicSearchEntities(aHref[2].replace(/<[^>]+>/g, '')) : '';
-            var urlVal = aHref ? unwrapBingRedirectUrl(aHref[1]) : '';
-            var pMatch = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
-            var snippet = pMatch ? decodeBasicSearchEntities(pMatch[1].replace(/<[^>]+>/g, '')) : '';
-            if (title && urlVal) items.push({ title: title, url: urlVal, snippet: snippet, source: 'bing', published_at: '' });
-            pos = liEnd + 5;
-          }
-          if (items.length > 0 && !bingHtmlLooksLikeCjkDecoy(query, items)) {
-            return { results: items.slice(0, maxResults || 5), error: null };
-          }
-          if (items.length > 0) {
-            decoyItems = items;
-            primaryError = 'BingHtml irrelevant decoy page';
-          }
-        }
-      }
+    if (!resp.ok) throw new Error('BingHtml status=' + resp.status);
+    var bingDeclaredLen = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
+    if (Number.isFinite(bingDeclaredLen) && bingDeclaredLen > 2 * 1024 * 1024) throw new Error('BingHtml response too large');
+    var html = await resp.text();
+    if (Buffer.byteLength(html, 'utf8') > 2 * 1024 * 1024) throw new Error('BingHtml response too large');
+    return parseBingHtmlItems(html, maxResults);
+  }
+  try {
+    var primaryUrl = 'https://www.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5);
+    var primaryItems = await fetchBingHost(primaryUrl);
+    if (primaryItems.length > 0 && !bingHtmlLooksLikeCjkDecoy(query, primaryItems)) {
+      return { results: primaryItems.slice(0, maxResults || 5), error: null };
+    }
+    if (primaryItems.length > 0) {
+      decoyItems = primaryItems;
+      primaryError = 'BingHtml irrelevant decoy page';
     }
   } catch (e) {
     primaryError = 'BingHtml error: ' + (e.message || 'unknown');
   }
   if (!(options && options.signal && options.signal.aborted)) {
-    var rssItems = await searchFreeRssFallback(query, maxResults, options);
-    if (rssItems.length > 0) return { results: rssItems.slice(0, maxResults || 5), error: null };
+    var fallbackJobs = [
+      searchDuckDuckGoHtml(query, maxResults, options),
+      searchYahooWeb(query, maxResults, options),
+      searchFreeRssFallback(query, maxResults, options).then(function(list) { return { results: list || [], error: null }; })
+    ];
+    if (hasCjk) {
+      var cnUrl = 'https://cn.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5) + '&setlang=zh-Hans&cc=CN';
+      fallbackJobs.push(fetchBingHost(cnUrl).then(function(list) {
+        return { results: (list && !bingHtmlLooksLikeCjkDecoy(query, list)) ? list : [], error: null };
+      }).catch(function() { return { results: [], error: null }; }));
+      fallbackJobs.push(searchSogouWeb(query, maxResults, options));
+    }
+    var fbSettled = await Promise.allSettled(fallbackJobs);
+    var fbPool = [];
+    var fbSeen = new Set();
+    for (var fi = 0; fi < fbSettled.length; fi++) {
+      if (fbSettled[fi].status !== 'fulfilled') continue;
+      var fbRows = fbSettled[fi].value && Array.isArray(fbSettled[fi].value.results) ? fbSettled[fi].value.results : [];
+      for (var fj = 0; fj < fbRows.length; fj++) {
+        var fbKey = searchResultKey(fbRows[fj]);
+        if (!fbKey || fbSeen.has(fbKey)) continue;
+        fbSeen.add(fbKey);
+        fbPool.push(Object.assign({}, fbRows[fj], { _rel: queryMatchScore(query, fbRows[fj]) }));
+      }
+    }
+    if (fbPool.length > 0) {
+      fbPool.sort(function(a, b) { return (b._rel || 0) - (a._rel || 0); });
+      return {
+        results: fbPool.slice(0, maxResults || 5).map(function(it) {
+          return { title: it.title, url: it.url, snippet: it.snippet, source: it.source, published_at: it.published_at || '' };
+        }),
+        error: null
+      };
+    }
   }
   if (decoyItems && decoyItems.length > 0) return { results: decoyItems.slice(0, maxResults || 5), error: null };
   return { results: [], error: primaryError };
+}
+
+function queryMatchScore(query, item) {
+  var q = String(query || '').toLowerCase();
+  var hay = (String(item && item.title || '') + ' ' + String(item && item.snippet || '') + ' ' + String(item && item.url || '')).toLowerCase();
+  var score = (item && item.snippet && item.snippet.length > 20 ? 2 : 0) + (item && item.title && item.title.length > 6 ? 1 : 0);
+  var cjkRuns = q.match(/[\u3400-\u9fff]{2,}/g) || [];
+  var latinRuns = q.match(/[a-z0-9]{2,}/g) || [];
+  var terms = [];
+  for (var i = 0; i < cjkRuns.length; i++) {
+    var run = cjkRuns[i].replace(/今天|现在|当前|实时|最新|新闻|价格|什么|怎么|如何|需要|吗|请问|可以/g, '');
+    if (run.length >= 2) {
+      terms.push(run.slice(0, 2));
+      if (run.length >= 4) terms.push(run.slice(run.length - 2));
+      if (run.length >= 3 && run.length <= 6) terms.push(run);
+    }
+  }
+  for (var j = 0; j < latinRuns.length; j++) terms.push(latinRuns[j]);
+  for (var k = 0; k < terms.length; k++) {
+    if (terms[k] && hay.indexOf(terms[k]) >= 0) score += 3;
+  }
+  return score;
+}
+
+// 零密钥并行通用网页检索：同时拉取 DuckDuckGo HTML/Lite + Yahoo Web + Bing/BingCN + (中文时) Sogou + RSS，
+// 按查询词相关度排序去重，避免美西云主机 IP 上单源 Bing 反爬假页或纯新闻 RSS 漏掉政策/百科/教程类问题。
+async function searchFreeWebParallel(query, maxResults, options) {
+  var limit = maxResults || 5;
+  var hasCjk = /[\u3400-\u9fff]/.test(String(query || ''));
+  var jobs = [
+    searchDuckDuckGoHtml(query, limit, options),
+    searchYahooWeb(query, limit, options),
+    searchBingHtml(query, limit, options)
+  ];
+  if (hasCjk) jobs.push(searchSogouWeb(query, limit, options));
+  var settled = await Promise.allSettled(jobs);
+  var pool = [];
+  var seen = new Set();
+  var errors = [];
+  for (var i = 0; i < settled.length; i++) {
+    if (settled[i].status !== 'fulfilled') {
+      errors.push(String(settled[i].reason && settled[i].reason.message || 'error'));
+      continue;
+    }
+    var res = settled[i].value || {};
+    if (res.error) errors.push(res.error);
+    var rows = Array.isArray(res.results) ? res.results : [];
+    for (var j = 0; j < rows.length; j++) {
+      var key = searchResultKey(rows[j]);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      pool.push(Object.assign({}, rows[j], { _rel: queryMatchScore(query, rows[j]) }));
+    }
+  }
+  pool.sort(function(a, b) { return (b._rel || 0) - (a._rel || 0); });
+  var finalItems = pool.slice(0, limit).map(function(it) {
+    return { title: it.title, url: it.url, snippet: it.snippet, source: it.source, published_at: it.published_at || '' };
+  });
+  return { results: finalItems, error: finalItems.length ? null : (errors[0] || 'FreeWeb returned 0 results') };
 }
 
 // 主搜索函数：按优先级依次尝试 Provider，取第一个成功的结果（避免浪费 API 配额）
@@ -829,7 +1155,14 @@ module.exports = {
   searchCustomApi: searchCustomApi,
   searchSearxng: searchSearxng,
   searchBingHtml: searchBingHtml,
+  searchDuckDuckGoHtml: searchDuckDuckGoHtml,
+  searchYahooWeb: searchYahooWeb,
+  searchSogouWeb: searchSogouWeb,
+  searchFreeWebParallel: searchFreeWebParallel,
   searchFreeKnowledgeFallback: searchFreeKnowledgeFallback,
+  parseDuckDuckGoHtmlItems: parseDuckDuckGoHtmlItems,
+  parseYahooHtmlItems: parseYahooHtmlItems,
+  parseSogouMobileItems: parseSogouMobileItems,
   parseRssSearchItems: parseRssSearchItems,
   relaxSearchQuery: relaxSearchQuery,
   buildSearchQuery: buildSearchQuery,

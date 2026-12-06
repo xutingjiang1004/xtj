@@ -3750,3 +3750,103 @@ html[data-xtj-haptics="ios-switch"] :is(.profile-switch, .pfp-switch, .grp-info-
   -webkit-appearance: auto;
 }
 
+/* ---- Mobile Bottom Dock Scroll-Collapse (2026-12-06, user explicit request) ----
+   Scrolling down folds tabs sequentially left-to-right into the rightmost slot;
+   the collapsed pill keeps the current active tab's icon/label/glass style and
+   leaves the left ~80% of the bottom viewport click-through. Scrolling up (or
+   tapping the collapsed pill once) springs all 5 tabs smoothly back out.
+   Desktop / iPad vertical sidebar is untouched. */
+@media (max-width: 767.98px), (max-height: 479.98px) {
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed > .dock-indicator {
+    transition:
+      transform 0.42s cubic-bezier(0.22, 1.12, 0.36, 1) 0.03s,
+      width 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s,
+      height 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.03s,
+      opacity 0.22s ease !important;
+  }
+
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding > .dock-indicator {
+    transition:
+      transform 0.44s cubic-bezier(0.22, 1.14, 0.36, 1) 0ms,
+      width 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0ms,
+      height 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0ms,
+      opacity 0.22s ease !important;
+  }
+
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed .dock-tab {
+    transform: translate3d(var(--dock-fold-x, 0px), 0, 0) scale(0.74) !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    z-index: 1 !important;
+    will-change: transform, opacity;
+    transition:
+      transform 0.40s cubic-bezier(0.22, 1.10, 0.36, 1),
+      opacity 0.22s cubic-bezier(0.4, 0, 0.6, 1),
+      color 0.24s ease !important;
+  }
+
+  /* Left-to-right sequential cascade as the 4 left tabs fold into the right slot */
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed .dock-tab[data-tab="posts"]   { transition-delay: 0ms, 0ms, 0ms !important; }
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed .dock-tab[data-tab="chat"]    { transition-delay: 26ms, 22ms, 0ms !important; }
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed .dock-tab[data-tab="ai-chat"] { transition-delay: 52ms, 44ms, 0ms !important; }
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed .dock-tab[data-tab="ai"]      { transition-delay: 78ms, 66ms, 0ms !important; }
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed .dock-tab[data-tab="profile"] { transition-delay: 96ms, 80ms, 0ms !important; }
+
+  /* Active tab glides intact into the rightmost slot and becomes the collapsed pill button */
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed .dock-tab.active,
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed .dock-tab.active:active {
+    transform: translate3d(var(--dock-fold-x, 0px), 0, 0) scale(1) !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    z-index: 3 !important;
+    transition:
+      transform 0.42s cubic-bezier(0.22, 1.12, 0.36, 1) 0.03s,
+      opacity 0.24s ease 0ms,
+      color 0.24s ease 0ms !important;
+  }
+
+  /* Spring right-to-left fan-out while expanding back to full 5-tab Dock */
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab,
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab.active,
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab:active,
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab.active:active {
+    transform: translate3d(0, 0, 0) scale(1) !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    will-change: transform, opacity;
+    transition:
+      transform 0.44s cubic-bezier(0.22, 1.14, 0.36, 1),
+      opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+      color 0.24s ease !important;
+  }
+
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab[data-tab="profile"] { transition-delay: 0ms, 0ms, 0ms !important; }
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab[data-tab="ai"]      { transition-delay: 24ms, 18ms, 0ms !important; }
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab[data-tab="ai-chat"] { transition-delay: 48ms, 36ms, 0ms !important; }
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab[data-tab="chat"]    { transition-delay: 72ms, 54ms, 0ms !important; }
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab[data-tab="posts"]   { transition-delay: 96ms, 72ms, 0ms !important; }
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab.active              { transition-delay: 0ms, 0ms, 0ms !important; z-index: 3 !important; }
+
+  /* Reduced motion: snap cleanly without spring travel */
+  html[data-xtj-motion="off"] #dockBar.is-scroll-collapsed .dock-tab,
+  html[data-xtj-motion="off"] #dockBar.is-scroll-expanding .dock-tab,
+  html[data-xtj-motion="off"] #dockBar.is-scroll-collapsed > .dock-indicator,
+  html[data-xtj-motion="off"] #dockBar.is-scroll-expanding > .dock-indicator,
+  html.xtj-reduce-motion #dockBar.is-scroll-collapsed .dock-tab,
+  html.xtj-reduce-motion #dockBar.is-scroll-expanding .dock-tab,
+  html.xtj-reduce-motion #dockBar.is-scroll-collapsed > .dock-indicator,
+  html.xtj-reduce-motion #dockBar.is-scroll-expanding > .dock-indicator {
+    transition: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed .dock-tab,
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding .dock-tab,
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-collapsed > .dock-indicator,
+  html:not(.xtj-tablet-layout) #dockBar.is-scroll-expanding > .dock-indicator {
+    transition: none !important;
+  }
+}
+
+

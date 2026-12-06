@@ -15855,6 +15855,212 @@ function renderProfileActivityList(kind) {
                 });
             });
 
+            var _dockExpandTimer = 0;
+            var _dockCollapseToggleAt = 0;
+            var _dockScrollStates = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+            function isMobileHorizontalDockBar(dockBar) {
+                if (!dockBar || dockBar.style.display === 'none') return false;
+                var root = document.documentElement;
+                if (root && (root.classList.contains('xtj-tablet-layout') || root.classList.contains('xtj-keyboard-open'))) return false;
+                var w = window.innerWidth || (root ? root.clientWidth : 0);
+                var h = window.innerHeight || (root ? root.clientHeight : 0);
+                if (w >= 768 && h >= 480) return false;
+                try {
+                    if (getComputedStyle(dockBar).flexDirection === 'column') return false;
+                } catch (_) {}
+                return true;
+            }
+
+            function canDockCollapseOnActiveView() {
+                if (window.__xtjAiChatActive || currentDockTab === 'ai-chat') return false;
+                if (currentDockTab === 'chat') {
+                    if (typeof dockChatActiveUser !== 'undefined' && dockChatActiveUser) return false;
+                    try {
+                        if (window.__xtjChatGroups && typeof window.__xtjChatGroups.state === 'function') {
+                            var grpState = window.__xtjChatGroups.state();
+                            if (grpState && grpState.active) return false;
+                        }
+                    } catch (_) {}
+                    var detailView = document.getElementById('dockChatDetailView');
+                    if (detailView && !detailView.classList.contains('hidden')) return false;
+                }
+                return currentDockTab === 'posts' || currentDockTab === 'ai' || currentDockTab === 'chat' || currentDockTab === 'profile';
+            }
+
+            function updateDockFoldOffsets(dockBar) {
+                dockBar = dockBar || document.getElementById('dockBar');
+                if (!dockBar) return false;
+                var tabs = Array.prototype.filter.call(dockBar.querySelectorAll('.dock-tab'), function(t) {
+                    return t && t.offsetWidth > 0 && t.offsetHeight > 0;
+                });
+                if (tabs.length < 2) return false;
+                var anchor = tabs[tabs.length - 1];
+                var anchorCenter = anchor.offsetLeft + anchor.offsetWidth / 2;
+                for (var i = 0; i < tabs.length; i++) {
+                    var tab = tabs[i];
+                    var foldX = Math.round((anchorCenter - (tab.offsetLeft + tab.offsetWidth / 2)) * 100) / 100;
+                    tab.style.setProperty('--dock-fold-x', foldX + 'px');
+                }
+                return true;
+            }
+
+            function setDockScrollCollapsed(collapsed, opts) {
+                opts = opts || {};
+                var dockBar = document.getElementById('dockBar');
+                if (!dockBar) return false;
+                var want = !!collapsed;
+                if (want && (!isMobileHorizontalDockBar(dockBar) || !canDockCollapseOnActiveView())) {
+                    want = false;
+                }
+                var wasCollapsed = dockBar.classList.contains('is-scroll-collapsed');
+                if (want) {
+                    if (!updateDockFoldOffsets(dockBar)) return false;
+                    if (_dockExpandTimer) { clearTimeout(_dockExpandTimer); _dockExpandTimer = 0; }
+                    dockBar.classList.remove('is-scroll-expanding');
+                    if (!wasCollapsed) {
+                        dockBar.classList.add('is-scroll-collapsed');
+                        dockBar.setAttribute('data-dock-collapsed', '1');
+                        _dockCollapseToggleAt = Date.now();
+                    }
+                    syncDockIndicator();
+                    return true;
+                }
+                if (!wasCollapsed) {
+                    if (opts.immediate && dockBar.classList.contains('is-scroll-expanding')) {
+                        if (_dockExpandTimer) { clearTimeout(_dockExpandTimer); _dockExpandTimer = 0; }
+                        dockBar.classList.remove('is-scroll-expanding');
+                        syncDockIndicator();
+                    }
+                    return false;
+                }
+                dockBar.classList.remove('is-scroll-collapsed');
+                dockBar.removeAttribute('data-dock-collapsed');
+                _dockCollapseToggleAt = Date.now() + (opts.tapGrace ? 280 : 0);
+                if (_dockExpandTimer) { clearTimeout(_dockExpandTimer); _dockExpandTimer = 0; }
+                if (opts.immediate) {
+                    dockBar.classList.remove('is-scroll-expanding');
+                } else {
+                    dockBar.classList.add('is-scroll-expanding');
+                    _dockExpandTimer = setTimeout(function() {
+                        _dockExpandTimer = 0;
+                        dockBar.classList.remove('is-scroll-expanding');
+                        syncDockIndicator();
+                    }, 540);
+                }
+                syncDockIndicator();
+                return false;
+            }
+
+            function expandDockBar(opts) {
+                return setDockScrollCollapsed(false, opts || {});
+            }
+            window.setDockScrollCollapsed = setDockScrollCollapsed;
+            window.expandDockBar = expandDockBar;
+
+            function isDockScrollerActive(el) {
+                if (!el) return false;
+                var id = el.id || '';
+                if (id === 'panelPosts') return currentDockTab === 'posts';
+                if (id === 'panelAi' || id === 'photoWallContainer') return currentDockTab === 'ai';
+                if (id === 'panelProfile') return currentDockTab === 'profile';
+                if (id === 'panelChat' || id === 'dockChatListView' || id === 'dockChatList') {
+                    return currentDockTab === 'chat' && canDockCollapseOnActiveView();
+                }
+                return false;
+            }
+
+            function initDockScrollCollapse() {
+                var dockBar = document.getElementById('dockBar');
+                if (!dockBar || dockBar.__xtjScrollCollapseInstalled) return;
+                dockBar.__xtjScrollCollapseInstalled = true;
+                var scrollerIds = ['panelPosts', 'panelAi', 'photoWallContainer', 'panelChat', 'dockChatListView', 'dockChatList', 'panelProfile'];
+                function handleScrollerScroll(event) {
+                    var target = event && event.currentTarget;
+                    if (!target) return;
+                    if (!isDockScrollerActive(target)) return;
+                    if (!isMobileHorizontalDockBar(dockBar) || !canDockCollapseOnActiveView()) {
+                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar({ immediate: true });
+                        return;
+                    }
+                    var top = target.scrollTop;
+                    var maxScroll = target.scrollHeight - target.clientHeight;
+                    var state = _dockScrollStates ? _dockScrollStates.get(target) : target.__xtjDockScrollState;
+                    if (!state) {
+                        state = { lastTop: 0, downAccum: 0, upAccum: 0 };
+                        if (_dockScrollStates) _dockScrollStates.set(target, state);
+                        else target.__xtjDockScrollState = state;
+                    }
+                    if (maxScroll <= 120) {
+                        state.lastTop = Math.max(0, top);
+                        state.downAccum = 0;
+                        state.upAccum = 0;
+                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar();
+                        return;
+                    }
+                    // Ignore iOS top overscroll bounce
+                    if (top < 0) {
+                        state.lastTop = 0;
+                        state.downAccum = 0;
+                        state.upAccum = 0;
+                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar();
+                        return;
+                    }
+                    // Ignore iOS bottom rubber-band bounce so bouncing at the bottom doesn't falsely re-expand
+                    if (top > maxScroll - 6) {
+                        state.lastTop = Math.min(top, maxScroll);
+                        state.upAccum = 0;
+                        return;
+                    }
+                    var delta = top - state.lastTop;
+                    state.lastTop = top;
+                    if (top <= 24) {
+                        state.downAccum = 0;
+                        state.upAccum = 0;
+                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar();
+                        return;
+                    }
+                    if (Math.abs(delta) < 1) return;
+                    var now = Date.now();
+                    var collapsed = dockBar.classList.contains('is-scroll-collapsed');
+                    if (delta > 0) {
+                        state.upAccum = 0;
+                        state.downAccum += delta;
+                        if (!collapsed && top > 52 && state.downAccum >= 30 && (now - _dockCollapseToggleAt) >= 220) {
+                            state.downAccum = 0;
+                            setDockScrollCollapsed(true);
+                        }
+                    } else {
+                        state.downAccum = 0;
+                        state.upAccum += -delta;
+                        if (collapsed && state.upAccum >= 20 && (now - _dockCollapseToggleAt) >= 220) {
+                            state.upAccum = 0;
+                            expandDockBar();
+                        }
+                    }
+                }
+                scrollerIds.forEach(function(id) {
+                    var el = document.getElementById(id);
+                    if (el && !el.__xtjDockScrollBound) {
+                        el.__xtjDockScrollBound = true;
+                        el.addEventListener('scroll', handleScrollerScroll, { passive: true });
+                    }
+                });
+                window.addEventListener('resize', function() {
+                    if (!isMobileHorizontalDockBar(dockBar)) {
+                        expandDockBar({ immediate: true });
+                    } else if (dockBar.classList.contains('is-scroll-collapsed')) {
+                        updateDockFoldOffsets(dockBar);
+                        syncDockIndicator();
+                    }
+                }, { passive: true });
+                window.addEventListener('xtj:visual-viewport-change', function() {
+                    if (document.documentElement.classList.contains('xtj-keyboard-open')) {
+                        expandDockBar({ immediate: true });
+                    }
+                }, { passive: true });
+            }
+
             function installDockIndicatorDrag() {
                 var dockBar = document.getElementById('dockBar');
                 var indicator = document.getElementById('dockIndicator');
@@ -15868,8 +16074,17 @@ function renderProfileActivityList(kind) {
                 });
                 dockBar.addEventListener('click', function(event) {
                     var button = event.target.closest('.dock-tab');
-                    if (button) switchDockTab(button.dataset.tab, false, { animate: true, source: 'dock-click' });
+                    if (!button) return;
+                    if (dockBar.classList.contains('is-scroll-collapsed')) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (window.XTJHaptics) window.XTJHaptics.play('selection');
+                        expandDockBar({ tapGrace: true });
+                        return;
+                    }
+                    switchDockTab(button.dataset.tab, false, { animate: true, source: 'dock-click' });
                 });
+                initDockScrollCollapse();
             }
 
             var dockPanelTransitionTimer = null;
@@ -15930,6 +16145,7 @@ function renderProfileActivityList(kind) {
 
             window.switchDockTab = function(tab, skipReturn, options) {
                 if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
+                if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: tab === 'ai-chat' });
                 var routePreviousTab = currentDockTab;
                 if (tab !== 'chat') _chatContextSeq++;
                 options = options || {};
@@ -16487,6 +16703,7 @@ function renderProfileActivityList(kind) {
                     listView.classList.add('hidden');
                     detailView.classList.remove('hidden');
                     if (backBtn) backBtn.style.display = 'flex';
+                    if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true });
                 }
                 if (inputArea) inputArea.style.display = '';
             }

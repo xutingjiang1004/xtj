@@ -75,14 +75,14 @@
     <link rel="preload" as="style" href="css/visual-refinements.min.css?v=3fd6a30cd9" />
     <link rel="preload" as="style" href="css/ui-enhance.min.css?v=a921692a91" />
     <link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" media="print" onload="this.media='all'" />
-    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=2a0b048a11" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=a921692a91" /><link rel="stylesheet" href="css/ui-shell.min.css?v=8e3003b5cd" /></noscript>
+    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=c533569bfc" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=a921692a91" /><link rel="stylesheet" href="css/ui-shell.min.css?v=91138ecded" /></noscript>
     <!-- ★ 2026-09-22 响应式修复（补完）：desktop.css 自身首条断点就是 @media (min-width: 768px)，
          只按宽度加载会让「横屏手机」（宽 ≥768、高 ≈390）也套上桌面两列栅格，与 ui-shell.css 侧
          已加的 min-height:480px 门禁不一致（会出现"桌面栅格 + 移动外壳"的混合布局）。
          故加载条件补上同一高度门禁，让横屏手机真正落回移动布局。 -->
     <link rel="stylesheet" media="(min-width: 768px) and (min-height: 480px)" href="css/desktop.min.css?v=a05e0a5a7c" />
     <link rel="stylesheet" href="css/ui-enhance.min.css?v=a921692a91" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/ui-shell.min.css?v=8e3003b5cd">
+    <link rel="stylesheet" href="css/ui-shell.min.css?v=91138ecded">
     <link rel="stylesheet" href="css/post-feed.min.css?v=372312d8e6">
     <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb">
     <link rel="stylesheet" href="css/author-posts.min.css?v=f6d8367338">
@@ -92,7 +92,7 @@
          DCL 因此推迟到 4s 量级。preload 只提前「下载」，不改变执行顺序
          （defer 仍按文档顺序执行），构建脚本会同步刷新 ?v= 指纹。 -->
     <link rel="preload" as="script" href="js/vendor/supabase.min.js?v=e8c548fa1b" />
-    <link rel="preload" as="script" href="js/core.min.js?v=259f7e750b" />
+    <link rel="preload" as="script" href="js/core.min.js?v=e7bbc0d1d9" />
     <!-- 修复(P0-01)：删除 ai-agent.js 未压缩版的强制 preload（1MB 阻塞首屏，
          且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载。 -->
     <!-- 照片墙与图片预览改为低优先级 prefetch，不再抢占首屏 style.min.css / core.min.js / /api/feed 的并发连接 -->
@@ -101,10 +101,10 @@
     <link rel="prefetch" as="script" href="js/photo-wall/photo-wall.min.js?v=412f91a2d2" />
     <link rel="prefetch" as="script" href="js/photo-wall/preview.min.js?v=cea07ecdaf" />
     <link rel="prefetch" as="script" href="js/photo-wall/preview-hotfix.min.js?v=3e8e430268" />
-    <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=2a0b048a11">
+    <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=c533569bfc">
     <meta name="xtj-module-ai-reading-style" content="css/ai-reading.min.css?v=69f38f78de">
     <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=e563ab8a2c">
-    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=ca8418ebbe">
+    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=38a13f01ee">
     <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=fd891d9189">
     <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=cea07ecdaf">
     <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=3e8e430268">
@@ -1285,25 +1285,25 @@
     <script defer src="js/author-posts.min.js?v=331e6d3735"></script>
     <script defer src="js/ip-city-data.min.js?v=84becef210"></script>
     <script defer src="js/ip-location.min.js?v=ab51fe25f2"></script>
-    <script defer src="js/core-utils.min.js?v=d4d2082d95"></script>
+    <script defer src="js/core-utils.min.js?v=0533c9a6be"></script>
     <script defer src="js/photo-wall/story.min.js?v=ddc57e9127"></script>
     <script defer src="js/voice-transcription.min.js?v=bcd5497d33"></script>
-    <script defer src="js/core.min.js?v=259f7e750b"></script>
+    <script defer src="js/core.min.js?v=e7bbc0d1d9"></script>
     <script defer src="js/ai-core/errors.min.js?v=6c29359562"></script>
     <script defer src="js/ai-core/request-controller.min.js?v=b064f8e5bf"></script>
     <script defer src="js/ai-core/transport.min.js?v=3b1144db43"></script>
     <script defer src="js/ai-core/markdown-renderer.min.js?v=eb71803470"></script>
     <script defer src="js/ai-core/scroll-controller.min.js?v=15858ae3ed"></script>
-    <script defer src="js/ai-core/stream-renderer.min.js?v=6d8beabf66"></script>
+    <script defer src="js/ai-core/stream-renderer.min.js?v=994ab2034d"></script>
     <script defer src="js/ai-core/telemetry.min.js?v=3a5ac455ac"></script>
-    <script defer src="js/ai-core/reading-tools.min.js?v=5d9debedc1"></script>
+    <script defer src="js/ai-core/reading-tools.min.js?v=196ee7fe25"></script>
     <script defer src="js/ai-core/assistant-features.min.js?v=817f88250f"></script>
     <script defer src="js/ai-core/voice-conversation.min.js?v=245c6dac71"></script>
     <script defer src="js/login-device.min.js?v=0e908dc5b1"></script>
     <script defer src="js/theme-toggle.min.js?v=79a30b6ba8"></script>
     <script defer src="js/desktop-shell.min.js?v=6d1ab656fe"></script>
     <script defer src="js/ux-features.min.js?v=ca117e770f"></script>
-    <script defer src="js/chat-groups.min.js?v=33331c7cee"></script>
+    <script defer src="js/chat-groups.min.js?v=423c445137"></script>
 
 <!-- 深入研究二级页面：直接放在 body 下，确保真全屏覆盖 -->
 <div class="dock-panel hidden" id="panelDeepThink">

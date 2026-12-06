@@ -519,6 +519,7 @@
 
   function openGroup(id) {
     if (!id || !me()) return;
+    if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true });
     var view = ensureView(); if (!view) return;
     if (typeof window.switchDockTab === 'function' && !isChatVisible()) window.switchDockTab('chat', true);
     if (state.active && state.active.id === id && !view.hidden) { focusInput(); return; }

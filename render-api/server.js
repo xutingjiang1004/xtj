@@ -3069,7 +3069,7 @@ async function executeToolCallInner(toolCall, context) {
         if (!context.freeOnly && deepseekWeb.credentials({deepseekKey:context.deepseekKey})) {
           var fetchGate = await claimSearchSlot(context);
           if (fetchGate.allowed) {
-            var dsFetchSig = context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
+            var dsFetchSig = context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(4500)]) : AbortSignal.timeout(4500);
             try { page = await deepseekWeb.fetchPage(pageUrl,{signal:dsFetchSig,context:context,deepseekKey:context.deepseekKey,freeOnly:context.freeOnly}); }
             catch (nativeFetchError) { if(context.signal && context.signal.aborted) throw nativeFetchError; }
           }
@@ -6783,7 +6783,7 @@ function rateLimitPathKey(req) {
 //   释放挂在 res 的 close/finish 上：SSE 正常结束或客户端断开都会触发，且只释放
 //   一次，避免异常路径漏放导致用户被永久 429。
 var AI_CHAT_MAX_CONCURRENT_PER_USER = Math.max(1, parseInt(process.env.AI_CHAT_MAX_CONCURRENT_PER_USER || '6', 10) || 6);
-var AI_CHAT_SLOT_STALE_MS = 180000;
+var AI_CHAT_SLOT_STALE_MS = 90000;
 var aiChatActiveByUser = new Map(); // userName -> Array<{ id, at }>
 var _aiChatSlotSeq = 0;
 function pruneStaleAiChatSlots(list, now) {
@@ -6821,6 +6821,7 @@ function aiChatConcurrencyGate(req, res, next) {
   }
   var released = false;
   var release = function() { if (released) return; released = true; releaseAiChatSlot(req.userName, slotId); };
+  if (req && typeof req === 'object') req._releaseAiChatSlot = release;
   res.on('close', release);
   res.on('finish', release);
   next();
@@ -10341,7 +10342,7 @@ async function callDeepSeekViaResponses(messages, options) {
       //   这里对「fetch 网络异常」与「HTTP 5xx」做一次短退避重试（仅每轮一次）。
       var resp = null;
       var nativeDown = false, retried5xx = 0, retriedNet = false;
-      for (var _fetchAttempt = 0; _fetchAttempt < 4; _fetchAttempt++) {
+      for (var _fetchAttempt = 0; _fetchAttempt < 5; _fetchAttempt++) {
         try {
           resp = await fetch(DEEPSEEK_RESPONSES_URL, {
             method: 'POST',
@@ -10393,11 +10394,16 @@ async function callDeepSeekViaResponses(messages, options) {
               continue;
             }
           }
-          var _maxUpRetries = (resp && resp.status === 429) ? 2 : 1;
+          var _maxUpRetries = (resp && resp.status === 429) ? 3 : 1;
           if (resp && (resp.status >= 500 || resp.status === 429) && retried5xx < _maxUpRetries) {
             retried5xx++;
-            console.error('[RESPONSES] upstream ' + resp.status + ', retrying #' + retried5xx + ', round', round);
-            await new Promise(function(r) { setTimeout(r, retried5xx === 1 ? 900 : 2000); });
+            var _raHeader = resp.headers && typeof resp.headers.get === 'function' ? Number(resp.headers.get('retry-after')) : NaN;
+            var _waitMs = Number.isFinite(_raHeader) && _raHeader > 0
+              ? Math.max(900, Math.min(3500, Math.round(_raHeader * 1000)))
+              : (retried5xx === 1 ? 900 : (retried5xx === 2 ? 1800 : 2800));
+            try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
+            console.error('[RESPONSES] upstream ' + resp.status + ', retrying #' + retried5xx + ' in ' + _waitMs + 'ms, round', round);
+            await new Promise(function(r) { setTimeout(r, _waitMs); });
             continue;
           }
           break;
@@ -24126,6 +24132,7 @@ app.post('/api/agent/custom-chat/stream', guestOpenRouterAuth, aiChatConcurrency
   }
   function safeEnd() {
     clearHeartbeat();
+    if (req && typeof req._releaseAiChatSlot === 'function') { try { req._releaseAiChatSlot(); } catch (_) {} }
     if (!res.writableEnded) return endSse(res);
   }
   res.setHeader('Content-Type', 'text/event-stream');
@@ -25613,6 +25620,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     //   删掉的是"在途请求"的注册，防串流去重被一次重复提交击穿。
     if (_inFlightRegistered && clientReqId && streamOwnerKey) {
       try { inFlightStreams.delete(streamOwnerKey + ':' + clientReqId); } catch (e) {}
+    }
+    if (req && typeof req._releaseAiChatSlot === 'function') {
+      try { req._releaseAiChatSlot(); } catch (e) {}
     }
     if (!res.writableEnded) return endSse(res);
   }
@@ -27323,16 +27333,20 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     
     var streamResp;
     try {
-      for (var _dsAttempt = 0; _dsAttempt < 3; _dsAttempt++) {
+      for (var _dsAttempt = 0; _dsAttempt < 4; _dsAttempt++) {
         streamResp = await fetch(DEEPSEEK_API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + DEEPSEEK_API_KEY },
           body: JSON.stringify(apiBody),
           signal: controller.signal
         });
-        if (streamResp.status !== 429 || _dsAttempt >= 2 || aborted) break;
+        if (streamResp.status !== 429 || _dsAttempt >= 3 || aborted) break;
+        var _dsRetryAfter = streamResp.headers && typeof streamResp.headers.get === 'function' ? Number(streamResp.headers.get('retry-after')) : NaN;
+        var _dsDelayMs = Number.isFinite(_dsRetryAfter) && _dsRetryAfter > 0
+          ? Math.min(3500, Math.max(900, Math.round(_dsRetryAfter * 1000)))
+          : (_dsAttempt === 0 ? 900 : (_dsAttempt === 1 ? 1800 : 2800));
         try { if (streamResp.body && typeof streamResp.body.cancel === 'function') streamResp.body.cancel(); } catch (_) {}
-        await new Promise(function(resolve) { setTimeout(resolve, _dsAttempt === 0 ? 1000 : 2200); });
+        await new Promise(function(resolve) { setTimeout(resolve, _dsDelayMs); });
         if (aborted) return safeEnd();
       }
     } catch (fetchErr) {

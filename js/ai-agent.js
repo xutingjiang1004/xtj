@@ -552,6 +552,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     } catch (e) {}
     return DEFAULT_THINKING_MODE;
   }
+  function resolveInitialAutonomousMode() {
+    try {
+      var saved = scopedStorageGet('xtj_ai_autonomous');
+      if (saved === '0' || saved === 'false') return false;
+    } catch (e) {}
+    return true;
+  }
+
   function resolveInitialModel() {
     try {
       // ★ 2026-11-22：xtj_ai_model 迁至按账号隔离的 scopedStorage；
@@ -581,14 +589,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
     } catch (e) {}
     return DEFAULT_AI_MODEL;
-  }
-
-  function resolveInitialAutonomousMode() {
-    try {
-      var saved = scopedStorageGet('xtj_ai_autonomous');
-      if (saved === '0' || saved === 'false') return false;
-    } catch (e) {}
-    return true;
   }
 
   var S = {
@@ -5245,6 +5245,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     return node;
   }
 
+  function clearEnteringSoon(node) {
+    if (!node || !node.classList) return;
+    setTimeout(function() {
+      try { if (node && node.classList) node.classList.remove('entering'); } catch (_) {}
+    }, 420);
+  }
+
   function buildMessageNode(msg, messagesEl) {
     var role = msg.role === 'assistant' ? 'assistant' : 'user';
     // ★ O 修复 Bug 4: deep_think 消息渲染成 ai-think-card (从 history 恢复)
@@ -5254,6 +5261,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       return deepNode;
     }
     var node = el('div', { class: 'ai-msg ' + role + ' entering' });
+    clearEnteringSoon(node);
     node._msgRef = msg;
     if (role === 'assistant' && Array.isArray(msg.process_events) && msg.process_events.length) {
       node.appendChild(buildOrderedProcessNode(msg, messagesEl));
@@ -5675,6 +5683,43 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     while (node && node.nodeType === 1) node = node.lastChild;
     return node && node.nodeType === 3 ? node : null;
   }
+  var STREAM_BLOCK_TAGS = { P: 1, LI: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, BLOCKQUOTE: 1, PRE: 1, TABLE: 1, HR: 1 };
+  function animateStreamBlock(el) {
+    if (!el || el.nodeType !== 1 || !STREAM_BLOCK_TAGS[el.tagName]) return;
+    if (typeof el.animate !== 'function') return;
+    try {
+      if (document.hidden || prefersReducedMotion() || document.documentElement.getAttribute('data-xtj-motion') === 'weak') return;
+      el.animate(
+        [
+          { opacity: 0, transform: 'translate3d(0, 6px, 0)' },
+          { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+        ],
+        { duration: 260, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'none' }
+      );
+    } catch (_) {}
+  }
+  function scheduleSettledDone(targetEl) {
+    if (!targetEl || !targetEl.classList) return;
+    try {
+      if (targetEl.__xtjSettleDoneTimer) clearTimeout(targetEl.__xtjSettleDoneTimer);
+      targetEl.classList.remove('ai-settled-done');
+      targetEl.__xtjSettleDoneTimer = setTimeout(function() {
+        targetEl.__xtjSettleDoneTimer = 0;
+        try {
+          if (targetEl.classList && targetEl.classList.contains('ai-settled')) {
+            targetEl.classList.add('ai-settled-done');
+          }
+        } catch (_) {}
+      }, 720);
+    } catch (_) {}
+  }
+  function clearSettledClasses(targetEl) {
+    if (!targetEl || !targetEl.classList) return;
+    try {
+      if (targetEl.__xtjSettleDoneTimer) { clearTimeout(targetEl.__xtjSettleDoneTimer); targetEl.__xtjSettleDoneTimer = 0; }
+      targetEl.classList.remove('ai-settled', 'ai-settled-done');
+    } catch (_) {}
+  }
   // Already-rendered Markdown grows by a text suffix or one new list item.
   // Extend that node directly so a long answer is not parsed again each frame.
   function tryExtendStreamHtml(target, prev, next, ink) {
@@ -5698,7 +5743,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (!holder.firstChild || holder.childNodes.length !== 1 || holder.firstChild.tagName !== 'LI') return false;
       var item = holder.firstChild;
       tail.appendChild(item);
-      if (ink) ink.inserted(item);
+      if (ink) { ink.inserted(item); animateStreamBlock(item); }
       return true;
     }
     if (/</.test(delta)) return false;
@@ -5852,7 +5897,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var pos = skip || 0;
       Array.from(wanted.childNodes).forEach(function(want) {
         var entry = old[pos++];
-        if (!entry) { var added = want.cloneNode(true); parent.insertBefore(added, parent.querySelector(':scope > .ai-stream-cursor')); if (ink) ink.inserted(added); return; }
+        if (!entry) { var added = want.cloneNode(true); parent.insertBefore(added, parent.querySelector(':scope > .ai-stream-cursor')); if (ink) { ink.inserted(added); if (depth <= 1) animateStreamBlock(added); } return; }
         if (collapsed && entry.run) {
           if (want.nodeType === 3 && entry.text === want.data) return;
           var anchor = want.nodeType === 3 ? runAnchor(entry) : null;
@@ -6120,7 +6165,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var ink = window.XtjAiCore && window.XtjAiCore.InkReveal &&
       window.XtjAiCore.InkReveal.create(targetEl, { inkReveal: options.inkReveal, reducedMotion: reducedMotion });
     // 新一轮流式开始：上一轮留在气泡上的段落错峰入场不该重播。
-    try { if (targetEl && targetEl.classList) targetEl.classList.remove('ai-settled'); } catch (_) {}
+    clearSettledClasses(targetEl);
     function unwrapInkSpan(span) {
       var parent = span && span.parentNode;
       if (!parent) return;
@@ -6235,6 +6280,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (!plainMarkdownParagraph || plainMarkdownParagraph.parentNode !== targetEl) {
         plainMarkdownParagraph = document.createElement('p');
         targetEl.insertBefore(plainMarkdownParagraph, cursor || null);
+        if (ink) animateStreamBlock(plainMarkdownParagraph);
         plainMarkdownTextNode = null;
       }
       var rest = next;
@@ -6282,30 +6328,37 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       plainMarkdownMode = true;
     }
 
-    var holdSince = 0, lastAppendAt = 0, paceCredit = 0;
+    var holdSince = 0, lastAppendAt = 0, paceCredit = 0, lastPaceTickAt = 0;
     function emitText(force) {
       if (cancelled || !targetEl) return;
       if (!pending) {
+        lastPaceTickAt = 0;
         if (streamClass) targetEl.classList.remove(streamClass);
         return;
       }
       if (streamClass) targetEl.classList.add(streamClass);
-      var renderStartedAt = measureStream ? (window.performance && performance.now ? performance.now() : Date.now()) : 0;
+      var paceNow = window.performance && performance.now ? performance.now() : Date.now();
+      var renderStartedAt = measureStream ? paceNow : 0;
       var next = pending;
       // 匀速流出（用户 2026-11-13 要求，像 ChatGPT / Claude 那样连续流出）：
       // 模型的字是一小批一小批到的，直接落地就是「停一下、跳几个字」。这里每帧放出积压的约十五分之一，
       // 不足一个字的部分累计到下一帧，于是字按到达的平均速度连续出现，比到达晚约 0.25 秒；
       // 总时长不变。积压很大时加快；收尾强制刷新和关闭动效时一次放完。
       // ★ 2026-11-14（用户要求）：正文回复由 0.17s 放慢到 0.25s（10 → 15，大积压 6 → 9）。
-      //   flowPace 只挂在正文 renderer 上，思考过程 renderer 不带该选项，故思考过程节奏完全不变。
+      // ★ 2026-12-06：按实际帧间隔 dt / 16.67ms 归一化，使 120Hz ProMotion 与 60Hz 屏幕
+      //   的流式吐字速度一致丝滑，不再因帧率翻倍或掉帧导致抽搐或忽快忽慢。
       var take = pending.length;
       if (options.flowPace && !reducedMotion && !force) {
-        paceCredit += Math.max(0.34, pending.length / (pending.length > 600 ? 9 : 15));
+        var dtScale = lastPaceTickAt > 0 ? Math.min(2.1, Math.max(0.36, (paceNow - lastPaceTickAt) / 16.67)) : 1;
+        lastPaceTickAt = paceNow;
+        paceCredit += Math.max(0.34, pending.length / (pending.length > 600 ? 9 : 15)) * dtScale;
         take = Math.min(pending.length, Math.floor(paceCredit));
         if (take <= 0) return;
         paceCredit -= take;
         if (take < pending.length && /[\uD800-\uDBFF]/.test(pending.charAt(take - 1)) && /[\uDC00-\uDFFF]/.test(pending.charAt(take))) take++;
-        if (take >= pending.length) paceCredit = 0;
+        if (take >= pending.length) { paceCredit = 0; lastPaceTickAt = 0; }
+      } else {
+        lastPaceTickAt = 0;
       }
       // 写到一半的 Markdown 结构（表格行、围栏行、行首记号）
       // 等这一行补完整再一起出现，屏幕上不先露出「| a | b |」「-」「#」这类原始记号。
@@ -6494,8 +6547,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           if (plainNode.data !== rendered) plainNode.data = rendered;
         } else patchInnerHTML(targetEl, renderMarkdown(rendered));
         targetEl.classList.remove(streamClass);
-        // 流式结束：段落按 200ms 错峰入场（新一轮开始时由 createSmoothTextRenderer 移除）。
-        try { targetEl.classList.add('ai-settled'); } catch (_) {}
+        // 流式结束：轻柔波浪定稿，随后锁定 .ai-settled-done 防止滚动重绘时重播闪烁。
+        try { targetEl.classList.add('ai-settled'); scheduleSettledDone(targetEl); } catch (_) {}
         if (typeof options.onRender === 'function') {
           try { options.onRender(rendered); } catch (e3) {}
         }
@@ -12436,6 +12489,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
     // P5 修复: 创建单一助手节点，typing dots 放在节点内部
     var assistantNode = el('div', { class: 'ai-msg assistant entering generating' });
+    clearEnteringSoon(assistantNode);
     var assistantBubble = el('div', { class: 'ai-msg-bubble' });
     // 气泡先隐藏，等 content 到达再显示；思考占位单独可见
     assistantBubble.style.display = 'none';
@@ -12722,9 +12776,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     
     try {
+      var activeHeaders = headers;
       var resp = await aiFeatureFetch(url, {
         method: 'POST',
-        headers: headers,
+        headers: activeHeaders,
         body: fetchBody,
         signal: controller.signal
       });
@@ -12753,9 +12808,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
               return;
             }
+            activeHeaders = withOpenRouterHint((_auth2 && _auth2.headers) || {}, isCustomModel ? customCfg : null);
             var _resp2 = await aiFeatureFetch(url, {
               method: 'POST',
-              headers: withOpenRouterHint((_auth2 && _auth2.headers) || {}, isCustomModel ? customCfg : null),
+              headers: activeHeaders,
               body: fetchBody,
               signal: controller.signal
             });
@@ -12777,12 +12833,67 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }
       }
 
+      // ★ 2026-12-06：对瞬时 429（例如代理突发、请求体预算释放间隙或上游短暂拥塞）
+      //   静默自动退避重试最多 2 次，遵守 Retry-After；真正硬额度耗尽绝不重试。
+      var preReadErrText = null;
+      if (resp && resp.status === 429) {
+        var hardQuotaCodes = {
+          token_limit: 1,
+          token_limit_5h: 1,
+          token_limit_week: 1,
+          search_limit: 1,
+          guest_daily_limit: 1,
+          quota_unavailable: 1
+        };
+        for (var _retry429 = 0; _retry429 < 2 && resp && resp.status === 429; _retry429++) {
+          preReadErrText = await resp.text().catch(function() { return ''; });
+          var _parsed429 = null;
+          if (preReadErrText) {
+            try { _parsed429 = JSON.parse(preReadErrText); } catch (_) {}
+          }
+          var _code429 = _parsed429 && _parsed429.code ? String(_parsed429.code) : '';
+          if (_code429 && hardQuotaCodes[_code429]) break;
+          var _raHdr = resp.headers && typeof resp.headers.get === 'function' ? Number(resp.headers.get('retry-after')) : NaN;
+          var _wait429 = Number.isFinite(_raHdr) && _raHdr > 0
+            ? Math.min(3200, Math.max(900, Math.round(_raHdr * 1000)))
+            : (_retry429 === 0 ? 1100 : 2200);
+          await new Promise(function(resolve) {
+            var done = false;
+            var t = setTimeout(function() { if (!done) { done = true; resolve(); } }, _wait429);
+            if (controller && controller.signal) {
+              if (controller.signal.aborted) { clearTimeout(t); done = true; resolve(); return; }
+              controller.signal.addEventListener('abort', function() {
+                if (!done) { done = true; clearTimeout(t); resolve(); }
+              }, { once: true });
+            }
+          });
+          if (!isTurnOwned() || !S.active || controller.signal.aborted) {
+            if (!S.active) abandonInactiveSend();
+            else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
+            return;
+          }
+          preReadErrText = null;
+          resp = await aiFeatureFetch(url, {
+            method: 'POST',
+            headers: activeHeaders,
+            body: fetchBody,
+            signal: controller.signal
+          });
+          if (!isTurnOwned() || !S.active || controller.signal.aborted) {
+            if (resp && resp.body) { try { resp.body.cancel().catch(function() {}); } catch (_) {} }
+            if (!S.active) abandonInactiveSend();
+            else if (!abandonStaleSend() && controller.signal.aborted) resetSendingIfCurrent();
+            return;
+          }
+        }
+      }
+
       if (!resp.ok) {
         var responseMessage = 'AI 服务暂时不可用，请稍后重试';
         var errorCode = '';
         var hasBackendCopy = false;
         try {
-          var rawErrText = await resp.text().catch(function(){ return ''; });
+          var rawErrText = preReadErrText !== null ? preReadErrText : await resp.text().catch(function(){ return ''; });
           var errJson = null;
           if (rawErrText) {
             try { errJson = JSON.parse(rawErrText); } catch (parseErr) {
@@ -12800,6 +12911,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             if (!hasBackendCopy) responseMessage = '今日网页搜索次数已达上限，开通 Pro 可无限搜索';
           } else if (resp.status === 401) {
             responseMessage = '登录已失效，请重新登录';
+          } else if (resp.status === 429 && !hasBackendCopy) {
+            responseMessage = '服务当前有点忙，请稍后再试';
+            hasBackendCopy = true;
           }
         } catch(e) {}
         var keepBackendCopy = hasBackendCopy
@@ -19844,6 +19958,7 @@ function showChatMessages() {
     S._tabHidden = false;
     S._dockMode = !!(opts && opts.dock);
     window.__xtjAiChatActive = true;
+    try { if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true }); } catch (_) {}
     var researchPanel = document.getElementById('panelDeepThink');
     var panel = document.getElementById('panelAiChat');
     var restoreResearch = !!(S._tabHiddenResearch && researchPanel);
@@ -19903,6 +20018,7 @@ function showChatMessages() {
     S.active = true;
     var lifecycleId = ++S.lifecycleId;
     window.__xtjAiChatActive = true;
+    try { if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true }); } catch (_) {}
     S.autoScrollPinned = true;
     // 恢复上次会话 id，避免每次重进变成「无 conversation_id」只靠服务端猜最近一条
     try {

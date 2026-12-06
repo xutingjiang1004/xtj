@@ -155,6 +155,45 @@
     while (node && node.nodeType === 1) node = node.lastChild;
     return node && node.nodeType === 3 ? node : null;
   }
+  var BLOCK_REVEAL_TAGS = { P: 1, LI: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, BLOCKQUOTE: 1, PRE: 1, TABLE: 1, HR: 1 };
+  function animateStreamBlock(el) {
+    if (!el || el.nodeType !== 1 || !BLOCK_REVEAL_TAGS[el.tagName]) return;
+    if (typeof el.animate !== 'function') return;
+    try {
+      if (document.hidden || document.documentElement.getAttribute('data-xtj-motion') === 'off' || document.documentElement.getAttribute('data-xtj-motion') === 'weak') return;
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      el.animate(
+        [
+          { opacity: 0, transform: 'translate3d(0, 6px, 0)' },
+          { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+        ],
+        { duration: 260, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'none' }
+      );
+    } catch (_) {}
+  }
+  function scheduleSettledDone(targetEl) {
+    if (!targetEl || !targetEl.classList) return;
+    try {
+      if (targetEl.__xtjSettleDoneTimer) clearTimeout(targetEl.__xtjSettleDoneTimer);
+      targetEl.classList.remove('ai-settled-done');
+      targetEl.__xtjSettleDoneTimer = setTimeout(function () {
+        targetEl.__xtjSettleDoneTimer = 0;
+        try {
+          if (targetEl.classList && targetEl.classList.contains('ai-settled')) {
+            targetEl.classList.add('ai-settled-done');
+          }
+        } catch (_) {}
+      }, 720);
+    } catch (_) {}
+  }
+  function clearSettledClasses(targetEl) {
+    if (!targetEl || !targetEl.classList) return;
+    try {
+      if (targetEl.__xtjSettleDoneTimer) { clearTimeout(targetEl.__xtjSettleDoneTimer); targetEl.__xtjSettleDoneTimer = 0; }
+      targetEl.classList.remove('ai-settled', 'ai-settled-done');
+    } catch (_) {}
+  }
+
   // Already-rendered Markdown grows by a text suffix or one new list item.
   // Extend that node directly so a long answer is not parsed again each frame.
   function tryExtendStreamHtml(target, prev, next, ink) {
@@ -179,7 +218,7 @@
       if (!holder.firstChild || holder.childNodes.length !== 1 || holder.firstChild.tagName !== 'LI') return false;
       var item = holder.firstChild;
       tail.appendChild(item);
-      if (ink) ink.inserted(item);
+      if (ink) { ink.inserted(item); animateStreamBlock(item); }
       return true;
     }
     if (/</.test(delta)) return false;
@@ -262,7 +301,15 @@
       var pos = 0;
       Array.from(wanted.childNodes).forEach(function(want) {
         var entry = old[pos++];
-        if (!entry) { var added = want.cloneNode(true); parent.insertBefore(added, parent.querySelector(':scope > .ai-stream-cursor')); if (ink) ink.inserted(added); return; }
+        if (!entry) {
+          var added = want.cloneNode(true);
+          parent.insertBefore(added, parent.querySelector(':scope > .ai-stream-cursor'));
+          if (ink) {
+            ink.inserted(added);
+            if (depth <= 1 && added.nodeType === 1) animateStreamBlock(added);
+          }
+          return;
+        }
         if (collapsed && entry.run) {
           if (want.nodeType === 3 && entry.text === want.data) return;
           var anchor = want.nodeType === 3 ? runAnchor(entry) : null;
@@ -378,7 +425,7 @@
     })();
     var ink = CORE.InkReveal.create(targetEl, { inkReveal: options.inkReveal, reducedMotion: reducedMotion });
     // 新一轮流式开始：上一轮留在气泡上的段落错峰入场不该重播。
-    try { if (targetEl && targetEl.classList) targetEl.classList.remove('ai-settled'); } catch (_) {}
+    clearSettledClasses(targetEl);
     var prefix = '', markup = '', cacheVerified = false, cacheDisabled = false, blockCache = new Map();
     var tailAccel = createTailAccelerator(renderRich);
     var cachedMarkdown = getMarkdown() && getMarkdown().render;
@@ -489,6 +536,7 @@
       if (!plainMarkdownParagraph || plainMarkdownParagraph.parentNode !== targetEl) {
         plainMarkdownParagraph = document.createElement('p');
         targetEl.insertBefore(plainMarkdownParagraph, cursor || null);
+        if (ink && !drainState) animateStreamBlock(plainMarkdownParagraph);
         plainMarkdownTextNode = null;
       }
       var rest = next;
@@ -718,8 +766,8 @@
           patchInnerHTML(targetEl, renderRich(rendered));
         }
         targetEl.classList.remove(streamClass);
-        // 流式结束：段落按 200ms 错峰入场（新一轮开始时由 createStreamRenderer 移除）。
-        try { targetEl.classList.add('ai-settled'); } catch (_) {}
+        // 流式结束：段落柔和收束并自动锁定 .ai-settled-done，避免滑动重挂时重播闪烁。
+        try { targetEl.classList.add('ai-settled'); scheduleSettledDone(targetEl); } catch (_) {}
         if (typeof options.onRender === 'function') {
           try { options.onRender(rendered); } catch (e) {}
         }
@@ -777,7 +825,7 @@
         plainMarkdownParagraph = plainMarkdownTextNode = null;
         plainTextBuffer = '';
         removeCursor();
-        if (targetEl) { delete targetEl.__xtjStreamHtml; targetEl.classList.remove('ai-empty-fallback'); targetEl.classList.remove('ai-settled'); targetEl.replaceChildren(); }
+        if (targetEl) { delete targetEl.__xtjStreamHtml; targetEl.classList.remove('ai-empty-fallback'); clearSettledClasses(targetEl); targetEl.replaceChildren(); }
         plainTextNode = null;
         if (streamClass && targetEl) targetEl.classList.remove(streamClass);
       }

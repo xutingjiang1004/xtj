@@ -53,6 +53,7 @@
 
             window.switchDockTab = function(tab, skipReturn, options) {
                 if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
+                if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: tab === 'ai-chat' });
                 var routePreviousTab = currentDockTab;
                 if (tab !== 'chat') _chatContextSeq++;
                 options = options || {};
@@ -610,6 +611,7 @@
                     listView.classList.add('hidden');
                     detailView.classList.remove('hidden');
                     if (backBtn) backBtn.style.display = 'flex';
+                    if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true });
                 }
                 if (inputArea) inputArea.style.display = '';
             }

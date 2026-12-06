@@ -19,7 +19,7 @@ var WEB_MAX_BYTES = 1.5 * 1024 * 1024;
 //   原 12s 对 mayoclinic.org（Cloudflare 挑战页）、mem.gov.cn（跨境慢）等不够。
 //   提到 20s，配合下方「直接抓取失败自动走 Jina 兜底」双保险。
 var WEB_TIMEOUT_MS = 20000;
-var WEB_MAX_REDIRECTS = 3;
+var WEB_MAX_REDIRECTS = 5;
 var WEB_TEXT_MAX = 24000;
 
 /**
@@ -194,10 +194,14 @@ function requestPinnedHttps(parsed, addresses, maxBytes, timeoutMs, headers, ext
       rejectUnauthorized: true,
       headers: Object.assign({
         Host: parsed.host,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         Accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5',
         'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        'Accept-Encoding': 'identity'
+        'Accept-Encoding': 'gzip, deflate, br',
+        'Upgrade-Insecure-Requests': '1',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none'
       }, headers || {}),
       // ★ 2026-09-13 修复 P0（read_web_page 100% 失败 "Invalid IP address: undefined"）：
       //   Node 22 的 net.connect 在 IPv4/IPv6 双栈场景会传 options.all = true，
@@ -445,18 +449,38 @@ async function fetchSafeWebPage(rawUrl, options) {
     directErr = err;
   }
 
-  // 直接抓取失败 → Jina Reader 兜底（除非显式禁用）
+  // 直接抓取失败 → Wikipedia API（针对维基条目）→ Jina Reader 兜底（除非显式禁用）
   // ★ 2026-09-24 修复（SSRF）：直接路径的失败可能正是因为目标 URL 命中黑名单
-  //   （内网/元数据地址）。fetchViaJinaReader 只校验 r.jina.ai 自身、不校验目标 URL，
-  //   若不复查，黑名单目标会经公共代理整体绕过 assertSafeWebUrl 的内网判定。
-  //   兜底前对目标做与直接路径同等的校验，命中黑名单则保留原始错误。
+  //   （内网/元数据地址）。兜底前对目标做与直接路径同等的校验，命中黑名单则保留原始错误。
   if (options.allowJinaFallback !== false && !(directErr && directErr.ssrfBlocked)) {
     if (externalSignal && externalSignal.aborted) throw new Error('请求已取消');
+    var verifiedSafe;
     try {
-      await assertSafeWebUrl(current, lookupImpl);
+      verifiedSafe = await assertSafeWebUrl(current, lookupImpl);
     } catch (safeErr) {
       throw directErr || safeErr;
     }
+    try {
+      var wikiPage = await fetchViaWikipediaApi(verifiedSafe.parsed, {
+        lookupImpl: lookupImpl,
+        maxBytes: Math.min(maxBytes, 900 * 1024),
+        timeoutMs: Math.min(timeoutMs, 10000),
+        signal: externalSignal
+      });
+      if (wikiPage && wikiPage.content && wikiPage.content.replace(/\s+/g, '').length >= 20) {
+        return {
+          ok: true,
+          url: current,
+          title: wikiPage.title || '',
+          content: wikiPage.content,
+          content_type: 'text/plain',
+          bytes: wikiPage.bytes || 0,
+          truncated: !!wikiPage.truncated,
+          status: 200,
+          via_jina: false
+        };
+      }
+    } catch (_) { /* 非维基链接或 API 失败，继续走 Jina 兜底 */ }
     try {
       var jina = await fetchViaJinaReader(current, {
         lookupImpl: lookupImpl,
@@ -596,15 +620,62 @@ async function fetchSafeWebPageDirect(current, options) {
 }
 
 /**
+ * Wikimedia MediaWiki API 兜底：当云主机直连维基网页被 403/限流时，
+ * 通过官方 Action API（带合规 User-Agent 与 DNS pin）提取干净正文。
+ */
+async function fetchViaWikipediaApi(parsedTarget, options) {
+  options = options || {};
+  if (!parsedTarget || !parsedTarget.hostname) return null;
+  var hostMatch = String(parsedTarget.hostname).toLowerCase().match(/^([a-z0-9-]+)\.(?:m\.)?wikipedia\.org$/);
+  if (!hostMatch) return null;
+  var pathMatch = String(parsedTarget.pathname || '').match(/^\/wiki\/(.+)$/);
+  if (!pathMatch) return null;
+  var rawTitle = pathMatch[1];
+  try { rawTitle = decodeURIComponent(rawTitle); } catch (_) {}
+  rawTitle = rawTitle.replace(/_/g, ' ').trim();
+  if (!rawTitle) return null;
+  var apiUrl = 'https://' + hostMatch[1] + '.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&titles=' + encodeURIComponent(rawTitle) + '&format=json';
+  var safe = await assertSafeWebUrl(apiUrl, options.lookupImpl);
+  var response = await requestPinnedHttps(
+    safe.parsed,
+    safe.addresses,
+    options.maxBytes || WEB_MAX_BYTES,
+    options.timeoutMs || 10000,
+    {
+      'User-Agent': 'XTJ-Site-Reader/1.0 (https://xtj.onrender.com)',
+      Accept: 'application/json'
+    },
+    options.signal || null
+  );
+  if (!response || !response.ok) return null;
+  var data = JSON.parse(response.body.toString('utf8'));
+  var pages = data && data.query && data.query.pages;
+  if (!pages || typeof pages !== 'object') return null;
+  var firstKey = Object.keys(pages)[0];
+  var pageObj = firstKey ? pages[firstKey] : null;
+  var extract = String(pageObj && pageObj.extract || '').trim();
+  if (!extract) return null;
+  var truncated = extract.length > WEB_TEXT_MAX;
+  return {
+    title: String(pageObj && pageObj.title || rawTitle).slice(0, 200),
+    content: truncated ? extract.slice(0, WEB_TEXT_MAX) : extract,
+    bytes: response.body.length,
+    truncated: truncated
+  };
+}
+
+/**
  * Jina Reader: https://r.jina.ai/<url>
- * 用于 SPA 空壳页的可读正文兜底。目标仍是公网 HTTPS，DNS pin 到 jina 主机。
+ * 用于 SPA 空壳页与反爬站的可读正文兜底。目标仍是公网 HTTPS，DNS pin 到 jina 主机。
  */
 async function fetchViaJinaReader(targetUrl, options) {
   options = options || {};
   if (options.signal && options.signal.aborted) throw new Error('请求已取消');
-  // 截掉 hash（对抓取无意义）后整体 encodeURIComponent 作为 r.jina.ai 的 path，
-  // 避免 query/hash 被 URL 解析器当成 r.jina.ai 自身的参数
-  var jinaUrl = 'https://r.jina.ai/' + encodeURIComponent(String(targetUrl || '').split('#')[0]);
+  // r.jina.ai 路径格式为 https://r.jina.ai/https://example.com/...（不能把 https:// 编成 https%3A%2F%2F，
+  // 否则 Jina 网关直接返回 400/404）。先用 URL 解析归一化并去掉 hash，仅接受 http/https。
+  var parsedTarget = new URL(String(targetUrl || '').split('#')[0]);
+  if (parsedTarget.protocol !== 'https:' && parsedTarget.protocol !== 'http:') throw new Error('仅支持 HTTP/HTTPS 链接');
+  var jinaUrl = 'https://r.jina.ai/' + parsedTarget.href;
   var safe = await assertSafeWebUrl(jinaUrl, options.lookupImpl);
   // jina 主机本身不能是内网；assertSafeWebUrl 已保证
   var response = await requestPinnedHttps(
@@ -637,6 +708,7 @@ async function fetchViaJinaReader(targetUrl, options) {
 module.exports = {
   fetchSafeWebPage: fetchSafeWebPage,
   fetchViaJinaReader: fetchViaJinaReader,
+  fetchViaWikipediaApi: fetchViaWikipediaApi,
   fetchSafeRaw: fetchSafeRaw,
   fetchSafeBuffer: fetchSafeBuffer,
   fetchSafeRedirectBuffer: fetchSafeRedirectBuffer,

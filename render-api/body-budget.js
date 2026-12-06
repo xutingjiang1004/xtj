@@ -38,7 +38,8 @@ function createBodyBudget(options) {
     }
     reserved += bytes;
     let released = false;
-    const release = () => { if (released) return; released = true; reserved -= bytes; };
+    const release = () => { if (released) return; released = true; reserved = Math.max(0, reserved - bytes); };
+    if (req && typeof req === 'object') req._releaseBodyBudget = release;
     res.once('finish', release);
     res.once('close', release);
     return next();
@@ -47,13 +48,20 @@ function createBodyBudget(options) {
   return middleware;
 }
 
-// 先过预算，再交给 JSON 解析器。
+// 先过预算，再交给 JSON 解析器；JSON 解析完成后（原缓冲已释放）立刻归还并发解析预算，
+// 避免 HTTP/2 分块传输或带图长 SSE 流（30-120s）长期占着 80MB 预留额度导致第 2-3 条消息 429。
 function withBodyBudget(jsonMiddleware, options) {
   const budget = createBodyBudget(options);
   const chained = function (req, res, next) {
     return budget(req, res, function (error) {
-      if (error) return next(error);
-      return jsonMiddleware(req, res, next);
+      if (error) {
+        if (req && typeof req._releaseBodyBudget === 'function') { try { req._releaseBodyBudget(); } catch (_) {} }
+        return next(error);
+      }
+      return jsonMiddleware(req, res, function (parseError) {
+        if (req && typeof req._releaseBodyBudget === 'function') { try { req._releaseBodyBudget(); } catch (_) {} }
+        return next(parseError);
+      });
     });
   };
   chained.reserved = budget.reserved;

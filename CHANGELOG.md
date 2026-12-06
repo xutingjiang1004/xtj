@@ -1,5 +1,22 @@
 # 更新日志
 
+## 2026-12-06 移动端底部 Dock 滑动自动收缩展开 + 小猫 AI 限流、联网搜索、滚动防闪烁与流畅流式显现修复
+
+- **移动端底部 Dock 滑动收缩与弹性展开（`css/ui-shell.css`、`js/core-utils.js`、`js/core-parts/05-feed-stats.js`、`js/core-parts/06-chat-and-nav.js`、`js/ai-agent.js`、`js/chat-groups.js`）**：
+  - 仅在手机端横向 Dock 且处于 **帖子（`posts`）、照片墙（`ai`）、聊天会话列表（`chat` 列表态）、我的（`profile`）** 页面时启用；进入 **小猫 AI**、**私聊/群聊详情**、键盘弹起或桌面/iPad 侧栏时始终保持展开不收缩。
+  - 下滑浏览时（带 iOS 顶/底橡皮筋回弹保护与滞回防抖），前 4 个标签按从左到右顺序叠加收入最右侧槽位，当前激活页签连同 `#dockIndicator` 液态玻璃胶囊一起滑入右侧并展示当前页的图标与样式，左侧透明可点穿；上滑或回顶时按从右到左弹性展开。
+  - 收缩态单击右侧单按钮先轻触震动并平滑展开完整 5 键 Dock（不触发回顶或双击刷新）；展开态材质、SVG、尺寸、顺序、点击动画与胶囊拖拽均保持不变。
+- **彻底解决发 2~3 条即弹「请求过于频繁」（`render-api/body-budget.js`、`render-api/server.js`、`js/ai-agent.js`）**：
+  - `body-budget.js` 在 `jsonMiddleware` 完成解析后立即释放请求体预算（保留 `finish`/`close` 兜底），根治无 `Content-Length` 的 HTTP/2 SSE 请求全程占住 80MB 导致第 3 条命中 `ai_body_busy` 429 的问题。
+  - `/api/agent/chat/stream` 与 `/api/agent/custom-chat/stream` 在 `safeEnd()` 立即释放每用户并发槽并将陈旧槽兜底缩短至 90s；服务端 DeepSeek 上游 429 与前端非硬额度 429 均支持按 `Retry-After` 静默自动退避重试，非 JSON 429 不再泛报「请求过于频繁」。
+- **小猫 AI 联网搜索与读页链路强化（`render-api/deepseek-web.js`、`render-api/search-providers.js`、`render-api/web-fetch.js`、`render-api/server.js`）**：
+  - `deepseek-web.js` 对 `/v1/tools/{search,fetch}` 的 401/403/404 增加 5 分钟熔断并收紧 `read_web_page` 的 `fetchPage` 预算至 4.5s，避免无效探测吃掉工具超时窗口。
+  - `search-providers.js` 为 `BingHtml` 补齐 `cn.bing.com` + `www.bing.com` 竞速及失败/中文诱饵页时的 DuckDuckGo HTML/Lite + Yahoo Web + 搜狗移动 + Google/Bing 新闻 RSS 并行零密钥回退，同时在自由知识兜底中增加 Wikipedia 全文搜索（`list=search`）。
+  - `web-fetch.js` 修复 `fetchViaJinaReader` 对目标 URL 过度 `encodeURIComponent` 导致的 400/404 故障，新增 SSRF 安全的 MediaWiki Extracts 读页回退，并升级请求头与重定向上限至 5。
+- **消除回答后上下滑动抽搐闪烁 + 丝滑自上而下显现（`js/ai-core/reading-tools.js`、`js/ai-core/stream-renderer.js`、`js/ai-agent.js`、`css/ai-agent.css`）**：
+  - `reading-tools.js` 对 `<24` 条常规会话不再在滚动中卸载/重建气泡，放宽挂载滞回并在滚动期间延迟卸载，去掉 Safari 易闪的 `contentVisibility: auto`，记忆视口尺寸变量防 `visualViewport` 微抖，重挂时剥离 `.entering` 等瞬态动效类并锁定 `.ai-settled-done`。
+  - `stream-renderer.js` 与 `js/ai-agent.js` 采用 GPU Web Animations API（`el.animate`，不污染 DOM 结构）为流式新段落/列表项提供自上而下柔和入场，`flowPace` 按帧间隔 `dt` 归一化适配 60Hz/120Hz ProMotion，`.ai-settled` 改为不回闪透明的轻柔波浪并在 720ms 后锁死 `.ai-settled-done`，`.entering` 在 420ms 后自动移除。
+
 ## 2026-12-04 小猫 AI 实机体验完善与工具链稳定性修复（输入框/防缩放/思考排版/+ 菜单/回复弹出动画/深入研究/联网工具）
 
 - **顶底栏防透字、输入框去内框与防误缩放（`css/style.css`、`css/ui-shell.css`、`css/ai-assistant-features.css`、`css/ai-agent.css`、`js/ai-agent.js`）**：

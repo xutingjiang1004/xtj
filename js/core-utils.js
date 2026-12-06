@@ -776,16 +776,33 @@ window.xtjInstallSelectionRail = function(options) {
         var rect = rail.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
         var sizes = new Map([[rail,{w:rail.offsetWidth,h:rail.offsetHeight}]]);
+        var useLayoutCoords = rail.classList.contains('is-scroll-collapsed') || rail.classList.contains('is-scroll-expanding');
         var buttons = Array.from(rail.querySelectorAll(options.buttons)).map(function(button) {
-            var bounds = button.getBoundingClientRect();
             sizes.set(button,{w:button.offsetWidth,h:button.offsetHeight});
+            if (useLayoutCoords && button.offsetParent === rail) {
+                return { button: button, x: button.offsetLeft, y: button.offsetTop, w: button.offsetWidth, h: button.offsetHeight };
+            }
+            var bounds = button.getBoundingClientRect();
             return { button: button, x: bounds.left - rect.left, y: bounds.top - rect.top, w: bounds.width, h: bounds.height };
         }).filter(function(item) { return item.w > 0 && item.h > 0; });
         return buttons.length ? { rect: rect, buttons: buttons, axis: axis(), sizes:sizes } : null;
     }
     function selected(metrics) {
         var button = options.selected();
-        return metrics.buttons.find(function(item) { return item.button === button; }) || metrics.buttons[0];
+        var active = metrics.buttons.find(function(item) { return item.button === button; }) || metrics.buttons[0];
+        if (rail.classList.contains('is-scroll-collapsed') && metrics.buttons.length > 1) {
+            var anchor = metrics.buttons[metrics.buttons.length - 1];
+            var w = active ? active.w : anchor.w;
+            var h = active ? active.h : anchor.h;
+            return {
+                button: active ? active.button : anchor.button,
+                x: anchor.x + (anchor.w - w) / 2,
+                y: anchor.y + (anchor.h - h) / 2,
+                w: w,
+                h: h
+            };
+        }
+        return active;
     }
     function paint(item, x, y) {
         indicator.style.width = item.w + 'px'; indicator.style.height = item.h + 'px';
@@ -867,7 +884,7 @@ window.xtjInstallSelectionRail = function(options) {
         sync();
     }
     rail.addEventListener('pointerdown', function(event) {
-        if (gesture || event.isPrimary === false || event.pointerType === 'mouse' && event.button !== 0) return;
+        if (gesture || rail.classList.contains('is-scroll-collapsed') || event.isPrimary === false || event.pointerType === 'mouse' && event.button !== 0) return;
         var button = event.target.closest && event.target.closest(options.buttons);
         if (!button || !rail.contains(button) || button.disabled) return;
         suppressed = null; // A fresh intentional tap must never inherit a drag's suppression.

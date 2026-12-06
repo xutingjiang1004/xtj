@@ -70,8 +70,15 @@ async function readJson(response) {
     return JSON.parse(Buffer.concat(parts).toString('utf8'));
   } finally { await reader.cancel().catch(() => {}); }
 }
+const TOOL_UNAVAILABLE_COOLDOWN_MS = 5 * 60 * 1000;
+const toolUnavailableUntil = { search: 0, fetch: 0 };
+function resetCircuit() { toolUnavailableUntil.search = 0; toolUnavailableUntil.fetch = 0; }
 async function request(kind, body, options = {}) {
   const key = credentials(options); if (!key) throw new Error('DeepSeek web not configured');
+  const usingDefaultKey = !options.deepseekKey;
+  if (usingDefaultKey && toolUnavailableUntil[kind] > Date.now()) {
+    throw Object.assign(new Error('DeepSeek web endpoint temporarily skipped'), { code: 'DEEPSEEK_WEB_CIRCUIT_OPEN', http_status: null });
+  }
   checkAbort(options.signal);
   return limiters[kind](async () => {
     checkAbort(options.signal);
@@ -95,8 +102,15 @@ async function request(kind, body, options = {}) {
       });
       received = true;
       httpStatus = response.status;
-      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error('DeepSeek web status ' + response.status); }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        if (usingDefaultKey && (httpStatus === 401 || httpStatus === 403 || httpStatus === 404)) {
+          toolUnavailableUntil[kind] = Date.now() + TOOL_UNAVAILABLE_COOLDOWN_MS;
+        }
+        throw new Error('DeepSeek web status ' + response.status);
+      }
       accepted = true;
+      if (usingDefaultKey) toolUnavailableUntil[kind] = 0;
       const data = await readJson(response);
       const nonempty = kind === 'search' ? Array.isArray(data.results) && data.results.length > 0 : !!String(data.content || '').trim();
       record(kind, nonempty ? 'successful' : 'empty', options); recorded = true;
@@ -142,5 +156,5 @@ async function fetchPage(url, options = {}) {
 module.exports = {
   search: async (...args) => require('./ai-request-features').search(() => search(...args)),
   fetchPage: async (...args) => { require('./ai-request-features').assertNetwork(); return fetchPage(...args); },
-  credentials, middleware, enrichUsage, createLimiter
+  credentials, middleware, enrichUsage, createLimiter, resetCircuit
 };
