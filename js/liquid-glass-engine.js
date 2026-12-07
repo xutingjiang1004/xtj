@@ -5425,6 +5425,10 @@ function getGlassRuntime() {
     var selectedSelector = opts.selectedSelector;
     var highlightEl = opts.highlightEl || null;
     var isDock = !!opts.isDock;
+    // The Dock's outer capsule is real optical glass at rest as well as while it travels:
+    // the lens is held on screen instead of falling back to the flat CSS pill.
+    var holdRestLens = isDock;
+    var restRefreshTimer = 0;
 
     var canvas = document.createElement('canvas');
     canvas.className = 'xtj-lg-lens-canvas';
@@ -5503,6 +5507,7 @@ function getGlassRuntime() {
       active = false;
       press.x = press.v = 0;
       wasTraveling = false;
+      if (restRefreshTimer) { clearTimeout(restRefreshTimer); restRefreshTimer = 0; }
       if (target) place(target);
       root.removeAttribute('data-glass-moving');
       root.removeAttribute('data-glass-traveling');
@@ -5517,6 +5522,8 @@ function getGlassRuntime() {
       paintStamp = '';
       canvas.style.opacity = '1';
       active = true;
+      // Hide the flat CSS capsule from the very first frame: the WebGL lens is the capsule.
+      if (holdRestLens) root.setAttribute('data-glass-moving', '1');
     }
 
     function measureEl(el) {
@@ -5600,6 +5607,9 @@ function getGlassRuntime() {
         var e = stepSpring(press, open ? 1 : 0, SPRINGS.press, dt);
         var moving = a || b || c || d || e || dragging;
         if (!moving && !pressed && !dragging && !engine.lit(view)) {
+          // Dock: keep this last frame as the resting lens (the engine sleeps, the canvas
+          // stays). Other rails hand back to their flat CSS indicator as before.
+          if (holdRestLens) return false;
           stop();
           return false;
         }
@@ -5609,8 +5619,11 @@ function getGlassRuntime() {
         if (!active || !target || isCollapsed()) return null;
         var p = clamp(press.x, -0.12, 1.15);
         var pc = clamp(press.x);
-        // Dock capsule is crystal-clear transparent Liquid Glass (zero frost/blur in center);
-        // inner tabs transition smoothly from frosted pill to clear optical lens during travel.
+        // The resting Dock capsule keeps the same optics as the pressed/travelling one:
+        // only its size differs (it does not swell until pressed).
+        var optics = isDock ? 1 : pc;
+        // Dock capsule is crystal-clear transparent Liquid Glass at rest and during travel
+        // (zero frost/blur in center); only its size swells while pressed/travelling.
         var frost = isDock ? 0 : (1 - pc);
         var padX = 18;
         var tall = Math.max(target.h, mh.x);
@@ -5638,7 +5651,7 @@ function getGlassRuntime() {
           shadow: 0.12 * lerp(0.45, 1, isDock ? 0.85 : pc),
           shadowSoftness: 34 * LENS_OPTICS * lerp(0.6, 1, isDock ? 0.85 : pc),
           shadowOffset: 22 * LENS_OPTICS * lerp(0.5, 1, isDock ? 0.85 : pc),
-          strength: isDock ? lerp(0.7, 1, pc) : pc,
+          strength: isDock ? lerp(0.7, 1, optics) : pc,
           color: color,
           surface: surface,
           edgeClear: isDock ? 0.65 : 0,
@@ -5669,9 +5682,9 @@ function getGlassRuntime() {
                 }
               }
             },
-            refract: lerp(12, 37, isDock ? Math.max(0.5, pc) : pc) * LENS_OPTICS * lerp(0.25, 1, isDock ? Math.max(0.6, pc) : pc),
-            magnify: 0.12 * (isDock ? Math.max(0.4, pc) : pc),
-            dispersion: 0.12 * (isDock ? Math.max(0.5, pc) : pc),
+            refract: lerp(12, 37, isDock ? optics : pc) * LENS_OPTICS * lerp(0.25, 1, isDock ? optics : pc),
+            magnify: 0.12 * (isDock ? optics : pc),
+            dispersion: 0.12 * (isDock ? optics : pc),
             blurCenter: isDock ? 0 : lerp(0.35, 2.5, frost),
             blurEdge: isDock ? 0.8 : lerp(2.2, 3.2, frost),
             frost: frost
@@ -5697,11 +5710,24 @@ function getGlassRuntime() {
 
     engine.add(view);
     var unregister = function() { engine.remove(view); };
+    // Watch overlays (plus panel, filters, dialogs) opening or closing over the page:
+    // the resting snapshot must not keep showing glass over a dismissed overlay.
+    var restRefresher = holdRestLens ? function() {
+      if (!active) return;
+      paintStamp = '';
+      view.dirty = true;
+      engine.wake();
+    } : null;
+    if (restRefresher) dockRestRefreshers.add(restRefresher);
 
     function sync(slide) {
       if (isCollapsed()) { if (active) stop(); return; }
       var next = measure();
-      if (!next) return;
+      if (!next) {
+        // The Dock is hidden (keyboard open, an immersive panel): release the lens until it returns.
+        if (active) stop();
+        return;
+      }
       var old = target;
       var same = !!old && Math.abs(next.x - old.x) < 0.5 && Math.abs(next.y - old.y) < 0.5 && Math.abs(next.w - old.w) < 0.5 && Math.abs(next.h - old.h) < 0.5;
       if (highlightEl && !root.classList.contains('is-dragging') && opts.syncHighlight) {
@@ -5710,10 +5736,25 @@ function getGlassRuntime() {
         highlightEl.style.transform = 'translate3d(' + (next.x - next.w / 2) + 'px,' + (next.y - next.h / 2) + 'px,0)';
         highlightEl.style.opacity = '1';
       }
-      if (same) return;
+      if (same) {
+        // After a collapse/expand round trip the target is unchanged: bring the resting
+        // Dock lens back instead of waiting for the next tab change or press.
+        if (holdRestLens && !active && view.visible && !MOTION_OFF_CHECK()) {
+          target = next;
+          start();
+          view.dirty = true;
+          engine.wake();
+        }
+        return;
+      }
       if (!slide || !old || !view.visible || MOTION_OFF_CHECK()) {
         target = next;
         if (active && !pressed && !dragging) stop();
+        if (holdRestLens && view.visible && !MOTION_OFF_CHECK()) {
+          start();
+          view.dirty = true;
+          engine.wake();
+        }
         return;
       }
       start();
@@ -5780,12 +5821,49 @@ function getGlassRuntime() {
     if (ro) ro.observe(root);
 
     var dockPanelMo = null;
+    var dockContentMo = null;
     if (isDock) {
-      dockPanelMo = new MutationObserver(function() { invalidateDockSnapshot(); });
+      // The resting lens shows the page behind the Dock. Scrolling and late content (feed,
+      // photos, lazy images) must refresh its snapshot; repainting it on every mutation or
+      // scroll frame would walk the DOM needlessly, so refreshes are coalesced.
+      function scheduleRestRefresh(delay) {
+        if (restRefreshTimer) return;
+        restRefreshTimer = setTimeout(function() {
+          restRefreshTimer = 0;
+          if (active && !pressed && !dragging) invalidateDockSnapshot();
+        }, delay);
+      }
+      function watchDockContent() {
+        if (dockContentMo) { dockContentMo.disconnect(); dockContentMo = null; }
+        var aiPanel = document.getElementById('panelAiChat');
+        if (aiPanel && !aiPanel.classList.contains('hidden')) return;
+        var panel = document.querySelector('.dock-panel.active');
+        if (!panel) return;
+        dockContentMo = new MutationObserver(function() {
+          if (!active) return;
+          if (pressed || dragging) { invalidateDockSnapshot(); return; }
+          scheduleRestRefresh(260);
+        });
+        dockContentMo.observe(panel, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['class', 'src', 'srcset', 'poster', 'hidden']
+        });
+      }
+      dockPanelMo = new MutationObserver(function() { invalidateDockSnapshot(); watchDockContent(); });
       document.querySelectorAll('.dock-panel, #panelAiChat').forEach(function(p) {
         dockPanelMo.observe(p, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
       });
-      window.addEventListener('scroll', invalidateDockSnapshot, { signal: sig, passive: true });
+      var onDockScroll = function() {
+        if (!active) return;
+        if (pressed || dragging) { invalidateDockSnapshot(); return; }
+        scheduleRestRefresh(140);
+      };
+      document.addEventListener('scroll', onDockScroll, { capture: true, passive: true, signal: sig });
+      window.addEventListener('scroll', onDockScroll, { signal: sig, passive: true });
+      watchDockContent();
     }
 
     var api = {
@@ -5793,13 +5871,18 @@ function getGlassRuntime() {
       dispose: function() {
         if (releaseTimer) clearTimeout(releaseTimer);
         if (dockRefreshRaf) cancelAnimationFrame(dockRefreshRaf);
+        if (restRefreshTimer) { clearTimeout(restRefreshTimer); restRefreshTimer = 0; }
         ac.abort();
         mo.disconnect();
         if (dockPanelMo) dockPanelMo.disconnect();
+        if (dockContentMo) dockContentMo.disconnect();
+        if (restRefresher) dockRestRefreshers.delete(restRefresher);
         if (ro) ro.disconnect();
         unregister();
         canvas.remove();
         root.removeAttribute('data-glass-webgl');
+        root.removeAttribute('data-glass-moving');
+        root.removeAttribute('data-glass-traveling');
         attachedLenses.delete(root);
       }
     };
@@ -6216,6 +6299,7 @@ function getGlassRuntime() {
 
   var observedPanels = new WeakSet();
   var panelObserver = null;
+  var dockRestRefreshers = new Set();
   function watchPanel(el) {
     if (!el || !panelObserver || observedPanels.has(el)) return;
     observedPanels.add(el);
@@ -6403,7 +6487,11 @@ function getGlassRuntime() {
     });
     if (document.body) {
       bodyObserver.observe(document.body, { childList: true, subtree: true });
-      panelObserver = new MutationObserver(scheduleScan);
+      panelObserver = new MutationObserver(function() {
+        scheduleScan();
+        // An overlay opened or closed above the Dock: repaint the resting glass with the page now behind it.
+        dockRestRefreshers.forEach(function(refresh) { refresh(); });
+      });
       ['panelPosts', 'panelProfile', 'panelAiChat', 'aiPlusPanelShell', 'postFilterPanel', 'aiToolsMenu', 'ppConfirmOverlay', 'photoPreviewOverlay', 'ppInfoModal', 'ppCommentsPanel'].forEach(function(id) {
         watchPanel(document.getElementById(id));
       });
