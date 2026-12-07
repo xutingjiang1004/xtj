@@ -773,12 +773,26 @@ window.xtjInstallSelectionRail = function(options) {
     if (!rail || !indicator) return null;
     if (rail.__xtjSelectionRail) return rail.__xtjSelectionRail;
     var lifetime = new AbortController(), gesture = null, frame = 0, suppressed = null, suspended = false;
+    var liquidGlass = options.liquidGlass === true, glassTimer = 0;
+    function pulseGlassLens(traveling) {
+        if (!liquidGlass) return;
+        if (glassTimer) { clearTimeout(glassTimer); glassTimer = 0; }
+        rail.setAttribute('data-glass-moving', '1');
+        if (traveling) rail.setAttribute('data-glass-traveling', '1');
+        glassTimer = setTimeout(function() {
+            glassTimer = 0;
+            if (!gesture) {
+                rail.removeAttribute('data-glass-moving');
+                rail.removeAttribute('data-glass-traveling');
+            }
+        }, 320);
+    }
     function axis() { return typeof options.axis === 'function' ? options.axis() : options.axis || 'x'; }
     function measure() {
         var rect = rail.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
         var sizes = new Map([[rail,{w:rail.offsetWidth,h:rail.offsetHeight}]]);
-        var useLayoutCoords = rail.classList.contains('is-scroll-collapsed') || rail.classList.contains('is-scroll-expanding');
+        var useLayoutCoords = liquidGlass || rail.classList.contains('is-scroll-collapsed') || rail.classList.contains('is-scroll-expanding');
         var buttons = Array.from(rail.querySelectorAll(options.buttons)).map(function(button) {
             sizes.set(button,{w:button.offsetWidth,h:button.offsetHeight});
             if (useLayoutCoords && button.offsetParent === rail) {
@@ -847,6 +861,11 @@ window.xtjInstallSelectionRail = function(options) {
             state.moved = true;
             indicator.style.transition = 'none'; indicator.style.willChange = 'transform';
             rail.classList.add('is-dragging');
+            if (liquidGlass) {
+                if (glassTimer) { clearTimeout(glassTimer); glassTimer = 0; }
+                rail.setAttribute('data-glass-moving', '1');
+                rail.setAttribute('data-glass-traveling', '1');
+            }
             try { state.button.setPointerCapture(state.id); } catch (_) {}
         }
         if (event.cancelable) event.preventDefault();
@@ -858,6 +877,7 @@ window.xtjInstallSelectionRail = function(options) {
         document.removeEventListener('pointercancel', cancelEvent);
         if (frame) { cancelAnimationFrame(frame); frame = 0; }
         rail.classList.remove('is-dragging'); indicator.style.transition = ''; indicator.style.willChange = '';
+        if (liquidGlass) pulseGlassLens(false);
         if (state) try { if (state.button.hasPointerCapture(state.id)) state.button.releasePointerCapture(state.id); } catch (_) {}
     }
     function cancel() {
@@ -893,6 +913,7 @@ window.xtjInstallSelectionRail = function(options) {
         var metrics = measure(); if (!metrics) return;
         if (frame) { cancelAnimationFrame(frame); frame = 0; }
         var origin = metrics.buttons.find(function(item) { return item.button === button; });
+        if (liquidGlass && origin) pulseGlassLens(true);
         gesture = { id: event.pointerId, button: button, metrics: metrics, origin: origin, sx: event.clientX, sy: event.clientY, x: event.clientX, y: event.clientY, moved: false };
         document.addEventListener('pointermove', move, { passive: false });
         document.addEventListener('pointerup', end);

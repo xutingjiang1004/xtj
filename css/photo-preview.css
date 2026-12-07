@@ -308,8 +308,8 @@ html.xtj-photo-preview-ready #photoPreviewOverlay.pp-img-error .pp-slide-track {
 
 html.xtj-photo-preview-ready #photoPreviewOverlay .pp-info-modal-content,
 html[data-theme="dark"].xtj-photo-preview-ready #photoPreviewOverlay .pp-info-modal-content {
-  background: rgba(14, 19, 27, 0.48) !important;
-  border-color: rgba(255, 255, 255, 0.2) !important;
+  background: rgba(14, 19, 27, 0.84) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
   color: rgba(250, 253, 252, 0.96) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
@@ -350,6 +350,16 @@ html[data-theme="dark"].xtj-photo-preview-ready #photoPreviewOverlay .pp-preview
   html.xtj-photo-preview-ready #photoPreviewOverlay .pp-info-modal-content {
     transition: none;
   }
+}
+html[data-xtj-motion="off"].xtj-photo-preview-ready #photoPreviewOverlay.pp-animate-root,
+html[data-xtj-motion="off"].xtj-photo-preview-ready #photoPreviewOverlay.pp-animate-track #ppSlideTrack,
+html[data-xtj-motion="off"].xtj-photo-preview-ready #photoPreviewOverlay.pp-animate-image #photoPreviewImage,
+html[data-xtj-motion="off"].xtj-photo-preview-ready #photoPreviewOverlay .pp-preview-toolbar,
+html[data-xtj-motion="off"].xtj-photo-preview-ready #photoPreviewOverlay .pp-info-modal-content,
+html[data-xtj-motion="off"] #photoPreviewOverlay .pp-load-progress,
+html[data-xtj-motion="off"] #photoPreviewOverlay .pp-load-fill,
+html[data-xtj-motion="off"] #photoPreviewOverlay .pp-load-flowers i {
+  transition: none !important;
 }
 
 /* Desktop fine-pointer deep adaptation: preserve the touch preview geometry. */
@@ -506,14 +516,14 @@ html.xtj-photo-preview-ready #photoPreviewOverlay #photoPreviewImage { transform
 #photoPreviewOverlay .pp-social-status { font-size:11px;color:rgba(255,255,255,.65); }
 #photoPreviewOverlay .pp-social-status:empty { display:none; }
 #photoPreviewOverlay .pp-comments-panel {
-  position:absolute;inset:auto max(12px,env(safe-area-inset-right,0px)) 12px max(12px,env(safe-area-inset-left,0px));
+  position:absolute;inset:auto max(12px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));
   margin:auto;width:min(520px,calc(100% - 24px));max-height:min(68dvh,600px);display:flex;flex-direction:column;
-  border-radius:20px;background:rgba(248,250,249,.2);color:#fff;
-  border:1px solid rgba(255,255,255,.35);backdrop-filter:blur(8px) saturate(140%);-webkit-backdrop-filter:blur(8px) saturate(140%);
-  text-shadow:0 1px 3px rgba(0,0,0,.85);box-shadow:0 12px 48px rgba(0,0,0,.3);padding:16px;z-index:60;
+  border-radius:20px;background:rgba(16,24,21,.78);color:#fff;
+  border:1px solid rgba(255,255,255,.24);backdrop-filter:blur(12px) saturate(140%);-webkit-backdrop-filter:blur(12px) saturate(140%);
+  text-shadow:0 1px 2px rgba(0,0,0,.6);box-shadow:0 12px 48px rgba(0,0,0,.38);padding:16px;z-index:60;
   user-select:text;touch-action:pan-y;
 }
-html[data-theme="dark"] #photoPreviewOverlay .pp-comments-panel { background:rgba(22,35,29,.2);color:#fff; }
+html[data-theme="dark"] #photoPreviewOverlay .pp-comments-panel { background:rgba(15,22,19,.84);color:#fff; }
 #photoPreviewOverlay .pp-comments-head { display:flex;align-items:center;justify-content:space-between;flex-shrink:0; }
 #photoPreviewOverlay .pp-comments-head button { width:44px;height:44px;padding:0;border:0;background:none;box-shadow:none;font-size:26px;color:inherit; }
 #photoPreviewOverlay .pp-comments-list { overflow:auto;min-height:60px;flex:1;padding:8px 0 16px;overscroll-behavior:contain;touch-action:pan-y; }
@@ -522,7 +532,8 @@ html[data-theme="dark"] #photoPreviewOverlay .pp-comments-panel { background:rgb
 #photoPreviewOverlay .pp-comment-row time { font-size:11px;color:rgba(255,255,255,.85); }
 #photoPreviewOverlay .pp-comment-row button { font-size:11px;padding:8px;background:none;border:0;box-shadow:none;color:inherit; }
 #photoPreviewOverlay #ppCommentForm { display:flex;gap:10px;align-items:center;flex-shrink:0; }
-#photoPreviewOverlay #ppCommentInput { flex:1;min-width:0;max-height:100px;margin:0;padding:10px 12px;border:1px solid rgba(128,155,143,.25);border-radius:12px;resize:none;background:rgba(20,32,27,.5);color:inherit;font-size:14px; }
+#photoPreviewOverlay #ppCommentInput,
+html[data-theme="dark"] #photoPreviewOverlay #ppCommentInput { flex:1;min-width:0;max-height:100px;margin:0;padding:10px 12px;border:1px solid rgba(255,255,255,.22)!important;border-radius:12px;resize:none;background:rgba(255,255,255,.12)!important;color:#fff!important;font-size:15px; }
 #photoPreviewOverlay #ppCommentSend { flex-shrink:0;min-height:44px;padding:8px 14px;background:#16734f;color:#fff;border:0;border-radius:12px;box-shadow:none; }
 #photoPreviewOverlay #ppCommentError { font-size:12px;color:#c46464;line-height:1.5; }
 @media (prefers-reduced-transparency:reduce) { #photoPreviewOverlay .photo-preview-close { background:rgba(25,35,30,.85)!important;backdrop-filter:none!important; } }
@@ -542,6 +553,7 @@ html.xtj-photo-preview-ready #photoPreviewOverlay .pp-preview-toolbar {
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;padding:0!important;gap:2px!important;
 }
 html.xtj-photo-preview-ready #photoPreviewOverlay .pp-nav-arrow { animation:none!important;transform:none!important;opacity:1!important; }
+html.xtj-photo-preview-ready #photoPreviewOverlay .pp-nav-arrow.pp-nav-edge { opacity:.26!important; }
 
 /* One shared tool row; deletion precedes information and stays permission-gated. */
 html.xtj-photo-preview-ready #photoPreviewOverlay .pp-preview-toolbar #ppDeleteBtn {
@@ -739,7 +751,7 @@ html.xtj-photo-preview-ready #photoPreviewOverlay.pp-gesturing .pp-preview-toolb
 /* 2026-12-01 原图樱花体积进度条：居中液态玻璃胶囊，樱花随进度逐朵开满，顶部清晰展示「已加载 / 总大小」体积进度（如 2.4MB / 10.0MB）。 */
 #photoPreviewOverlay .pp-load-progress {
   position: absolute; left: 0; right: 0; bottom: calc(7px + env(safe-area-inset-bottom, 0px)); z-index: 25;
-  width: max-content; min-width: 150px; max-width: min(68vw, 236px); height: 24px;
+  width: max-content; min-width: 150px; max-width: min(68vw, 236px); height: 28px;
   margin: 0 auto; padding: 0 14px; box-sizing: border-box;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 999px; overflow: hidden; pointer-events: none; opacity: 0;

@@ -322,13 +322,26 @@
                 el.style.bottom = Math.max(6, Math.round(bottom)) + "px";
             } catch (err) {}
         }
-        function apply(s) {
+        function applyNow(s) {
             if (!s.node) return;
             s.node.style.setProperty("--p", s.p.toFixed(3));
-            var flowers = s.node.querySelectorAll(".pp-load-flowers i");
+            var flowers = s._flowers || (s._flowers = s.node.querySelectorAll(".pp-load-flowers i"));
             for (var i = 0; i < flowers.length; i++) flowers[i].classList.toggle("on", (i + .5) / FLOWERS <= s.p + .001);
-            var lbl = s.node.querySelector(".pp-load-label");
+            var lbl = s._lbl || (s._lbl = s.node.querySelector(".pp-load-label"));
             if (lbl) lbl.textContent = formatOriginalProgressLabel(s.loaded, s.total, s.p, s.hasRealBytes);
+        }
+        function apply(s, immediate) {
+            if (!s.node) return;
+            if (immediate || typeof requestAnimationFrame !== "function") {
+                if (s._raf) { cancelAnimationFrame(s._raf); s._raf = 0; }
+                applyNow(s);
+                return;
+            }
+            if (s._raf) return;
+            s._raf = requestAnimationFrame(function() {
+                s._raf = 0;
+                if (!s.dead) applyNow(s);
+            });
         }
         function setP(s, p, real, info) {
             if (s.dead) return;
@@ -344,6 +357,7 @@
         function kill(s, delay) {
             if (s.dead) return;
             s.dead = !0; clearInterval(s.creep); clearTimeout(s.showTimer); clearTimeout(s.cancelTimer);
+            if (s._raf) { cancelAnimationFrame(s._raf); s._raf = 0; }
             if (st === s) st = null;
             var node = s.node;
             if (!node) return;
@@ -367,15 +381,11 @@
                     var mountBar = function() {
                         if (s.dead) return;
                         s.node = build(); if (!s.node) return;
-                        apply(s);
-                        if (immediate) {
-                            s.node.classList.add("show");
-                        } else {
-                            void s.node.offsetWidth;
-                            s.node.classList.add("show");
-                        }
+                        apply(s, !0);
+                        void s.node.offsetWidth;
+                        s.node.classList.add("show");
                         // 工具栏按钮刚打开时还在做入场动画，位置稳定后再校准一次高度。
-                        [450, 1000].forEach(function(ms) { setTimeout(function() { s.node && !s.dead && place(s.node, s.node.parentNode); }, ms); });
+                        setTimeout(function() { s.node && !s.dead && place(s.node, s.node.parentNode); }, 450);
                     };
                     if (immediate) mountBar();
                     else s.showTimer = setTimeout(mountBar, 250);
@@ -390,7 +400,7 @@
                         s.p = 1;
                         if (s.total > 0) { s.loaded = s.total; s.hasRealBytes = !0; }
                         else if (s.loaded > 0) { s.total = s.loaded; s.hasRealBytes = !0; }
-                        apply(s);
+                        apply(s, !0);
                         kill(s, s.node ? 380 : 0);
                     },
                     // 稍作等待：换加载者时新加载者会立刻接手同一个进度条，不会闪一下消失再出现。
@@ -781,6 +791,13 @@
         var reduced = document.documentElement.getAttribute("data-xtj-motion") === "off" ||
             (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
         var duration = reduced ? 0 : 260;
+        var hint = window.__xtjPreviewSwipeHint;
+        window.__xtjPreviewSwipeHint = null;
+        if (!reduced && hint && (Date.now() - hint.at) < 160 && hint.vw > 0) {
+            var remRatio = Math.max(0.15, Math.min(1, 1 - Math.abs(hint.dx || 0) / hint.vw));
+            var speedBoost = Math.min(0.45, Math.abs(hint.vx || 0) * 0.22);
+            duration = Math.round(Math.max(120, Math.min(260, 260 * remRatio * (1 - speedBoost))));
+        }
         s.style.transition = "transform " + duration + "ms cubic-bezier(0.33, 1, 0.68, 1)";
         var done = !1, timer = null;
         function cleanup() {

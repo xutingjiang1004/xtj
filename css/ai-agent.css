@@ -9437,6 +9437,9 @@ html[data-xtj-motion="weak"] .ai-settled > :not(.ai-ink) { animation: none; }
   z-index: 100121;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
   max-height: min(78dvh, 640px);
   background: var(--dm-card, #ffffff);
   color: var(--dm-ink, #1c2321);
@@ -9447,10 +9450,22 @@ html[data-xtj-motion="weak"] .ai-settled > :not(.ai-ink) { animation: none; }
   transition: transform .24s cubic-bezier(.22, .8, .28, 1);
 }
 #panelAiChat .ai-process-sheet.is-open { transform: translateY(0); }
+#panelAiChat .ai-process-sheet.is-dragging { transition: none !important; }
 #panelAiChat .ai-process-sheet .ai-dm-sheet-head {
   flex: 0 0 auto;
   padding: 11px 14px 9px;
   border-bottom: 1px solid var(--dm-line, #e7ebe9);
+  touch-action: none;
+  cursor: grab;
+}
+.ai-msg-bubble.ai-bubble-pressing {
+  transform: scale(.985) !important;
+  transition: transform .16s cubic-bezier(.22, 1, .36, 1) !important;
+}
+.ai-copy-menu.is-closing {
+  opacity: 0 !important;
+  transform: scale(.94) translateY(4px) !important;
+  transition: opacity .14s ease, transform .14s cubic-bezier(.4, 0, 1, 1) !important;
 }
 #panelAiChat .ai-process-sheet .ai-dm-grab {
   width: 38px;

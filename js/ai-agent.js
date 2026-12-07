@@ -1320,12 +1320,19 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   var _copyMenuActive = null;
   var _menuAbort = null; // ★ U3: 管理复制菜单的 document 监听器
 
-  function closeCopyMenu() {
+  function closeCopyMenu(immediate) {
     if (_copyMenuActive) {
-      try {
-        if (_copyMenuActive.parentNode) _copyMenuActive.parentNode.removeChild(_copyMenuActive);
-      } catch (e) {}
+      var menuNode = _copyMenuActive;
       _copyMenuActive = null;
+      if (immediate || prefersReducedMotion()) {
+        try { if (menuNode.parentNode) menuNode.parentNode.removeChild(menuNode); } catch (e) {}
+      } else {
+        menuNode.classList.add('is-closing');
+        menuNode.style.pointerEvents = 'none';
+        setTimeout(function() {
+          try { if (menuNode.parentNode) menuNode.parentNode.removeChild(menuNode); } catch (e) {}
+        }, 150);
+      }
     }
     // ★ U3: 关闭菜单时立即取消 pending 的 document 监听器, 避免累积
     if (_menuAbort) {
@@ -1968,17 +1975,36 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   //   搜索来源与工具调用；正文里不再显示这些细节（用户要求正文保持干净）。
   var _processSheetState = null;
 
-  function closeProcessSheet() {
+  function closeProcessSheet(immediate) {
     var st = _processSheetState;
     if (!st) return;
     _processSheetState = null;
     try { if (st.abort) st.abort.abort(); } catch (_) {}
-    if (st.scrim && st.scrim.parentNode) st.scrim.parentNode.removeChild(st.scrim);
-    if (st.sheet && st.sheet.parentNode) st.sheet.parentNode.removeChild(st.sheet);
+    if (st.closeTimer) { clearTimeout(st.closeTimer); st.closeTimer = 0; }
+    var sheetEl = st.sheet, scrimEl = st.scrim;
+    if (immediate || prefersReducedMotion()) {
+      if (scrimEl && scrimEl.parentNode) scrimEl.parentNode.removeChild(scrimEl);
+      if (sheetEl && sheetEl.parentNode) sheetEl.parentNode.removeChild(sheetEl);
+      return;
+    }
+    if (sheetEl) {
+      sheetEl.classList.remove('is-dragging', 'is-open');
+      sheetEl.style.transform = '';
+      sheetEl.style.pointerEvents = 'none';
+    }
+    if (scrimEl) {
+      scrimEl.classList.remove('on');
+      scrimEl.style.opacity = '';
+      scrimEl.style.pointerEvents = 'none';
+    }
+    setTimeout(function() {
+      if (scrimEl && scrimEl.parentNode) scrimEl.parentNode.removeChild(scrimEl);
+      if (sheetEl && sheetEl.parentNode) sheetEl.parentNode.removeChild(sheetEl);
+    }, 250);
   }
 
   function openProcessSheet(host) {
-    closeProcessSheet();
+    closeProcessSheet(true);
     if (!host) return;
     var msg = host._msgRef || {};
     var events = Array.isArray(msg.process_events) && msg.process_events.length ? msg.process_events : snapshotAiProcess(host);
@@ -2082,11 +2108,83 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     sheet.appendChild(body);
     mount.appendChild(scrim);
     mount.appendChild(sheet);
-    scrim.classList.add('on');
-    sheet.classList.add('is-open');
+    if (prefersReducedMotion()) {
+      scrim.classList.add('on');
+      sheet.classList.add('is-open');
+    } else {
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          if (!sheet.isConnected) return;
+          scrim.classList.add('on');
+          sheet.classList.add('is-open');
+        });
+      });
+    }
 
     var abort = new AbortController();
-    _processSheetState = { sheet: sheet, scrim: scrim, abort: abort };
+    _processSheetState = { sheet: sheet, scrim: scrim, abort: abort, closeTimer: 0 };
+    // 支持在顶部抓手区（以及内容滚到顶时）真下拉关闭，带橡皮筋阻力与速度甩关。
+    (function bindProcessSheetDrag() {
+      var head = sheet.querySelector('.ai-dm-sheet-head');
+      if (!head) return;
+      var dragging = false, startY = 0, lastY = 0, lastAt = 0, vy = 0, dy = 0, activeId = null;
+      function onDown(ev) {
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        if (ev.target && ev.target.closest && ev.target.closest('button, a')) return;
+        var inHead = !!(ev.target && head.contains(ev.target));
+        if (!inHead && body.scrollTop > 1) return;
+        dragging = true;
+        activeId = ev.pointerId;
+        startY = lastY = ev.clientY;
+        lastAt = performance.now();
+        vy = 0; dy = 0;
+      }
+      function onMove(ev) {
+        if (!dragging || ev.pointerId !== activeId) return;
+        var rawDy = ev.clientY - startY;
+        if (rawDy < 0 && !sheet.classList.contains('is-dragging')) {
+          dragging = false;
+          return;
+        }
+        if (!sheet.classList.contains('is-dragging')) {
+          if (rawDy < 8) return;
+          sheet.classList.add('is-dragging');
+          try { sheet.setPointerCapture(ev.pointerId); } catch (_) {}
+        }
+        var now = performance.now();
+        var dt = now - lastAt;
+        if (dt > 0 && dt < 120) {
+          var instVy = (ev.clientY - lastY) / dt;
+          vy = vy ? (instVy * 0.65 + vy * 0.35) : instVy;
+        }
+        lastY = ev.clientY; lastAt = now;
+        dy = rawDy >= 0 ? rawDy : (rawDy * 0.18);
+        var h = Math.max(240, sheet.offsetHeight || 420);
+        sheet.style.transform = 'translate3d(0,' + Math.round(dy) + 'px,0)';
+        scrim.style.opacity = String(Math.max(0, Math.min(1, 1 - dy / h)));
+        if (ev.cancelable) ev.preventDefault();
+      }
+      function onUp(ev) {
+        if (!dragging || ev.pointerId !== activeId) return;
+        dragging = false;
+        var wasDragging = sheet.classList.contains('is-dragging');
+        if (!wasDragging) return;
+        sheet.classList.remove('is-dragging');
+        var recentVy = (performance.now() - lastAt < 110) ? vy : 0;
+        var h = Math.max(240, sheet.offsetHeight || 420);
+        if (dy > Math.min(96, h * 0.28) || (recentVy > 0.5 && dy > 32)) {
+          if (window.XTJHaptics) window.XTJHaptics.play('selection');
+          closeProcessSheet();
+        } else {
+          sheet.style.transform = '';
+          scrim.style.opacity = '';
+        }
+      }
+      sheet.addEventListener('pointerdown', onDown, { signal: abort.signal });
+      sheet.addEventListener('pointermove', onMove, { signal: abort.signal });
+      sheet.addEventListener('pointerup', onUp, { signal: abort.signal });
+      sheet.addEventListener('pointercancel', onUp, { signal: abort.signal });
+    })();
     scrim.addEventListener('click', function(ev) {
       ev.preventDefault();
       ev.stopPropagation();
@@ -2133,7 +2231,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       closeCopyMenu();
       var rect = bubbleEl.getBoundingClientRect();
       var menu = el('div', { class: 'ai-copy-menu', role: 'dialog', 'aria-label': '回复操作' });
-      var panel = el('div', { class: 'ai-reply-menu-panel' });
+      var panel = el('div', { class: 'ai-reply-menu-panel', 'data-glass-popup': '1' });
       var grid = el('div', { class: 'ai-reply-menu-grid' });
       var icons = {
         copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
@@ -2247,13 +2345,30 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }, 0);
     }
 
+    var _lpStartX = 0, _lpStartY = 0, _lpPressCueTimer = null;
+    function clearPressCue() {
+      if (_lpPressCueTimer) { clearTimeout(_lpPressCueTimer); _lpPressCueTimer = null; }
+      bubbleEl.classList.remove('ai-bubble-pressing');
+    }
     function startLongPress(ev) {
       if (ev.pointerType === 'touch' || ev.pointerType === 'pen') {
         _longPressStarted = false;
+        _lpStartX = ev.clientX;
+        _lpStartY = ev.clientY;
+        clearPressCue();
+        if (!prefersReducedMotion()) {
+          _lpPressCueTimer = setTimeout(function() {
+            _lpPressCueTimer = null;
+            if (_longPressTimer) bubbleEl.classList.add('ai-bubble-pressing');
+          }, 120);
+        }
         _longPressTimer = setTimeout(function() {
+          _longPressTimer = null;
           _longPressStarted = true;
+          clearPressCue();
+          if (window.XTJHaptics) window.XTJHaptics.play('selection');
           showCopyMenu(ev);
-        }, 500);
+        }, 420);
       }
     }
 
@@ -2262,6 +2377,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         clearTimeout(_longPressTimer);
         _longPressTimer = null;
       }
+      clearPressCue();
       if (ev && ev.pointerType !== 'touch' && ev.pointerType !== 'pen') return;
       if (_longPressStarted) {
         ev && ev.preventDefault();
@@ -2274,9 +2390,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     bubbleEl.addEventListener('pointerup', cancelLongPress, { signal: _bubbleAbort.signal });
     bubbleEl.addEventListener('pointercancel', cancelLongPress, { signal: _bubbleAbort.signal });
     bubbleEl.addEventListener('pointermove', function(ev) {
-      if (_longPressTimer && ev.pointerType === 'touch') {
-        clearTimeout(_longPressTimer);
-        _longPressTimer = null;
+      if (_longPressTimer && (ev.pointerType === 'touch' || ev.pointerType === 'pen')) {
+        if (Math.hypot(ev.clientX - _lpStartX, ev.clientY - _lpStartY) > 10) {
+          clearTimeout(_longPressTimer);
+          _longPressTimer = null;
+          clearPressCue();
+        }
       }
     }, { signal: _bubbleAbort.signal });
     bubbleEl.addEventListener('contextmenu', function(ev) {
@@ -16651,6 +16770,62 @@ function showChatMessages() {
       if (searchInput) searchInput.value = '';
     };
 
+    // 抽屉内左滑跟手关闭（1:1 跟随 + 遮罩联动 + 速度甩关）
+    (function bindDrawerSwipeClose() {
+      var dragging = false, locked = false, startX = 0, startY = 0, lastX = 0, lastAt = 0, vx = 0, dx = 0, pid = null;
+      shell.addEventListener('pointerdown', function(ev) {
+        if (ev.pointerType !== 'touch' && ev.pointerType !== 'pen') return;
+        if (!shell.classList.contains('is-open')) return;
+        dragging = true; locked = false; pid = ev.pointerId;
+        startX = lastX = ev.clientX; startY = ev.clientY;
+        lastAt = performance.now(); vx = 0; dx = 0;
+      });
+      shell.addEventListener('pointermove', function(ev) {
+        if (!dragging || ev.pointerId !== pid) return;
+        var rawDx = ev.clientX - startX;
+        var rawDy = ev.clientY - startY;
+        if (!locked) {
+          if (Math.abs(rawDx) < 10 && Math.abs(rawDy) < 10) return;
+          if (rawDx < -10 && Math.abs(rawDx) > Math.abs(rawDy) * 1.25) {
+            locked = true;
+            shell.classList.add('is-dragging');
+          } else {
+            dragging = false;
+            return;
+          }
+        }
+        var now = performance.now();
+        var dt = now - lastAt;
+        if (dt > 0 && dt < 120) {
+          var instVx = (ev.clientX - lastX) / dt;
+          vx = vx ? (instVx * 0.65 + vx * 0.35) : instVx;
+        }
+        lastX = ev.clientX; lastAt = now;
+        var w = Math.max(240, card.offsetWidth || 300);
+        dx = Math.min(0, rawDx);
+        shell.style.setProperty('--drawer-x', Math.round(dx) + 'px');
+        shell.style.setProperty('--drawer-scrim', String(Math.max(0, Math.min(1, 1 + dx / w))));
+        if (ev.cancelable) ev.preventDefault();
+      });
+      function finishDrawerDrag(ev) {
+        if (!dragging || ev.pointerId !== pid) return;
+        dragging = false;
+        if (!locked) return;
+        locked = false;
+        shell.classList.remove('is-dragging');
+        shell.style.removeProperty('--drawer-x');
+        shell.style.removeProperty('--drawer-scrim');
+        var w = Math.max(240, card.offsetWidth || 300);
+        var recentVx = (performance.now() - lastAt < 110) ? vx : 0;
+        if (dx < -Math.min(84, w * 0.28) || (recentVx < -0.45 && dx < -24)) {
+          if (window.XTJHaptics) window.XTJHaptics.play('selection');
+          hideConversationListPage();
+        }
+      }
+      shell.addEventListener('pointerup', finishDrawerDrag);
+      shell.addEventListener('pointercancel', finishDrawerDrag);
+    })();
+
     shell.appendChild(card);
     root.appendChild(shell);
     return shell;
@@ -16710,7 +16885,7 @@ function showChatMessages() {
         if (infoBar) { infoBar.style.display = 'none'; root.appendChild(infoBar); }
         if (shell.parentNode) shell.parentNode.removeChild(shell);
       } catch (eShell) {}
-    }, prefersReducedMotion() ? 0 : 260);
+    }, prefersReducedMotion() ? 0 : 310);
   }
 
   // 返回聊天区（供页面内"返回"入口调用）
@@ -17189,6 +17364,36 @@ function showChatMessages() {
     });
     header.appendChild(histBtn);
 
+    // 左边缘右滑拉出历史抽屉（仅触屏且起点在左缘 26px 内，不干扰正文选字与表格横滑）
+    if (root && !root.__xtjDrawerEdgeBound) {
+      root.__xtjDrawerEdgeBound = true;
+      var edgeTracking = false, edgeX = 0, edgeY = 0, edgeAt = 0, edgePid = null;
+      root.addEventListener('pointerdown', function(ev) {
+        if (ev.pointerType !== 'touch' && ev.pointerType !== 'pen') return;
+        if (conversationListShown()) return;
+        if (document.getElementById('aiPlusPanelShell')?.classList.contains('open')) return;
+        var rect = root.getBoundingClientRect();
+        if (ev.clientX - rect.left > 26) return;
+        edgeTracking = true; edgePid = ev.pointerId;
+        edgeX = ev.clientX; edgeY = ev.clientY; edgeAt = performance.now();
+      }, { passive: true });
+      root.addEventListener('pointermove', function(ev) {
+        if (!edgeTracking || ev.pointerId !== edgePid) return;
+        var dx = ev.clientX - edgeX;
+        var dy = ev.clientY - edgeY;
+        if (Math.abs(dy) > 28 && Math.abs(dy) > dx) { edgeTracking = false; return; }
+        var dt = Math.max(1, performance.now() - edgeAt);
+        var vx = dx / dt;
+        if ((dx > 38 && dx > Math.abs(dy) * 1.5) || (vx > 0.38 && dx > 22 && dx > Math.abs(dy) * 1.4)) {
+          edgeTracking = false;
+          if (window.XTJHaptics) window.XTJHaptics.play('selection');
+          histBtn.click();
+        }
+      }, { passive: true });
+      root.addEventListener('pointerup', function(ev) { if (ev.pointerId === edgePid) edgeTracking = false; }, { passive: true });
+      root.addEventListener('pointercancel', function(ev) { if (ev.pointerId === edgePid) edgeTracking = false; }, { passive: true });
+    }
+
     // 居中薄荷小猫吉祥物 + 「小猫」标题（Dots 风格）
     var headerTitle = el('div', { class: 'ai-chat-header-title ai-dm-who' });
     var headerCat = el('span', { class: 'ai-chat-header-cat ai-dm-mascot-wrap', 'aria-hidden': 'true' });
@@ -17421,7 +17626,7 @@ function showChatMessages() {
       type: 'button', class: 'ai-chat-more-btn', 'aria-label': '更多操作', title: '更多',
       'aria-haspopup': 'menu', 'aria-expanded': 'false'
     });
-    var moreMenu = el('div', { class: 'ai-chat-more-menu', role: 'menu', 'aria-label': '更多操作', hidden: 'hidden' });
+    var moreMenu = el('div', { class: 'ai-chat-more-menu', role: 'menu', 'aria-label': '更多操作', 'data-glass-popup': '1', hidden: 'hidden' });
     moreMenu.appendChild(delBtn);
     var moreAbort = null;
     function closeMoreMenu(restoreFocus) {
@@ -17536,7 +17741,18 @@ function showChatMessages() {
     root.appendChild(messagesEl);
     var newContent=el('button',{type:'button',class:'ai-new-content',text:'有新内容 ↓','aria-label':'查看最新回复'});newContent.hidden=true;root.appendChild(newContent);
     S._newContentPrompt=function(){if(messagesEl.isConnected&&!isNearBottom(messagesEl,100)&&!S.autoScrollPinned)newContent.hidden=false;};
-    newContent.addEventListener('click',function(){S.autoScrollPinned=true;newContent.hidden=true;scrollToBottom(messagesEl,true);});messagesEl.addEventListener('scroll',function(){if(isNearBottom(messagesEl,100))newContent.hidden=true;},{passive:true});
+    newContent.addEventListener('click',function(){
+      S.autoScrollPinned=true;
+      userReadingHistory=false;
+      _aiUserPinnedUp=false;
+      _aiAwayFromBottomCount=0;
+      newContent.hidden=true;
+      if(typeof messagesEl.scrollTo==='function'&&!prefersReducedMotion()){
+        messagesEl.scrollTo({top:messagesEl.scrollHeight,behavior:'smooth'});
+      }else{
+        scrollToBottom(messagesEl,true);
+      }
+    });messagesEl.addEventListener('scroll',function(){if(isNearBottom(messagesEl,100))newContent.hidden=true;},{passive:true});
 
     // 历史会话提示栏
     var histInfo = el('div', { id: 'aiChatHistoryInfo', style: 'display:none;padding:8px 12px;font-size:12px;color:#666;text-align:center;border-bottom:1px solid var(--border,rgba(140,196,158,0.30))' });
@@ -18019,7 +18235,7 @@ function showChatMessages() {
     var networkControl = panelShell.querySelector('.ai-network-rail');
     if (networkControl) {
       if (window.xtjInstallSelectionRail) networkRail = window.xtjInstallSelectionRail({
-        rail: networkControl, indicator: networkControl.querySelector('.ai-network-indicator'), buttons: '[data-network-mode]', axis: 'x',
+        rail: networkControl, indicator: networkControl.querySelector('.ai-network-indicator'), buttons: '[data-network-mode]', axis: 'x', liquidGlass: true,
         selected: function() { return networkControl.querySelector('[aria-checked="true"]'); },
         select: function(button) { setNetworkMode(button.dataset.networkMode); }
       });
@@ -18381,7 +18597,7 @@ function showChatMessages() {
         : (S.thinkingMode || 'medium');
       var listEl = el('div', { class: 'ai-select-pop-list', role: 'listbox', 'aria-label': kind === 'model' ? '选择模型' : '选择思考程度' });
       if (kind === 'think') { listEl.classList.add('ai-thinking-rail'); listEl.setAttribute('aria-orientation','horizontal'); }
-      options.forEach(function(opt) {
+      options.forEach(function(opt, optIdx) {
         var isOn = String(opt.value) === String(current);
         var item = el('button', {
           type: 'button',
@@ -18391,6 +18607,7 @@ function showChatMessages() {
           'aria-label': opt.label,
           'aria-selected': isOn ? 'true' : 'false'
         });
+        item.style.setProperty('--glass-i', String(optIdx));
         item.dataset.value = opt.value;
         var copy = el('span', {class:'ai-select-option-copy'});
         var title = opt.label, description = opt.description;
@@ -18415,7 +18632,7 @@ function showChatMessages() {
         });
         listEl.appendChild(item);
       });
-      _selectPopEl = el('div', { class: 'ai-select-pop', id: 'aiSelectPopup', role: 'dialog', 'aria-modal': 'false', 'aria-label': kind === 'model' ? '选择模型' : '选择思考程度' });
+      _selectPopEl = el('div', { class: 'ai-select-pop', id: 'aiSelectPopup', 'data-glass-popup': '1', role: 'dialog', 'aria-modal': 'false', 'aria-label': kind === 'model' ? '选择模型' : '选择思考程度' });
       _selectPopEl.__focusReturnTarget = anchor;
       if (anchor) { anchor.setAttribute('aria-expanded', 'true'); anchor.setAttribute('aria-controls', 'aiSelectPopup'); }
       var heading = el('div', { class: 'ai-select-pop-heading' });
@@ -18435,7 +18652,7 @@ function showChatMessages() {
         var effortIndicator = el('span',{class:'ai-thinking-indicator','aria-hidden':'true'});
         listEl.appendChild(effortIndicator);
         if (window.xtjInstallSelectionRail) _selectPopEl.__thinkingRail = window.xtjInstallSelectionRail({
-          rail:listEl,indicator:effortIndicator,buttons:'[role="option"]',axis:'x',
+          rail:listEl,indicator:effortIndicator,buttons:'[role="option"]',axis:'x',liquidGlass:true,
           selected:function(){return listEl.querySelector('[aria-selected="true"]');},
           select:function(button){applySelectChoice('think',button.dataset.value);}
         });

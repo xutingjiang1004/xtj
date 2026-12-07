@@ -2158,6 +2158,7 @@
                 dockBar.__xtjDockDragInstalled = true;
                 if (window.xtjInstallSelectionRail) window.xtjInstallSelectionRail({
                     rail: dockBar, indicator: indicator, buttons: '.dock-tab',
+                    liquidGlass: true,
                     axis: function() { return getComputedStyle(dockBar).flexDirection === 'column' ? 'y' : 'x'; },
                     selected: function() { return dockBar.querySelector('.dock-tab.active'); },
                     select: function(button) { switchDockTab(button.dataset.tab, true, { animate: true, source: 'dock-drag' }); }

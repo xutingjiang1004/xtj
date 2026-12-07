@@ -1432,6 +1432,14 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-quota-card.ai-dm-quot
 #panelAiChat .ai-conv-page-shell.ai-dm-drawer-shell.is-leaving .ai-conv-page-card.ai-dm-drawer {
   transform: translateX(-104%) !important;
 }
+#panelAiChat .ai-conv-page-shell.ai-dm-drawer-shell.is-dragging {
+  transition: none !important;
+  opacity: var(--drawer-scrim, 1) !important;
+}
+#panelAiChat .ai-conv-page-shell.ai-dm-drawer-shell.is-dragging .ai-conv-page-card.ai-dm-drawer {
+  transition: none !important;
+  transform: translateX(var(--drawer-x, 0px)) !important;
+}
 #panelAiChat .ai-dm-drawer-head {
   display: flex !important;
   align-items: center !important;
@@ -1815,3 +1823,452 @@ html.xtj-reduce-motion #panelAiChat .ai-conv-page-card.ai-dm-drawer {
 }
 html[data-xtj-motion="off"] #panelAiChat #aiChatRoot > .ai-chat-messages,
 html[data-xtj-motion="weak"] #panelAiChat #aiChatRoot > .ai-chat-messages { transition: none; }
+
+/* 2026-12-07 Dots + Muse Mint Secondary Views Unification */
+#panelAiChat .ai-new-content,
+#panelDeepThink .dt-new-content {
+  background: var(--dm-card, #ffffff) !important;
+  color: var(--dm-ink, #1c2321) !important;
+  border: 1px solid var(--dm-line, #e7ebe9) !important;
+  box-shadow: 0 6px 20px rgba(15, 23, 20, .12) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-radius: 999px !important;
+}
+html[data-theme="dark"] #panelAiChat .ai-new-content,
+html[data-theme="dark"] #panelDeepThink .dt-new-content {
+  background: #161c1a !important;
+  color: #edf2f0 !important;
+  border-color: #26312d !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .42) !important;
+}
+
+/* Voice status strip dark-mode contrast fix */
+#panelAiChat .ai-voice-status {
+  background: var(--dm-field, #f1f3f2) !important;
+  border-color: var(--dm-line, #e7ebe9) !important;
+  color: var(--dm-ink, #1c2321) !important;
+}
+html[data-theme="dark"] #panelAiChat .ai-voice-status {
+  background: #161c1a !important;
+  border-color: #26312d !important;
+  color: #cde0d8 !important;
+}
+
+/* Select popup surface aligned with + Popover */
+.ai-select-pop {
+  background: #ffffff !important;
+  color: #1c2321 !important;
+  border: 1px solid rgba(28, 35, 33, .1) !important;
+  box-shadow: 0 14px 36px rgba(15, 23, 20, .14), 0 3px 10px rgba(15, 23, 20, .06) !important;
+}
+html[data-theme="dark"] .ai-select-pop {
+  background: #161c1a !important;
+  color: #edf2f0 !important;
+  border-color: rgba(255, 255, 255, .1) !important;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .52) !important;
+}
+.ai-select-pop .ai-select-opt.active,
+.ai-select-pop .ai-select-opt[aria-selected="true"] {
+  background: rgba(47, 157, 115, .12) !important;
+  color: #2f9d73 !important;
+}
+html[data-theme="dark"] .ai-select-pop .ai-select-opt.active,
+html[data-theme="dark"] .ai-select-pop .ai-select-opt[aria-selected="true"] {
+  background: rgba(76, 192, 143, .16) !important;
+  color: #4cc08f !important;
+}
+
+/* Study mode surface alignment & motion-off compliance */
+#panelAiChat .ai-study-card,
+#panelAiChat .ai-study-profile-banner {
+  background: var(--dm-card, #ffffff) !important;
+  border-color: var(--dm-line, #e7ebe9) !important;
+}
+html[data-theme="dark"] #panelAiChat .ai-study-card,
+html[data-theme="dark"] #panelAiChat .ai-study-profile-banner,
+html[data-theme="dark"] #panelAiChat .ai-study-sheet {
+  background: #161c1a !important;
+  border-color: #26312d !important;
+  color: #edf2f0 !important;
+}
+html[data-xtj-motion="off"] #panelAiChat .ai-study-card,
+html.xtj-reduce-motion #panelAiChat .ai-study-card,
+html[data-xtj-motion="off"] #panelAiChat .ai-study-sheet,
+html.xtj-reduce-motion #panelAiChat .ai-study-sheet {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* Deep Research surface alignment with Dots + Muse Mint */
+html body #panelDeepThink {
+  background: #ffffff !important;
+}
+html[data-theme="dark"] body #panelDeepThink {
+  background: #0f1312 !important;
+}
+html body #panelDeepThink .dt-header {
+  background: #ffffff !important;
+  border-bottom: 1px solid #e7ebe9 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-theme="dark"] body #panelDeepThink .dt-header {
+  background: #0f1312 !important;
+  border-bottom-color: #242e2a !important;
+}
+html[data-theme="dark"] body #panelDeepThink .dt-card,
+html[data-theme="dark"] body #panelDeepThink .dt-report-card,
+html[data-theme="dark"] body #panelDeepThink .dt-input-wrap {
+  background: #161c1a !important;
+  border-color: #26312d !important;
+}
+html body #panelDeepThink #dtSendBtn {
+  background: #2f9d73 !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] body #panelDeepThink #dtSendBtn {
+  background: #4cc08f !important;
+  color: #0b241a !important;
+}
+
+/* Automation, Context, Compare, Custom Model & Invite Modals dark surface unification */
+html[data-theme="dark"] #aiAutomationModal .ai-auto-box,
+html[data-theme="dark"] .ai-context-popup,
+html[data-theme="dark"] .ai-compare-modal .ai-compare-dialog,
+html[data-theme="dark"] .ai-custommodel-modal .ai-cm-dialog,
+html[data-theme="dark"] .ai-invite-modal .ai-invite-dialog {
+  background: #161c1a !important;
+  border-color: #26312d !important;
+  color: #edf2f0 !important;
+}
+html[data-theme="dark"] #aiAutomationModal .ai-auto-submit,
+html[data-theme="dark"] .ai-custommodel-modal .ai-cm-save,
+html[data-theme="dark"] .ai-invite-modal .ai-invite-submit {
+  background: #4cc08f !important;
+  color: #0b241a !important;
+}
+
+/* ==========================================================================
+   2026-12-07 Liquid Glass UI System (inspired by liquidglass.onemorethink.dev)
+   1. Card (#aiPlusPanelShell)
+   2. Tabs + GlassLens (.ai-thinking-rail, .ai-network-rail)
+   3. Switch (.ai-dm-sw)
+   4. Select (#aiSelectPopup)
+   5. Dropdown Menu (.ai-reply-menu-panel, .ai-context-popup)
+   ========================================================================== */
+
+/* 1. Liquid Glass Card -> Cat AI + Menu (#aiPlusPanelShell) */
+#panelAiChat #aiPlusPanelShell,
+#panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
+  background: rgba(255, 255, 255, .80) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(185%) !important;
+  backdrop-filter: blur(20px) saturate(185%) !important;
+  border: 1px solid rgba(255, 255, 255, .72) !important;
+  border-radius: 28px !important;
+  box-shadow:
+    0 16.5px 36px rgba(0, 0, 0, .08),
+    0 26.4px 55.9px rgba(0, 0, 0, .08),
+    inset 0 1px 0 rgba(255, 255, 255, .94),
+    inset 0 -1px 0 rgba(0, 0, 0, .04) !important;
+}
+#panelAiChat #aiPlusPanelShell::before,
+#panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .52) 0%, rgba(255, 255, 255, .08) 26%, transparent 56%);
+}
+#panelAiChat #aiPlusPanelShell > * {
+  position: relative;
+  z-index: 1;
+}
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell,
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
+  background: rgba(34, 38, 37, .68) !important;
+  border: 1px solid rgba(255, 255, 255, .34) !important;
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, .44),
+    0 28px 60px rgba(0, 0, 0, .30),
+    inset 0 1px 0 rgba(255, 255, 255, .28),
+    inset 0 0 0 0.5px rgba(0, 0, 0, .24) !important;
+}
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell::before,
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .14) 0%, rgba(255, 255, 255, .02) 28%, transparent 55%);
+}
+#panelAiChat #aiPlusPanelShell .ai-dm-group,
+#panelAiChat #aiPlusPanelShell .ai-dm-quota {
+  background: rgba(255, 255, 255, .58) !important;
+  border-color: rgba(255, 255, 255, .66) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), 0 1px 3px rgba(0, 0, 0, .03) !important;
+}
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-dm-group,
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-dm-quota {
+  background: rgba(255, 255, 255, .06) !important;
+  border-color: rgba(255, 255, 255, .12) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09) !important;
+}
+
+/* 2. Liquid Glass Tabs + GlassLens -> Thinking Effort & Network Rail */
+#aiSelectPopup .ai-thinking-rail,
+#panelAiChat #aiPlusPanelShell .ai-network-rail {
+  position: relative !important;
+  isolation: isolate;
+  overflow: visible !important;
+  border-radius: 999px !important;
+  background: rgba(0, 0, 0, .055) !important;
+  padding: 4px !important;
+  border: 0 !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .05) !important;
+}
+html[data-theme="dark"] #aiSelectPopup .ai-thinking-rail,
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-network-rail {
+  background: rgba(255, 255, 255, .085) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .24) !important;
+}
+#aiSelectPopup .ai-thinking-rail [role="option"],
+#panelAiChat #aiPlusPanelShell .ai-network-rail [data-network-mode] {
+  position: relative !important;
+  z-index: 2 !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  transition: color .2s ease !important;
+}
+#aiSelectPopup .ai-thinking-rail[data-glass-moving="1"] [role="option"],
+#panelAiChat #aiPlusPanelShell .ai-network-rail[data-glass-moving="1"] [data-network-mode] {
+  transition: none !important;
+}
+#aiSelectPopup .ai-thinking-rail .ai-thinking-indicator,
+#panelAiChat #aiPlusPanelShell .ai-network-rail .ai-network-indicator {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  z-index: 1 !important;
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, .85) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .08), inset 0 1px 0 rgba(255, 255, 255, .95) !important;
+  transition:
+    transform 320ms cubic-bezier(.22, 1.18, .36, 1),
+    width 320ms cubic-bezier(.22, 1.18, .36, 1),
+    background-color 220ms ease,
+    box-shadow 220ms ease !important;
+  pointer-events: none !important;
+}
+html[data-theme="dark"] #aiSelectPopup .ai-thinking-rail .ai-thinking-indicator,
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-network-rail .ai-network-indicator {
+  background: #3d4543 !important;
+  border-color: rgba(255, 255, 255, .24) !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 255, 255, .24) !important;
+}
+#aiSelectPopup .ai-thinking-rail .ai-thinking-indicator::after,
+#panelAiChat #aiPlusPanelShell .ai-network-rail .ai-network-indicator::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(1);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .52) 0%, rgba(255, 255, 255, .14) 52%, rgba(255, 255, 255, .30) 100%);
+  border: 1.5px solid rgba(255, 255, 255, .92);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, .14),
+    inset 0 2px 3px rgba(255, 255, 255, .95),
+    inset 0 -2px 5px rgba(50, 145, 255, .16),
+    inset 0 0 10px rgba(255, 255, 255, .38);
+  transition: transform 240ms cubic-bezier(.22, 1.28, .36, 1), opacity 180ms ease;
+}
+#aiSelectPopup .ai-thinking-rail[data-glass-moving="1"] .ai-thinking-indicator,
+#aiSelectPopup .ai-thinking-rail.is-dragging .ai-thinking-indicator,
+#panelAiChat #aiPlusPanelShell .ai-network-rail[data-glass-moving="1"] .ai-network-indicator,
+#panelAiChat #aiPlusPanelShell .ai-network-rail.is-dragging .ai-network-indicator {
+  background: rgba(255, 255, 255, .32) !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] #aiSelectPopup .ai-thinking-rail[data-glass-moving="1"] .ai-thinking-indicator,
+html[data-theme="dark"] #aiSelectPopup .ai-thinking-rail.is-dragging .ai-thinking-indicator,
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-network-rail[data-glass-moving="1"] .ai-network-indicator,
+html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-network-rail.is-dragging .ai-network-indicator {
+  background: rgba(255, 255, 255, .16) !important;
+}
+#aiSelectPopup .ai-thinking-rail[data-glass-moving="1"] .ai-thinking-indicator::after,
+#aiSelectPopup .ai-thinking-rail.is-dragging .ai-thinking-indicator::after,
+#panelAiChat #aiPlusPanelShell .ai-network-rail[data-glass-moving="1"] .ai-network-indicator::after,
+#panelAiChat #aiPlusPanelShell .ai-network-rail.is-dragging .ai-network-indicator::after {
+  opacity: 1;
+  transform: scale(1.08, 1.24);
+}
+
+/* 3. Liquid Glass Switch -> Cat AI Toggles (.ai-dm-sw) */
+#panelAiChat .ai-dm-sw {
+  width: 48px !important;
+  height: 25px !important;
+  border-radius: 999px !important;
+  background: #c6c5c9 !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .12) !important;
+  transition: background-color 260ms cubic-bezier(.22, 1, .36, 1) !important;
+}
+html[data-theme="dark"] #panelAiChat .ai-dm-sw {
+  background: #34353b !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35) !important;
+}
+#panelAiChat .ai-dm-sw.on {
+  background: #2f9d73 !important;
+}
+html[data-theme="dark"] #panelAiChat .ai-dm-sw.on {
+  background: #4cc08f !important;
+}
+#panelAiChat .ai-dm-sw::after {
+  top: 2px !important;
+  left: 2px !important;
+  width: 27px !important;
+  height: 21px !important;
+  border-radius: 999px !important;
+  background: linear-gradient(180deg, #ffffff 0%, #f1f3f6 100%) !important;
+  border: 0.5px solid rgba(255, 255, 255, .92) !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .18), inset 0 1px 1px rgba(255, 255, 255, .95) !important;
+  transition:
+    transform 300ms cubic-bezier(.34, 1.38, .64, 1),
+    background 180ms ease,
+    box-shadow 180ms ease !important;
+}
+#panelAiChat .ai-dm-sw.on::after {
+  transform: translate3d(17px, 0, 0) !important;
+}
+#panelAiChat .ai-panel-row:active .ai-dm-sw::after {
+  transform: scale(1.16, 1.2) !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .72) 0%, rgba(255, 255, 255, .36) 100%) !important;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .20), inset 0 1.5px 2px rgba(255, 255, 255, .98), inset 0 -1px 3px rgba(50, 145, 255, .18) !important;
+}
+#panelAiChat .ai-panel-row:active .ai-dm-sw.on::after {
+  transform: translate3d(17px, 0, 0) scale(1.16, 1.2) !important;
+}
+
+/* 4. Liquid Glass Select -> Model & Thinking Popup (#aiSelectPopup) */
+@keyframes xtjGlassItemIn {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.ai-select-pop[data-glass-popup="1"] {
+  background: rgba(255, 255, 255, .80) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(185%) !important;
+  backdrop-filter: blur(20px) saturate(185%) !important;
+  border: 1px solid rgba(255, 255, 255, .74) !important;
+  border-radius: 24px !important;
+  padding: 8px !important;
+  color: #1c2321 !important;
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, .11),
+    0 3px 10px rgba(0, 0, 0, .05),
+    inset 0 1px 0 rgba(255, 255, 255, .94) !important;
+}
+html[data-theme="dark"] .ai-select-pop[data-glass-popup="1"] {
+  background: rgba(28, 32, 31, .76) !important;
+  border-color: rgba(255, 255, 255, .28) !important;
+  color: #edf2f0 !important;
+  box-shadow:
+    0 22px 55px rgba(0, 0, 0, .48),
+    inset 0 1px 0 rgba(255, 255, 255, .26) !important;
+}
+.ai-select-pop[data-glass-popup="1"]:not(.ai-thinking-picker) .ai-select-pop-item {
+  border-radius: 16px !important;
+  padding: 9px 14px !important;
+  transition: background-color 160ms ease, transform 160ms cubic-bezier(.22, 1, .36, 1) !important;
+  animation: xtjGlassItemIn 220ms cubic-bezier(.22, 1, .36, 1) both;
+  animation-delay: calc(var(--glass-i, 0) * 26ms);
+}
+.ai-select-pop[data-glass-popup="1"]:not(.ai-thinking-picker) .ai-select-pop-item:hover {
+  background: rgba(0, 0, 0, .06) !important;
+}
+html[data-theme="dark"] .ai-select-pop[data-glass-popup="1"]:not(.ai-thinking-picker) .ai-select-pop-item:hover {
+  background: rgba(255, 255, 255, .11) !important;
+}
+.ai-select-pop[data-glass-popup="1"]:not(.ai-thinking-picker) .ai-select-pop-item.on {
+  background: rgba(47, 157, 115, .13) !important;
+}
+html[data-theme="dark"] .ai-select-pop[data-glass-popup="1"]:not(.ai-thinking-picker) .ai-select-pop-item.on {
+  background: rgba(76, 192, 143, .17) !important;
+}
+
+/* 5. Liquid Glass Dropdown Menu -> Cat AI Header ..., Reply Menu, Tools Menu & Context Popup */
+.ai-copy-menu .ai-reply-menu-panel[data-glass-popup="1"],
+.ai-chat-more-menu[data-glass-popup="1"],
+#panelPosts.active #aiToolsMenu.ai-tools-menu,
+.ai-tools-menu,
+.ai-context-popup {
+  background: rgba(255, 255, 255, .86) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(185%) !important;
+  backdrop-filter: blur(22px) saturate(185%) !important;
+  border: 1px solid rgba(255, 255, 255, .78) !important;
+  border-radius: 24px !important;
+  padding: 6px !important;
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, .12),
+    0 3px 10px rgba(0, 0, 0, .05),
+    inset 0 1px 0 rgba(255, 255, 255, .95) !important;
+}
+html[data-theme="dark"] .ai-copy-menu .ai-reply-menu-panel[data-glass-popup="1"],
+html[data-theme="dark"] .ai-chat-more-menu[data-glass-popup="1"],
+html[data-theme="dark"] #panelPosts.active #aiToolsMenu.ai-tools-menu,
+html[data-theme="dark"] .ai-tools-menu,
+html[data-theme="dark"] .ai-context-popup {
+  background: rgba(22, 26, 25, .90) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(185%) !important;
+  backdrop-filter: blur(22px) saturate(185%) !important;
+  border-color: rgba(255, 255, 255, .26) !important;
+  box-shadow:
+    0 22px 55px rgba(0, 0, 0, .52),
+    inset 0 1px 0 rgba(255, 255, 255, .24) !important;
+}
+.ai-copy-menu .ai-reply-menu-panel[data-glass-popup="1"] button,
+.ai-chat-more-menu[data-glass-popup="1"] button,
+#panelPosts.active #aiToolsMenu.ai-tools-menu button,
+.ai-tools-menu button {
+  border-radius: 16px !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: background-color 150ms ease, transform 150ms cubic-bezier(.22, 1, .36, 1) !important;
+}
+.ai-copy-menu .ai-reply-menu-panel[data-glass-popup="1"] button:hover,
+.ai-chat-more-menu[data-glass-popup="1"] button:hover,
+#panelPosts.active #aiToolsMenu.ai-tools-menu button:hover,
+.ai-tools-menu button:hover {
+  background: rgba(0, 0, 0, .065) !important;
+}
+html[data-theme="dark"] .ai-copy-menu .ai-reply-menu-panel[data-glass-popup="1"] button:hover,
+html[data-theme="dark"] .ai-chat-more-menu[data-glass-popup="1"] button:hover,
+html[data-theme="dark"] #panelPosts.active #aiToolsMenu.ai-tools-menu button:hover,
+html[data-theme="dark"] .ai-tools-menu button:hover {
+  background: rgba(255, 255, 255, .11) !important;
+}
+.ai-chat-more-menu[data-glass-popup="1"]:not([hidden]) {
+  animation: xtjGlassPopupIn 240ms cubic-bezier(.22, 1.12, .36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-select-pop[data-glass-popup="1"] .ai-select-pop-item { animation: none !important; }
+  #aiSelectPopup .ai-thinking-rail .ai-thinking-indicator,
+  #aiSelectPopup .ai-thinking-rail .ai-thinking-indicator::after,
+  #panelAiChat #aiPlusPanelShell .ai-network-rail .ai-network-indicator,
+  #panelAiChat #aiPlusPanelShell .ai-network-rail .ai-network-indicator::after,
+  #panelAiChat .ai-dm-sw,
+  #panelAiChat .ai-dm-sw::after { transition: none !important; }
+}
+html[data-xtj-motion="off"] .ai-select-pop[data-glass-popup="1"] .ai-select-pop-item,
+html.xtj-reduce-motion .ai-select-pop[data-glass-popup="1"] .ai-select-pop-item { animation: none !important; }
+html[data-xtj-motion="off"] #aiSelectPopup .ai-thinking-rail .ai-thinking-indicator,
+html[data-xtj-motion="off"] #aiSelectPopup .ai-thinking-rail .ai-thinking-indicator::after,
+html[data-xtj-motion="off"] #panelAiChat #aiPlusPanelShell .ai-network-rail .ai-network-indicator,
+html[data-xtj-motion="off"] #panelAiChat #aiPlusPanelShell .ai-network-rail .ai-network-indicator::after,
+html[data-xtj-motion="off"] #panelAiChat .ai-dm-sw,
+html[data-xtj-motion="off"] #panelAiChat .ai-dm-sw::after { transition: none !important; }

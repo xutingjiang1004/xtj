@@ -164,9 +164,14 @@
     return Math.max(min, Math.min(max, value));
   }
 
+  function isCommentsPanelOpen() {
+    var panel = document.getElementById('ppCommentsPanel');
+    return !!(panel && !panel.hidden);
+  }
+
   function isModalOpen() {
     var modal = infoModal();
-    return !!(modal && modal.classList.contains('active'));
+    return !!(modal && modal.classList.contains('active')) || isCommentsPanelOpen();
   }
 
   function isControl(target) {
@@ -214,9 +219,22 @@
     return String(photo.username || photo.user_name || photo.userName || '').trim();
   }
 
+  function syncBoundaryNavArrows() {
+    var list = photoList();
+    var idx = currentPhotoIndex();
+    var total = Array.isArray(list) ? list.length : 0;
+    var prevBtn = document.getElementById('ppPrevBtn');
+    var nextBtn = document.getElementById('ppNextBtn');
+    var atFirst = total <= 1 || idx <= 0;
+    var atLast = total <= 1 || idx >= total - 1;
+    if (prevBtn) prevBtn.classList.toggle('pp-nav-edge', atFirst);
+    if (nextBtn) nextBtn.classList.toggle('pp-nav-edge', atLast);
+  }
+
   function syncPreviewMeta(photo) {
     if (photo && photo.__xtjSource && typeof window.syncPostPhotoPreviewChrome === 'function') window.syncPostPhotoPreviewChrome(photo);
     photo = photo || activePhoto();
+    syncBoundaryNavArrows();
     var deleteBtn = document.getElementById('ppDeleteBtn');
     if (photo && !photo.__xtjSource) {
       ['ppPrevBtn', 'ppNextBtn', 'ppShareBtn'].forEach(function (btnId) {
@@ -400,6 +418,7 @@
 
   function resetPreviewState(options) {
     var opts = options || {};
+    cancelPanMomentum();
     clearInteractionState();
     state.scale = 1;
     state.tx = 0;
@@ -418,25 +437,106 @@
     applyImageTransform(!!opts.animate);
   }
 
-  function clampPan() {
+  function rubberBand(delta, dim) {
+    var limit = Math.max(120, (dim || 360) * 0.55);
+    return delta / (1 + Math.abs(delta) / limit);
+  }
+
+  function panBounds() {
     var img = previewImage();
     var vw = viewportWidth();
     var vh = viewportHeight();
     var scale = Math.max(state.scale || 1, 1);
-    if (scale <= 1.01 || !img) {
-      state.tx = 0;
-      state.ty = 0;
-      return;
-    }
+    if (scale <= 1.01 || !img) return { maxX: 0, maxY: 0 };
     var baseW = parseFloat(img.style.width) || img.clientWidth || vw;
     var baseH = parseFloat(img.style.height) || img.clientHeight || vh;
     var rotated = ((state.rotation % 180) + 180) % 180 === 90;
     var visW = (rotated ? baseH : baseW) * scale;
     var visH = (rotated ? baseW : baseH) * scale;
-    var maxX = Math.max(0, (visW - vw) / 2);
-    var maxY = Math.max(0, (visH - vh) / 2);
-    state.tx = clamp(state.tx, -maxX, maxX);
-    state.ty = clamp(state.ty, -maxY, maxY);
+    return {
+      maxX: Math.max(0, (visW - vw) / 2),
+      maxY: Math.max(0, (visH - vh) / 2)
+    };
+  }
+
+  function clampPan() {
+    var bounds = panBounds();
+    if (bounds.maxX === 0 && bounds.maxY === 0 && Math.max(state.scale || 1, 1) <= 1.01) {
+      state.tx = 0;
+      state.ty = 0;
+      return;
+    }
+    state.tx = clamp(state.tx, -bounds.maxX, bounds.maxX);
+    state.ty = clamp(state.ty, -bounds.maxY, bounds.maxY);
+  }
+
+  function cancelPanMomentum() {
+    if (state.panMomentumRaf) {
+      cancelAnimationFrame(state.panMomentumRaf);
+      state.panMomentumRaf = 0;
+    }
+  }
+
+  function startPanMomentum(vx, vy) {
+    cancelPanMomentum();
+    if (reducedMotion() || state.scale <= 1.01) {
+      reboundScaleIfNeeded(true);
+      return;
+    }
+    var bounds = panBounds();
+    var outOfBounds = Math.abs(state.tx) > bounds.maxX + 0.5 || Math.abs(state.ty) > bounds.maxY + 0.5;
+    if (outOfBounds || Math.hypot(vx, vy) < 0.14) {
+      reboundScaleIfNeeded(true);
+      return;
+    }
+    var curVx = clamp(vx, -2.8, 2.8);
+    var curVy = clamp(vy, -2.8, 2.8);
+    var lastAt = performance.now();
+    var vw = viewportWidth();
+    var vh = viewportHeight();
+    var maxOverX = Math.min(36, vw * 0.1);
+    var maxOverY = Math.min(36, vh * 0.1);
+    setGesturing(true);
+    function step(now) {
+      state.panMomentumRaf = 0;
+      if (state.pointers.size || state.mouseDown || state.scale <= 1.01 || motionClosing) {
+        return;
+      }
+      var dt = Math.min(32, Math.max(4, now - lastAt));
+      lastAt = now;
+      var decay = Math.pow(0.92, dt / 16.667);
+      curVx *= decay;
+      curVy *= decay;
+      var nextTx = state.tx + curVx * dt;
+      var nextTy = state.ty + curVy * dt;
+      if (Math.abs(nextTx) > bounds.maxX) {
+        curVx *= 0.42;
+        var signX = nextTx > 0 ? 1 : -1;
+        nextTx = signX * Math.min(bounds.maxX + maxOverX, Math.abs(nextTx));
+      }
+      if (Math.abs(nextTy) > bounds.maxY) {
+        curVy *= 0.42;
+        var signY = nextTy > 0 ? 1 : -1;
+        nextTy = signY * Math.min(bounds.maxY + maxOverY, Math.abs(nextTy));
+      }
+      state.tx = nextTx;
+      state.ty = nextTy;
+      applyImageTransform(false);
+      var hitOver = Math.abs(state.tx) > bounds.maxX + 0.5 || Math.abs(state.ty) > bounds.maxY + 0.5;
+      if (Math.hypot(curVx, curVy) < 0.045 || (hitOver && Math.hypot(curVx, curVy) < 0.18)) {
+        setGesturing(false);
+        reboundScaleIfNeeded(true);
+        return;
+      }
+      state.panMomentumRaf = requestAnimationFrame(step);
+    }
+    state.panMomentumRaf = requestAnimationFrame(step);
+  }
+
+  function overlayTopOffset() {
+    var root = overlay();
+    if (!root || !document.documentElement.classList.contains('xtj-ios-viewport')) return 0;
+    try { return root.getBoundingClientRect().top || 0; } catch (_) { return 0; }
   }
 
   function reboundScaleIfNeeded(animate) {
@@ -455,11 +555,13 @@
   }
 
   function zoomAt(clientX, clientY, nextScale, animate) {
+    cancelPanMomentum();
     var oldScale = Math.max(state.scale || 1, 0.0001);
     var width = viewportWidth();
     var height = viewportHeight();
+    var topOff = overlayTopOffset();
     var pointX = clientX == null ? width / 2 : clientX;
-    var pointY = clientY == null ? height / 2 : clientY;
+    var pointY = clientY == null ? height / 2 : (clientY - topOff);
     var anchorX = (pointX - width / 2 - state.tx) / oldScale;
     var anchorY = (pointY - height / 2 - state.ty) / oldScale;
     state.scale = clamp(nextScale, 1, 5);
@@ -502,32 +604,48 @@
   }
 
   function beginPan(point) {
+    cancelPanMomentum();
     state.mode = 'pan';
     state.dragAxis = '';
     state.startX = point.x;
     state.startY = point.y;
     state.startTx = state.tx;
     state.startTy = state.ty;
+    state.lastPanX = point.x;
+    state.lastPanY = point.y;
+    state.lastPanAt = performance.now();
+    state.panVx = 0;
+    state.panVy = 0;
     state.moved = false;
   }
 
   function beginPanOrTap(point) {
+    cancelPanMomentum();
     state.mode = 'pan-or-tap';
     state.dragAxis = '';
     state.startX = point.x;
     state.startY = point.y;
     state.startTx = state.tx;
     state.startTy = state.ty;
+    state.lastPanX = point.x;
+    state.lastPanY = point.y;
+    state.lastPanAt = performance.now();
+    state.panVx = 0;
+    state.panVy = 0;
     state.moved = false;
   }
 
   function beginSwipeDismiss(point) {
+    cancelPanMomentum();
     state.mode = 'swipe-dismiss';
     state.dragAxis = '';
     state.startX = point.x;
     state.startY = point.y;
     state.startTx = 0;
     state.startTy = 0;
+    state.lastSwipeX = point.x;
+    state.lastSwipeAt = performance.now();
+    state.swipeVx = 0;
     state.moved = false;
     syncTrackTransform(0, false);
     clearDismissVisual(false);
@@ -541,12 +659,14 @@
   }
 
   function beginPinch() {
+    cancelPanMomentum();
     var points = Array.from(state.pointers.values());
     if (points.length < 2) return;
     var width = viewportWidth();
     var height = viewportHeight();
+    var topOff = overlayTopOffset();
     var centerX = (points[0].x + points[1].x) / 2;
-    var centerY = (points[0].y + points[1].y) / 2;
+    var centerY = (points[0].y + points[1].y) / 2 - topOff;
     var distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) || 1;
     state.mode = 'pinch';
     state.dragAxis = '';
@@ -565,8 +685,9 @@
     if (points.length < 2) return;
     var width = viewportWidth();
     var height = viewportHeight();
+    var topOff = overlayTopOffset();
     var centerX = (points[0].x + points[1].x) / 2;
-    var centerY = (points[0].y + points[1].y) / 2;
+    var centerY = (points[0].y + points[1].y) / 2 - topOff;
     var distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) || 1;
     var rawScale = state.startScale * (distance / Math.max(state.pinchStartDistance, 1));
     state.scale = clamp(rawScale, 0.85, 5);
@@ -577,9 +698,28 @@
   }
 
   function updatePan(point) {
-    state.tx = state.startTx + (point.x - state.startX);
-    state.ty = state.startTy + (point.y - state.startY);
-    clampPan();
+    var now = performance.now();
+    var dt = now - (state.lastPanAt || now);
+    if (dt > 0 && dt < 120) {
+      var instVx = (point.x - (state.lastPanX != null ? state.lastPanX : point.x)) / dt;
+      var instVy = (point.y - (state.lastPanY != null ? state.lastPanY : point.y)) / dt;
+      state.panVx = state.panVx ? (instVx * 0.65 + state.panVx * 0.35) : instVx;
+      state.panVy = state.panVy ? (instVy * 0.65 + state.panVy * 0.35) : instVy;
+    }
+    state.lastPanX = point.x;
+    state.lastPanY = point.y;
+    state.lastPanAt = now;
+    var rawTx = state.startTx + (point.x - state.startX);
+    var rawTy = state.startTy + (point.y - state.startY);
+    var bounds = panBounds();
+    var vw = viewportWidth();
+    var vh = viewportHeight();
+    if (rawTx > bounds.maxX) state.tx = bounds.maxX + rubberBand(rawTx - bounds.maxX, vw * 0.45);
+    else if (rawTx < -bounds.maxX) state.tx = -bounds.maxX + rubberBand(rawTx + bounds.maxX, vw * 0.45);
+    else state.tx = rawTx;
+    if (rawTy > bounds.maxY) state.ty = bounds.maxY + rubberBand(rawTy - bounds.maxY, vh * 0.45);
+    else if (rawTy < -bounds.maxY) state.ty = -bounds.maxY + rubberBand(rawTy + bounds.maxY, vh * 0.45);
+    else state.ty = rawTy;
     if (Math.abs(point.x - state.startX) + Math.abs(point.y - state.startY) > 8) {
       state.moved = true;
     }
@@ -636,11 +776,20 @@
     }
 
     if (state.dragAxis === 'swipe') {
+      var nowS = performance.now();
+      var dtS = nowS - (state.lastSwipeAt || nowS);
+      if (dtS > 0 && dtS < 120) {
+        var instVxS = (point.x - (state.lastSwipeX != null ? state.lastSwipeX : point.x)) / dtS;
+        state.swipeVx = state.swipeVx ? (instVxS * 0.65 + state.swipeVx * 0.35) : instVxS;
+      }
+      state.lastSwipeX = point.x;
+      state.lastSwipeAt = nowS;
       var currentIndex = currentPhotoIndex();
       var list = photoList();
+      var vw = viewportWidth();
       var extraX = dx;
-      if (currentIndex === 0 && dx > 0) extraX = dx * 0.35;
-      if (currentIndex === list.length - 1 && dx < 0) extraX = dx * 0.35;
+      if (currentIndex === 0 && dx > 0) extraX = rubberBand(dx, vw);
+      if (currentIndex === list.length - 1 && dx < 0) extraX = rubberBand(dx, vw);
       setGesturing(true);
       syncTrackTransform(extraX, false);
     }
@@ -665,8 +814,10 @@
 
     if (state.mode === 'pan') {
       state.suppressTapUntil = Date.now() + 350;
-      reboundScaleIfNeeded(true);
+      var releaseVx = (performance.now() - (state.lastPanAt || 0) < 90) ? (state.panVx || 0) : 0;
+      var releaseVy = (performance.now() - (state.lastPanAt || 0) < 90) ? (state.panVy || 0) : 0;
       clearInteractionState();
+      startPanMomentum(releaseVx, releaseVy);
       return;
     }
 
@@ -701,7 +852,12 @@
 
       if (state.dragAxis === 'swipe') {
         state.suppressTapUntil = Date.now() + 350;
-        if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy)) {
+        var vwSwipe = viewportWidth();
+        var recentVx = (performance.now() - (state.lastSwipeAt || 0) < 110) ? (state.swipeVx || 0) : 0;
+        var flickHit = Math.abs(recentVx) > 0.42 && Math.abs(dx) > 22 && (recentVx * dx > 0);
+        var distHit = Math.abs(dx) > Math.min(72, vwSwipe * 0.2) && Math.abs(dx) > Math.abs(dy);
+        if (flickHit || distHit) {
+          window.__xtjPreviewSwipeHint = { dx: dx, vx: recentVx, vw: vwSwipe, at: Date.now() };
           if (dx < 0 && typeof window.ppNextPhoto === 'function') {
             window.ppNextPhoto();
           } else if (dx > 0 && typeof window.ppPrevPhoto === 'function') {
@@ -1135,7 +1291,7 @@
         if (state.infoReturnFocus && document.contains(state.infoReturnFocus)) state.infoReturnFocus.focus();
         state.infoReturnFocus = null;
       };
-      if (morph.close(content, { rect: closeTarget, hide: finishInfoClose })) return;
+      if (morph.close(content, { rect: closeTarget, cover: false, hide: finishInfoClose })) return;
       modal.style.pointerEvents = '';
     }
     var closeOrigin = '';
@@ -1200,7 +1356,7 @@
       modal.style.bottom = '0';
       modal.style.alignItems = 'center';
       modal.style.justifyContent = 'center';
-      modal.style.zIndex = '60';
+      modal.style.zIndex = '72';
       modal.style.maxWidth = '100%';
     } catch (eAnchor) {}
     modal.style.display = 'flex';
@@ -1211,7 +1367,7 @@
     if (openFrom) {
       modal.classList.add('active');
       void modal.offsetWidth;
-      if (window.xtjMorph.open(content, { rect: openFrom })) {
+      if (window.xtjMorph.open(content, { rect: openFrom, cover: false })) {
         var closeBtnNow = modal.querySelector('.pp-info-modal-close');
         if (closeBtnNow) closeBtnNow.focus({ preventScroll: true }); else content.focus({ preventScroll: true });
         if (!photo.fileSize) fetchPhotoFileSize(photo).then(function (size) {
@@ -1438,12 +1594,17 @@
       // H-32: 新的指针交互取消尚未触发的单击关闭定时器
       if (state.singleTapCloseTimer) { clearTimeout(state.singleTapCloseTimer); state.singleTapCloseTimer = 0; }
       if (isModalOpen()) {
+        if (isCommentsPanelOpen() && !(event.target && event.target.closest && event.target.closest('.pp-comments-panel'))) {
+          var closeCmt = document.getElementById('ppCommentsClose');
+          if (closeCmt) closeCmt.click();
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
         return;
       }
 
       if(motionClosing){event.preventDefault();event.stopImmediatePropagation();return;}
+      cancelPanMomentum();
       cancelPreviewMotion();
       var isTouchLike = event.pointerType === 'touch';
       var isMouse = event.pointerType === 'mouse';
@@ -2111,7 +2272,7 @@
   }
   function animatePreviewClose(){
     var root=overlay(),wrap=wrapper();if(!root||!root.classList.contains('active')||motionClosing)return;
-    cancelPreviewMotion();cancelNavigation();motionClosing=true;closePhotoInfoInternal(true);
+    cancelPanMomentum();cancelPreviewMotion();cancelNavigation();motionClosing=true;closePhotoInfoInternal(true);
     try {
       // Stop navigation before measuring the current photograph's return target.
       var track=slideTrack();if(track&&track._ppAnimationCleanup)track._ppAnimationCleanup();

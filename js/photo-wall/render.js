@@ -300,20 +300,21 @@
 
   function finishImg(img){
     if (!img) return;
-    img._pwQueued = false;
-    img.classList.remove('pw-blur-in');
-    img.classList.add('pw-blur-done');
-    img.classList.remove('pw-load-timeout');
-    // ★ 第二轮修复（影-2）：骨架隐藏别只靠 CSS 兄弟选择器
-    //   （img.pw-blur-done + .pw-skeleton）。这里直接把同卡片的骨架
-    //   span 藏掉，结算失败或选择器失效时骨架也不会永久残留。
-    var _sk = img.nextElementSibling;
-    if (_sk && _sk.classList && _sk.classList.contains('pw-skeleton')) _sk.style.display = 'none';
-    if (imgObserver) imgObserver.unobserve(img);
-    // 2026-11-27：恢复上个月「统一方形填充」预览，不再按照片真实宽高比
-    // 改变卡片高度（旧版会导致高低不齐、下面留白、大小不一）。卡片高度
-    // 现在恒由 CSS 的 aspect-ratio:1/1 决定，图片 object-fit:cover 铺满裁剪。
-    // applyPhotoWallAspect 仍保留导出以兼容外部调用，但这里不再触发它。
+    function reveal(){
+      img._pwQueued = false;
+      img.classList.remove('pw-blur-in');
+      img.classList.add('pw-blur-done');
+      img.classList.remove('pw-load-timeout');
+      var _sk = img.nextElementSibling;
+      if (_sk && _sk.classList && _sk.classList.contains('pw-skeleton')) _sk.style.display = 'none';
+      if (imgObserver) imgObserver.unobserve(img);
+    }
+    if (typeof img.decode === 'function' && img.complete && img.naturalWidth > 0 && !img._pwDecoded) {
+      img._pwDecoded = true;
+      img.decode().then(reveal, reveal);
+      return;
+    }
+    reveal();
   }
 
   // P6: 点击加载失败的占位图，重新加载原 URL
@@ -1029,9 +1030,19 @@
     }
 
     var groups = groupByDate(photos);
+    var albumOverviewSig = 'albums|' + (window.pwSortKey || 'date_desc') + '|' + groups.map(function(g){
+      var cover = g.photos && g.photos[0];
+      return g.key + ':' + g.photos.length + ':' + (cover ? (cover.cloudId || cover.id || '') : '');
+    }).join(',');
     if (!window.pwAlbumGroupKey) {
       window.pwCurrentSortedPhotos = photos.slice();
-      grid.__xtjPwSig = '';
+      if (grid.__xtjPwSig === albumOverviewSig && grid.querySelector('.pw-album-card')) {
+        var _wantOvSentinel = !!(window.hasMorePhotos && window.loadMorePhotos && window.hasMorePhotos());
+        var _existingOvSentinel = grid.querySelector('.pw-load-more-sentinel');
+        if (_wantOvSentinel !== !!_existingOvSentinel) installLoadMoreSentinel(grid);
+        return;
+      }
+      grid.__xtjPwSig = albumOverviewSig;
       grid.innerHTML = albumHtml(groups);
       observeImages(grid);
       // H-33: 相册分组视图也要安装加载哨兵，否则分页失效，只能看到首屏/缓存上限
@@ -1097,9 +1108,12 @@
           var currentGen = ++_pwRenderGeneration;
           var grid = document.getElementById('photoGrid');
           if (!grid) return;
-          var garden = document.getElementById('pwUploadGarden');
-          grid.innerHTML = '<div class="pw-wall-loading" role="status"><div class="pw-garden is-growing" aria-hidden="true">' +
-            (garden ? garden.innerHTML : '') + '</div><span>照片正在慢慢铺开</span></div>';
+          var hasExistingCards = !!(grid.querySelector('.photo-wall-item[data-photo-id]') || grid.querySelector('.pw-album-card'));
+          if (!hasExistingCards) {
+            var garden = document.getElementById('pwUploadGarden');
+            grid.innerHTML = '<div class="pw-wall-loading" role="status"><div class="pw-garden is-growing" aria-hidden="true">' +
+              (garden ? garden.innerHTML : '') + '</div><span>照片正在慢慢铺开</span></div>';
+          }
           try {
             if (typeof window.loadPhotoWallData === 'function') await window.loadPhotoWallData(force);
             if (currentGen === _pwRenderGeneration) renderSorted(sortPhotoWallData(window.photoWallData || [], window.pwSortKey || 'date_desc'));

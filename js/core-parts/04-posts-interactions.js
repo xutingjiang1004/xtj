@@ -4000,6 +4000,7 @@
                 if (!postId) return;
                 var menu = document.createElement('div');
                 menu.className = 'post-tools-menu';
+                menu.setAttribute('data-glass-popup', '1');
                 menu.setAttribute('role', 'menu');
                 menu.setAttribute('aria-label', '帖子工具');
                 var svgTranslate = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>';
@@ -4020,7 +4021,10 @@
                 var btnAi = hasText || hasImages ? '<button type="button" role="menuitem" data-post-tool="ask-ai" data-post-id="' + escapeHtml(postId) + '">' + svgAi + '<span>锐评 AI</span></button>' : '';
                 var btnShare = '<button type="button" role="menuitem" data-post-tool="share" data-post-id="' + escapeHtml(postId) + '">' + svgShare + '<span>分享帖子</span></button>';
                 menu.innerHTML = btnVisibility + btnShare + btnTranslate + btnAi +
-                                 '<button type="button" role="menuitem" data-post-tool="report" data-post-id="' + escapeHtml(postId) + '">' + svgReport + '<span>举报帖子</span></button>';
+                                 '<button type="button" role="menuitem" data-destructive="1" data-post-tool="report" data-post-id="' + escapeHtml(postId) + '">' + svgReport + '<span>举报帖子</span></button>';
+                Array.prototype.forEach.call(menu.querySelectorAll('[role="menuitem"]'), function(btn, idx) {
+                    btn.style.setProperty('--glass-i', String(idx));
+                });
                 document.body.appendChild(menu);
                 activatePostToolsMenu({ menu: menu, trigger: trigger, animation: null }, true);
             }

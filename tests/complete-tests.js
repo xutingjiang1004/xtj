@@ -348,6 +348,9 @@ test('Dock changes stay inside the approved selection-feedback scope', function(
     if (/\.dock-bar\s+\.dock-tab\[data-tab="ai"\]/.test(line)) return false;
     // 清理过期浏览器前缀（Firefox 已不再需要 ::-moz-focus-inner）
     if (/:?-moz-focus-inner/.test(line)) return false;
+    // 2026-12-07 Dock 外层胶囊液态玻璃折射透镜（用户明确要求：只改外层胶囊，不动图标/字体/动画）
+    if (/#dockBar(?:\[data-glass-moving="1"\]|\.is-dragging)?\s*>\s*\.dock-indicator\b/.test(line)) return false;
+    if (/ONLY styles #dockBar > \.dock-indicator/.test(line)) return false;
     return /\.dock-(?:bar|tab|indicator|liquid-lens|liquid-shine)\b|data-tab/.test(line);
   });
   assert.deepStrictEqual(forbidden, [], 'Dock structure, geometry or navigation selector changed');

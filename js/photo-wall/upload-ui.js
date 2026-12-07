@@ -625,7 +625,27 @@
     return total > 0 ? Math.round((processed / total) * 100) : 100;
   }
 
+  var _uploadProgressRaf = 0;
+  var _uploadProgressArgs = null;
+  function flushUploadBatchProgress(){
+    _uploadProgressRaf = 0;
+    var a = _uploadProgressArgs;
+    if (!a) return;
+    _uploadProgressArgs = null;
+    applyUploadBatchProgress(a[0], a[1], a[2], a[3], a[4]);
+  }
   function updateUploadBatchProgress(processed, total, success, failed, prefix){
+    var isTerminal = processed === total || state.cancelRequested;
+    if (isTerminal || typeof requestAnimationFrame !== 'function') {
+      if (_uploadProgressRaf) { cancelAnimationFrame(_uploadProgressRaf); _uploadProgressRaf = 0; }
+      _uploadProgressArgs = null;
+      applyUploadBatchProgress(processed, total, success, failed, prefix);
+      return;
+    }
+    _uploadProgressArgs = [processed, total, success, failed, prefix];
+    if (!_uploadProgressRaf) _uploadProgressRaf = requestAnimationFrame(flushUploadBatchProgress);
+  }
+  function applyUploadBatchProgress(processed, total, success, failed, prefix){
     var skipped = (state.skippedFiles || []).length;
     var pct = uploadBatchPercent(processed, total);
     var jobs = state.batchJobs || [];
@@ -648,8 +668,8 @@
     var overlay = byId('pwUploadProgressOverlay');
     if (overlay) overlay.dataset.phase = phase;
     var stageEl = byId('pwUploadProgressStage');
-    if (stageEl) stageEl.textContent = ({ preparing:'正在上传照片…', uploading:'正在上传照片…',
-      saving:'正在上传照片…', complete:'照片已上传', partial:'部分照片未完成', cancelling:'正在取消' })[phase];
+    if (stageEl) stageEl.textContent = ({ preparing:'正在准备照片…', uploading:'正在上传照片…',
+      saving:'正在保存记录…', complete:'照片已上传', partial:'部分照片未完成', cancelling:'正在取消' })[phase];
     var bytesEl = byId('pwUploadProgressBytes');
     if (bytesEl) {
       var sent = 0, size = 0;
@@ -932,15 +952,20 @@
   // Showing the selected originals directly makes the browser decode every full-size photo (a 12-photo batch of
   // phone shots is hundreds of MB of pixels) just to paint small squares. Decode one at a time at thumbnail size
   // instead; the original blob stays the fallback when the browser cannot downscale.
-  var thumbChain = Promise.resolve();
+  var thumbQueues = [Promise.resolve(), Promise.resolve()];
+  var thumbQueueIdx = 0;
   function setSheetUrl(file, img, url){
     var at = state.photoFiles.indexOf(file);
     if (at < 0) { try { URL.revokeObjectURL(url); } catch (_) {} return; }
     state.photoUrls[at] = url;
     img.src = url;
+    img.style.opacity = '1';
   }
   function showSheetThumb(file, img){
-    thumbChain = thumbChain.then(function(){
+    img.style.opacity = '0';
+    img.style.transition = 'opacity 180ms ease';
+    var lane = thumbQueueIdx++ % thumbQueues.length;
+    thumbQueues[lane] = thumbQueues[lane].then(function(){
       if (state.photoFiles.indexOf(file) < 0) return;
       var fallback = function(){ setSheetUrl(file, img, URL.createObjectURL(file)); };
       if (typeof createImageBitmap !== 'function' || typeof document.createElement !== 'function') return fallback();
@@ -957,9 +982,44 @@
     }).catch(function(){});
   }
 
+  function appendSheetFileRow(grid, file){
+    state.photoUrls.push('');
+    var item = document.createElement('div');
+    item.className = 'pw-upload-sheet-thumb';
+    var img = document.createElement('img');
+    img.alt = ''; img.decoding = 'async';
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;background:rgba(128,148,140,.12);';
+    showSheetThumb(file, img);
+    item.appendChild(img);
+    var remove = document.createElement('button');
+    remove.type='button';remove.className='pw-upload-remove';remove.dataset.fileName=file.name;
+    remove.innerHTML='<span aria-hidden="true">×</span>';
+    remove.addEventListener('click',function(event){
+      event.preventDefault();event.stopPropagation();
+      if (state.uploading) return;
+      var selected=state.photoFiles.indexOf(file);
+      if (selected<0) return;
+      state.photoFiles.splice(selected,1);
+      var oldUrl=state.photoUrls.splice(selected,1)[0];if (oldUrl) URL.revokeObjectURL(oldUrl);
+      item.remove();updateSelectedPhotos();
+      var buttons=grid.querySelectorAll('.pw-upload-remove');
+      var next=buttons[Math.min(selected,buttons.length-1)] || byId('pwUploadReselectBtn');
+      if (next) next.focus();
+      if (!state.photoFiles.length) { var input=byId('photoFileInput');if(input) input.value=''; }
+    });
+    item.appendChild(remove);
+    var caption = document.createElement('textarea');
+    caption.className = 'pw-photo-caption'; caption.maxLength = 1000; caption.rows = 3;
+    caption.placeholder = '写下这张照片的故事…';
+    caption.setAttribute('aria-label', '照片说明：' + file.name);
+    caption.addEventListener('input', function(){ state.photoCaptions.set(file, caption.value); });
+    item.appendChild(caption);
+    grid.appendChild(item);
+  }
+
   // </sheet-thumbs>
 
-  function openSheet(files, skipped){
+  function openSheet(files, skipped, append){
     var sheet = byId('pwUploadSheet');
     var grid = byId('pwUploadSheetGrid');
     var title = byId('pwUploadSheetTitle');
@@ -967,46 +1027,33 @@
     var count = byId('pwUploadSheetCount');
     var skipMeta = byId('pwUploadSheetSkipped');
     if (!sheet || !grid) { toast('上传面板未加载，请刷新页面'); return; }
+    if (append && sheet.classList.contains('active') && state.photoFiles.length) {
+      var existing = new Set(state.photoFiles.map(function(f){ return f.name + '|' + f.size + '|' + f.lastModified; }));
+      var added = 0;
+      files.forEach(function(file){
+        var sig = file.name + '|' + file.size + '|' + file.lastModified;
+        if (existing.has(sig)) return;
+        existing.add(sig);
+        state.photoFiles.push(file);
+        appendSheetFileRow(grid, file);
+        added++;
+      });
+      if (skipped && skipped.length) state.skippedFiles = (state.skippedFiles || []).concat(skipped);
+      updateSelectedPhotos();
+      if (skipMeta && state.skippedFiles.length) {
+        skipMeta.style.display = '';
+        skipMeta.hidden = false;
+        skipMeta.textContent = '跳过 ' + state.skippedFiles.length + ' 个：' + state.skippedFiles.slice(0, 3).map(function(s){ return (s.file && s.file.name ? s.file.name : '文件') + '（' + s.reason + '）'; }).join('；') + (state.skippedFiles.length > 3 ? '…' : '');
+      }
+      if (!added && !((skipped || []).length)) toast('这些照片已在列表中');
+      return;
+    }
     revoke('photoUrls');
     state.photoFiles = files.slice();
     state.photoCaptions = new Map();
     state.skippedFiles = (skipped || []).slice();
     grid.innerHTML = '';
-    files.forEach(function(file, index){
-      // photoUrls stays index-aligned with photoFiles; the real URL is filled in below.
-      state.photoUrls.push('');
-      var item = document.createElement('div');
-      item.className = 'pw-upload-sheet-thumb';
-      var img = document.createElement('img');
-      img.alt = ''; img.decoding = 'async';
-      img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
-      showSheetThumb(file, img);
-      item.appendChild(img);
-      var remove = document.createElement('button');
-      remove.type='button';remove.className='pw-upload-remove';remove.dataset.fileName=file.name;
-      remove.innerHTML='<span aria-hidden="true">×</span>';
-      remove.addEventListener('click',function(event){
-        event.preventDefault();event.stopPropagation();
-        if (state.uploading) return;
-        var selected=state.photoFiles.indexOf(file);
-        if (selected<0) return;
-        state.photoFiles.splice(selected,1);
-        var oldUrl=state.photoUrls.splice(selected,1)[0];if (oldUrl) URL.revokeObjectURL(oldUrl);
-        item.remove();updateSelectedPhotos();
-        var buttons=grid.querySelectorAll('.pw-upload-remove');
-        var next=buttons[Math.min(selected,buttons.length-1)] || byId('pwUploadReselectBtn');
-        if (next) next.focus();
-        if (!state.photoFiles.length) { var input=byId('photoFileInput');if(input) input.value=''; }
-      });
-      item.appendChild(remove);
-      var caption = document.createElement('textarea');
-      caption.className = 'pw-photo-caption'; caption.maxLength = 1000; caption.rows = 3;
-      caption.placeholder = '写下这张照片的故事…';
-      caption.setAttribute('aria-label', '照片说明：' + file.name);
-      caption.addEventListener('input', function(){ state.photoCaptions.set(file, caption.value); });
-      item.appendChild(caption);
-      grid.appendChild(item);
-    });
+    files.forEach(function(file){ appendSheetFileRow(grid, file); });
     if (title) title.textContent = '上传照片';
     updateSelectedPhotos();
     if (skipMeta) {
@@ -1065,6 +1112,8 @@
 
   function handlePhotoSelection(event){
     var input = event && event.target;
+    var append = !!state.appendNextSelection;
+    state.appendNextSelection = false;
     var files = input && input.files ? Array.prototype.slice.call(input.files) : [];
     var c = classifyFiles(files);
     if (!c.accepted.length) {
@@ -1072,7 +1121,7 @@
       else toast('请选择照片');
       return;
     }
-    openSheet(c.accepted, c.skipped);
+    openSheet(c.accepted, c.skipped, append);
   }
 
   // Original bytes are never resized or re-encoded. Check uncommon formats against
@@ -1670,7 +1719,12 @@
     }
     if (reselectBtn && !reselectBtn.__xtjUploadBound) {
       reselectBtn.__xtjUploadBound = true;
-      reselectBtn.addEventListener('click', function(){ if (!input) return; input.setAttribute('accept', 'image/*'); input.value = ''; input.click(); });
+      reselectBtn.addEventListener('click', function(){ if (!input) return; state.appendNextSelection = false; input.setAttribute('accept', 'image/*'); input.value = ''; input.click(); });
+    }
+    var addMoreBtn = byId('pwUploadAddMoreBtn');
+    if (addMoreBtn && !addMoreBtn.__xtjUploadBound) {
+      addMoreBtn.__xtjUploadBound = true;
+      addMoreBtn.addEventListener('click', function(){ if (!input || state.uploading) return; state.appendNextSelection = true; input.setAttribute('accept', 'image/*'); input.value = ''; input.click(); });
     }
     if (startBtn && !startBtn.__xtjUploadBound) {
       startBtn.__xtjUploadBound = true;

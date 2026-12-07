@@ -367,6 +367,9 @@
   window.setPhotoWallSort=function(key){
     if(['date_desc','date_asc','name','size','views'].indexOf(key)<0)return Promise.resolve(window.photoWallData);
     window.pwSortKey=key;photoSortNeedsReset=photoLoadedSort!==key;photoNextCursor=null;photoOrderBoundary=null;
+    if(Array.isArray(window.photoWallData)&&window.photoWallData.length&&typeof window.renderPhotoWallWithoutReload==='function'){
+      try{window.renderPhotoWallWithoutReload();}catch(_){}
+    }
     lastSuccessfulLoadedAt=0;return loadPhotoWallData(true);
   };
 
