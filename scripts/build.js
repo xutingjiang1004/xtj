@@ -125,6 +125,7 @@ const JS_FILES = [
   'js/features.js',
   'js/core-animations.js',
   'js/ui-effects.js',
+  'js/liquid-glass-engine.js',
   'js/ux-features.js',
   'js/chat-groups.js',
   'js/login-device.js',

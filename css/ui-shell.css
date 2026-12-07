@@ -3313,23 +3313,31 @@ html body .post-tools-menu[data-glass-popup="1"] {
   padding: 6px !important;
   gap: 2px !important;
   border-radius: 24px !important;
-  background: rgba(255, 255, 255, .80) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(185%) !important;
-  backdrop-filter: blur(20px) saturate(185%) !important;
-  border: 1px solid rgba(255, 255, 255, .74) !important;
+  background: rgba(255, 255, 255, .88) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(150%) !important;
+  backdrop-filter: blur(16px) saturate(150%) !important;
+  border: 1px solid rgba(0, 0, 0, .06) !important;
   box-shadow:
-    0 20px 48px rgba(0, 0, 0, .11),
-    0 3px 10px rgba(0, 0, 0, .05),
-    inset 0 1px 0 rgba(255, 255, 255, .94) !important;
+    0 20px 48px rgba(0, 0, 0, .105),
+    0 3px 10px rgba(0, 0, 0, .045) !important;
   color: #17231e !important;
 }
 html[data-theme="dark"] body .post-tools-menu[data-glass-popup="1"] {
-  background: rgba(28, 32, 31, .78) !important;
-  border-color: rgba(255, 255, 255, .28) !important;
-  box-shadow:
-    0 22px 55px rgba(0, 0, 0, .48),
-    inset 0 1px 0 rgba(255, 255, 255, .26) !important;
+  background: rgba(22, 26, 25, .88) !important;
+  border-color: rgba(255, 255, 255, .18) !important;
+  box-shadow: 0 22px 55px rgba(0, 0, 0, .44) !important;
   color: #edf2f0 !important;
+}
+html body .post-tools-menu[data-glass-popup="1"][data-glass-ready="1"],
+html[data-theme="dark"] body .post-tools-menu[data-glass-popup="1"][data-glass-ready="1"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html body .post-tools-menu[data-glass-popup="1"] > :not(.xtj-lg-surface-canvas) {
+  position: relative;
+  z-index: 1;
 }
 html body .post-tools-menu[data-glass-popup="1"] button[role="menuitem"] {
   height: 40px !important;
@@ -3351,10 +3359,10 @@ html body .post-tools-menu[data-glass-popup="1"] button[role="menuitem"] {
   animation-delay: calc(var(--glass-i, 0) * 24ms);
 }
 html body .post-tools-menu[data-glass-popup="1"] button[role="menuitem"]:hover {
-  background: rgba(0, 0, 0, .065) !important;
+  background: rgba(0, 0, 0, .055) !important;
 }
 html[data-theme="dark"] body .post-tools-menu[data-glass-popup="1"] button[role="menuitem"]:hover {
-  background: rgba(255, 255, 255, .11) !important;
+  background: rgba(255, 255, 255, .09) !important;
 }
 html body .post-tools-menu[data-glass-popup="1"] button[role="menuitem"]:active {
   transform: scale(.97) !important;
@@ -3366,21 +3374,22 @@ html[data-theme="dark"] body .post-tools-menu[data-glass-popup="1"] button[data-
   color: #f87171 !important;
 }
 
-/* Liquid Glass Switch -> Profile Settings & Post Filter Switches */
+/* Real WebGL2 Liquid Glass Switch -> Profile Settings & Post Filter Switches */
 html #panelProfile .profile-switch {
-  flex: 0 0 48px !important;
-  width: 48px !important;
+  flex: 0 0 57px !important;
+  width: 57px !important;
   height: 25px !important;
+  overflow: visible !important;
 }
 html #panelProfile .profile-switch .profile-slider {
   border-radius: 999px !important;
   background: #c6c5c9 !important;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .12) !important;
-  transition: background-color 260ms cubic-bezier(.22, 1, .36, 1) !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+  transition: background-color 240ms cubic-bezier(.22, 1, .36, 1) !important;
 }
 html[data-theme="dark"] #panelProfile .profile-switch .profile-slider {
   background: #34353b !important;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35) !important;
 }
 html #panelProfile .profile-switch input:checked + .profile-slider {
   background: #2f9d73 !important;
@@ -3391,39 +3400,39 @@ html[data-theme="dark"] #panelProfile .profile-switch input:checked + .profile-s
 html #panelProfile .profile-switch .profile-slider::before {
   top: 2px !important;
   left: 2px !important;
-  width: 27px !important;
+  width: 33px !important;
   height: 21px !important;
   border-radius: 999px !important;
-  background: linear-gradient(180deg, #ffffff 0%, #f1f3f6 100%) !important;
-  border: 0.5px solid rgba(255, 255, 255, .92) !important;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, .18), inset 0 1px 1px rgba(255, 255, 255, .95) !important;
-  transition:
-    transform 300ms cubic-bezier(.34, 1.38, .64, 1),
-    background 180ms ease,
-    box-shadow 180ms ease !important;
+  background: #ffffff !important;
+  border: 0 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18) !important;
+  transition: transform 280ms cubic-bezier(.34, 1.32, .64, 1) !important;
 }
 html #panelProfile .profile-switch input:checked + .profile-slider::before {
-  transform: translate3d(17px, 0, 0) !important;
+  transform: translate3d(20px, 0, 0) !important;
 }
-html #panelProfile .profile-switch:active .profile-slider::before {
-  transform: scale(1.16, 1.2) !important;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .72) 0%, rgba(255, 255, 255, .36) 100%) !important;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, .20), inset 0 1.5px 2px rgba(255, 255, 255, .98), inset 0 -1px 3px rgba(50, 145, 255, .18) !important;
+html #panelProfile .profile-switch .profile-slider[data-lg-switch-ready="1"],
+html[data-theme="dark"] #panelProfile .profile-switch .profile-slider[data-lg-switch-ready="1"] {
+  background: transparent !important;
+  box-shadow: none !important;
 }
-html #panelProfile .profile-switch:active input:checked + .profile-slider::before {
-  transform: translate3d(17px, 0, 0) scale(1.16, 1.2) !important;
+html #panelProfile .profile-switch .profile-slider[data-lg-switch-ready="1"]::before {
+  opacity: 0 !important;
 }
 
+html body #postFilterPanel .pfp-switch {
+  overflow: visible !important;
+}
 html body #postFilterPanel .pfp-switch-track {
-  width: 48px !important;
+  width: 57px !important;
   height: 25px !important;
   background: #c6c5c9 !important;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .12) !important;
-  transition: background-color 260ms cubic-bezier(.22, 1, .36, 1) !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+  transition: background-color 240ms cubic-bezier(.22, 1, .36, 1) !important;
 }
 html[data-theme="dark"] body #postFilterPanel .pfp-switch-track {
   background: #34353b !important;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35) !important;
 }
 html body #postFilterPanel .pfp-switch input:checked + .pfp-switch-track {
   background: #2f9d73 !important;
@@ -3434,30 +3443,80 @@ html[data-theme="dark"] body #postFilterPanel .pfp-switch input:checked + .pfp-s
 html body #postFilterPanel .pfp-switch-track::after {
   top: 2px !important;
   left: 2px !important;
-  width: 27px !important;
+  width: 33px !important;
   height: 21px !important;
   border-radius: 999px !important;
-  background: linear-gradient(180deg, #ffffff 0%, #f1f3f6 100%) !important;
-  border: 0.5px solid rgba(255, 255, 255, .92) !important;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, .18), inset 0 1px 1px rgba(255, 255, 255, .95) !important;
-  transition:
-    transform 300ms cubic-bezier(.34, 1.38, .64, 1),
-    background 180ms ease,
-    box-shadow 180ms ease !important;
+  background: #ffffff !important;
+  border: 0 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18) !important;
+  transition: transform 280ms cubic-bezier(.34, 1.32, .64, 1) !important;
 }
 html body #postFilterPanel .pfp-switch input:checked + .pfp-switch-track::after {
-  transform: translate3d(17px, 0, 0) !important;
+  transform: translate3d(20px, 0, 0) !important;
 }
-html body #postFilterPanel .pfp-switch:active .pfp-switch-track::after {
-  transform: scale(1.16, 1.2) !important;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .72) 0%, rgba(255, 255, 255, .36) 100%) !important;
+html body #postFilterPanel .pfp-switch-track[data-lg-switch-ready="1"],
+html[data-theme="dark"] body #postFilterPanel .pfp-switch-track[data-lg-switch-ready="1"] {
+  background: transparent !important;
+  box-shadow: none !important;
 }
-html body #postFilterPanel .pfp-switch:active input:checked + .pfp-switch-track::after {
-  transform: translate3d(17px, 0, 0) scale(1.16, 1.2) !important;
+html body #postFilterPanel .pfp-switch-track[data-lg-switch-ready="1"]::after {
+  opacity: 0 !important;
 }
-html body #postVisibility.post-visibility-select {
+
+/* Clean Liquid Glass Select Pills (#postVisibility, #pwAlbumSort) */
+html body #postVisibility.post-visibility-select,
+html body #pwAlbumSort {
   -webkit-appearance: none !important;
   appearance: none !important;
+  border-radius: 999px !important;
+}
+
+/* Liquid Glass Confirm Dialogs, Prompt Dialogs & Toast Pills */
+html body #ppConfirmOverlay .pp-confirm-dialog,
+html body .xtj-prompt-dialog {
+  position: relative;
+  isolation: isolate;
+  border-radius: 26px !important;
+  border: 0 !important;
+  background: rgba(255, 255, 255, .88) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(150%) !important;
+  backdrop-filter: blur(18px) saturate(150%) !important;
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, .13),
+    0 3px 10px rgba(0, 0, 0, .05) !important;
+}
+html[data-theme="dark"] body #ppConfirmOverlay .pp-confirm-dialog,
+html[data-theme="dark"] body .xtj-prompt-dialog {
+  background: rgba(28, 32, 31, .88) !important;
+  border: 1px solid rgba(255, 255, 255, .18) !important;
+  box-shadow: 0 22px 55px rgba(0, 0, 0, .50) !important;
+}
+html body #ppConfirmOverlay .pp-confirm-dialog[data-glass-ready="1"],
+html body .xtj-prompt-dialog[data-glass-ready="1"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html body #ppConfirmOverlay .pp-confirm-dialog > :not(.xtj-lg-surface-canvas),
+html body .xtj-prompt-dialog > :not(.xtj-lg-surface-canvas) {
+  position: relative;
+  z-index: 1;
+}
+html body #toastContainer .toast {
+  border-radius: 999px !important;
+  border: 0 !important;
+  background: rgba(255, 255, 255, .86) !important;
+  color: #1c2321 !important;
+  -webkit-backdrop-filter: blur(14px) saturate(150%) !important;
+  backdrop-filter: blur(14px) saturate(150%) !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .10), 0 2px 8px rgba(0, 0, 0, .05) !important;
+}
+html[data-theme="dark"] body #toastContainer .toast {
+  background: rgba(34, 38, 37, .86) !important;
+  color: #f1f5f3 !important;
+  border: 1px solid rgba(255, 255, 255, .16) !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .44) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4064,106 +4123,145 @@ html[data-xtj-haptics="ios-switch"] :is(.profile-switch, .pfp-switch, .grp-info-
 }
 
 /* ==========================================================================
-   2026-12-07 Dock Capsule Liquid Glass Tabs Lens (user decision)
+   2026-12-07 Real WebGL2 Liquid Glass: Post Filter Card + Visibility Tabs,
+   Desktop Sidebar Capsule, and Dock Outer Capsule (zero outer glow/glare!)
    ONLY styles #dockBar > .dock-indicator (outer capsule); icons, fonts,
    dimensions, order, and button animations remain untouched.
    ========================================================================== */
+
+/* Post Filter Panel -> Liquid Glass Card + Visibility Tabs GlassLens */
+html body #postFilterPanel.post-filter-panel {
+  border-radius: 26px !important;
+  border: 0 !important;
+  background: rgba(255, 255, 255, .86) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(150%) !important;
+  backdrop-filter: blur(14px) saturate(150%) !important;
+  box-shadow:
+    0 16.5px 36px rgba(0, 0, 0, .09),
+    0 26.4px 55.9px rgba(0, 0, 0, .08) !important;
+}
+html[data-theme="dark"] body #postFilterPanel.post-filter-panel {
+  background: rgba(34, 38, 37, .82) !important;
+  border: 1px solid rgba(255, 255, 255, .20) !important;
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, .44),
+    0 28px 60px rgba(0, 0, 0, .28) !important;
+}
+html body #postFilterPanel.post-filter-panel[data-glass-ready="1"],
+html[data-theme="dark"] body #postFilterPanel.post-filter-panel[data-glass-ready="1"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html body #postFilterPanel.post-filter-panel > :not(.xtj-lg-surface-canvas) {
+  position: relative;
+  z-index: 1;
+}
+html body #postFilterPanel #postVisibilitySeg.pfp-seg {
+  position: relative !important;
+  isolation: isolate;
+  overflow: visible !important;
+  border-radius: 999px !important;
+  padding: 4px !important;
+  background: rgba(0, 0, 0, .05) !important;
+}
+html[data-theme="dark"] body #postFilterPanel #postVisibilitySeg.pfp-seg {
+  background: rgba(255, 255, 255, .08) !important;
+}
+html body #postFilterPanel #postVisibilitySeg .pfp-seg-indicator {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  z-index: 1 !important;
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .07) !important;
+  pointer-events: none !important;
+  transition:
+    transform 300ms cubic-bezier(.22, 1.12, .36, 1),
+    width 300ms cubic-bezier(.22, 1.12, .36, 1),
+    opacity 120ms ease;
+}
+html[data-theme="dark"] body #postFilterPanel #postVisibilitySeg .pfp-seg-indicator {
+  background: #3d4144 !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .28) !important;
+}
+html body #postFilterPanel #postVisibilitySeg[data-glass-webgl="1"][data-glass-moving="1"] .pfp-seg-indicator {
+  opacity: 0 !important;
+}
+html body #postFilterPanel #postVisibilitySeg button {
+  position: relative !important;
+  z-index: 2 !important;
+  border-radius: 999px !important;
+}
+html body #postFilterPanel #postVisibilitySeg button.on,
+html[data-theme="dark"] body #postFilterPanel #postVisibilitySeg button.on {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Desktop/iPad Left Sidebar Capsule -> WebGL2 GlassLens */
+.desktop-workbench-nav {
+  overflow: visible !important;
+}
+.desktop-workbench-nav > .desktop-nav-indicator {
+  border: 0 !important;
+  background: rgba(255, 255, 255, .94) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .07) !important;
+  transition:
+    transform 300ms cubic-bezier(.22, 1.12, .36, 1),
+    width 300ms cubic-bezier(.22, 1.12, .36, 1),
+    height 300ms cubic-bezier(.22, 1.12, .36, 1),
+    opacity 120ms ease;
+}
+html[data-theme="dark"] .desktop-workbench-nav > .desktop-nav-indicator {
+  background: rgba(60, 64, 68, .92) !important;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .32) !important;
+}
+.desktop-workbench-nav[data-glass-webgl="1"][data-glass-moving="1"] > .desktop-nav-indicator {
+  opacity: 0 !important;
+}
+
+/* Dock Outer Capsule -> Real WebGL2 GlassLens (clean borderless rest pill, ZERO outer glow/shine!) */
 html body #dockBar > .dock-indicator {
   overflow: visible !important;
-  background: rgba(255, 255, 255, .86) !important;
-  border: 1px solid rgba(255, 255, 255, .92) !important;
-  box-shadow:
-    0 4px 14px rgba(0, 0, 0, .08),
-    0 1px 3px rgba(0, 0, 0, .05),
-    inset 0 1px 0 rgba(255, 255, 255, .98),
-    inset 0 -1px 0 rgba(0, 0, 0, .04) !important;
-  backdrop-filter: blur(18px) saturate(190%) !important;
-  -webkit-backdrop-filter: blur(18px) saturate(190%) !important;
+  background: rgba(255, 255, 255, .94) !important;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .07) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   transition:
-    transform 340ms cubic-bezier(.22, 1.18, .36, 1),
-    width 320ms cubic-bezier(.22, 1.18, .36, 1),
-    height 320ms cubic-bezier(.22, 1.18, .36, 1),
-    background-color 220ms ease,
-    border-color 220ms ease,
-    box-shadow 220ms ease,
-    opacity 200ms ease;
+    transform 300ms cubic-bezier(.22, 1.12, .36, 1),
+    width 300ms cubic-bezier(.22, 1.12, .36, 1),
+    height 300ms cubic-bezier(.22, 1.12, .36, 1),
+    opacity 120ms ease;
 }
 html[data-theme="dark"] body #dockBar > .dock-indicator {
-  background: rgba(255, 255, 255, .14) !important;
-  border: 1px solid rgba(255, 255, 255, .24) !important;
-  box-shadow:
-    0 6px 18px rgba(0, 0, 0, .38),
-    inset 0 1px 0 rgba(255, 255, 255, .26),
-    inset 0 -1px 0 rgba(0, 0, 0, .22) !important;
+  background: rgba(74, 82, 86, .76) !important;
+  border: 0 !important;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .30) !important;
 }
-html body #dockBar > .dock-indicator .dock-liquid-lens {
-  inset: -1px;
-  border-radius: 999px;
-  opacity: 0;
-  mix-blend-mode: normal;
-  transform: scale(1);
-  background: linear-gradient(180deg, rgba(255, 255, 255, .56) 0%, rgba(255, 255, 255, .16) 52%, rgba(255, 255, 255, .32) 100%);
-  border: 1.5px solid rgba(255, 255, 255, .94);
-  box-shadow:
-    0 12px 28px rgba(0, 0, 0, .15),
-    inset 0 2px 3px rgba(255, 255, 255, .96),
-    inset 0 -2px 6px rgba(50, 145, 255, .20),
-    inset 0 0 12px rgba(255, 255, 255, .42);
-  transition:
-    transform 240ms cubic-bezier(.22, 1.28, .36, 1),
-    opacity 180ms ease;
-}
-html[data-theme="dark"] body #dockBar > .dock-indicator .dock-liquid-lens {
-  background: linear-gradient(180deg, rgba(255, 255, 255, .28) 0%, rgba(255, 255, 255, .08) 52%, rgba(255, 255, 255, .18) 100%);
-  border: 1.5px solid rgba(255, 255, 255, .56);
-  box-shadow:
-    0 14px 32px rgba(0, 0, 0, .48),
-    inset 0 2px 3px rgba(255, 255, 255, .58),
-    inset 0 -2px 6px rgba(100, 185, 255, .24),
-    inset 0 0 12px rgba(255, 255, 255, .18);
-}
+html body #dockBar > .dock-indicator .dock-liquid-lens,
 html body #dockBar > .dock-indicator .dock-liquid-shine {
-  opacity: .42;
-  transition: opacity 180ms ease;
+  display: none !important;
+  opacity: 0 !important;
 }
-html body #dockBar[data-glass-moving="1"] > .dock-indicator,
-html body #dockBar.is-dragging > .dock-indicator {
-  background: rgba(255, 255, 255, .28) !important;
-  border-color: rgba(255, 255, 255, .45) !important;
-  box-shadow: none !important;
-}
-html[data-theme="dark"] body #dockBar[data-glass-moving="1"] > .dock-indicator,
-html[data-theme="dark"] body #dockBar.is-dragging > .dock-indicator {
-  background: rgba(255, 255, 255, .09) !important;
-  border-color: rgba(255, 255, 255, .22) !important;
-  box-shadow: none !important;
-}
-html body #dockBar[data-glass-moving="1"] > .dock-indicator .dock-liquid-lens,
-html body #dockBar.is-dragging > .dock-indicator .dock-liquid-lens {
-  opacity: 1;
-  transform: scale(1.10, 1.24);
-}
-html body #dockBar[data-glass-moving="1"] > .dock-indicator .dock-liquid-shine,
-html body #dockBar.is-dragging > .dock-indicator .dock-liquid-shine {
-  opacity: .85;
+html body #dockBar[data-glass-webgl="1"][data-glass-moving="1"] > .dock-indicator {
+  opacity: 0 !important;
 }
 @media (prefers-reduced-motion: reduce) {
   html body #dockBar > .dock-indicator,
-  html body #dockBar > .dock-indicator .dock-liquid-lens,
-  html body #dockBar > .dock-indicator .dock-liquid-shine {
+  .desktop-workbench-nav > .desktop-nav-indicator,
+  html body #postFilterPanel #postVisibilitySeg .pfp-seg-indicator {
     transition: none !important;
-  }
-  html body #dockBar[data-glass-moving="1"] > .dock-indicator .dock-liquid-lens,
-  html body #dockBar.is-dragging > .dock-indicator .dock-liquid-lens {
-    transform: none !important;
   }
 }
 html[data-xtj-motion="off"] body #dockBar > .dock-indicator,
-html[data-xtj-motion="off"] body #dockBar > .dock-indicator .dock-liquid-lens,
-html[data-xtj-motion="off"] body #dockBar > .dock-indicator .dock-liquid-shine,
 html.xtj-reduce-motion body #dockBar > .dock-indicator,
-html.xtj-reduce-motion body #dockBar > .dock-indicator .dock-liquid-lens,
-html.xtj-reduce-motion body #dockBar > .dock-indicator .dock-liquid-shine {
+html[data-xtj-motion="off"] .desktop-workbench-nav > .desktop-nav-indicator,
+html[data-xtj-motion="off"] body #postFilterPanel #postVisibilitySeg .pfp-seg-indicator {
   transition: none !important;
 }
 

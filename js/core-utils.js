@@ -774,14 +774,17 @@ window.xtjInstallSelectionRail = function(options) {
     if (rail.__xtjSelectionRail) return rail.__xtjSelectionRail;
     var lifetime = new AbortController(), gesture = null, frame = 0, suppressed = null, suspended = false;
     var liquidGlass = options.liquidGlass === true, glassTimer = 0;
+    function hasWebglLens() {
+        return !!(rail && rail.querySelector && rail.querySelector(':scope > .xtj-lg-lens-canvas'));
+    }
     function pulseGlassLens(traveling) {
-        if (!liquidGlass) return;
+        if (!liquidGlass || hasWebglLens()) return;
         if (glassTimer) { clearTimeout(glassTimer); glassTimer = 0; }
         rail.setAttribute('data-glass-moving', '1');
         if (traveling) rail.setAttribute('data-glass-traveling', '1');
         glassTimer = setTimeout(function() {
             glassTimer = 0;
-            if (!gesture) {
+            if (!gesture && !hasWebglLens()) {
                 rail.removeAttribute('data-glass-moving');
                 rail.removeAttribute('data-glass-traveling');
             }
@@ -861,7 +864,7 @@ window.xtjInstallSelectionRail = function(options) {
             state.moved = true;
             indicator.style.transition = 'none'; indicator.style.willChange = 'transform';
             rail.classList.add('is-dragging');
-            if (liquidGlass) {
+            if (liquidGlass && !hasWebglLens()) {
                 if (glassTimer) { clearTimeout(glassTimer); glassTimer = 0; }
                 rail.setAttribute('data-glass-moving', '1');
                 rail.setAttribute('data-glass-traveling', '1');

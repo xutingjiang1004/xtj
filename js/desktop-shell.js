@@ -313,6 +313,7 @@
       nav.prepend(indicator);
       navigationRail = window.xtjInstallSelectionRail({
         rail: nav, indicator: indicator, buttons: '.desktop-nav-item', axis: 'y',
+        liquidGlass: true,
         selected: function() { return nav.querySelector('.desktop-nav-item.is-active'); },
         select: function(button) {
           if (button.getAttribute('data-desktop-action') === 'ai-chat') openAiChat();
