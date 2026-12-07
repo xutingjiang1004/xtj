@@ -149,7 +149,7 @@ for (const outcome of ['complete', 'interrupted', 'empty', 'error', 'cancel', 's
   else assert.deepEqual(midPulses, []);
   await reset(p);
   if (outcome === 'stale') { await p.evaluate(() => __xtjCloseAiChat()); await emit(p, { type: 'done', content, complete: true, saved: true }); }
-  else if (outcome === 'cancel') { await p.locator('#aiChatPauseBtn').click(); }
+  else if (outcome === 'cancel') { await p.evaluate(() => document.getElementById('aiChatPauseBtn').click()); }
   else {
     await emit(p, outcome === 'error' ? { type: 'error', error: 'Isolated model failure' } : { type: 'done', content, complete: outcome !== 'interrupted', interrupted: outcome === 'interrupted', saved: true });
     await p.waitForFunction(() => !document.querySelector('.ai-msg.assistant.generating'));

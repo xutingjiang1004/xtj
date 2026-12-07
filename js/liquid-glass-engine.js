@@ -5449,6 +5449,27 @@ function getGlassRuntime() {
     var track = [0.95, 0.95, 0.95];
     var paintStamp = '';
     var gestureGen = 0;
+    var dockRefreshRaf = 0;
+
+    function activeDockSceneKey() {
+      if (!isDock) return '';
+      var aiPanel = document.getElementById('panelAiChat');
+      var aiOpen = !!(aiPanel && !aiPanel.classList.contains('hidden'));
+      var panel = document.querySelector('.dock-panel.active');
+      var panelId = aiOpen ? 'panelAiChat' : (panel ? (panel.id || panel.className || '') : '');
+      var activeTab = root.querySelector(selectedSelector);
+      var tabKey = activeTab ? String(Math.round(activeTab.offsetLeft || 0)) : '';
+      var sy = Math.round((window.scrollY || (document.scrollingElement && document.scrollingElement.scrollTop) || 0) / 8);
+      var py = panel ? Math.round((panel.scrollTop || 0) / 8) : 0;
+      return panelId + ':' + tabKey + ':' + sy + ':' + py;
+    }
+    function invalidateDockSnapshot() {
+      paintStamp = '';
+      if (active) {
+        view.dirty = true;
+        engine.wake();
+      }
+    }
 
     var mx = { x: 0, v: 0 };
     var my = { x: 0, v: 0 };
@@ -5588,9 +5609,9 @@ function getGlassRuntime() {
         if (!active || !target || isCollapsed()) return null;
         var p = clamp(press.x, -0.12, 1.15);
         var pc = clamp(press.x);
-        // Dock capsule stays transparent clear glass even while settling (never opaque white!);
+        // Dock capsule is crystal-clear transparent Liquid Glass (zero frost/blur in center);
         // inner tabs transition smoothly from frosted pill to clear optical lens during travel.
-        var frost = isDock ? lerp(0.16, 0.0, pc) : (1 - pc);
+        var frost = isDock ? 0 : (1 - pc);
         var padX = 18;
         var tall = Math.max(target.h, mh.x);
         var padTop = Math.round(tall * 0.34 + 8);
@@ -5623,7 +5644,7 @@ function getGlassRuntime() {
           edgeClear: isDock ? 0.65 : 0,
           refraction: {
             paint: function(back) {
-              var stamp = gestureGen + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + (isDarkTheme() ? 'd' : 'l');
+              var stamp = gestureGen + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + (isDarkTheme() ? 'd' : 'l') + (isDock ? '|' + activeDockSceneKey() : '');
               if (paintStamp === stamp) return false;
               paintStamp = stamp;
               if (isDock) {
@@ -5651,26 +5672,13 @@ function getGlassRuntime() {
             refract: lerp(12, 37, isDock ? Math.max(0.5, pc) : pc) * LENS_OPTICS * lerp(0.25, 1, isDock ? Math.max(0.6, pc) : pc),
             magnify: 0.12 * (isDock ? Math.max(0.4, pc) : pc),
             dispersion: 0.12 * (isDock ? Math.max(0.5, pc) : pc),
-            blurCenter: lerp(0.35, 2.5, frost),
-            blurEdge: lerp(2.2, 3.2, frost),
+            blurCenter: isDock ? 0 : lerp(0.35, 2.5, frost),
+            blurEdge: isDock ? 0.8 : lerp(2.2, 3.2, frost),
             frost: frost
           },
           cursorLight: isDock,
           pointerLight: true,
-          reflection: isDock ? {
-            height: tall,
-            paint: function(around, reach) {
-              drawAround(around, document.body, {
-                left: box.left - padX,
-                top: box.top - padTop,
-                width: root.offsetWidth + 2 * padX,
-                height: root.offsetHeight + padTop + padBottom
-              }, reach, {
-                skip: function(el) { return shouldSkipForSnapshot(el, root); },
-                onStale: function() { view.dirty = true; engine.wake(); }
-              });
-            }
-          } : undefined,
+          reflection: undefined,
           screenX: box.left + mx.x,
           screenY: box.top + my.x
         };
@@ -5710,8 +5718,16 @@ function getGlassRuntime() {
       }
       start();
       target = next;
+      paintStamp = '';
       view.dirty = true;
       engine.wake();
+      if (isDock) {
+        if (dockRefreshRaf) cancelAnimationFrame(dockRefreshRaf);
+        dockRefreshRaf = requestAnimationFrame(function() {
+          dockRefreshRaf = 0;
+          invalidateDockSnapshot();
+        });
+      }
     }
 
     sync(false);
@@ -5763,12 +5779,23 @@ function getGlassRuntime() {
     var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(function() { sync(false); }) : null;
     if (ro) ro.observe(root);
 
+    var dockPanelMo = null;
+    if (isDock) {
+      dockPanelMo = new MutationObserver(function() { invalidateDockSnapshot(); });
+      document.querySelectorAll('.dock-panel, #panelAiChat').forEach(function(p) {
+        dockPanelMo.observe(p, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+      });
+      window.addEventListener('scroll', invalidateDockSnapshot, { signal: sig, passive: true });
+    }
+
     var api = {
       sync: sync,
       dispose: function() {
         if (releaseTimer) clearTimeout(releaseTimer);
+        if (dockRefreshRaf) cancelAnimationFrame(dockRefreshRaf);
         ac.abort();
         mo.disconnect();
+        if (dockPanelMo) dockPanelMo.disconnect();
         if (ro) ro.disconnect();
         unregister();
         canvas.remove();

@@ -442,7 +442,7 @@ for(const model of ['deepseek-flash','custom:test-custom'])test(model+': sending
 test('pause actually cancels a reasoning-only stream and keeps the question and reasoning available after reopening',async t=>{
  const page=await fixture(t);await page.locator('#aiChatMsgInput').fill('没有完成的问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.stream);
  await page.evaluate(()=>emit({type:'reasoning',text:'思考到这里还没完成。'}));await page.waitForFunction(()=>document.querySelector('.ai-thinking-body').textContent.includes('思考到这里'));
- await page.locator('#aiChatPauseBtn').click();await page.waitForFunction(()=>turns[0].signal.aborted);
+ await page.evaluate(()=>document.getElementById('aiChatPauseBtn').click());await page.waitForFunction(()=>turns[0].signal.aborted);
  assert.equal(await page.locator('.ai-msg.generating').count(),0);assert.equal(await page.locator('#aiChatSendBtn').isEnabled(),true);
  await page.evaluate(()=>__xtjAiAgent.close());await page.evaluate(()=>__xtjAiAgent.open());await page.waitForFunction(()=>document.querySelector('.ai-msg.user'));
  assert.match(await page.locator('#panelAiChat').textContent(),/没有完成的问题/);assert.match(await page.locator('.ai-thinking-body').textContent(),/思考到这里/);
@@ -476,7 +476,7 @@ test('an unexpected empty stream preserves the unanswered question in the next r
 
 test('stopping before any output retains only the question and leaves no blank assistant bubble',async t=>{
  const page=await fixture(t,'off');await page.locator('#aiChatMsgInput').fill('停止前的问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.stream);
- await page.locator('#aiChatPauseBtn').click();assert.equal(await page.locator('.ai-msg.assistant').count(),0);assert.equal(await page.locator('.ai-msg.user').count(),1);
+ await page.evaluate(()=>document.getElementById('aiChatPauseBtn').click());assert.equal(await page.locator('.ai-msg.assistant').count(),0);assert.equal(await page.locator('.ai-msg.user').count(),1);
  await page.evaluate(()=>__xtjAiAgent.close());await page.evaluate(()=>__xtjAiAgent.open());await page.waitForFunction(()=>document.querySelector('.ai-msg.user'));
  assert.equal(await page.locator('.ai-msg.assistant').count(),0);await page.locator('#aiChatMsgInput').fill('新的问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>turns.length===2);
  assert.ok((await page.evaluate(()=>sent.messages)).some(m=>m.content==='停止前的问题'));
@@ -485,7 +485,7 @@ test('stopping before any output retains only the question and leaves no blank a
 test('cloud history catches up with a reasoning-only interrupted turn without duplicating the cached messages',async t=>{
  const page=await fixture(t);await page.locator('#aiChatMsgInput').fill('云端同步中的问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.stream);
  await page.evaluate(()=>emit({type:'reasoning',text:'只完成了思考。'}));await page.waitForFunction(()=>document.querySelector('.ai-thinking-body').textContent.includes('只完成了'));
- await page.locator('#aiChatPauseBtn').click();await page.evaluate(()=>{const entry=Object.keys(sessionStorage).find(k=>k.startsWith('xtj_ai_history:'));mockHistory=JSON.parse(sessionStorage.getItem(entry)).messages.map(m=>({...m,id:Math.random()}));});
+ await page.evaluate(()=>document.getElementById('aiChatPauseBtn').click());await page.evaluate(()=>{const entry=Object.keys(sessionStorage).find(k=>k.startsWith('xtj_ai_history:'));mockHistory=JSON.parse(sessionStorage.getItem(entry)).messages.map(m=>({...m,id:Math.random()}));});
  await page.evaluate(()=>__xtjAiAgent.close());await page.evaluate(()=>__xtjAiAgent.open());await page.waitForFunction(()=>document.querySelector('.ai-msg.user'));await page.waitForTimeout(250);
  assert.equal(await page.locator('.ai-msg.user').count(),1);assert.equal(await page.locator('.ai-msg.assistant').count(),1);assert.match(await page.locator('.ai-thinking-body').textContent(),/只完成了思考/);
 });

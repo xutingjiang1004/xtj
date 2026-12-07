@@ -87,25 +87,31 @@ test('concurrent non-interrupting sending: Message 2 does not abort Turn 1, both
     await p.locator('#aiChatSendBtn').click();
     await p.waitForFunction(() => aiPolish.streams.length === 1);
 
-    // When input is empty during streaming, Stop button sits visibly on top
+    // When input is empty during streaming, Pause button stays hidden and Send button remains visible (2026-12-07 user decision)
     const emptyLayer = await p.evaluate(() => ({
       pauseDisplay: getComputedStyle(document.getElementById('aiChatPauseBtn')).display,
-      pauseZ: Number(getComputedStyle(document.getElementById('aiChatPauseBtn')).zIndex),
+      sendPtr: getComputedStyle(document.getElementById('aiChatSendBtn')).pointerEvents,
+      sendOpacity: Number(getComputedStyle(document.getElementById('aiChatSendBtn')).opacity),
+      isSending: document.querySelector('.ai-dm-composer-pill').classList.contains('is-sending'),
       hasInput: document.querySelector('.ai-dm-composer-pill').classList.contains('has-input')
     }));
-    assert.notEqual(emptyLayer.pauseDisplay, 'none');
+    assert.equal(emptyLayer.pauseDisplay, 'none');
+    assert.equal(emptyLayer.isSending, true);
+    assert.equal(emptyLayer.sendPtr, 'auto');
+    assert.ok(emptyLayer.sendOpacity > 0.4, 'Send button stays visible during reply instead of Pause');
     assert.equal(emptyLayer.hasInput, false);
 
-    // 2. Immediately type Message 2: Send button rises above Stop button so 1 tap sends without interrupting Turn 1
+    // 2. Immediately type Message 2: Send button lights up full opacity so 1 tap sends without interrupting Turn 1
     await p.locator('#aiChatMsgInput').fill('顺便给我讲个冷笑话');
     const filledLayer = await p.evaluate(() => ({
       hasInput: document.querySelector('.ai-dm-composer-pill').classList.contains('has-input'),
-      sendZ: Number(getComputedStyle(document.getElementById('aiChatSendBtn')).zIndex),
-      pauseZ: Number(getComputedStyle(document.getElementById('aiChatPauseBtn')).zIndex),
+      pauseDisplay: getComputedStyle(document.getElementById('aiChatPauseBtn')).display,
+      sendOpacity: Number(getComputedStyle(document.getElementById('aiChatSendBtn')).opacity),
       sendPtr: getComputedStyle(document.getElementById('aiChatSendBtn')).pointerEvents
     }));
     assert.equal(filledLayer.hasInput, true);
-    assert.ok(filledLayer.sendZ > filledLayer.pauseZ, `Send z-index (${filledLayer.sendZ}) must rise above Pause (${filledLayer.pauseZ}) when typing`);
+    assert.equal(filledLayer.pauseDisplay, 'none');
+    assert.ok(filledLayer.sendOpacity > 0.8, 'Send button reaches full opacity when typing, got ' + filledLayer.sendOpacity);
     assert.equal(filledLayer.sendPtr, 'auto');
 
     await p.locator('#aiChatSendBtn').click();
@@ -123,7 +129,7 @@ test('concurrent non-interrupting sending: Message 2 does not abort Turn 1, both
     assert.equal(midState.generatingCount, 2, 'both Turn 1 and Turn 2 generate concurrently');
     assert.equal(midState.sameConv, true, 'both rapid turns share the same conversation_id');
 
-    // Finish Turn 2 FIRST (out-of-order), verify Turn 1 STILL stays generating and Stop button remains visible
+    // Finish Turn 2 FIRST (out-of-order), verify Turn 1 STILL stays generating and composer stays in sending state
     await p.evaluate(() => {
       const enc = new TextEncoder();
       aiPolish.streams[1].controller.enqueue(enc.encode('data: ' + JSON.stringify({ type: 'content', text: '企鹅为什么不吃西瓜？' }) + '\n\n'));
@@ -132,10 +138,12 @@ test('concurrent non-interrupting sending: Message 2 does not abort Turn 1, both
     });
     await p.waitForFunction(() => document.querySelectorAll('.ai-msg.generating').length === 1);
     const afterTurn2 = await p.evaluate(() => ({
-      pauseVisible: getComputedStyle(document.getElementById('aiChatPauseBtn')).display !== 'none',
+      pauseHidden: getComputedStyle(document.getElementById('aiChatPauseBtn')).display === 'none',
+      isSending: document.querySelector('.ai-dm-composer-pill').classList.contains('is-sending'),
       turn1StillAlive: !(aiPolish.streams[0].signal && aiPolish.streams[0].signal.aborted)
     }));
-    assert.equal(afterTurn2.pauseVisible, true, 'Stop button stays visible while Turn 1 is still running');
+    assert.equal(afterTurn2.pauseHidden, true, 'Pause button remains hidden while Turn 1 is still running');
+    assert.equal(afterTurn2.isSending, true, 'Composer retains sending state while Turn 1 is still running');
     assert.equal(afterTurn2.turn1StillAlive, true);
 
     // Finish Turn 1 and verify both answers landed cleanly in their own bubbles
@@ -152,14 +160,14 @@ test('concurrent non-interrupting sending: Message 2 does not abort Turn 1, both
     );
     assert.deepEqual(bubbles, ['今天晴转多云，22°C。', '企鹅为什么不吃西瓜？']);
 
-    // Verify Stop button cancels ALL concurrent streams when tapped with empty input
+    // Verify programmatic abort still cancels ALL concurrent streams cleanly
     await p.locator('#aiChatMsgInput').fill('并发停止测试A');
     await p.locator('#aiChatSendBtn').click();
     await p.waitForFunction(() => aiPolish.streams.length === 3);
     await p.locator('#aiChatMsgInput').fill('并发停止测试B');
     await p.locator('#aiChatSendBtn').click();
     await p.waitForFunction(() => aiPolish.streams.length === 4);
-    await p.locator('#aiChatPauseBtn').click();
+    await p.evaluate(() => document.getElementById('aiChatPauseBtn').click());
     await p.waitForFunction(() => aiPolish.streams[2].signal.aborted && aiPolish.streams[3].signal.aborted && !document.querySelector('.ai-msg.generating'));
     assert.deepEqual(f.errors, []);
   } finally {

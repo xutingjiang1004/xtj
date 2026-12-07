@@ -891,39 +891,27 @@ html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-p
   z-index: 1;
   pointer-events: none;
 }
-#panelAiChat .ai-dm-composer-pill.has-input .ai-dm-act-slot > #aiChatVoiceBtn:not(.listening) {
+#panelAiChat .ai-dm-composer-pill.has-input .ai-dm-act-slot > #aiChatVoiceBtn:not(.listening),
+#panelAiChat .ai-dm-composer-pill.is-sending .ai-dm-act-slot > #aiChatVoiceBtn:not(.listening) {
   opacity: 0;
   transform: scale(.78);
   pointer-events: none;
   z-index: 1;
 }
+#panelAiChat .ai-dm-composer-pill.is-sending .ai-dm-act-slot > #aiChatSendBtn {
+  opacity: .56;
+  transform: scale(1);
+  pointer-events: auto;
+  z-index: 8 !important;
+}
 #panelAiChat .ai-dm-composer-pill.has-input .ai-dm-act-slot > #aiChatSendBtn {
   opacity: 1;
   transform: scale(1);
   pointer-events: auto;
-  /* ★ 2026-12-06（用户要求：回复进行中可继续发送第二条且不打断第一条）：
-     有输入内容时发送键抬至停止键之上（z-index:8 > 7），1 点即发出新消息；
-     输入框清空后自动回到停止键（z-index:7），随时可一键停止所有进行中的回复。 */
+  /* ★ 2026-12-07（用户明确要求：不要暂停键，回复期间始终保持发送键供随时继续发送）： */
   z-index: 8 !important;
 }
 #panelAiChat .ai-dm-act-slot > #aiChatPauseBtn {
-  background: var(--dm-ink) !important;
-  color: var(--dm-bg) !important;
-  font-size: 0 !important;
-  line-height: 0 !important;
-  z-index: 7 !important;
-}
-#panelAiChat .ai-dm-act-slot > #aiChatPauseBtn::before {
-  content: "";
-  display: block;
-  width: 11px;
-  height: 11px;
-  border-radius: 2.5px;
-  background: currentColor;
-}
-#panelAiChat .ai-dm-act-slot > #aiChatPauseBtn::after { content: none !important; display: none !important; }
-#panelAiChat .ai-dm-act-slot > #aiChatPauseBtn[style*="display: none"],
-#panelAiChat .ai-dm-act-slot > #aiChatPauseBtn[style*="display:none"] {
   display: none !important;
 }
 

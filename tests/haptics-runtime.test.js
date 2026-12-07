@@ -209,3 +209,28 @@ test('dock tabs opt into an overlay only with explicit allowDockTab; dock chrome
   assert.equal(f.api.attach(plain), true);
 });
 
+test('iOS Safari play() never clicks hidden switch label while a text input or textarea is focused', () => {
+  const f = fixture({ supported: false, withDom: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Version/18.5 Mobile/15E148 Safari/604.1' });
+  f.activate();
+
+  const textarea = f.document.createElement('textarea');
+  f.document.activeElement = textarea;
+  assert.equal(f.api.play('success'), false);
+  assert.equal(f.api.play('selection'), false);
+  assert.equal(f.getIosClicks(), 0, 'must not trigger hidden label click while typing in textarea');
+
+  const textInput = f.document.createElement('input');
+  textInput.type = 'text';
+  f.document.activeElement = textInput;
+  f.tick();
+  assert.equal(f.api.play('success'), false);
+  assert.equal(f.getIosClicks(), 0, 'must not trigger hidden label click while typing in text input');
+
+  // Once focus leaves text fields, programmatic play() works normally again.
+  f.document.activeElement = f.document.body;
+  f.tick();
+  assert.equal(f.api.play('success'), true);
+  assert.equal(f.getIosClicks(), 1);
+});
+
+

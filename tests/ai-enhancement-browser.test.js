@@ -138,7 +138,7 @@ test('context window shows the real supplied budget and summary, then sends the 
 });
 test('pausing a context-compaction stage clears its active indicator and keeps the ordinary composer usable',{timeout:60000},async t=>{
  const f=await fixture(t),p=f.page;await send(p,'准备整理上下文');await emit(p,0,{type:'context_status',stage:'compacting'});await p.waitForFunction(()=>document.querySelector('#aiContextCapacity').dataset.status==='compacting');
- await p.locator('#aiChatPauseBtn').click();await p.waitForFunction(()=>aiPolish.streams[0].signal.aborted);await p.waitForFunction(()=>document.querySelector('#aiContextCapacity').dataset.status!=='compacting');
+ await p.evaluate(()=>document.getElementById('aiChatPauseBtn').click());await p.waitForFunction(()=>aiPolish.streams[0].signal.aborted);await p.waitForFunction(()=>document.querySelector('#aiContextCapacity').dataset.status!=='compacting');
  await p.locator('#aiChatMsgInput').fill('暂停后保留的新草稿');assert.equal(await p.locator('#aiChatSendBtn').isEnabled(),true);assert.deepEqual(f.errors,[]);
 });
 test('changing the next context budget during a reply survives late metadata from its original request',{timeout:60000},async t=>{

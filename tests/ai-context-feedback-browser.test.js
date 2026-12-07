@@ -60,7 +60,7 @@ test('low thinking shows its original immediate feedback through slow auth and s
   assert.equal(await p.locator('.ai-msg.assistant .ai-thinking-body').textContent(),'');
   assert.equal(await p.evaluate(()=>aiPolish.streams.length),0);
   assert.equal(await p.evaluate(()=>typeof releaseThinkingAuth),'function');
-  await p.locator('#aiChatPauseBtn').click();
+  await p.evaluate(() => document.getElementById('aiChatPauseBtn').click());
   await p.evaluate(()=>releaseThinkingAuth());await frames(p);
   assert.equal(await p.evaluate(()=>aiPolish.streams.length),0);
   assert.equal(await p.locator('.ai-msg.assistant .ai-thinking.is-thinking').count(),0);

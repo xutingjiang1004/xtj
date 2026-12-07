@@ -37,7 +37,7 @@ test('managed model does not consume the twenty saved slots or enter pending acc
 });
 test('free model stop cancels existing stream and an account switch clears the private model catalog', {timeout:45000},async t=>{
   const f=await fixture(t),p=f.page;await selectFree(p);await p.locator('#aiChatMsgInput').fill('停止这次回复');await p.locator('#aiChatSendBtn').click();await p.waitForFunction(()=>aiPolish.streams.length===1);
-  await p.locator('#aiChatPauseBtn').click();await p.waitForFunction(()=>aiPolish.streams[0].signal.aborted);
+  await p.evaluate(()=>document.getElementById('aiChatPauseBtn').click());await p.waitForFunction(()=>aiPolish.streams[0].signal.aborted);
   await p.evaluate(()=>{__xtjAbortAiRequests();aiPolish.serverModels=[];window.currentUser='bob';window._authStateEpoch++;window.dispatchEvent(new Event('auth-ready'));__xtjOpenAiChat();});
   await p.waitForSelector('#aiChatMsgInput');await picker(p);assert.equal(await p.getByRole('option',{name:new RegExp(managed.label)}).count(),0);assert.deepEqual(f.errors,[]);
 });

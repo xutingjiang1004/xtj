@@ -3155,7 +3155,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var active = hasActiveChatTurns();
     S.sending = active;
     if (active) {
-      if (S.pauseBtnEl) S.pauseBtnEl.style.display = '';
+      // ★ 2026-12-07（用户明确要求）：回复进行中不展示暂停/停止按钮，保留发送按钮供随时继续发消息
+      if (S.pauseBtnEl) S.pauseBtnEl.style.display = 'none';
       recomputeHeaderLiveStatus();
     } else {
       S.paused = false;
@@ -12547,7 +12548,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     S.sending = true;
     S._sendPreflight = false;
     setAiSendBtnDisabled(false);
-    if (S.pauseBtnEl) S.pauseBtnEl.style.display = '';
+    if (S.pauseBtnEl) S.pauseBtnEl.style.display = 'none';
+    if (typeof S._syncComposerAction === 'function') S._syncComposerAction();
     // ★ 修复：遥测不再上传提问内容（原 30 字符随行为记录上行，AI 提问可能含敏感信息）
     try { if (typeof window.queueBehavior === 'function') window.queueBehavior('ai_chat', '向AI发送消息'); } catch(e) {}
     var displayText = text;
@@ -12589,7 +12591,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
     if (!customModelIdentityCurrent(sendIdentity) || S.lifecycleId !== sendLifecycleId) { syncActiveTurnsUiState(); return; }
     S.sending = true;
-    if (S.pauseBtnEl) S.pauseBtnEl.style.display = '';
+    if (S.pauseBtnEl) S.pauseBtnEl.style.display = 'none';
+    if (typeof S._syncComposerAction === 'function') S._syncComposerAction();
     clearReplyTimer();
 
     S.clientRequestId++;
@@ -19928,6 +19931,7 @@ function showChatMessages() {
     function syncComposerAction() {
       var has = !!(String(input.value || '').trim() || (_aiChatFiles && _aiChatFiles.length));
       composerPill.classList.toggle('has-input', has);
+      composerPill.classList.toggle('is-sending', !!S.sending);
     }
     S._syncComposerAction = syncComposerAction;
 

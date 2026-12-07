@@ -124,7 +124,7 @@ test('unconfirmed interrupted turns remain visible after reopening, then authori
   await f.page.locator('#aiChatMsgInput').fill('UNCONFIRMED QUESTION');await f.page.locator('#aiChatSendBtn').click();
   await f.page.waitForFunction(()=>!!window.testStream);await f.page.evaluate(()=>{testEmit({type:'reasoning',text:'UNCONFIRMED THINKING'});testEmit({type:'content',text:'UNCONFIRMED ANSWER'});});
   await f.page.waitForFunction(()=>document.getElementById('aiChatMessagesArea').textContent.includes('UNCONFIRMED ANSWER'));
-  await f.page.locator('#aiChatPauseBtn').click();await f.page.evaluate(()=>{__xtjCloseAiChat();__xtjOpenAiChat();});
+  await f.page.evaluate(()=>document.getElementById('aiChatPauseBtn').click());await f.page.evaluate(()=>{__xtjCloseAiChat();__xtjOpenAiChat();});
   await f.page.waitForFunction(()=>!document.querySelector('#aiChatMessagesArea[aria-busy="true"]'));
   assert.match(await f.page.locator('#aiChatMessagesArea').textContent(),/UNCONFIRMED QUESTION/);
   assert.match(await f.page.locator('#aiChatMessagesArea').textContent(),/UNCONFIRMED ANSWER/);

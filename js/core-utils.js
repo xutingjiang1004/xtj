@@ -514,6 +514,19 @@
         activeUntil = 0;
     }
 
+    function isTextInputFocused() {
+        var ae = typeof document !== 'undefined' ? document.activeElement : null;
+        if (!ae || ae.nodeType !== 1) return false;
+        if (ae.isContentEditable) return true;
+        var tag = String(ae.tagName || '').toUpperCase();
+        if (tag === 'TEXTAREA') return true;
+        if (tag === 'INPUT') {
+            var t = String(ae.type || 'text').toLowerCase();
+            return t !== 'checkbox' && t !== 'radio' && t !== 'button' && t !== 'submit' && t !== 'reset' && t !== 'range' && t !== 'file' && t !== 'color';
+        }
+        return false;
+    }
+
     function play(kind) {
         if (!enabled() || suspended || document.hidden ||
             navigator.userActivation && !navigator.userActivation.hasBeenActive) return false;
@@ -539,6 +552,9 @@
                 lastPulse = now;
                 return false;
             }
+            // ★ 2026-12-07：用户正在输入框打字（键盘展开）时，绝不能触发隐藏 <label>.click()，
+            //   否则 iOS Safari 会把焦点切给隐藏 switch 导致输入法键盘瞬间收起打断打字。
+            if (isTextInputFocused()) return false;
             var nodes = ensureIosSwitchNodes();
             if (!nodes || !nodes.label) return false;
             try {

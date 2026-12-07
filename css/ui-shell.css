@@ -4237,18 +4237,20 @@ html[data-theme="dark"] .desktop-workbench-nav > .desktop-nav-indicator {
   opacity: 0 !important;
 }
 
-/* Dock Outer Capsule -> Clear Transparent Liquid Glass at rest AND during slide/drag!
-   Strictly behind nav buttons (z-index: 0), zero top shine bar, zero opaque white fill. */
+/* Dock Outer Capsule -> Crystal-Clear Transparent Liquid Glass at rest AND during slide/drag!
+   Strictly behind nav buttons (z-index: 0), zero top shine bar, zero cloudy frost. */
 html body #dockBar > .dock-indicator {
   overflow: visible !important;
-  background: rgba(255, 255, 255, .24) !important;
-  border: 1px solid rgba(255, 255, 255, .44) !important;
+  background: rgba(255, 255, 255, .07) !important;
+  border: 1px solid rgba(255, 255, 255, .58) !important;
   outline: none !important;
   box-shadow:
-    0 4px 16px rgba(0, 0, 0, .08),
-    inset 0 1px 0 rgba(255, 255, 255, .56) !important;
-  backdrop-filter: blur(12px) saturate(185%) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(185%) !important;
+    0 6px 18px rgba(0, 0, 0, .09),
+    0 1px 3px rgba(0, 0, 0, .05),
+    inset 0 1.5px 2px rgba(255, 255, 255, .74),
+    inset 0 -1.5px 2px rgba(255, 255, 255, .32) !important;
+  backdrop-filter: blur(1.5px) saturate(170%) brightness(1.04) !important;
+  -webkit-backdrop-filter: blur(1.5px) saturate(170%) brightness(1.04) !important;
   transition:
     transform 300ms cubic-bezier(.22, 1.12, .36, 1),
     width 300ms cubic-bezier(.22, 1.12, .36, 1),
@@ -4256,11 +4258,12 @@ html body #dockBar > .dock-indicator {
     opacity 120ms ease;
 }
 html[data-theme="dark"] body #dockBar > .dock-indicator {
-  background: rgba(255, 255, 255, .12) !important;
-  border: 1px solid rgba(255, 255, 255, .22) !important;
+  background: rgba(255, 255, 255, .05) !important;
+  border: 1px solid rgba(255, 255, 255, .28) !important;
   box-shadow:
     0 6px 20px rgba(0, 0, 0, .30),
-    inset 0 1px 0 rgba(255, 255, 255, .22) !important;
+    inset 0 1.5px 2px rgba(255, 255, 255, .34),
+    inset 0 -1.5px 2px rgba(255, 255, 255, .14) !important;
 }
 html body #dockBar > .dock-indicator .dock-liquid-lens,
 html body #dockBar > .dock-indicator .dock-liquid-shine {
