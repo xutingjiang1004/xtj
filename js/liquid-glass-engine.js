@@ -5463,9 +5463,7 @@ function getGlassRuntime() {
       var panelId = aiOpen ? 'panelAiChat' : (panel ? (panel.id || panel.className || '') : '');
       var activeTab = root.querySelector(selectedSelector);
       var tabKey = activeTab ? String(Math.round(activeTab.offsetLeft || 0)) : '';
-      var sy = Math.round((window.scrollY || (document.scrollingElement && document.scrollingElement.scrollTop) || 0) / 8);
-      var py = panel ? Math.round((panel.scrollTop || 0) / 8) : 0;
-      return panelId + ':' + tabKey + ':' + sy + ':' + py;
+      return panelId + ':' + tabKey;
     }
     function invalidateDockSnapshot() {
       paintStamp = '';
@@ -5516,7 +5514,7 @@ function getGlassRuntime() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
     function start() {
-      if (active || !target || isCollapsed() || MOTION_OFF_CHECK()) return;
+      if (active || !target || MOTION_OFF_CHECK()) return;
       place(target);
       gestureGen++;
       paintStamp = '';
@@ -5564,6 +5562,17 @@ function getGlassRuntime() {
       return box;
     }
 
+    function readFoldGoal() {
+      if (!isCollapsed() || !highlightEl) return null;
+      var tf = highlightEl.style.transform || '';
+      var m = /translate3d\(\s*([-\d.]+)px\s*,\s*([-\d.]+)px/.exec(tf);
+      if (!m) return null;
+      var w = parseFloat(highlightEl.style.width) || 0;
+      var h = parseFloat(highlightEl.style.height) || 0;
+      if (w < 2 || h < 2) return null;
+      return { x: parseFloat(m[1]) + w / 2, y: parseFloat(m[2]) + h / 2, w: w, h: h };
+    }
+
     function readDragGoal() {
       if (!highlightEl || !root.classList.contains('is-dragging')) return null;
       var tf = highlightEl.style.transform || '';
@@ -5580,7 +5589,7 @@ function getGlassRuntime() {
       dirty: false,
       visible: true,
       step: function(dt, still) {
-        if (!active || !target || isCollapsed()) {
+        if (!active || !target) {
           if (active) stop();
           return false;
         }
@@ -5590,7 +5599,9 @@ function getGlassRuntime() {
         }
         var dragGoal = readDragGoal();
         dragging = !!dragGoal;
-        var goal = dragGoal || target;
+        var foldGoal = dragging ? null : readFoldGoal();
+        if (foldGoal) target = foldGoal;
+        var goal = dragGoal || foldGoal || target;
         var spring = dragging ? SPRINGS.drag : SPRINGS.slide;
         var a = stepSpring(mx, goal.x, spring, dt);
         var b = stepSpring(my, goal.y, spring, dt);
@@ -5616,7 +5627,7 @@ function getGlassRuntime() {
         return moving;
       },
       lens: function() {
-        if (!active || !target || isCollapsed()) return null;
+        if (!active || !target) return null;
         var p = clamp(press.x, -0.12, 1.15);
         var pc = clamp(press.x);
         // The resting Dock capsule keeps the same optics as the pressed/travelling one:
@@ -5721,7 +5732,16 @@ function getGlassRuntime() {
     if (restRefresher) dockRestRefreshers.add(restRefresher);
 
     function sync(slide) {
-      if (isCollapsed()) { if (active) stop(); return; }
+      var fold = readFoldGoal();
+      if (fold) {
+        // 折叠/展开中：胶囊就是折叠后的那颗，位置以 rail 写在指示器上的为准。
+        measure();
+        target = fold;
+        if (!active) start();
+        view.dirty = true;
+        engine.wake();
+        return;
+      }
       var next = measure();
       if (!next) {
         // The Dock is hidden (keyboard open, an immersive panel): release the lens until it returns.
@@ -5806,7 +5826,6 @@ function getGlassRuntime() {
     window.addEventListener('blur', onRelease, { signal: sig, passive: true });
 
     var mo = new MutationObserver(function() {
-      if (isCollapsed()) { if (active) stop(); return; }
       if (root.classList.contains('is-dragging')) {
         if (!target) target = measure();
         start();
@@ -5816,6 +5835,14 @@ function getGlassRuntime() {
       sync(true);
     });
     mo.observe(root, { attributes: true, subtree: true, attributeFilter: ['class', 'aria-selected', 'aria-checked'] });
+    // rail 把折叠胶囊写进指示器是在它自己的帧上做的：写完落地就跟上。
+    var foldMo = null;
+    if (isDock && highlightEl && typeof MutationObserver === 'function') {
+      foldMo = new MutationObserver(function() {
+        if (isCollapsed()) sync(true);
+      });
+      foldMo.observe(highlightEl, { attributes: true, attributeFilter: ['style'] });
+    }
 
     var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(function() { sync(false); }) : null;
     if (ro) ro.observe(root);
@@ -5827,7 +5854,7 @@ function getGlassRuntime() {
       // photos, lazy images) must refresh its snapshot; repainting it on every mutation or
       // scroll frame would walk the DOM needlessly, so refreshes are coalesced.
       function scheduleRestRefresh(delay) {
-        if (restRefreshTimer) return;
+        if (restRefreshTimer) clearTimeout(restRefreshTimer);
         restRefreshTimer = setTimeout(function() {
           restRefreshTimer = 0;
           if (active && !pressed && !dragging) invalidateDockSnapshot();
@@ -5874,6 +5901,7 @@ function getGlassRuntime() {
         if (restRefreshTimer) { clearTimeout(restRefreshTimer); restRefreshTimer = 0; }
         ac.abort();
         mo.disconnect();
+        if (foldMo) foldMo.disconnect();
         if (dockPanelMo) dockPanelMo.disconnect();
         if (dockContentMo) dockContentMo.disconnect();
         if (restRefresher) dockRestRefreshers.delete(restRefresher);
