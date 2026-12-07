@@ -5674,14 +5674,12 @@ function getGlassRuntime() {
               if (isDock) {
                 var dl = box.left - padX, dt = box.top - padTop;
                 var dw = root.offsetWidth + 2 * padX, dh = root.offsetHeight + padTop + padBottom;
-                var t0 = performance.now();
                 drawDom(back, document.body, {
                   origin: { left: dl, top: dt },
                   region: { left: dl, top: dt, right: dl + dw, bottom: dt + dh },
                   skip: function(el) { return shouldSkipForSnapshot(el, root); },
                   onStale: function() { paintStamp = ''; view.dirty = true; engine.wake(); }
                 });
-                lastRepaintCost = performance.now() - t0;
               } else {
                 back.translate(padX, padTop);
                 var rootSt = getComputedStyle(root);
@@ -5855,17 +5853,8 @@ function getGlassRuntime() {
       // The resting lens shows the page behind the Dock. Scrolling and late content (feed,
       // photos, lazy images) must refresh its snapshot; repainting it on every mutation or
       // scroll frame would walk the DOM needlessly, so refreshes are coalesced.
-      // The snapshot is a walk of the page, so its cost is the device's, not ours: a repaint that
-      // takes a good part of a frame costs the scroll its frame. The pause between refreshes while
-      // scrolling therefore follows what the last repaint cost: quick devices keep the 140 ms
-      // cadence, slower ones refresh less often, and the lens still follows the scroll throughout.
-      var lastRepaintCost = 0;
-      function restRefreshDelay() {
-        var d = Math.round(lastRepaintCost * 25);
-        return d < 140 ? 140 : d > 360 ? 360 : d;
-      }
       function scheduleRestRefresh(delay) {
-        if (restRefreshTimer) return;
+        if (restRefreshTimer) clearTimeout(restRefreshTimer);
         restRefreshTimer = setTimeout(function() {
           restRefreshTimer = 0;
           if (active && !pressed && !dragging) invalidateDockSnapshot();
@@ -5897,7 +5886,7 @@ function getGlassRuntime() {
       var onDockScroll = function() {
         if (!active) return;
         if (pressed || dragging) { invalidateDockSnapshot(); return; }
-        scheduleRestRefresh(restRefreshDelay());
+        scheduleRestRefresh(140);
       };
       document.addEventListener('scroll', onDockScroll, { capture: true, passive: true, signal: sig });
       window.addEventListener('scroll', onDockScroll, { signal: sig, passive: true });
