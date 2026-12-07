@@ -5454,6 +5454,35 @@ function getGlassRuntime() {
     var paintStamp = '';
     var gestureGen = 0;
     var dockRefreshRaf = 0;
+    // 滚动窗口快照：滚动时不再重走 DOM。每次重绘只是从上一次拍好的"高快照"里取一个窗口
+    // （一次 drawImage），只有滚出快照覆盖范围、或内容变了，才重新走一遍 DOM 拍新的快照。
+    var tallSnap = { canvas: null, ctx: null, cssW: 0, cssH: 0, left: 0, top: 0, dpr: 1, scrollEl: null, scrollAt: 0, key: '', win: null, ok: false, stale: true, captures: 0, copies: 0, captureMs: 0 };
+    var lastScrollEl = null;
+    var scrollSpeed = 0;
+    var lastScrollAt = 0;
+    var lastScrollPos = 0;
+    if (isDock) window.__XTJ_GLASS_TALL = tallSnap;
+    var scrollTopOf = function(el) {
+      if (!el || el === window) return window.scrollY || window.pageYOffset || 0;
+      return el.scrollTop || 0;
+    };
+    var scrollerOf = function(e) {
+      var t = e && e.target;
+      if (!t || t === document || t === document.documentElement || t === document.body) return window;
+      return t;
+    };
+    // 快照上下留多少余量：按最近的滚动速度给，快甩多留，慢滚少留。
+    var tallMargin = function() {
+      var m = Number(window.__XTJ_GLASS_MARGIN);
+      if (m >= 0) return m;
+      return scrollSpeed > 2400 ? 900 : scrollSpeed > 1200 ? 640 : scrollSpeed > 500 ? 460 : 320;
+    };
+    var tallCovers = function(dl, dt, dw, dh, delta) {
+      if (!tallSnap.ok || tallSnap.stale || !tallSnap.canvas || !tallSnap.cssH) return false;
+      if (dl < tallSnap.left - 0.5 || dl + dw > tallSnap.left + tallSnap.cssW + 0.5) return false;
+      var srcY = (dt - tallSnap.top) + delta;
+      return srcY >= -0.5 && srcY + dh <= tallSnap.cssH + 0.5;
+    };
 
     function activeDockSceneKey() {
       if (!isDock) return '';
@@ -5675,13 +5704,56 @@ function getGlassRuntime() {
                 var dl = box.left - padX, dt = box.top - padTop;
                 var dw = root.offsetWidth + 2 * padX, dh = root.offsetHeight + padTop + padBottom;
                 var t0 = performance.now();
-                drawDom(back, document.body, {
-                  origin: { left: dl, top: dt },
-                  region: { left: dl, top: dt, right: dl + dw, bottom: dt + dh },
-                  skip: function(el) { return shouldSkipForSnapshot(el, root); },
-                  onStale: function() { paintStamp = ''; view.dirty = true; engine.wake(); }
-                });
-                lastRepaintCost = performance.now() - t0;
+                var dprNow = Math.min(window.devicePixelRatio || 1, 2);
+                var scroller = lastScrollEl || tallSnap.scrollEl || window;
+                var delta = tallSnap.scrollEl ? scrollTopOf(scroller) - tallSnap.scrollAt : 0;
+                if (tallSnap.key !== stamp || !tallCovers(dl, dt, dw, dh, delta)) {
+                  // 拍一张高快照：Dock 区域上下各留余量，之后滚动只需移动窗口。
+                  var margin = tallMargin();
+                  var tl = dl, tt = dt - margin, tw = dw, th = dh + 2 * margin;
+                  if (!tallSnap.canvas) {
+                    tallSnap.canvas = document.createElement('canvas');
+                    tallSnap.ctx = tallSnap.canvas.getContext('2d');
+                  }
+                  var pw = Math.max(2, Math.round(tw * dprNow)), ph = Math.max(2, Math.round(th * dprNow));
+                  if (tallSnap.canvas.width !== pw || tallSnap.canvas.height !== ph) { tallSnap.canvas.width = pw; tallSnap.canvas.height = ph; }
+                  tallSnap.ctx.setTransform(1, 0, 0, 1, 0, 0);
+                  tallSnap.ctx.clearRect(0, 0, pw, ph);
+                  tallSnap.ctx.setTransform(dprNow, 0, 0, dprNow, 0, 0);
+                  var found = { pinned: [], loose: false, touched: false };
+                  drawDom(tallSnap.ctx, document.body, {
+                    origin: { left: tl, top: tt },
+                    region: { left: tl, top: tt, right: tl + tw, bottom: tt + th },
+                    skip: function(el) { return shouldSkipForSnapshot(el, root); },
+                    onStale: function() { paintStamp = ''; tallSnap.stale = true; view.dirty = true; engine.wake(); },
+                    found: found
+                  });
+                  tallSnap.left = tl; tallSnap.top = tt; tallSnap.cssW = tw; tallSnap.cssH = th; tallSnap.dpr = dprNow;
+                  tallSnap.scrollEl = scroller;
+                  tallSnap.scrollAt = scrollTopOf(scroller);
+                  tallSnap.key = stamp;
+                  // 区域内真的被画进去的固定/吸顶元素，会让"窗口平移"画错：这类页面退回逐次重拍。
+                  var pinnedIn = false;
+                  for (var pi = 0; pi < found.pinned.length; pi++) {
+                    var pr = found.pinned[pi].getBoundingClientRect();
+                    if (pr.width > 0 && pr.height > 0 && pr.right > tl && pr.left < tl + tw && pr.bottom > tt && pr.top < tt + th) { pinnedIn = true; break; }
+                  }
+                  tallSnap.ok = !pinnedIn;
+                  tallSnap.stale = false;
+                  tallSnap.captures++;
+                  lastRepaintCost = performance.now() - t0;
+                  tallSnap.captureMs = lastRepaintCost;
+                  delta = 0;
+                } else {
+                  tallSnap.copies++;
+                }
+                tallSnap.win = { dl: dl, dt: dt, dw: dw, dh: dh };
+                var srcY = (dt - tallSnap.top) + delta;
+                back.save();
+                back.setTransform(1, 0, 0, 1, 0, 0);
+                back.globalAlpha = 1;
+                back.drawImage(tallSnap.canvas, (dl - tallSnap.left) * tallSnap.dpr, srcY * tallSnap.dpr, dw * tallSnap.dpr, dh * tallSnap.dpr, 0, 0, back.canvas.width, back.canvas.height);
+                back.restore();
               } else {
                 back.translate(padX, padTop);
                 var rootSt = getComputedStyle(root);
@@ -5727,6 +5799,7 @@ function getGlassRuntime() {
     // the resting snapshot must not keep showing glass over a dismissed overlay.
     var restRefresher = holdRestLens ? function() {
       if (!active) return;
+      tallSnap.stale = true;
       paintStamp = '';
       view.dirty = true;
       engine.wake();
@@ -5879,6 +5952,7 @@ function getGlassRuntime() {
         if (!panel) return;
         dockContentMo = new MutationObserver(function() {
           if (!active) return;
+          tallSnap.stale = true;
           if (pressed || dragging) { invalidateDockSnapshot(); return; }
           scheduleRestRefresh(260);
         });
@@ -5890,13 +5964,30 @@ function getGlassRuntime() {
           attributeFilter: ['class', 'src', 'srcset', 'poster', 'hidden']
         });
       }
-      dockPanelMo = new MutationObserver(function() { invalidateDockSnapshot(); watchDockContent(); });
+      dockPanelMo = new MutationObserver(function() { tallSnap.stale = true; invalidateDockSnapshot(); watchDockContent(); });
       document.querySelectorAll('.dock-panel, #panelAiChat').forEach(function(p) {
         dockPanelMo.observe(p, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
       });
-      var onDockScroll = function() {
+      var onDockScroll = function(e) {
         if (!active) return;
+        var el = scrollerOf(e);
+        lastScrollEl = el;
+        var pos = scrollTopOf(el);
+        var now = performance.now();
+        if (lastScrollAt && el === tallSnap.scrollEl) {
+          var span = now - lastScrollAt;
+          if (span > 0) scrollSpeed = Math.abs(pos - lastScrollPos) / span * 1000;
+        }
+        lastScrollAt = now;
+        lastScrollPos = pos;
+        if (tallSnap.scrollEl && el !== tallSnap.scrollEl) tallSnap.stale = true;
         if (pressed || dragging) { invalidateDockSnapshot(); return; }
+        // 快照还盖得住这次滚动：立刻重绘（只是一次 drawImage，不走 DOM），折射跟手且不掉帧。
+        var win = tallSnap.win;
+        if (win && tallSnap.scrollEl === el && tallCovers(win.dl, win.dt, win.dw, win.dh, pos - tallSnap.scrollAt)) {
+          invalidateDockSnapshot();
+          return;
+        }
         scheduleRestRefresh(restRefreshDelay());
       };
       document.addEventListener('scroll', onDockScroll, { capture: true, passive: true, signal: sig });
