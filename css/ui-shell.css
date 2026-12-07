@@ -4162,6 +4162,9 @@ html body #postFilterPanel #postVisibilitySeg.pfp-seg {
   position: relative !important;
   isolation: isolate;
   overflow: visible !important;
+  touch-action: none !important;
+  -webkit-user-select: none;
+  user-select: none;
   border-radius: 999px !important;
   padding: 4px !important;
   background: rgba(0, 0, 0, .05) !important;
@@ -4193,7 +4196,13 @@ html body #postFilterPanel #postVisibilitySeg[data-glass-webgl="1"][data-glass-m
 html body #postFilterPanel #postVisibilitySeg button {
   position: relative !important;
   z-index: 2 !important;
+  touch-action: none !important;
+  -webkit-user-select: none;
+  user-select: none;
   border-radius: 999px !important;
+}
+html body #postFilterPanel #postVisibilitySeg button * {
+  touch-action: none !important;
 }
 html body #postFilterPanel #postVisibilitySeg button.on,
 html[data-theme="dark"] body #postFilterPanel #postVisibilitySeg button.on {
@@ -4205,7 +4214,12 @@ html[data-theme="dark"] body #postFilterPanel #postVisibilitySeg button.on {
 .desktop-workbench-nav {
   overflow: visible !important;
 }
+.desktop-workbench-nav > .desktop-nav-item {
+  position: relative;
+  z-index: 2;
+}
 .desktop-workbench-nav > .desktop-nav-indicator {
+  z-index: 1;
   border: 0 !important;
   background: rgba(255, 255, 255, .94) !important;
   box-shadow: 0 1px 4px rgba(0, 0, 0, .07) !important;
@@ -4223,15 +4237,18 @@ html[data-theme="dark"] .desktop-workbench-nav > .desktop-nav-indicator {
   opacity: 0 !important;
 }
 
-/* Dock Outer Capsule -> Real WebGL2 GlassLens (clean borderless rest pill, ZERO outer glow/shine!) */
+/* Dock Outer Capsule -> Clear Transparent Liquid Glass at rest AND during slide/drag!
+   Strictly behind nav buttons (z-index: 0), zero top shine bar, zero opaque white fill. */
 html body #dockBar > .dock-indicator {
   overflow: visible !important;
-  background: rgba(255, 255, 255, .94) !important;
-  border: 0 !important;
+  background: rgba(255, 255, 255, .24) !important;
+  border: 1px solid rgba(255, 255, 255, .44) !important;
   outline: none !important;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, .07) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, .08),
+    inset 0 1px 0 rgba(255, 255, 255, .56) !important;
+  backdrop-filter: blur(12px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(185%) !important;
   transition:
     transform 300ms cubic-bezier(.22, 1.12, .36, 1),
     width 300ms cubic-bezier(.22, 1.12, .36, 1),
@@ -4239,9 +4256,11 @@ html body #dockBar > .dock-indicator {
     opacity 120ms ease;
 }
 html[data-theme="dark"] body #dockBar > .dock-indicator {
-  background: rgba(74, 82, 86, .76) !important;
-  border: 0 !important;
-  box-shadow: 0 1px 5px rgba(0, 0, 0, .30) !important;
+  background: rgba(255, 255, 255, .12) !important;
+  border: 1px solid rgba(255, 255, 255, .22) !important;
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, .30),
+    inset 0 1px 0 rgba(255, 255, 255, .22) !important;
 }
 html body #dockBar > .dock-indicator .dock-liquid-lens,
 html body #dockBar > .dock-indicator .dock-liquid-shine {

@@ -5429,7 +5429,10 @@ function getGlassRuntime() {
     var canvas = document.createElement('canvas');
     canvas.className = 'xtj-lg-lens-canvas';
     canvas.setAttribute('aria-hidden', 'true');
-    canvas.style.cssText = 'position:absolute;pointer-events:none;z-index:12;';
+    // Strictly BEHIND tab buttons & icons (z-index: 0 for Dock behind nav buttons z-index:1;
+    // z-index: 1 for inner rails behind buttons z-index:2) so icons, labels & button animations
+    // are NEVER covered by the lens canvas!
+    canvas.style.cssText = 'position:absolute;pointer-events:none;opacity:0;z-index:' + (isDock ? '0' : '1') + ';';
     root.insertBefore(canvas, root.firstChild);
     var ctx = canvas.getContext('2d');
     if (!ctx) { canvas.remove(); return null; }
@@ -5482,6 +5485,7 @@ function getGlassRuntime() {
       if (target) place(target);
       root.removeAttribute('data-glass-moving');
       root.removeAttribute('data-glass-traveling');
+      canvas.style.opacity = '0';
       view.dirty = true;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
@@ -5490,6 +5494,7 @@ function getGlassRuntime() {
       place(target);
       gestureGen++;
       paintStamp = '';
+      canvas.style.opacity = '1';
       active = true;
     }
 
@@ -5583,7 +5588,9 @@ function getGlassRuntime() {
         if (!active || !target || isCollapsed()) return null;
         var p = clamp(press.x, -0.12, 1.15);
         var pc = clamp(press.x);
-        var frost = 1 - pc;
+        // Dock capsule stays transparent clear glass even while settling (never opaque white!);
+        // inner tabs transition smoothly from frosted pill to clear optical lens during travel.
+        var frost = isDock ? lerp(0.16, 0.0, pc) : (1 - pc);
         var padX = 18;
         var tall = Math.max(target.h, mh.x);
         var padTop = Math.round(tall * 0.34 + 8);
@@ -5593,7 +5600,7 @@ function getGlassRuntime() {
         var swell = 1 + LENS_TRAVEL_H * p;
         var hx = (mw.x / 2) * (1 + LENS_TRAVEL_W * p);
         var hy = (mh.x / 2) * swell;
-        var bevel = lerp(LENS_OPTION_UNITS * 0.42, 62 * LENS_OPTICS, pc);
+        var bevel = lerp(LENS_OPTION_UNITS * 0.42, 62 * LENS_OPTICS, isDock ? 1 : pc);
         return {
           left: -padX,
           top: -padTop,
@@ -5607,16 +5614,16 @@ function getGlassRuntime() {
           radius: 999,
           bodyX: 0,
           bevel: bevel,
-          shadow: 0.12 * lerp(0.45, 1, pc),
-          shadowSoftness: 34 * LENS_OPTICS * lerp(0.6, 1, pc),
-          shadowOffset: 22 * LENS_OPTICS * lerp(0.5, 1, pc),
-          strength: pc,
+          shadow: 0.12 * lerp(0.45, 1, isDock ? 0.85 : pc),
+          shadowSoftness: 34 * LENS_OPTICS * lerp(0.6, 1, isDock ? 0.85 : pc),
+          shadowOffset: 22 * LENS_OPTICS * lerp(0.5, 1, isDock ? 0.85 : pc),
+          strength: isDock ? lerp(0.7, 1, pc) : pc,
           color: color,
           surface: surface,
-          edgeClear: 0,
+          edgeClear: isDock ? 0.65 : 0,
           refraction: {
-            paint: function(back, front) {
-              var stamp = gestureGen + '|' + selectedColor + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + (isDarkTheme() ? 'd' : 'l');
+            paint: function(back) {
+              var stamp = gestureGen + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + (isDarkTheme() ? 'd' : 'l');
               if (paintStamp === stamp) return false;
               paintStamp = stamp;
               if (isDock) {
@@ -5628,20 +5635,24 @@ function getGlassRuntime() {
                   skip: function(el) { return shouldSkipForSnapshot(el, root); },
                   onStale: function() { paintStamp = ''; view.dirty = true; engine.wake(); }
                 });
+              } else {
+                back.translate(padX, padTop);
+                var rootSt = getComputedStyle(root);
+                if (isVisibleColorCss(rootSt.backgroundColor)) {
+                  var rr = Math.min(parseFloat(rootSt.borderTopLeftRadius) || 0, root.offsetWidth / 2, root.offsetHeight / 2);
+                  back.beginPath();
+                  if (back.roundRect) back.roundRect(0, 0, root.offsetWidth, root.offsetHeight, rr);
+                  else back.rect(0, 0, root.offsetWidth, root.offsetHeight);
+                  back.fillStyle = rootSt.backgroundColor;
+                  back.fill();
+                }
               }
-              back.translate(padX, padTop);
-              front.translate(padX, padTop);
-              paintLensOptions(back, front, root, selectedColor, through, function() {
-                paintStamp = '';
-                view.dirty = true;
-                engine.wake();
-              }, { highlightEl: highlightEl });
             },
-            refract: lerp(6, 37, pc) * LENS_OPTICS * lerp(0.06, 1, pc),
-            magnify: 0.12 * pc,
-            dispersion: 0.12 * pc,
-            blurCenter: lerp(0.35, 4, frost),
-            blurEdge: lerp(2.2, 4, frost),
+            refract: lerp(12, 37, isDock ? Math.max(0.5, pc) : pc) * LENS_OPTICS * lerp(0.25, 1, isDock ? Math.max(0.6, pc) : pc),
+            magnify: 0.12 * (isDock ? Math.max(0.4, pc) : pc),
+            dispersion: 0.12 * (isDock ? Math.max(0.5, pc) : pc),
+            blurCenter: lerp(0.35, 2.5, frost),
+            blurEdge: lerp(2.2, 3.2, frost),
             frost: frost
           },
           cursorLight: isDock,
@@ -5942,19 +5953,19 @@ function getGlassRuntime() {
       light: 0
     },
     popup: {
-      tintLight: 0.64,
-      tintDark: 0.74,
+      tintLight: 0.52,
+      tintDark: 0.64,
       colorLight: [1, 1, 1],
-      colorDark: [18 / 255, 22 / 255, 21 / 255],
-      blur: 10.25,
-      frostMix: 0.89,
+      colorDark: [20 / 255, 24 / 255, 23 / 255],
+      blur: 6.5,
+      frostMix: 0.85,
       frostEdge: 1.15,
-      saturation: 1.5,
+      saturation: 1.65,
       bendMode: 'radial',
-      bendDepth: 0.7,
-      bendCurve: 12,
-      borderLight: { color: [0, 0, 0], alpha: 0.08, width: 0.3 },
-      borderDark: { color: [1, 1, 1], alpha: 0.42, width: 0.5 },
+      bendDepth: 0.85,
+      bendCurve: 9,
+      borderLight: { color: [0, 0, 0], alpha: 0.06, width: 0.4 },
+      borderDark: { color: [1, 1, 1], alpha: 0.36, width: 0.5 },
       outlineDark: null,
       light: 0
     },
@@ -6013,8 +6024,11 @@ function getGlassRuntime() {
         if (w < 8 || h < 8) return null;
         var box = host.getBoundingClientRect();
         if (box.width < 8 || box.height < 8) return null;
-        // Wait while CSS transform scale morph is still shrinking/growing sharply
-        if (Math.abs(box.width - w) > 12 || Math.abs(box.height - h) > 12) return null;
+        // Wait while CSS transform scale morph is still shrinking/growing sharply, then retry
+        if (Math.abs(box.width - w) > 12 || Math.abs(box.height - h) > 12) {
+          markDirty(120);
+          return null;
+        }
         var dark = isDarkTheme();
         var radius = Math.min(parseFloat(st.borderTopLeftRadius) || 24, w / 2, h / 2);
         var unit = Math.max(h / DESIGN_HEIGHT, 0.25);
@@ -6316,12 +6330,6 @@ function getGlassRuntime() {
     var filterPanel = document.getElementById('postFilterPanel');
     if (filterPanel && isElementShown(filterPanel)) attachSurface(filterPanel, 'card');
 
-    var ppInfoContent = document.querySelector('#ppInfoModal .pp-info-modal-content');
-    if (ppInfoContent && isElementShown(ppInfoContent)) attachSurface(ppInfoContent, 'card');
-
-    var ppComments = document.getElementById('ppCommentsPanel');
-    if (ppComments && isElementShown(ppComments)) attachSurface(ppComments, 'card');
-
     // G. Glass Popups (Select, Dropdowns, Dialogs)
     var selectPop = document.getElementById('aiSelectPopup');
     if (selectPop && isElementShown(selectPop)) attachSurface(selectPop, 'popup');
@@ -6330,12 +6338,9 @@ function getGlassRuntime() {
       if (isElementShown(el)) attachSurface(el, 'popup');
     });
 
-    // H. Glass Pills (Cat AI Input Bar, Photo Preview Toolbar)
+    // H. Glass Pills (Cat AI Input Bar)
     var aiInputBar = document.getElementById('aiChatInputBar');
     if (aiInputBar && isElementShown(aiInputBar)) attachSurface(aiInputBar, 'pill');
-
-    var ppToolbar = document.querySelector('#photoPreviewOverlay .pp-preview-toolbar');
-    if (ppToolbar && isElementShown(ppToolbar)) attachSurface(ppToolbar, 'pill');
   }
 
   function scheduleScan() {

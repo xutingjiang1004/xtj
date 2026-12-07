@@ -18517,6 +18517,10 @@ function showChatMessages() {
     //   旧实现直接 removeChild，弹层是"啪"地消失——和面板的柔和开合完全不搭。
     //   instant=true 用于"立刻换一个弹层"的场景（避免两个层叠在一起）。
     function closeSelectPopup(instant, restoreFocus) {
+      if (_thinkCloseTimer) {
+        clearTimeout(_thinkCloseTimer);
+        _thinkCloseTimer = 0;
+      }
       if (_selectPopCloseTimer) {
         clearTimeout(_selectPopCloseTimer);
         _selectPopCloseTimer = null;
@@ -18676,9 +18680,11 @@ function showChatMessages() {
         items[next].focus({ preventScroll: true }); items[next].scrollIntoView({ block: 'nearest' });
       });
     }
+    var _thinkCloseTimer = 0;
     function applySelectChoice(kind, value) {
-      closeSelectPopup(false, value !== '__add_custom__');
+      if (_thinkCloseTimer) { clearTimeout(_thinkCloseTimer); _thinkCloseTimer = 0; }
       if (kind === 'model') {
+        closeSelectPopup(false, value !== '__add_custom__');
         if (value === '__add_custom__') { showCustomModelModal(); return; }
         if (value && value !== S.selectedModel) {
           S.selectedModel = value;
@@ -18703,6 +18709,31 @@ function showChatMessages() {
           notify('思考程度：' + (thinkLabels[value] || value));
         }
         updateThinkUI(true);
+        if (_selectPopEl && _selectPopEl.classList.contains('ai-thinking-picker')) {
+          var popNow = _selectPopEl;
+          popNow.querySelectorAll('.ai-thinking-rail [role="option"]').forEach(function(btn) {
+            var on = btn.dataset.value === String(S.thinkingMode);
+            btn.classList.toggle('on', on);
+            btn.setAttribute('aria-selected', on ? 'true' : 'false');
+            btn.tabIndex = on ? 0 : -1;
+          });
+          var noteEl = popNow.querySelector('.ai-thinking-choice-note');
+          var matchedOpt = popNow.querySelector('.ai-thinking-rail [data-value="' + String(S.thinkingMode) + '"] .ai-select-option-description');
+          if (noteEl && matchedOpt) noteEl.textContent = matchedOpt.textContent || '';
+          if (popNow.__thinkingRail && popNow.__thinkingRail.sync) popNow.__thinkingRail.sync();
+          // Let the user watch the Liquid Glass Tabs lens glide & land before closing;
+          // another tap/drag cancels the close timer so they can keep sliding freely.
+          var cancelThinkClose = function() {
+            if (_thinkCloseTimer) { clearTimeout(_thinkCloseTimer); _thinkCloseTimer = 0; }
+          };
+          popNow.addEventListener('pointerdown', cancelThinkClose, { once: true, passive: true });
+          _thinkCloseTimer = setTimeout(function() {
+            _thinkCloseTimer = 0;
+            if (_selectPopEl === popNow) closeSelectPopup(false, true);
+          }, 420);
+        } else {
+          closeSelectPopup(false, true);
+        }
       }
     }
     document.addEventListener('pointerdown', function(ev) {
