@@ -3861,7 +3861,7 @@ function localeOf(lang        ) {
 }
 
 function drawDom(ctx                          , root         , options                    ) {
-  const { origin, region, pinnedIn, skip, onStale, cacheKey = document.documentElement.className, found } = options
+  const { origin, region, pinnedIn, skip, onStale, cacheKey = document.documentElement.className, found, noClip } = options
   const originX = origin.left
   const originY = origin.top
   const deferred                                          = []
@@ -4009,7 +4009,7 @@ function drawDom(ctx                          , root         , options          
       if (element.readyState >= 2 && element.videoWidth && isClean(element, element.currentSrc)) drawFitted(ctx, element, element.videoWidth, element.videoHeight, box, radius, style)
       return
     }
-    const clips = element !== root && style.overflow !== 'visible' && element !== document.body && element !== document.documentElement
+    const clips = element !== root && style.overflow !== 'visible' && element !== document.body && element !== document.documentElement && element !== noClip
     if (clips) {
       ctx.save()
       ctx.beginPath()
@@ -4793,7 +4793,7 @@ async function createRuntime() {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mipmapped ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
     } else gl.bindTexture(gl.TEXTURE_2D, tex)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, layer)
     if (mipmapped) gl.generateMipmap(gl.TEXTURE_2D)
@@ -5087,7 +5087,7 @@ async function createRuntime() {
     }
     const lens = spec.draw(bg, fg, tokens, theme)
     if (alive) {
-      v.bgTex = upload(v.bgTex, 0, v.bgCanvas, true)
+      v.bgTex = upload(v.bgTex, 0, v.bgCanvas, !v.bgFromCopy || !v.bgTex)
       v.fgTex = upload(v.fgTex, 1, v.fgCanvas, false)
     }
 
@@ -5705,7 +5705,7 @@ function getGlassRuntime() {
                 var dw = root.offsetWidth + 2 * padX, dh = root.offsetHeight + padTop + padBottom;
                 var t0 = performance.now();
                 var dprNow = Math.min(window.devicePixelRatio || 1, 2);
-                var scroller = lastScrollEl || tallSnap.scrollEl || window;
+                var scroller = lastScrollEl || tallSnap.scrollEl || document.querySelector('.dock-panel.active') || window;
                 var delta = tallSnap.scrollEl ? scrollTopOf(scroller) - tallSnap.scrollAt : 0;
                 if (tallSnap.key !== stamp || !tallCovers(dl, dt, dw, dh, delta)) {
                   // 拍一张高快照：Dock 区域上下各留余量，之后滚动只需移动窗口。
@@ -5726,16 +5726,21 @@ function getGlassRuntime() {
                     region: { left: tl, top: tt, right: tl + tw, bottom: tt + th },
                     skip: function(el) { return shouldSkipForSnapshot(el, root); },
                     onStale: function() { paintStamp = ''; tallSnap.stale = true; view.dirty = true; engine.wake(); },
-                    found: found
+                    found: found,
+                    noClip: (scroller && scroller.nodeType === 1) ? scroller : null
                   });
                   tallSnap.left = tl; tallSnap.top = tt; tallSnap.cssW = tw; tallSnap.cssH = th; tallSnap.dpr = dprNow;
                   tallSnap.scrollEl = scroller;
                   tallSnap.scrollAt = scrollTopOf(scroller);
                   tallSnap.key = stamp;
                   // 区域内真的被画进去的固定/吸顶元素，会让"窗口平移"画错：这类页面退回逐次重拍。
+                  // 例外：包着当前滚动容器的固定壳（iOS 下 .app-container 是整屏 fixed，里面内容跟着滚动走，不会画错），以及 toast / 通知这类非内容浮层，都不算。
                   var pinnedIn = false;
                   for (var pi = 0; pi < found.pinned.length; pi++) {
-                    var pr = found.pinned[pi].getBoundingClientRect();
+                    var pel = found.pinned[pi];
+                    if (scroller && scroller !== window && scroller.nodeType === 1 && pel.contains(scroller)) continue;
+                    if (pel.id === 'toastContainer' || pel.id === 'notificationContainer' || (pel.classList && (pel.classList.contains('toast-container') || pel.classList.contains('notification-container')))) continue;
+                    var pr = pel.getBoundingClientRect();
                     if (pr.width > 0 && pr.height > 0 && pr.right > tl && pr.left < tl + tw && pr.bottom > tt && pr.top < tt + th) { pinnedIn = true; break; }
                   }
                   tallSnap.ok = !pinnedIn;
@@ -5743,9 +5748,11 @@ function getGlassRuntime() {
                   tallSnap.captures++;
                   lastRepaintCost = performance.now() - t0;
                   tallSnap.captureMs = lastRepaintCost;
+                  view.bgFromCopy = false;
                   delta = 0;
                 } else {
                   tallSnap.copies++;
+                  view.bgFromCopy = true;
                 }
                 tallSnap.win = { dl: dl, dt: dt, dw: dw, dh: dh };
                 var srcY = (dt - tallSnap.top) + delta;
@@ -5924,6 +5931,8 @@ function getGlassRuntime() {
 
     var dockPanelMo = null;
     var dockContentMo = null;
+    var dockPendingRefresh = false;
+    var dockPendingTimer = 0;
     if (isDock) {
       // The resting lens shows the page behind the Dock. Scrolling and late content (feed,
       // photos, lazy images) must refresh its snapshot; repainting it on every mutation or
@@ -5950,8 +5959,37 @@ function getGlassRuntime() {
         if (aiPanel && !aiPanel.classList.contains('hidden')) return;
         var panel = document.querySelector('.dock-panel.active');
         if (!panel) return;
-        dockContentMo = new MutationObserver(function() {
+        dockContentMo = new MutationObserver(function(muts) {
           if (!active) return;
+          // 滚动活跃期内（180ms 内有滚动）先攒着不作废快照，等滚停再一次重拍；滚动中帖子进屏、懒加载这类高频变更不再每次都触发全量重拍。
+          if (performance.now() - lastScrollAt < 180) {
+            dockPendingRefresh = true;
+            if (!dockPendingTimer) {
+              dockPendingTimer = setTimeout(function() {
+                dockPendingTimer = 0;
+                if (!dockPendingRefresh || !active) return;
+                dockPendingRefresh = false;
+                tallSnap.stale = true;
+                if (pressed || dragging) { invalidateDockSnapshot(); return; }
+                scheduleRestRefresh(260);
+              }, 180);
+            }
+            return;
+          }
+          // 只加 .visible 的进屏淡入不作废快照（不改变折射内容）。
+          if (muts && muts.length) {
+            var onlyVisible = true;
+            for (var mi = 0; mi < muts.length; mi++) {
+              var mm = muts[mi];
+              if (mm.type !== 'attributes' || mm.attributeName !== 'class') { onlyVisible = false; break; }
+              var mt = mm.target;
+              if (!mt || !mt.classList || !mt.classList.contains('visible')) { onlyVisible = false; break; }
+              var oldCls = mm.oldValue || '';
+              if (oldCls.indexOf('visible') !== -1) { onlyVisible = false; break; }
+              if (!mt.closest || !mt.closest('.post')) { onlyVisible = false; break; }
+            }
+            if (onlyVisible) return;
+          }
           tallSnap.stale = true;
           if (pressed || dragging) { invalidateDockSnapshot(); return; }
           scheduleRestRefresh(260);
@@ -5961,7 +5999,8 @@ function getGlassRuntime() {
           subtree: true,
           characterData: true,
           attributes: true,
-          attributeFilter: ['class', 'src', 'srcset', 'poster', 'hidden']
+          attributeFilter: ['class', 'src', 'srcset', 'poster', 'hidden'],
+          attributeOldValue: true
         });
       }
       dockPanelMo = new MutationObserver(function() { tallSnap.stale = true; invalidateDockSnapshot(); watchDockContent(); });
@@ -6001,6 +6040,7 @@ function getGlassRuntime() {
         if (releaseTimer) clearTimeout(releaseTimer);
         if (dockRefreshRaf) cancelAnimationFrame(dockRefreshRaf);
         if (restRefreshTimer) { clearTimeout(restRefreshTimer); restRefreshTimer = 0; }
+        if (dockPendingTimer) { clearTimeout(dockPendingTimer); dockPendingTimer = 0; }
         ac.abort();
         mo.disconnect();
         if (foldMo) foldMo.disconnect();

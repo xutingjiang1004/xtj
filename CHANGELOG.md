@@ -1,6 +1,13 @@
 # 更新日志
 
-## 2026-12-06 移动端底部 Dock 滑动自动收缩展开 + 小猫 AI 限流、联网搜索、滚动防闪烁与流畅流式显现修复
+## 2026-12-07 底部 Dock 液态玻璃上下滑动卡顿修复（胶囊外观、材质与折射效果不变）
+
+- **根因（iPhone 特有）**：iPhone 上 `html.xtj-ios-viewport` 会让 `.app-container` 变成 `position: fixed` 整屏固定，而液态玻璃引擎快照重绘时只要快照区域里有任何 fixed 元素就把 `tallSnap.ok` 置 `false`，导致 `d4bec38` 的“高快照 + 窗口平移”优化在 iPhone 上一次都没生效（`copies` 恒为 0），一直退回 140–360ms 节流 + 全量 `drawDom` 重拍，所以同时出现折射滞后和主线程卡顿（`js/liquid-glass-engine.js`）。
+  - `pinnedIn` 判断排除包着当前滚动容器的固定壳（即 `.app-container`）以及 toast / 通知这类非内容浮层；初始滚动容器优先取当前激活的 `.dock-panel.active`，不再默认 `window`。
+- **裁剪问题**：`drawDom` 的 `root` 是 `document.body`，而真正滚动的 `.dock-panel` 是 `overflow-y: auto`，拍快照时面板视口以下全被 `ctx.clip()` 裁成空白，往下滑折射会露出白底/黑底。拍 `tallSnap` 时对当前滚动容器跳过裁剪（`noClip`），余量里真正有帖子内容。
+- **滚动中快照反复作废**：`dockContentMo` 在盯着当前面板，滚动中帖子进屏加 `.visible`、图片懒加载写 `src` 都会把快照标过期。滚动活跃期内（180ms 内有滚动）先攒着不作废，等滚停 180ms 再一次重拍；只加 `.visible` 的进屏淡入不再作废快照。
+- **每帧全量上传纹理**：即使快照命中，每次重绘仍走全量 `gl.texImage2D` + `gl.generateMipmap`。窗口平移命中时跳过 `generateMipmap`（首次上传与重拍时仍完整生成，纹理始终保持 mipmap 完整），滚动时只传基础层。
+- **不变**：清澈透明液态玻璃外观、材质（`frost = 0`、`blurCenter = 0`）、尺寸、顺序、按钮动画与切页立即失效重采均保持不变；仅修滚动卡顿。
 
 - **移动端底部 Dock 滑动收缩与弹性展开（`css/ui-shell.css`、`js/core-utils.js`、`js/core-parts/05-feed-stats.js`、`js/core-parts/06-chat-and-nav.js`、`js/ai-agent.js`、`js/chat-groups.js`）**：
   - 仅在手机端横向 Dock 且处于 **帖子（`posts`）、照片墙（`ai`）、聊天会话列表（`chat` 列表态）、我的（`profile`）** 页面时启用；进入 **小猫 AI**、**私聊/群聊详情**、键盘弹起或桌面/iPad 侧栏时始终保持展开不收缩。
