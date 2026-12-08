@@ -370,6 +370,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       pushServerCustomModels([], loadDeletedModelUids(), { research_model: v }).catch(function() {});
     } catch (e) {}
   }
+  // ★ 2026-12-08（审计 02 L5）：主聊天模型选择同样持久化到服务端 ai_prefs，
+  //   与 research_model 同口径；换设备/清缓存后登录即恢复。
+  function persistChatModelPref(modelId) {
+    try {
+      var v = String(modelId || '').trim();
+      if (!/^(deepseek-flash|deepseek-v4-pro|xtj-cat-qwen2.5-vl-7b|custom:[A-Za-z0-9_-]{1,60})$/.test(v)) return;
+      pushServerCustomModels([], loadDeletedModelUids(), { chat_model: v }).catch(function() {});
+    } catch (e) {}
+  }
   async function fetchServerCustomModels() {
     var owner = customModelIdentity(), seq = customModelMutationSeq;
     try {
@@ -406,6 +415,22 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             scopedStorageSet(RESEARCH_MODEL_PREF_KEY, prefModel);
           }
         } catch (ePref2) {}
+        // ★ 2026-12-08（审计 02 L5）：恢复服务端保存的「主聊天模型」选择。
+        //   本机已有显式选择时以本机为准；本机无选择时用服务端值，避免换设备/
+        //   清缓存后回到默认模型。
+        try {
+          var prefChatModel = data.ai_prefs && data.ai_prefs.chat_model;
+          var pendingChatPref = readModelPending();
+          if (pendingChatPref && pendingChatPref.ai_prefs && pendingChatPref.ai_prefs.chat_model) prefChatModel = pendingChatPref.ai_prefs.chat_model;
+          if (prefChatModel && typeof prefChatModel === 'string' && !scopedStorageGet('xtj_ai_model')) {
+            var _cmNorm = normalizeAiModelId(prefChatModel);
+            if (ALLOWED_AI_MODELS.indexOf(_cmNorm) >= 0 || isCustomModelId(_cmNorm)) {
+              S.selectedModel = _cmNorm;
+              scopedStorageSet('xtj_ai_model', _cmNorm);
+              try { updateModelUI(true); } catch (_) {}
+            }
+          }
+        } catch (ePref3) {}
         try { applyServerStudyPrefs(data.ai_prefs && data.ai_prefs.study, { deferPush: true }); } catch (eStudyPref) {}
         var tombstones = loadDeletedModelUids();
         return data.models.filter(function(m) {
@@ -667,6 +692,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     // 避免深页流式输出期间打开普通聊天发消息导致深页 SSE 被误判"被取代"而中断。
     _dtCurrentReqId: null,
     _dtSending: false,
+    // ★ M4：深研是否占用一个前端并发位（与聊天轮次 activeTurns 共用 5 条上限联动）。
+    _deepThinkActive: false,
     _dtSendSeq: 0,
     _dtClientRequestId: 0,
     _dtFetchTimeoutTimer: null,
@@ -1566,6 +1593,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (/\.(txt|md|log|srt|vtt)$/i.test(n)) return 'text/plain';
     if (/\.csv$/i.test(n)) return 'text/csv';
     if (/\.json$/i.test(n)) return 'application/json';
+    // ★ 2026-12-08（审计 02 H3）：补 HEIC/HEIF，否则 iPhone 照片连类型都认不出，
+    //   后端 vision 正则与 OCR 链路全按未知类型处理。
+    if (/\.heic$/i.test(n)) return 'image/heic';
+    if (/\.heif$/i.test(n)) return 'image/heif';
     if (/\.(png|jpg|jpeg|gif|webp|bmp|ico|avif|svg)$/i.test(n)) {
       var ext = n.match(/\.([a-z0-9]+)$/i)[1];
       return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', svg: 'image/svg+xml' })[ext] || 'image/png';
@@ -1656,9 +1687,49 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     return false;
   }
 
+  // ★ 2026-12-08（审计 02 M8）：进行中的附件读取登记表，取消读取时逐个 abort。
+  //   FileReader 与 canvas 转码共用同一个取消标记。
+  var _aiFileReadControllers = [];
+  function abortAiAttachmentReads() {
+    _aiFileReadControllers.slice().forEach(function(c) { try { if (c && typeof c.abort === 'function') c.abort(); } catch (_) {} });
+    _aiFileReadControllers.length = 0;
+  }
+
+  // 把图片文件解码成 bitmap/img（复用 DM 聊天 canvas 转码的做法：先
+  // createImageBitmap，失败再走 <img> + object URL）。解不了返回 null。
+  function decodeAiImageFile(file) {
+    return new Promise(function(resolve) {
+      function fallbackImg() {
+        try {
+          var url = URL.createObjectURL(file);
+          var img = new Image();
+          img.onload = function() { try { URL.revokeObjectURL(url); } catch (_) {} resolve(img); };
+          img.onerror = function() { try { URL.revokeObjectURL(url); } catch (_) {} resolve(null); };
+          img.src = url;
+        } catch (_) { resolve(null); }
+      }
+      try {
+        if (typeof createImageBitmap === 'function') {
+          var p = null;
+          try { p = createImageBitmap(file, { imageOrientation: 'from-image' }); }
+          catch (e1) { try { p = createImageBitmap(file); } catch (e2) { p = null; } }
+          if (p && typeof p.then === 'function') { p.then(function(b) { resolve(b); }, function() { fallbackImg(); }); return; }
+          if (p) { resolve(p); return; }
+        }
+      } catch (_) {}
+      fallbackImg();
+    });
+  }
+
   /**
    * Shared file-preview loader for normal chat + deep-think composers.
    * onLoaded({ name, type, dataUrl }) is called after FileReader finishes.
+   * ★ 2026-12-08（审计 02 H3/M7）：图片在读取时规范化——HEIC/HEIF/AVIF/BMP
+   *   借浏览器 canvas 转 JPEG（视觉模型只认 jpeg/png/gif/webp，服务端
+   *   sharp 也解不了 HEIC；只改 AI 聊天链路，不动 DM 已有的转码逻辑）；
+   *   其他图片长边超 1600px 或超 200KB 时压到 1600px / JPEG q82
+   *   （与 OCR 分支口径对齐）；GIF 动图与 SVG 不动。转码失败时 HEIC
+   *   明确提示并拒收，禁止静默丢图；其他格式回退原文件。
    */
   function readAiAttachmentFile(rawFile, onLoaded, opts) {
     opts = opts || {};
@@ -1672,18 +1743,109 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       notify(opts.sizeMsg || '文件不能超过 50MB');
       return false;
     }
-    var reader = new FileReader();
-    reader.onload = function(e) {
+    var ctrl = { cancelled: false, reader: null };
+    ctrl.abort = function() { ctrl.cancelled = true; try { if (ctrl.reader) ctrl.reader.abort(); } catch (_) {} };
+    _aiFileReadControllers.push(ctrl);
+    function finishRead() {
+      var i = _aiFileReadControllers.indexOf(ctrl);
+      if (i >= 0) _aiFileReadControllers.splice(i, 1);
+    }
+    function deliver(outFile, dataUrl) {
+      if (ctrl.cancelled) { finishRead(); return; }
+      finishRead();
       try {
-        onLoaded({ name: file.name, type: file.type || mimeFromFilename(file.name) || 'application/octet-stream', dataUrl: e.target.result, size: file.size });
+        onLoaded({ name: outFile.name, type: outFile.type || mimeFromFilename(outFile.name) || 'application/octet-stream', dataUrl: dataUrl, size: outFile.size });
       } catch (err) {}
-    };
-    reader.onerror = function() {
+    }
+    function failRead() {
+      finishRead();
       if (opts.isCurrent && !opts.isCurrent()) return;
       notify('读取文件失败，请重试');
       if (typeof opts.onError === 'function') opts.onError();
-    };
-    reader.readAsDataURL(file);
+    }
+    function readOriginal() {
+      var reader = new FileReader();
+      ctrl.reader = reader;
+      reader.onload = function(e) { deliver(file, e.target.result); };
+      reader.onerror = function() { failRead(); };
+      reader.readAsDataURL(file);
+    }
+    var fileMime = String(file.type || mimeFromFilename(file.name) || '');
+    var fileName = String(file.name || '');
+    var isHeic = /heic|heif/i.test(fileMime) || /\.(heic|heif)$/i.test(fileName);
+    var isAvifBmp = /^(image\/(avif|bmp|x-ms-bmp))$/i.test(fileMime) || /\.(avif|bmp)$/i.test(fileName);
+    var isImage = fileMime.indexOf('image/') === 0 || isHeic;
+    var isGif = /^(image\/gif)$/i.test(fileMime) || /\.gif$/i.test(fileName);
+    var isSvg = /^(image\/svg\+xml)$/i.test(fileMime) || /\.svg$/i.test(fileName);
+    if (!isImage || isGif || isSvg) { readOriginal(); return true; }
+    decodeAiImageFile(file).then(function(bitmap) {
+      if (ctrl.cancelled) { finishRead(); return; }
+      if (!bitmap) {
+        if (isHeic) {
+          finishRead();
+          notify('这张 HEIC 照片当前浏览器解不出来：请在 iPhone 相册里打开它 → 编辑 → 存储为 JPEG 后再发，或改用「文件」里的 JPG 发送');
+          if (typeof opts.onError === 'function') opts.onError();
+          return;
+        }
+        readOriginal();
+        return;
+      }
+      var sw = bitmap.width || 0, sh = bitmap.height || 0;
+      if (!sw || !sh) { readOriginal(); return; }
+      var mustTranscode = isHeic || isAvifBmp;
+      var tooBig = Math.max(sw, sh) > 1600 || file.size > 200 * 1024;
+      if (!mustTranscode && !tooBig) { readOriginal(); return; }
+      var scale = Math.min(1, 1600 / Math.max(sw, sh));
+      var tw = Math.max(1, Math.round(sw * scale)), th = Math.max(1, Math.round(sh * scale));
+      var quality = (mustTranscode && scale === 1) ? 0.95 : 0.82;
+      var canvas = null, ctx = null;
+      try {
+        if (typeof OffscreenCanvas === 'function') { canvas = new OffscreenCanvas(tw, th); }
+        else { canvas = document.createElement('canvas'); canvas.width = tw; canvas.height = th; }
+        ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('no ctx');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, tw, th);
+        ctx.drawImage(bitmap, 0, 0, tw, th);
+      } catch (eDraw) {
+        if (isHeic) {
+          finishRead();
+          notify('这张 HEIC 照片转换失败：请在 iPhone 相册里打开它 → 编辑 → 存储为 JPEG 后再发');
+          if (typeof opts.onError === 'function') opts.onError();
+          return;
+        }
+        readOriginal();
+        return;
+      } finally {
+        try { if (bitmap && typeof bitmap.close === 'function') bitmap.close(); } catch (_) {}
+      }
+      function blobToDataUrl(blob, outName) {
+        if (!blob) {
+          if (isHeic) {
+            finishRead();
+            notify('这张 HEIC 照片转换失败：请在 iPhone 相册里打开它 → 编辑 → 存储为 JPEG 后再发');
+            if (typeof opts.onError === 'function') opts.onError();
+            return;
+          }
+          readOriginal();
+          return;
+        }
+        var outFile = file;
+        try { outFile = new File([blob], outName, { type: 'image/jpeg', lastModified: Date.now() }); } catch (_) {}
+        var reader2 = new FileReader();
+        ctrl.reader = reader2;
+        reader2.onload = function(e) { deliver(outFile, e.target.result); };
+        reader2.onerror = function() { failRead(); };
+        reader2.readAsDataURL(blob);
+      }
+      var baseName = fileName.replace(/\.[^./\\]+$/, '') || 'image';
+      try {
+        if (typeof canvas.convertToBlob === 'function') {
+          canvas.convertToBlob({ type: 'image/jpeg', quality: quality }).then(function(blob) { blobToDataUrl(blob, baseName + '.jpg'); }, function() { blobToDataUrl(null); });
+        } else {
+          canvas.toBlob(function(blob) { blobToDataUrl(blob, baseName + '.jpg'); }, 'image/jpeg', quality);
+        }
+      } catch (_) { blobToDataUrl(null); }
+    });
     return true;
   }
 
@@ -1814,6 +1976,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       .replace(/&#x27;/g, "'");
   }
 
+  // ★ L1：SSE 行解析与 ai-core/transport.js 同口径 —— `data:` 后空格可选，
+  //   无空格的 `data:{...}` 同样解析，不再静默丢弃；非 data 行返回 null。
+  function sseDataOf(line) {
+    if (!line || line.indexOf('data:') !== 0) return null;
+    var data = line.slice(5);
+    if (data.charAt(0) === ' ') data = data.slice(1);
+    return data;
+  }
+
   function renderMarkdown(txt, streaming) {
     if (!txt) return '';
     var s = String(txt);
@@ -1828,20 +1999,27 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     //   直接显示给用户 —— 屏幕上先闪出一串 ```，等闭合围栏到达的瞬间又
     //   整块突变（跳）成 <pre> 代码块。这就是"闪一下 / 跳一下"的直接来源。
     //   现在：先处理已闭合的，再单独兜住"只有开头围栏"的尾部残余。
-    s = s.replace(/```(\w*)\n([\s\S]*?)```/g, function(m, lang, code) {
+    s = s.replace(/```([^\n`]*)\n([\s\S]*?)```/g, function(m, lang, code) {
       var idx = codeBlocks.length;
-      // 代码块只转义一次
-      codeBlocks.push('<pre><code>' + escapeCode(code) + '</code></pre>');
+      // 代码块只转义一次；语言名进 pre 的 data-lang（供复制按钮取用），
+      // <code> 本身保持裸标签不变，避免破坏既有 <pre><code> 断言与样式。
+      var langName = String(lang || '').trim();
+      codeBlocks.push('<pre' + (langName ? ' data-lang="' + escapeAttr(langName) + '"' : '') + '><code>' + escapeCode(code) + '</code></pre>');
       return '\x00XCB' + idx + '\x00';
     });
     // 未闭合围栏：到字符串末尾仍未出现结束 ```（流式进行中的常态）。
     // 用 [\s\S]*$ 兜住尾部，同样渲染为代码块 —— 闭合到来时只是内容增长，
     // 不会发生"裸文本 → 代码块"的形态突变。
-    s = s.replace(/```(\w*)\n([\s\S]*)$/, function(m, lang, code) {
-      var idx = codeBlocks.length;
-      codeBlocks.push('<pre><code>' + escapeCode(code.replace(/\n$/, '')) + '</code></pre>');
-      return '\x00XCB' + idx + '\x00';
-    });
+    // ★ 只在流式进行中生效：终稿里孤立的 ``` 是正文标点，按普通文本处理，
+    //   不把后面整段吞进代码块。
+    if (streaming) {
+      s = s.replace(/```([^\n`]*)\n([\s\S]*)$/, function(m, lang, code) {
+        var idx = codeBlocks.length;
+        var langName = String(lang || '').trim();
+        codeBlocks.push('<pre' + (langName ? ' data-lang="' + escapeAttr(langName) + '"' : '') + '><code>' + escapeCode(code.replace(/\n$/, '')) + '</code></pre>');
+        return '\x00XCB' + idx + '\x00';
+      });
+    }
     // Some providers flatten Markdown blocks into one line. Repair only clear
     // block boundaries; fenced and inline code keep their literal contents.
     var inlineCode = [];
@@ -1867,16 +2045,32 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     });
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-    // 图片: 只允许 data:image/ 协议
+    // 图片: 只允许 data:image/ 协议（svg 除外，与 CORE 版一致）与 http(s) 外链图
     s = s.replace(/!\[([^\]]*)\]\(data:image\/([^;]+);base64,([^)]+)\)/g, function(m, alt, ext, b64) {
+      // data:image/svg+xml 不放行（与 CORE 版 safeHref 的 (?!svg\b) 一致）：
+      // 退化成纯文本 alt，不渲染成图。
+      if (/^svg/i.test(String(ext || '').trim())) return escapeHtml(aiDecodeHtmlEntities(alt)) || '图片';
       return '<img src="data:image/' + escapeAttr(ext) + ';base64,' + escapeAttr(b64) + '" alt="' + escapeAttr(aiDecodeHtmlEntities(alt)) + '" class="ai-uploaded-image" loading="lazy" style="max-width:100%;max-height:300px;border-radius:8px;margin:4px 0;">';
+    });
+    // 外链图：http(s) 放行（白名单校验与下方链接分支同口径），其余协议退化成纯文本。
+    // URL 允许一层嵌套括号（如维基百科 …_(foo)），与 CORE 版保持一致。
+    s = s.replace(/!\[([^\]]*)\]\(([^()]+(?:\([^()]*\)[^()]*)*)\)/g, function(m, alt, rawUrl) {
+      var cleanUrl = aiDecodeHtmlEntities(String(rawUrl).trim());
+      var proto = '';
+      try {
+        var baseOrigin = (window.location && window.location.origin && window.location.origin !== 'null') ? window.location.origin : 'https://xtj.local';
+        proto = String(new URL(cleanUrl, baseOrigin).protocol || '').toLowerCase();
+      } catch (_) { proto = ''; }
+      if (proto !== 'http:' && proto !== 'https:') return escapeHtml(aiDecodeHtmlEntities(alt)) || '图片';
+      return '<img src="' + escapeAttr(cleanUrl) + '" alt="' + escapeAttr(aiDecodeHtmlEntities(alt)) + '" class="ai-md-img" loading="lazy" style="max-width:100%;max-height:300px;border-radius:8px;margin:4px 0;">';
     });
     // 链接: 使用 DOM API 防 XSS, 白名单协议: http:, https:, mailto:
     // ★ 安全: 用 new URL() 解析协议而非字符串前缀匹配。前缀匹配会被
     //   实体编码 (如 java&#x09;script:) 或协议混淆 (如 https://x@javascript:)
     //   绕过,交给浏览器解析后可能执行。URL 解析后浏览器会对协议做
     //   规范化,这里再校验最终协议,双重防护。
-    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, function(m, label, href) {
+    // 链接：URL 允许一层嵌套括号（如维基百科 …_(foo)），避免含 ) 的链接被截断。
+    s = s.replace(/\[([^\]]+)\]\(([^()]+(?:\([^()]*\)[^()]*)*)\)/g, function(m, label, href) {
       // ★ 修复：正文先整体 HTML 转义（&→&amp;），此处提取到的 href 含实体，
       // 若直接赋给 a.href（DOM 属性赋值不做实体解码），带 & 查询参数会被
       // 请求为 ...&amp;b=2 而损坏。赋前先还原实体。
@@ -1895,7 +2089,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var a = document.createElement('a');
       a.href = cleanHref;
       a.target = '_blank';
-      a.rel = 'noopener';
+      a.rel = 'noopener noreferrer';
       a.textContent = aiDecodeHtmlEntities(label);
       return a.outerHTML;
     });
@@ -1969,6 +2163,30 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     });
     flushParagraph();
     return output.innerHTML;
+  }
+
+  // ★ 用户消息按原文显示：不做 Markdown 渲染（代码围栏、标题不再变形），
+  //   只保留 ![alt](url) 图片行渲染成图（发图后气泡里要看得到图，其余一律纯文本）。
+  //   图片 URL 与渲染器同口径：http(s) 或 data:image（svg 除外），非法协议只丢标记。
+  function renderUserMessageText(content) {
+    var s = String(content || '');
+    var imgs = [];
+    s = s.replace(/!\[([^\]]*)\]\(([^()]+(?:\([^()]*\)[^()]*)*)\)/g, function(m, alt, rawUrl) {
+      var cleanUrl = aiDecodeHtmlEntities(String(rawUrl).trim());
+      var proto = '';
+      try {
+        var baseOrigin = (window.location && window.location.origin && window.location.origin !== 'null') ? window.location.origin : 'https://xtj.local';
+        proto = String(new URL(cleanUrl, baseOrigin).protocol || '').toLowerCase();
+      } catch (_) { proto = ''; }
+      var isDataImg = proto === 'data:' && /^data:image\/(?!svg\b)/i.test(cleanUrl);
+      if (proto !== 'http:' && proto !== 'https:' && !isDataImg) return '';
+      var idx = imgs.length;
+      imgs.push('<img src="' + escapeAttr(cleanUrl) + '" alt="' + escapeAttr(aiDecodeHtmlEntities(alt)) + '" class="ai-uploaded-image" loading="lazy" style="max-width:100%;max-height:300px;border-radius:8px;margin:4px 0;">');
+      return '\x00UIMG' + idx + '\x00';
+    });
+    s = escapeHtml(s).replace(/\n/g, '<br>');
+    s = s.replace(/\x00UIMG(\d+)\x00/g, function(_, idx) { return imgs[Number(idx)] || ''; });
+    return s;
   }
 
   // ★ 2026-12-06：长按菜单「思考过程」——底部上滑面板，集中展示这条回复的思考原文、
@@ -2217,7 +2435,69 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           return String(hostMsg.dataset.fullCopyText).trim();
         }
       } catch (_) {}
+      // 代码块复制按钮的文案（"复制"）不属于正文：克隆后剔除再取文本，
+      // 否则整条复制会把每个代码块的"复制"二字也拷进去。
+      try {
+        var clone = bubbleEl.cloneNode(true);
+        var copyBtns = clone.querySelectorAll('.ai-code-copy');
+        for (var bi = 0; bi < copyBtns.length; bi++) copyBtns[bi].remove();
+        return (clone.textContent || '').trim();
+      } catch (_) {}
       return (bubbleEl.textContent || '').trim();
+    }
+
+    // ★ M16：代码块右上角"复制"按钮（只拷本块 code 文本），气泡内图片点按放大。
+    //   流式渲染会反复重写 innerHTML，用 MutationObserver 跟进新出现的 pre；
+    //   图片预览用容器级委托（聊天 + 深研共用），复用照片墙 window.openPhotoPreview。
+    function enhanceCodeBlocks() {
+      if (!bubbleEl || !bubbleEl.querySelectorAll) return;
+      var pres = bubbleEl.querySelectorAll('pre');
+      for (var pi = 0; pi < pres.length; pi++) {
+        var pre = pres[pi];
+        if (pre.querySelector(':scope > .ai-code-copy')) continue;
+        var code = pre.querySelector('code');
+        if (!code) continue;
+        var btn = el('button', { type: 'button', class: 'ai-code-copy', text: '复制', 'aria-label': '复制代码' });
+        (function(codeEl, btnEl) {
+          btnEl.addEventListener('click', function(ev) {
+            ev.preventDefault(); ev.stopPropagation();
+            var txt = codeEl.textContent || '';
+            if (!txt.trim()) { notify('代码为空'); return; }
+            doCopy(txt);
+            btnEl.textContent = '已复制';
+            setTimeout(function() { try { btnEl.textContent = '复制'; } catch (_) {} }, 1500);
+          });
+        })(code, btn);
+        pre.appendChild(btn);
+      }
+    }
+    var _codeObserver = null;
+    try {
+      if (typeof MutationObserver === 'function') {
+        _codeObserver = new MutationObserver(function() { enhanceCodeBlocks(); });
+        _codeObserver.observe(bubbleEl, { childList: true, subtree: true });
+      }
+    } catch (_) {}
+    enhanceCodeBlocks();
+    if (containerEl && !containerEl.__aiImgPreviewBound) {
+      containerEl.__aiImgPreviewBound = true;
+      containerEl.addEventListener('click', function(ev) {
+        var t = ev.target;
+        if (!t || t.tagName !== 'IMG' || !t.closest) return;
+        var bubble = t.closest('.ai-msg-bubble, .dt-msg-content');
+        if (!bubble || typeof window.openPhotoPreview !== 'function') return;
+        if (t.closest('.ai-file-chip')) return;
+        var imgs = Array.prototype.slice.call(bubble.querySelectorAll('img')).filter(function(im) {
+          return im.src && !(im.dataset && im.dataset.mdImgBroken);
+        });
+        if (!imgs.length) return;
+        var photos = imgs.map(function(im, i) {
+          var src = im.currentSrc || im.src;
+          return { id: 'ai-bubble-' + i, cloudId: null, imageUrl: src, thumbUrl: src };
+        });
+        var idx = imgs.indexOf(t);
+        try { window.openPhotoPreview(idx < 0 ? 0 : idx, { photos: photos }); } catch (e) {}
+      });
     }
 
     function showCopyMenu(ev) {
@@ -2405,6 +2685,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
     // 暴露 cleanup 钩子供软删除时调用
     bubbleEl._aiCleanupBubble = function() {
+      try { if (_codeObserver) _codeObserver.disconnect(); } catch (e) {}
       try { _bubbleAbort.abort(); } catch (e) {}
       if (_copyMenuActive && _copyMenuActive._aiCopyOwner === bubbleEl) closeCopyMenu();
       if (_longPressTimer) { try { clearTimeout(_longPressTimer); } catch (e) {} }
@@ -2701,6 +2982,33 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       localStorage.removeItem(CONV_ID_KEY);
     } catch (e) {}
     return '';
+  }
+
+  // ★ H3：输入草稿的 sessionStorage 持久化（关闭面板/重建后按会话恢复）。
+  //   键按账号 + 会话隔离，不跨账号；sessionStorage 随标签页关闭而消失，
+  //   与"草稿只活在本会话"一致。附件是 data URL，体积远超存储上限，不持久化。
+  var AI_DRAFT_KEY = 'xtj_ai_composer_draft';
+  function aiDraftStorageKey(cid) {
+    try {
+      var un = readUserName();
+      return AI_DRAFT_KEY + (un ? ':' + encodeURIComponent(un) : '') + ':' + encodeURIComponent(cid || '');
+    } catch (e) { return AI_DRAFT_KEY; }
+  }
+  function persistAiComposerDraft(cid, text, start, end) {
+    try {
+      var key = aiDraftStorageKey(cid);
+      if (!text) { sessionStorage.removeItem(key); return; }
+      sessionStorage.setItem(key, JSON.stringify({ text: String(text), start: start || 0, end: end || 0 }));
+    } catch (e) {}
+  }
+  function readPersistedAiComposerDraft(cid) {
+    try {
+      var raw = sessionStorage.getItem(aiDraftStorageKey(cid));
+      if (!raw) return null;
+      var d = JSON.parse(raw);
+      if (d && typeof d.text === 'string' && d.text) return d;
+    } catch (e) {}
+    return null;
   }
 
   function readUserName() {
@@ -3992,9 +4300,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   var _aiUserPinnedUp = false;
   var _aiAwayFromBottomCount = 0;
 
+  // ★ 全站统一的"是否在底部"阈值（L18）：此前 72/84/100/120 四处不统一，
+  //   视口停在距底部 73–119px 之间来回微调时，滚动判定与"有新内容 ↓"显隐会先后翻转。
+  //   键盘场景的视口重测同样用此值（键盘抬起后的布局位移由 paddingBottom 补偿，
+  //   不再靠放宽阈值兜底）。
+  var AI_NEAR_BOTTOM_PX = 100;
+
   function isNearBottom(container, threshold) {
     if (!container) return true;
-    var gap = Math.max(24, threshold || 72);
+    var gap = Math.max(24, threshold == null ? AI_NEAR_BOTTOM_PX : threshold);
     return container.scrollHeight - container.scrollTop - container.clientHeight <= gap;
   }
 
@@ -4800,12 +5114,21 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (!container) return;
     var follows=container.id==='dtMessages'?container._aiFollow!==false:S.autoScrollPinned;
     if (!force && !follows) return;
-    if (container._dtScrollRaf) return;
+    // ★ L21：帧合并时以后到的调用为准 —— 强制调用覆盖非强制的 force 参数。
+    //   流式 onRender 的非强制调用先占住本帧时，随后用户点"有新内容 ↓"的
+    //   强制调用不再被丢弃；run 里取合并后的最终值执行。
+    if (container._dtScrollRaf) {
+      if (force) container._dtScrollForce = true;
+      return;
+    }
     container._dtScrollRaf = true;
+    container._dtScrollForce = !!force;
     var run = function() {
       container._dtScrollRaf = false;
+      var forceNow = container._dtScrollForce;
+      container._dtScrollForce = false;
       if (container.isConnected === false) return;
-      if(!force && (container.id==='dtMessages'?container._aiFollow===false:!S.autoScrollPinned))return;
+      if(!forceNow && (container.id==='dtMessages'?container._aiFollow===false:!S.autoScrollPinned))return;
       try { container.scrollTop = container.scrollHeight; } catch (e) {}
     };
     // Scroll before paint of this frame. A later animation frame lets the new
@@ -4819,16 +5142,24 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
   }
 
-  // ★ 2026-09-29（审计 S4「发送按钮从不禁用，可并行开多条流」）：
-  //   现象：网络慢时连点发送/连按回车，界面出现两条用户消息和两条并行 AI 回复，
-  //   停止按钮只能停掉最后一条，前一条的「思考中」永远转；额度按次数重复扣。
-  //   修法：发送期间把发送按钮置为 disabled（视觉上直接挡住连点），
-  //   任何收尾路径（成功/失败/中止/超时）都会重新启用；只改 disabled，
-  //   不触碰 dock bar / dock capsule 相关任何代码。
+  // ★ 2026-12-08（审计 02 L7）：以下注释已按 2026-12-07 现行产品决定改写——
+  //   发送期间按钮保持可用、可并行发送（B-01）。旧注释称“发送期间把发送按钮
+  //   置为 disabled”是 2026-09-29 的过期描述，四处调用全传 false，从未真正
+  //   禁用过；只改注释，不动任何行为代码，不要碰发送按钮本身。
   function setAiSendBtnDisabled(disabled) {
     var btn = S.sendBtnEl;
     if (!btn) return;
-    try { btn.disabled = !!disabled; } catch (e) {}
+    // ★ L14：无输入且未发送时发送键视觉隐藏（opacity:0）—— 此时即使显式
+    //   传 false 也保持 disabled，让它退出 Tab 顺序；有输入或发送中时
+    //   按传入值（B-01：回复期间发送键保持可用，不动）。附件数用
+    //   S._aiChatFilesCount() 取（_aiChatFiles 是 renderAiRoot 闭包变量，
+    //   S._aiChatFiles 从未被赋值，读它永远为空）。
+    var _noInput = true;
+    try {
+      var _inp = S.inputEl;
+      _noInput = !(_inp && String(_inp.value || '').trim()) && !(typeof S._aiChatFilesCount === 'function' && S._aiChatFilesCount() > 0);
+    } catch (e) {}
+    try { btn.disabled = !!disabled || (_noInput && !S.sending); } catch (e) {}
   }
 
   function updateInputMetrics() {
@@ -5230,7 +5561,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var answerEl = node.querySelector('.ai-think-answer');
     if (!contentForRender || !String(contentForRender).trim()) {
       var hasThinkingLog = thinkingLog.length > 0 || (msg.reasoning && String(msg.reasoning).trim());
-      contentForRender = hasThinkingLog ? 'AI 只返回了思考过程，没有生成正文回复。' : 'AI 暂无回复。';
+      contentForRender = hasThinkingLog ? 'AI 只返回了思考过程，没有生成正文回复。' : 'AI 暂无回复，请重试。';
     }
     answerEl.innerHTML = renderMarkdown(contentForRender);
     setupBubbleCopy(answerEl, messagesEl);
@@ -5542,7 +5873,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var bubble = el('div', { class: 'ai-msg-bubble' });
     var hasReasoning = !!(msg.reasoning && String(msg.reasoning).trim());
     // ★ 2026-10-29：只有 process_events、没有 msg.reasoning 的消息也要算「有思考」。
-    //   否则节点里明明已经渲染出思考面板，这里取不到，仍会把「AI 暂无回复。」写进
+    //   否则节点里明明已经渲染出思考面板，这里取不到，仍会把「AI 暂无回复，请重试。」写进
     //   可见气泡，出现「上面有思考、下面说暂无回复」的自相矛盾。
     if (!hasReasoning && role === 'assistant' && Array.isArray(msg.process_events)) {
       hasReasoning = msg.process_events.some(function(ev) {
@@ -5558,10 +5889,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         try { setThinkingExpanded(reasoningPanel, true, messagesEl); } catch (eReasoningOpen) {}
       } else {
         // 没有任何正文也没有思考面板时，才用兜底文案占位（这条文案本身就是正文）。
-        contentForRender = hasReasoning ? 'AI 只返回了思考过程，没有生成正文回复。' : 'AI 暂无回复。';
+        contentForRender = hasReasoning ? 'AI 只返回了思考过程，没有生成正文回复。' : 'AI 暂无回复，请重试。';
       }
     }
-    bubble.innerHTML = renderMarkdown(contentForRender);
+    // 用户消息按原文显示（纯文本 + 图片），只有助手消息走 Markdown 渲染。
+    bubble.innerHTML = role === 'user' ? renderUserMessageText(contentForRender) : renderMarkdown(contentForRender);
+    syncBubbleRichClasses(bubble); // ★ L13
     if (!contentForRender) bubble.style.display = 'none';
     // 气泡里是否真的有可复制/可分享/可朗读的正文。thinking-only 消息为 false：
     // 此时「复制/分享/朗读」点下去只会静默无反应（取值为空串直接 return），
@@ -5667,7 +6000,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
   async function triggerRegenerate(messagesEl, anchorMsg) {
     try {
-      if (S.sending) { try { notify('请等待当前回复完成后重试'); } catch (eRg) {} return; }
+      // ★ M7：重新生成走与普通发送相同的并行轮次登记（handleSendMessage 内
+      //   独立 activeTurns 条目 + 5 条上限），不再被全局 S.sending 锁挡住。
       var msgs = Array.isArray(S.messages) ? S.messages : [];
       var idx = anchorMsg ? msgs.indexOf(anchorMsg) : -1;
       if (idx < 0) idx = msgs.length - 1;
@@ -5698,7 +6032,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         sendAtts = rebuildAttachmentsFromVisionUrls(userMsg);
         if (!sendAtts) {
           try { sendAtts = await rebuildRegenerateAttachments(messagesEl, userMsg, plain); } catch (eRebuild) { sendAtts = null; }
-          if (!customModelIdentityCurrent(regenIdentity) || S.lifecycleId !== regenLife || S.conversationId !== regenConvId || !S.active || S.sending) return;
+          if (!customModelIdentityCurrent(regenIdentity) || S.lifecycleId !== regenLife || S.conversationId !== regenConvId || !S.active) return;
         }
         if (!sendAtts && plain) {
           try { notify('原附件图片已无法恢复，将仅按文字重新生成'); } catch (eLost) {}
@@ -5742,6 +6076,38 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var banner = messagesEl.querySelector('.ai-history-cache-banner');
     if (banner) {
       try { banner.remove(); } catch (e) {}
+    }
+  }
+
+  // ★ M13：向上翻页加载失败的顶部轻横幅 —— 复用首屏失败的缓存横幅样式，
+  //   点“重试”用当前 oldestCursor 再拉一页；成功加载后由
+  //   removeHistoryUnavailableBanner 清掉；滚动到顶部同样可再次触发加载。
+  function renderHistoryPageFailed(messagesEl, r) {
+    if (!messagesEl) return;
+    var isRate = r && (r.status === 429 || r.error_code === 'rate_limited');
+    var text = isRate ? '请求太频繁，稍后再试' : '更早的消息加载失败';
+    var banner = messagesEl.querySelector('.ai-history-cache-banner');
+    if (!banner) {
+      banner = el('div', { class: 'ai-history-cache-banner' });
+      var textSpan = el('span', { class: 'ai-history-cache-banner-text', text: text });
+      var retryBtn = el('button', {
+        type: 'button',
+        class: 'ai-history-cache-retry',
+        text: '重试',
+        'aria-label': '重试加载更早的消息'
+      });
+      retryBtn.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        try { banner.remove(); } catch (e) {}
+        if (S.oldestCursor) loadHistory(messagesEl, S.oldestCursor);
+      });
+      banner.appendChild(textSpan);
+      banner.appendChild(retryBtn);
+      if (messagesEl.firstChild) messagesEl.insertBefore(banner, messagesEl.firstChild);
+      else messagesEl.appendChild(banner);
+    } else {
+      var ts = banner.querySelector('.ai-history-cache-banner-text');
+      if (ts) ts.textContent = text;
     }
   }
 
@@ -6102,6 +6468,20 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   // stable：流式缓存里已经定稿的块的 HTML 前缀（html 以它开头，且它由若干完整的顶层节点组成）。
   // 传入时只解析、对比它后面的部分，前面的节点原样保留；否则整篇解析并逐节点对比，
   // 长回答每一帧的代价就会随长度增长。
+  // ★ L13：宽表/代码块不再依赖 :has() —— 渲染后给气泡打 has-table / has-pre
+  //   class，CSS 用 class 选择器替代 :has()（老 WebView 不支持 :has() 时
+  //   宽表仍能横向滚动、代码块仍能放宽）。table/pre 自身已有 overflow-x:auto，
+  //   class 只负责气泡的放宽与横向滚动。定义放在 patchInnerHTML 之前：
+  //   测试按源码切片加载 takeSmoothTextChunk→bindVisualViewport 一段，
+  //   patchInnerHTML 在切片内，定义必须同在切片内才不会 ReferenceError。
+  function syncBubbleRichClasses(bubble) {
+    if (!bubble || !bubble.classList || !bubble.querySelector) return;
+    try {
+      bubble.classList.toggle('has-table', !!bubble.querySelector('table'));
+      bubble.classList.toggle('has-pre', !!bubble.querySelector('pre'));
+    } catch (e) {}
+  }
+
   function patchInnerHTML(targetEl, html, ink, stable) {
     if (!targetEl) return;
     // ★ 第二轮修复（点-6）：内容没变时直接跳过。重复事件/重渲染会带着
@@ -6111,6 +6491,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (targetEl.__xtjStreamHtml === html) return;
     if (targetEl.__xtjStreamHtml && tryExtendStreamHtml(targetEl, targetEl.__xtjStreamHtml, html, ink)) {
       targetEl.__xtjStreamHtml = html;
+      syncBubbleRichClasses(targetEl); // ★ L13
       return;
     }
     function isInkNode(n) { return !!n && n.nodeType === 1 && n.classList.contains('ai-ink'); }
@@ -6214,6 +6595,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       targetEl.__xtjStable = null;
     }
     targetEl.__xtjStreamHtml = html;
+    syncBubbleRichClasses(targetEl); // ★ L13
   }
 
   // Closed ordinary paragraphs cannot change when a later chunk arrives.
@@ -6896,7 +7278,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         else requestAnimationFrame(function() { if (!disposed) fitResearchComposer(); });
         // 2026-12-06：iOS 分支原来直接 return，键盘抬起后最后 2~3 条消息被输入栏盖住 →
         // 键盘开着且用户本来就在底部时补一次滚底（用户正在往上读历史则不打断）。
-        if (document.documentElement.classList.contains('xtj-keyboard-open') && isNearBottom(messagesEl, 120)) {
+        if (document.documentElement.classList.contains('xtj-keyboard-open') && isNearBottom(messagesEl)) {
           S.autoScrollPinned = true;
           scrollToBottom(messagesEl, true);
         }
@@ -6933,7 +7315,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
       if (!researchViewport) updateInputMetrics();
       else requestAnimationFrame(function() { if (!disposed) fitResearchComposer(); });
-      if (keyboardHeight > 0 && isNearBottom(messagesEl, 120)) {
+      if (keyboardHeight > 0 && isNearBottom(messagesEl)) {
         S.autoScrollPinned = true;
         scrollToBottom(messagesEl, true);
       }
@@ -6952,7 +7334,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       root.style.setProperty('--ai-keyboard-offset', '0px');
       root.style.setProperty('--ai-viewport-height', '100%');
       if (!researchViewport) updateInputMetrics();
-      if (isNearBottom(messagesEl, 120)) {
+      if (isNearBottom(messagesEl)) {
         S.autoScrollPinned = true;
         scrollToBottom(messagesEl, true);
       }
@@ -6967,11 +7349,19 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
       S.keyboardResetTimer = setTimeout(function() {
         S.keyboardResetTimer = null;
+        // ★ M10：定时器开火时若输入框已重新获得焦点（blur→focus 100ms 内
+        //   切换），跳过复位 —— 否则键盘还开着却把输入栏复位到底部。
+        if (document.activeElement === input) return;
         if (document.documentElement.classList.contains('xtj-ios-viewport')) applyViewport();
         else resetViewport();
       }, 100);
     };
     var onFocus = function() {
+      // ★ M10：获得焦点先取消待执行的 blur 复位定时器，再应用键盘布局。
+      if (S.keyboardResetTimer) {
+        try { clearTimeout(S.keyboardResetTimer); } catch (e) {}
+        S.keyboardResetTimer = null;
+      }
       applyViewport();
     };
 
@@ -8353,6 +8743,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       try { cancelController.abort('aborted'); } catch (e) { try { cancelController.abort(); } catch (e2) {} }
     }
     // Cleanup progress card timer and state.
+    // ★ M4：研究取消即释放前端并发位（与 resetSendingIfCurrent 互为兜底）。
+    S._deepThinkActive = false;
     if (S.deepThinkProgressCard) {
       if (isResearchCard(S.deepThinkProgressCard)) {
         try {
@@ -9283,8 +9675,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                 var eofLines = buffer.split('\n');
                 for (var ei = 0; ei < eofLines.length; ei++) {
                   var eLine = eofLines[ei].replace(/\r$/, '');
-                  if (!eLine || eLine.startsWith(':') || !eLine.startsWith('data: ')) continue;
-                  var eEventStr = eLine.slice(6);
+                  if (!eLine || eLine.startsWith(':')) continue;
+                  var eEventStr = sseDataOf(eLine);
+                  if (eEventStr === null) continue;
                   if (eEventStr.length > MAX_EVENT_SIZE) continue;
                   var eEvtReceivedAt = typeof window !== 'undefined' && window.performance && performance.now ? performance.now() : Date.now();
                   var eEvt;
@@ -9313,8 +9706,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             for (var li = 0; li < lines.length; li++) {
               var line = lines[li].replace(/\r$/, '');
               if (!line || line.startsWith(':')) continue;
-              if (!line.startsWith('data: ')) continue;
-              var eventStr = line.slice(6);
+              var eventStr = sseDataOf(line);
+              if (eventStr === null) continue;
               if (eventStr.length > MAX_EVENT_SIZE) continue;
               var evtReceivedAt = typeof window !== 'undefined' && window.performance && performance.now ? performance.now() : Date.now();
               var evt;
@@ -10069,8 +10462,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             // 支持 CRLF
             eLine = eLine.replace(/\r$/, '');
             if (!eLine || eLine.startsWith(':')) continue;
-            if (eLine.startsWith('data: ')) {
-              var eEventStr = eLine.slice(6);
+            var eEventStr = sseDataOf(eLine);
+            if (eEventStr !== null) {
               if (eEventStr.length > MAX_EVENT_SIZE) continue;
               var eEvtReceivedAt = typeof window !== 'undefined' && window.performance && performance.now ? performance.now() : Date.now();
               var eEvt;
@@ -10100,8 +10493,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         line = line.replace(/\r$/, '');
         // 忽略空行和注释行（heartbeat comments）
         if (!line || line.startsWith(':')) continue;
-        if (!line.startsWith('data: ')) continue;
-        var eventStr = line.slice(6);
+        var eventStr = sseDataOf(line);
+        if (eventStr === null) continue;
         // 大小限制
         if (eventStr.length > MAX_EVENT_SIZE) continue;
         var evtReceivedAt = typeof window !== 'undefined' && window.performance && performance.now ? performance.now() : Date.now();
@@ -10602,9 +10995,19 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (!isCurrentDeepSend()) return;
     if (!authOk) { releaseDeepPreflightLock(); return; }
 
+    // ★ M4：深研同样占一个服务端并发槽位，与聊天轮次共用前端 5 条上限；
+    //   5 条聊天已满时不再新开研究（用户消息尚未追加，可干净拒绝）。
+    if ((S.activeTurns ? S.activeTurns.size : 0) + (S._deepThinkActive ? 1 : 0) >= 5) {
+      notify('同时进行中的回复较多，请稍候一条完成');
+      releaseDeepPreflightLock();
+      return;
+    }
+    S._deepThinkActive = true;
+
     function resetSendingIfCurrent() {
       if (!isCurrentDeepSend()) return;
       S._dtLastSendFile = null;
+      S._deepThinkActive = false;
       if (dtFetchTimeoutTimer) { clearTimeout(dtFetchTimeoutTimer); dtFetchTimeoutTimer = null; }
       if (S._dtFetchTimeoutTimer) { clearTimeout(S._dtFetchTimeoutTimer); S._dtFetchTimeoutTimer = null; }
       var finishedController = S._dtAbortController;
@@ -10629,14 +11032,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var userNode = el('div', { class: 'dt-msg user' });
     userNode.appendChild(el('div', { class: 'dt-msg-label', text: '你' }));
     var userContent = el('div', { class: 'dt-msg-content' });
-    // 渲染 markdown (包含图片 data URL 或文件占位)
-    // ★ 2026-09-26（审计 AI 前端 P2-5）：不再委托给可变的 window.renderMarkdown。
-    //   该全局全仓库从未被赋值，任何第三方脚本把它改成 `s => s` 就能让用户消息原样
-    //   进入 innerHTML（存储型/反射型 XSS）。这里固定使用本模块内的 renderMarkdown
-    //   （escape-first + 协议白名单），只做函数判型兜底。
-    var renderFn = (typeof renderMarkdown === 'function') ? renderMarkdown
-      : ((typeof window.renderMarkdown === 'function') ? window.renderMarkdown : function (s) { return escapeHtml(String(s || '')); });
-    userContent.innerHTML = renderFn(displayText);
+    // 用户消息按原文显示（纯文本 + 图片），与聊天区 buildMessageNode 同口径；
+    // 不再委托给可变的 window.renderMarkdown（见 2026-09-26 审计 AI 前端 P2-5）。
+    userContent.innerHTML = renderUserMessageText(displayText);
     userNode.appendChild(userContent);
     dtMessagesEl.appendChild(userNode);
     scrollToBottom(dtMessagesEl, true);
@@ -11146,7 +11544,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     // Deep-think input area: paste image + drag-drop onto the composer row.
     var dtInputArea = document.querySelector('#panelDeepThink .dt-input-bar') || (input && input.parentElement);
-    var researchMessages=document.getElementById('dtMessages');if(researchMessages){researchMessages._aiFollow=true;var researchNew=el('button',{type:'button',class:'ai-new-content dt-new-content',text:'有新内容 ↓','aria-label':'查看最新报告内容'});researchNew.hidden=true;var oldNew=document.querySelector('#panelDeepThink .dt-new-content');if(oldNew)oldNew.remove();document.getElementById('panelDeepThink').appendChild(researchNew);researchMessages._newContentButton=researchNew;updateResearchPromptPosition(researchMessages);addDtListener(researchMessages,'scroll',function(){updateResearchPromptPosition(researchMessages);researchMessages._aiFollow=isNearBottom(researchMessages,100);if(researchMessages._aiFollow)researchNew.hidden=true;});addDtListener(researchNew,'click',function(){researchMessages._aiFollow=true;researchNew.hidden=true;scrollToBottom(researchMessages,true);});}
+    var researchMessages=document.getElementById('dtMessages');if(researchMessages){researchMessages._aiFollow=true;var researchNew=el('button',{type:'button',class:'ai-new-content dt-new-content',text:'有新内容 ↓','aria-label':'查看最新报告内容'});researchNew.hidden=true;var oldNew=document.querySelector('#panelDeepThink .dt-new-content');if(oldNew)oldNew.remove();document.getElementById('panelDeepThink').appendChild(researchNew);researchMessages._newContentButton=researchNew;updateResearchPromptPosition(researchMessages);addDtListener(researchMessages,'scroll',function(){updateResearchPromptPosition(researchMessages);researchMessages._aiFollow=isNearBottom(researchMessages);if(researchMessages._aiFollow)researchNew.hidden=true;});addDtListener(researchNew,'click',function(){researchMessages._aiFollow=true;researchNew.hidden=true;scrollToBottom(researchMessages,true);});}
     if (dtInputArea || input) {
       var unbindPasteDrop = bindAiComposerPasteDrop([dtInputArea, input].filter(Boolean), acceptDtFiles);
       if (typeof unbindPasteDrop === 'function') _dtListeners.push(unbindPasteDrop);
@@ -11282,7 +11680,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var dtMessagesEl = document.getElementById('dtMessages');
     if (dtMessagesEl) {
       addDtListener(dtMessagesEl, 'scroll', function() {
-        S.autoScrollPinned = isNearBottom(dtMessagesEl, 84);
+        S.autoScrollPinned = isNearBottom(dtMessagesEl);
       });
     }
   }
@@ -11599,7 +11997,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         var optionButton = el('button', { type: 'button', class: 'ai-clarify-option', text: option });
         optionButton.addEventListener('click', function() {
           if (shell.getAttribute('data-answered') === '1') return;
-          if (S.sending) { notify('正在回复中，请稍候'); return; }
+          // ★ 2026-12-08（审计 02 L8）：去掉 S.sending 拦截——澄清选项走与
+          //   普通文字消息相同的并行发送路径。此前回复进行中点选项只 toast
+          //   “正在回复中，请稍候”，按钮显示可点却点不动。
           var composer = S.inputEl;
           if (!composer) return;
           if (String(composer.value || '').trim()) { notify('输入框里还有未发送的内容，请先发送或清空后再选择'); return; }
@@ -11651,6 +12051,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (data.note) shell.appendChild(el('div', { class: 'ai-tool-card-meta', text: String(data.note).slice(0, 120) }));
       }
       var navButton = el('button', { type: 'button', class: 'ai-clarify-option', text: isOffer ? '开始深入研究' : String(data.label || '打开').slice(0, 24) });
+      // ★ 2026-12-08（审计 02 L9）：主题过短（<6 字）时按钮直接置灰并注明原因，
+      //   不再显示可点、点下去只 toast“研究主题太短”。
+      if (isOffer && String(data.topic || '').length < 6) {
+        navButton.disabled = true;
+        navButton.classList.add('is-disabled');
+        navButton.title = '研究主题太短，无法开始研究';
+        navButton.textContent = '主题太短，无法开始研究';
+      }
       navButton.addEventListener('click', function() {
         if (shell.getAttribute('data-answered') === '1') return;
         if (!isOffer) { runAiNavigate(data); return; }
@@ -12469,6 +12877,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   }
 
   async function handleSendMessage(input, sendBtn, messagesEl, fileData, onAccepted, options) {
+    // ★ L4：新一轮发送开始时清掉上一轮残留的"发送失败 · 重试"行。
+    try {
+      if (messagesEl && messagesEl.querySelectorAll) {
+        messagesEl.querySelectorAll('.ai-send-failed-row').forEach(function(row) { try { row.remove(); } catch (e) {} });
+      }
+    } catch (e) {}
     // ★ A-M2：继续生成是内部续写请求，模板句不是真实用户轮次——文本走
     //   options.continuationText，不读/不写输入框，失败回填也不写模板句。
     var isContinuation = !!(options && options.continuation);
@@ -12524,7 +12938,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     //   不再在发送新消息时调用 interruptCurrentChat()；每轮独立登记进 S.activeTurns，
     //   并发流式回复互不干扰，只有点击「停止」按钮、切换会话、新建对话或关闭面板时才中止。
     cancelAutonomousTimers();
-    if (S.activeTurns && S.activeTurns.size >= 5) {
+    // ★ M4：深研（/api/agent/research/stream）同样占一个服务端并发槽位，
+    //   前端上限 5 条须把深研也算进去，否则 5 条聊天 + 1 条深研凑满服务端 6 槽，
+    //   再发一条会被服务端 429 丢弃。单独计数后与上限联动。
+    if (S.activeTurns && S.activeTurns.size + (S._deepThinkActive ? 1 : 0) >= 5) {
       S._sendPreflight = false;
       notify('同时进行中的回复较多，请稍候一条完成');
       return;
@@ -12580,6 +12997,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     var hasImageAttachment = !!(attachmentPayload && attachmentPayload.some(function(a) { return a && /^image\//i.test(String(a.type || '')); }));
     var hasDocAttachment = !!(attachmentPayload && attachmentPayload.some(function(a) { return a && !/^image\//i.test(String(a.type || '')); }));
+    // ★ 2026-12-08（审计 02 M1）：选 V4 Pro/Reasoner 时图片不再进视觉模型，
+    //   改走 OCR 文字通道——纯图 OCR 返回空，模型根本看不到图。发送前明确提示，
+    //   让用户知道这一轮只能按图片文字回答、想直接看图请切回 Flash。
+    if (hasImageAttachment && (sendSettings.model === 'deepseek-v4-pro' || sendSettings.model === 'deepseek-reasoner')) {
+      try { notify('当前模型看不了图，将只按图片里的文字回答；想让模型直接看图请切回 Flash'); } catch (_) {}
+    }
     var initialThinkingStatus = hasImageAttachment ? '正在查看照片…' : '正在思考中';
     var initialReplyPlaceholder = hasImageAttachment ? '正在查看照片…' : '正在回复…';
     if (!text) { syncActiveTurnsUiState(); return; }
@@ -12919,7 +13342,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       sharedCtrl = window.XtjAiCore.RequestController.create({
         requestId: reqId,
         clientRequestId: 'cr_' + S.clientRequestId,
-        timeoutMs: 1800000
+        // ★ 2026-12-08（审计 02 L1）：30 分钟收紧到 5 分钟。上游卡死时 SSE
+        //   有心跳保活不断，30 分钟才报超时用户要干等很久。
+        timeoutMs: 300000
       });
       sharedCtrl.start();
       turnEntry.sharedCtrl = sharedCtrl;
@@ -12998,7 +13423,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         attachments: attachmentPayload || undefined,
         client_request_id: reqId,
         continuation: isContinuation || undefined,
-        timeout_ms: 1800000
+        // ★ 2026-12-08（审计 02 L1）：自定义模型请求体超时 30 分钟 → 5 分钟。
+        timeout_ms: 300000
       });
     } else {
       var _bCtxCap = sendSettings.contextManaged?256:sendSettings.thinkMax ? CONTEXT_LIMIT_MAX : CONTEXT_LIMIT_NORMAL;
@@ -13104,9 +13530,18 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           }
           var _code429 = _parsed429 && _parsed429.code ? String(_parsed429.code) : '';
           if (_code429 && hardQuotaCodes[_code429]) break;
+          // ★ M2：ai_concurrent_limit 只重试一次 —— 槽位由长流持有，等满
+          //   Retry-After 也大概率仍在对方释放前耗尽；一次重试后直接走失败分支，
+          //   用后端文案报"进行中"，输入经 restoreInputText 保留。
+          if (_code429 === 'ai_concurrent_limit' && _retry429 >= 1) break;
           var _raHdr = resp.headers && typeof resp.headers.get === 'function' ? Number(resp.headers.get('retry-after')) : NaN;
-          var _wait429 = Number.isFinite(_raHdr) && _raHdr > 0
-            ? Math.min(3200, Math.max(900, Math.round(_raHdr * 1000)))
+          var _raBody = _parsed429 && _parsed429.retry_after ? Number(_parsed429.retry_after) : NaN;
+          var _raSecs = (Number.isFinite(_raHdr) && _raHdr > 0) ? _raHdr
+            : ((Number.isFinite(_raBody) && _raBody > 0) ? _raBody : NaN);
+          // ★ M2：去掉 3200ms 上限，遵守服务端 Retry-After（服务端发 5 秒就至少等满 5 秒）。
+          //   与 03 L6 同源，此处一并覆盖。
+          var _wait429 = Number.isFinite(_raSecs)
+            ? Math.max(900, Math.round(_raSecs * 1000))
             : (_retry429 === 0 ? 1100 : 2200);
           await new Promise(function(resolve) {
             var done = false;
@@ -13201,6 +13636,29 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         removeThisUserMessage();
         restoreInputText();
         notify(responseMessage);
+        // ★ L4：发送失败后给一键重试入口 —— 输入已由 restoreInputText 回填
+        //   （原文 + 附件），点"重试"直接用同一批内容重发，不必手动再点发送。
+        //   旧的失败行在新一轮发送开始时由 handleSendMessage 入口统一清理。
+        try {
+          if ((originalText && String(originalText).trim()) || (fileList && fileList.length)) {
+            var _retryRow = el('div', { class: 'ai-send-failed-row' });
+            _retryRow.appendChild(el('span', { class: 'ai-send-failed-text', text: responseMessage }));
+            var _retryBtn = el('button', { type: 'button', class: 'ai-send-retry-btn', text: '重试' });
+            _retryBtn.addEventListener('click', function() {
+              try { if (_retryRow.parentNode) _retryRow.parentNode.removeChild(_retryRow); } catch (e) {}
+              try {
+                // ★ L4：用输入框与附件栏的当前内容重发（用户失败后改过附件
+                //   也以最新为准）；成功后按正常发送清理附件预览。
+                var _liveFiles = (typeof S._getAiChatFiles === 'function') ? S._getAiChatFiles() : fileList;
+                handleSendMessage(input, sendBtn, messagesEl, _liveFiles,
+                  (typeof S._aiChatFilesCleanup === 'function' ? S._aiChatFilesCleanup : undefined));
+              } catch (e) {}
+            });
+            _retryRow.appendChild(_retryBtn);
+            messagesEl.appendChild(_retryRow);
+            scrollToBottom(messagesEl, true);
+          }
+        } catch (e) {}
         resetSendingIfCurrent();
         return;
       }
@@ -13406,10 +13864,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (!node || node.querySelector('.ai-continue-btn')) return;
         var btn = el('button', { type: 'button', class: 'ai-continue-btn', text: '继续生成' });
         btn.addEventListener('click', function() {
-          if (S.sending) {
-            notify('正在回复中，请稍候');
-            return;
-          }
+          // ★ M7：继续生成走与普通发送相同的并行轮次（handleSendMessage 内
+          //   独立 activeTurns 条目 + 5 条上限），不再被全局 S.sending 锁挡住。
           var lastUser = '';
           for (var i = S.messages.length - 1; i >= 0; i--) {
             if (S.messages[i] && S.messages[i].role === 'user') {
@@ -13637,9 +14093,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         var searchExpiresAt = evt && typeof evt.search_expires_at === 'number' ? evt.search_expires_at : 0;
         userMsg._pendingSync = !(evt && evt.saved === true);
         userMsg._historyRequestAtCommit = S.historyRequestId;
+        // ★ M8：空回复时把当场显示的兜底文案本身写进 content，刷新后历史同样显示它，
+        //   不再出现"当场有文案、刷新变空白"。纯思考轮次（thinkingOnly）不写——
+        //   思考节点摘要已随 reasoning 字段保留，气泡保持隐藏与当场一致。
+        var storedAiContent = sealedContents.join('') + String(content || '');
+        if (!String(storedAiContent).trim() && !thinkingOnly && !stoppedEarly) storedAiContent = fallbackText;
         var aiMsg = {
           role: 'assistant',
-          content: sealedContents.join('') + String(content || ''),
+          content: storedAiContent,
           client_request_id: reqId,
           followups:evt&&Array.isArray(evt.followups)?evt.followups:[],
           context_memory:evt&&evt.context_memory||streamContextMemory,context_budget:evt&&evt.context_budget||streamContextBudget,
@@ -13731,6 +14192,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               if (casualParts.length >= 2 && casualParts.length <= 3 && casualParts.every(function(s) { return s.length >= 2 && s.length <= 120; })) {
                 node.dataset.fullCopyText = rawCasual;
                 assistantBubble.innerHTML = renderMarkdown(casualParts[0]);
+                syncBubbleRichClasses(assistantBubble); // ★ L13
                 var cascadeAnchor = footer && footer.parentNode === node ? footer : null;
                 var reducedCascade = isMotionReducedNow();
                 var insertCascadeBubble = function(partText) {
@@ -13738,6 +14200,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                   var extraBubble = el('div', { class: 'ai-msg-bubble ai-msg-bubble--cascade ai-dm-bubble-pop' });
                   extraBubble.dataset.dmPopped = '1';
                   extraBubble.innerHTML = renderMarkdown(partText);
+                  syncBubbleRichClasses(extraBubble); // ★ L13
                   extraBubble.addEventListener('animationend', function onCascEnd(ev) {
                     if (ev && ev.target !== extraBubble) return;
                     extraBubble.classList.remove('ai-dm-bubble-pop');
@@ -14219,7 +14682,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           try { contentRenderer.finish(value); } catch (eSealFinish) {}
           contentRenderer = null;
         } else if (assistantBubble) {
-          try { assistantBubble.innerHTML = renderMarkdown(value); } catch (eSealHtml) { assistantBubble.textContent = value; }
+          try { assistantBubble.innerHTML = renderMarkdown(value); syncBubbleRichClasses(assistantBubble); } catch (eSealHtml) { assistantBubble.textContent = value; } // ★ L13
         }
         if (assistantBubble) {
           assistantBubble.classList.add('ai-content-segment');
@@ -14297,16 +14760,21 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       // 服务端思考态首包可达 1800s，上一轮的 45s 太紧）；一旦收到任何
       // 事件（含 reasoning/content），说明连接存活、AI 正在工作，放宽到
       // 300s，容忍慢模型在思考/工具编排阶段的长时间静默，避免误判"AI中断"。
+      // ★ L3：再按思考档位分档 —— 长思考档（high/max 或 thinkMax）的慢模型
+      //   可能 300 秒以上无任何非心跳事件，前端此前会先掐断并报超时，而服务端
+      //   TOTAL_TIMEOUT_MS 是 1800 秒。长思考档放宽到 1800 秒与服务端对齐，
+      //   低档位保持 300 秒；心跳仍不刷新看门狗（上游卡住时心跳仍会到达）。
       var _lastDataTime = Date.now();
       var timedOut = false;
       var _receivedAny = false;
       var _idleCheckTimer = setInterval(function() {
         if (timedOut || !S.active) return;
         // ★ A-H1 修复：心跳事件不刷新 _lastDataTime（见下方解析处，只有
-        //   有意义的事件才刷新）。服务端每 2.5s 发一次心跳，旧逻辑每次
+        //   有意义的事件才刷新）。服务端每 1.5s 发一次心跳，旧逻辑每次
         //   chunk 到达都刷新，看门狗在上游卡住时永不触发。这里只判断
         //   连接真的没数据，绝对上限由 1800s 控制器负责。
-        var idleThreshold = _receivedAny ? 300000 : 120000;
+        var _longThinking = _sendThinkingMode === 'high' || _sendThinkingMode === 'max' || sendSettings.thinkMax === true;
+        var idleThreshold = _receivedAny ? (_longThinking ? 1800000 : 300000) : 120000;
         if (Date.now() - _lastDataTime > idleThreshold) {
           timedOut = true;
           if (controller && controller.abort) { try { controller.abort(); } catch (e) {} }
@@ -14348,10 +14816,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         
         for (var li = 0; li < lines.length; li++) {
           var line = lines[li].trim();
-          if (!line || !line.startsWith('data: ')) continue;
-          
-          if (line === 'data: [DONE]' || line === 'done') { doneReceived = true; break; }
-          var eventStr = line.slice(6);
+          if (!line) continue;
+          if (line === 'done') { doneReceived = true; break; }
+          var eventStr = sseDataOf(line);
+          if (eventStr === null) continue;
+          if (eventStr === '[DONE]') { doneReceived = true; break; }
           if (eventStr.length > 2 * 1024 * 1024) { console.warn('[AI] oversized SSE line dropped, length=' + eventStr.length); sseTruncated = true; continue; }
           var evtReceivedAt = typeof window !== 'undefined' && window.performance && performance.now ? performance.now() : Date.now();
           var evt;
@@ -15376,6 +15845,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                 assistantBubble.style.display = 'block';
                 assistantBubble.classList.remove('ai-typing', 'ai-reply-pending', 'ai-dm-typing', 'ai-typing-bubble');
                 assistantBubble.innerHTML = renderMarkdown(_refuseText);
+                syncBubbleRichClasses(assistantBubble); // ★ L13
               }
             } catch (_) {}
             continue;
@@ -15489,6 +15959,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                   search_or_live: '本轮涉及联网/实时信息，已自动改用 DeepSeek',
                   needs_tools: '本轮需使用工具或附件，已自动改用 DeepSeek',
                   upstream_error: '小猫 7B 服务超时或异常，已自动改用 DeepSeek',
+                  // ★ 2026-12-08（审计 02 M4）：额度耗尽单独提示，不再笼统报超时。
+                  quota_exhausted: '小猫 7B 今日免费额度已用完，明天恢复，已自动改用 DeepSeek',
                   prompt_leak: '小猫 7B 本轮回复异常，已自动改用 DeepSeek 重答'
                 };
                 var _fbNoticeKey = catFallbackReason || 'generic';
@@ -15588,7 +16060,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                 resetSendingIfCurrent();
                 return;
               }
-              if (!drained || controller.signal.aborted) throw new DOMException('Reply cancelled', 'AbortError');
+              // ★ L2：drain 只是已完整正文的平滑回放（done 已收到，aiContent
+              //   就是全量终稿）；打断只掐断了回放动画，不掐断内容本身。
+              //   此前这里直接抛 AbortError，catch 会把本已完整的回复标成
+              //   "已停止"。现在不再抛错：直接按正常完成收尾，写全量正文、
+              //   不挂"已停止"提示、不给"继续生成"（内容已完整，无需续写）。
               finishAiMessage(assistantNode, aiContent, aiReasoning, evt);
               setHeaderLiveStatus('');
               if (streamComplete && aiContent.trim() && window.XTJHaptics) {
@@ -15691,8 +16167,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       hideAssistantTyping();
       
       if (evtHandled) {
-      } else if (assistantNode && (aiContent || aiReasoning)) {
-        finishAiMessage(assistantNode, aiContent, aiReasoning, null);
+      } else if (assistantNode && (aiContent || aiReasoning) && !turnSettled) {
+        // ★ M3：流在无 done 时干净 EOF —— 内容可能不完整，按中断处理：
+        //   落库记 interrupted、挂"回复中断"提示并给"继续生成"入口，
+        //   不再把 partial 回复当成完整回复呈现。
+        finishAiMessage(assistantNode, aiContent, aiReasoning, { interrupted: true });
+        if (assistantNode && !assistantNode.querySelector('.ai-interrupt-note')) {
+          try { assistantNode.appendChild(el('div', { class: 'ai-interrupt-note ai-tail-reveal' }, '回复中断，内容可能不完整')); } catch (e) {}
+        }
+        try { attachContinueGenerateBtn(assistantNode, messagesEl); } catch (e) {}
       } else if (doneReceived) {
         try { settleOrganizingStep(assistantNode); } catch (eOrgD) {}
         cleanupRenderers();
@@ -15940,10 +16423,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       // 历史接口偶发慢/弱网：Render 冷启动 + 后端串行两次 Supabase RPC，10s 常不够。
       // 2026-12-01：放宽首次超时并做 2 次静默重试，减少「一直转圈 → 加载失败」误报。
       var r = await apiRequest('GET', '/chat/history' + qs, null, { timeoutMs: 16000, abortController: loadController });
-      if ((!r.ok || !r.data) && !before && r && r.error_code !== 'aborted') {
-        var canRetry = r.retryable !== false && (r.status === 0 || r.error_code === 'timeout' || r.error_code === 'network_error' || (r.status >= 500));
+      if ((!r.ok || !r.data) && r && r.error_code !== 'aborted') {
+        // ★ M13：分页（before）同样自动按退避重试一次（首屏保持 2 次）；
+        //   429 纳入可重试（服务端限流，退避后多半能成）。
+        var canRetry = r.retryable !== false && (r.status === 0 || r.error_code === 'timeout' || r.error_code === 'network_error' || (r.status >= 500) || r.status === 429);
         if (canRetry && requestId === S.historyRequestId) {
-          for (var attempt = 0; attempt < 2 && (!r.ok || !r.data); attempt++) {
+          var _maxAttempts = before ? 1 : 2;
+          for (var attempt = 0; attempt < _maxAttempts && (!r.ok || !r.data); attempt++) {
             try {
               await new Promise(function(resolve) { setTimeout(resolve, 300 + attempt * 500); });
               if (requestId !== S.historyRequestId || (loadController && loadController.signal && loadController.signal.aborted)) break;
@@ -15965,6 +16451,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           } else {
             renderHistoryUnavailable(messagesEl, r, { preserveExistingMessages: hasCache || !!messagesEl.querySelector('.ai-msg') });
           }
+        } else if (r.error_code !== 'aborted') {
+          // ★ M13：分页失败不再静默 —— 顶部挂轻横幅 +“重试”入口。
+          try { console.warn('[AI] loadHistory page failed:', r.status, r.error, r.error_code); } catch (e) {}
+          renderHistoryPageFailed(messagesEl, r);
         }
         return;
       }
@@ -16096,9 +16586,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           frag.appendChild(node);
         }
         messagesEl.insertBefore(frag, _existingFirstNode);
-        // ★ D-H3：超 500 条时剪最旧的节点与消息（本页新节点不剪；须在下方
-        //   rAF 锚点回调前同步完成，Δ 已含剪掉的高度，视口不跳）。
-        pruneAiHistory(messagesEl, _historyNodes);
+        // ★ M5：分页（向上翻页）分支不再剪枝 —— 旧代码 pruneAiHistory(messagesEl,
+        //   _historyNodes) 用 keepCount 保护新页、删其中段，结果在已加载范围里
+        //   挖掉一段（新页与旧窗口之间），而 oldestCursor 已越过被删段，之后
+        //   的 before 请求永远拉不回那一段。500 条上限仍由首屏与发送时的
+        //   pruneAiHistory(messagesEl, [])（只删最旧端）保证。
         renderAiHistoryCards(messagesEl, msgs, _historyNodes, msgs.map(function() { return _existingFirstNode; }));
         // 同步先把滚动位置锚定到旧消息，避免 finally 读到未更新的 scrollTop < 60 引发连续自触发分页。
         try {
@@ -16131,8 +16623,16 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (before && messagesEl && messagesEl.offsetParent && !S.showingHistory
             && messagesEl.scrollTop < 60 && S.hasMore && S.oldestCursor
             && (_pagePending || (typeof msgs !== 'undefined' && msgs && msgs.length))) {
-          loadHistory(messagesEl, S.oldestCursor);
+          // ★ L22：自动续拉加总页数上限 —— 短消息页每页新增高度小，scrollTop
+          //   长期 <60 时链条本来会一直拉到 hasMore 为空；最多连拉 3 页即停，
+          //   剩下的等用户再往上翻（手动触发会重置预算）。失败/空页时 msgs
+          //   为空，本分支本就不会续拉（停链）。
+          if ((S._historyAutoChain || 0) < 3) {
+            S._historyAutoChain = (S._historyAutoChain || 0) + 1;
+            loadHistory(messagesEl, S.oldestCursor);
+          }
         } else if (!before && S.active && !S.sending && S.hasMore && S.oldestCursor && S.messages.length < 25) {
+          S._historyAutoChain = 0;
           // ★ 2026-12-05 发送提速：首屏渲染完毕后趁用户输入间隙静默预热第 2 页历史，
           //   真正点发送时 ensureHistoryLoadedForSend 0ms 放行，消除发送前 500-1500ms 卡顿。
           var _warmCid = S.conversationId;
@@ -16165,11 +16665,16 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       // scopedStorage 已按账号隔离，再校验 owner/epoch 防止重登后串出旧账号列表
       if (parsed.owner !== (window.currentUser || '')) return null;
       if (parsed.epoch !== readAiAuthEpoch()) return null;
+      // ★ 2026-12-08（审计 02 L15）：加上 savedAt 新鲜度校验——超过 5 分钟的
+      //   缓存视为过期，不再渲染。否则另一设备删了会话后，本设备在后台刷新
+      //   完成前会短暂显示已删会话。
+      var savedAt = Number(parsed.savedAt) || 0;
+      if (!savedAt || (Date.now() - savedAt) > 5 * 60 * 1000) return null;
       return {
         conversations: parsed.conversations,
         hasMore: parsed.hasMore === true,
         cursor: parsed.cursor || null,
-        savedAt: Number(parsed.savedAt) || 0
+        savedAt: savedAt
       };
     } catch (_) { return null; }
   }
@@ -16368,6 +16873,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   }
 
   function renderConversationListStyled(container) {
+    // ★ 03-L13：重建会把 innerHTML 清空、scrollTop 归零；先记下，两个出口处都回填。
+    var _prevConvScrollTop = container ? container.scrollTop : 0;
     if (!container._xtjPtrGuard) {
       container._xtjPtrGuard = true;
       var clearPtr = function() {
@@ -16404,6 +16911,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     container.appendChild(listBar);
     if (!S.conversations.length) {
       container.appendChild(el('div', { class: 'ai-no-history', text: readUserName() ? '暂无聊天记录' : '游客模式下不保存历史对话，登录后自动同步' }));
+      if (container && _prevConvScrollTop) container.scrollTop = _prevConvScrollTop;
       return;
     }
     var groups = {};
@@ -16491,6 +16999,33 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         drawerSearch.dispatchEvent(new Event('input'));
       }
     } catch (eSearchRefilter) {}
+    if (container && _prevConvScrollTop) container.scrollTop = _prevConvScrollTop;
+  }
+
+  // ★ L20：删除失败按错误类型给文案 —— 超时/网络（结果未确认）、429、
+  //   401、服务端 5xx、其他各不相同，不再一律“删除失败”。
+  function describeDeleteFailure(f) {
+    var r = f && f.r, e = f && f.error;
+    var status = r && r.status, code = (r && r.error_code) || (e && e.code) || '';
+    if (status === 429 || code === 'rate_limited') return '请求太频繁，请稍后再试';
+    if (status === 401 || code === 'auth') return '登录已失效，请重新登录后再试';
+    if (status === 0 || code === 'timeout' || code === 'network_error' || (e && /timeout|network|Failed to fetch/i.test(String(e.message || '')))) return '网络异常，删除结果未确认';
+    if (status >= 500) return '服务端暂时不可用';
+    return '删除失败';
+  }
+  // ★ L20：删除结果未确认时（超时/网络/5xx）先重拉一次会话列表 —— 服务端
+  //   可能已删、只是响应丢了；列表里已无该会话则按已删除处理，不报失败。
+  function isDeleteResultUncertain(f) {
+    var r = f && f.r, e = f && f.error;
+    var status = r && r.status, code = (r && r.error_code) || (e && e.code) || '';
+    return status === 0 || code === 'timeout' || code === 'network_error' || status >= 500
+      || (e && /timeout|network|Failed to fetch/i.test(String(e.message || '')));
+  }
+  async function confirmDeleteGone(cid) {
+    try {
+      await fetchConversations(false);
+      return !(S.conversations || []).some(function(c) { return c.conversation_id === cid; });
+    } catch (e) { return false; }
   }
 
   async function deleteConversation(cid, itemEl) {
@@ -16499,6 +17034,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     deletions.add(cid);
     var deleteLife = S.lifecycleId, deleteOwner = window.currentUser || '', deleteEpoch = readAiAuthEpoch();
     function currentDelete() { return deleteLife === S.lifecycleId && deleteOwner === (window.currentUser || '') && deleteEpoch === readAiAuthEpoch(); }
+    // ★ L20：失败先记下来，finally 释放删锁后再处理 —— 重试要重新调本
+    //   函数，删锁未放会把重试挡在入口。
+    var _delFailed = null;
     try {
       var r = await apiRequest('POST', '/chat/delete', { conversation_id: cid });
       if (!currentDelete()) return;
@@ -16536,11 +17074,30 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (S.conversationsEl) renderConversationListStyled(S.conversationsEl);
         showConversationList();
       } else {
-        if (currentDelete()) notify('删除失败');
+        _delFailed = { r: r };
       }
     } catch (e) {
-      if (currentDelete()) notify('删除失败');
+      _delFailed = { error: e };
     } finally { deletions.delete(cid); }
+    if (!_delFailed || !currentDelete()) return;
+    // ★ L20：结果未确认时先重拉一次列表 —— 服务端可能已删、只是响应丢了；
+    //   列表里已无该会话则按已删除处理，不报失败。
+    if (isDeleteResultUncertain(_delFailed) && (await confirmDeleteGone(cid)) && currentDelete()) {
+      S.conversations = (S.conversations || []).filter(function(c) { return c.conversation_id !== cid; });
+      conversationMetadata.delete(cid); conversationTitleDrafts.delete(cid); setConversationTitleOverride(cid, '');
+      try { setStudyConv(cid, false); } catch (_) {}
+      clearAiConversationHistoryCache(cid, 'normal');
+      if (S._forgetAiComposerDraft) S._forgetAiComposerDraft(cid);
+      if (itemEl && itemEl.parentElement) itemEl.remove();
+      if (S.conversationsEl) renderConversationListStyled(S.conversationsEl);
+      notify('已删除');
+      return;
+    }
+    if (!currentDelete()) return;
+    // ★ L20：失败分支给“重试”按钮（确认框），文案区分错误类型。
+    if (await askConfirm('删除失败', describeDeleteFailure(_delFailed) + '，是否重试？', '重试')) {
+      deleteConversation(cid, itemEl);
+    }
   }
 
   async function switchConversation(cid) {
@@ -16789,7 +17346,7 @@ function showChatMessages() {
         var rawDy = ev.clientY - startY;
         if (!locked) {
           if (Math.abs(rawDx) < 10 && Math.abs(rawDy) < 10) return;
-          if (rawDx < -10 && Math.abs(rawDx) > Math.abs(rawDy) * 1.25) {
+          if (rawDx < -24 && Math.abs(rawDx) > Math.abs(rawDy) * 2) {
             locked = true;
             shell.classList.add('is-dragging');
           } else {
@@ -16834,6 +17391,21 @@ function showChatMessages() {
     return shell;
   }
 
+  // ★ 03-L10：抽屉打开时背后聊天区设 inert（消息区、输入栏、顶栏除历史按钮外的
+  //   子节点）并做焦点陷阱，桌面端 Tab 不跑到背后；历史按钮是抽屉的开关，必须
+  //   保持可用——把它也 inert 掉，用户就关不掉抽屉（2026-12-08 回归）。
+  //   注意：inert 会沿祖先继承，子节点 inert=false 也解不开，所以不能整块
+  //   inert .ai-chat-header，只能逐个 inert 它的子节点、跳过历史按钮。
+  function setAiChatBehindDrawerInert(root, on) {
+    if (!root) return;
+    root.querySelectorAll('.ai-chat-messages, .ai-chat-input-bar').forEach(function(node) { node.inert = on; });
+    var header = root.querySelector('.ai-chat-header');
+    if (header) Array.prototype.forEach.call(header.children, function(node) {
+      if (node.classList && node.classList.contains('ai-chat-hist-btn')) return;
+      node.inert = on;
+    });
+  }
+
   function openConversationListPage() {
     var infoBar = document.getElementById('aiChatHistoryInfo');
     if (infoBar) infoBar.style.display = 'none';
@@ -16845,11 +17417,45 @@ function showChatMessages() {
     var shell = ensureConversationPageShell();
     if (shell && shell._syncDrawerMeta) shell._syncDrawerMeta();
     if(shell&&shell._historyFeatures)shell._historyFeatures.reset();
+    // ★ 03-L13：重开抽屉时回填上次关闭前记下的滚动位置。注意：ensureConversationPageShell()
+    //   会把列表移入新建的抽屉卡片，DOM 重新挂载会清 scrollTop，所以必须在移入之后再回填。
+    if (S.conversationsEl && S._convListScrollTop) S.conversationsEl.scrollTop = S._convListScrollTop;
     if (shell && shell.__closeTimer) { clearTimeout(shell.__closeTimer); shell.__closeTimer = null; }
     if (shell) { shell.classList.remove('is-leaving'); shell.inert = false; shell.removeAttribute('aria-hidden'); }
     S.showingHistory = true;
     var root = getAiRoot();
     if (root) root.classList.add('showing-history');
+    // ★ 03-L10：抽屉打开时背后聊天区设 inert 并做焦点陷阱，桌面端 Tab 不跑到背后；aria-modal 同步为 true。
+    //   历史按钮除外（见 setAiChatBehindDrawerInert），它是抽屉的开关。
+    if (root) setAiChatBehindDrawerInert(root, true);
+    if (shell) shell.setAttribute('aria-modal', 'true');
+    if (shell && !shell.__xtjTrapBound) {
+      shell.__xtjTrapBound = true;
+      shell.addEventListener('keydown', function(ev) {
+        if (ev.key !== 'Tab') return;
+        var focusables = Array.prototype.filter.call(shell.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'), function(node) { return node.getClientRects().length > 0; });
+        if (!focusables.length) return;
+        var first = focusables[0], last = focusables[focusables.length - 1];
+        if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+        else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+      });
+    }
+    // ★ 03-L12：抽屉搜索框聚焦+键盘弹起时，底部账号栏会被键盘顶出可视区；监听 visualViewport 写
+    //   --ai-drawer-keyboard，参与卡片 padding-bottom 计算；关闭时在 closeConversationListPage 里摘掉监听。
+    if (shell && !shell.__xtjKbBound) {
+      shell.__xtjKbBound = true;
+      var drawerCard = shell.querySelector('.ai-conv-page-card');
+      var updateDrawerKeyboard = function() {
+        var vv = window.visualViewport;
+        var kb = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - (vv.offsetTop || 0))) : 0;
+        var maxKb = Math.round(window.innerHeight * 0.6);
+        if (kb > maxKb) kb = maxKb;
+        if (drawerCard) drawerCard.style.setProperty('--ai-drawer-keyboard', kb + 'px');
+      };
+      shell.__xtjKbUpdate = updateDrawerKeyboard;
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', updateDrawerKeyboard);
+      updateDrawerKeyboard();
+    }
     // 下一帧加 is-open 触发滑入动画（保证 transition 生效）
     if (shell) {
       requestAnimationFrame(function() {
@@ -16868,6 +17474,14 @@ function showChatMessages() {
     var root = getAiRoot();
     var shell = root ? root.querySelector('.ai-conv-page-shell') : null;
     if (!shell) return;
+    // ★ 03-L10/L12：抽屉关闭时复位背后聊天区的 inert 与 aria-modal，并摘掉键盘监听。
+    if (root) setAiChatBehindDrawerInert(root, false);
+    shell.setAttribute('aria-modal', 'false');
+    if (shell.__xtjKbUpdate && window.visualViewport) {
+      try { window.visualViewport.removeEventListener('resize', shell.__xtjKbUpdate); } catch (eKb) {}
+      shell.__xtjKbUpdate = null;
+      shell.__xtjKbBound = false;
+    }
     if(shell._historyFeatures)shell._historyFeatures.cancel();
     historyExports.forEach(function(controller){controller.abort();});historyExports.clear();
     if (shell.__closeTimer) clearTimeout(shell.__closeTimer);
@@ -16893,6 +17507,8 @@ function showChatMessages() {
 
   // 返回聊天区（供页面内"返回"入口调用）
   function hideConversationListPage() {
+    // ★ 03-L13：关抽屉前记下列表滚动位置，重开时回填。
+    try { S._convListScrollTop = S.conversationsEl ? S.conversationsEl.scrollTop : 0; } catch (eConvScroll) {}
     closeConversationListPage();
     if (S.messagesEl) S.messagesEl.style.display = '';
     var inputBar = document.getElementById('aiChatInputBar');
@@ -17336,6 +17952,14 @@ function showChatMessages() {
         ev.preventDefault();
         ev.stopPropagation();
         closeAiChat();
+        // ★ 03-M3：短屏横屏下点返回键关闭 AI 后，Dock 高亮/路由仍停在小猫AI，刷新会重开 AI。
+        //   只在 Dock 当前就是 ai-chat 时回帖子（非 Dock 入口进 AI 时 Dock 仍是原 tab，不动）。
+        try {
+          var aiTabBtn = document.querySelector('.dock-tab[data-tab="ai-chat"]');
+          if (aiTabBtn && aiTabBtn.classList.contains('active') && typeof window.switchDockTab === 'function') {
+            window.switchDockTab('posts', true, { source: 'ai-back' });
+          }
+        } catch (eBackDock) {}
       });
       header.appendChild(backBtn);
     }
@@ -17443,6 +18067,7 @@ function showChatMessages() {
       var deleteCid = S.conversationId, deleteLife = S.lifecycleId, deleteOwner = window.currentUser || '', deleteEpoch = readAiAuthEpoch();
       var deleteWasStudy = studyActive();
       var recreateSeq = 0;
+      var _delFailed = null; // ★ L20：删除失败先记下来，finally 后再处理（重试要点 delBtn，须等删锁释放、按钮恢复）
       function currentDeleteOwner() { return deleteLife === S.lifecycleId && deleteOwner === (window.currentUser || '') && deleteEpoch === readAiAuthEpoch(); }
       function currentDelete() { return currentDeleteOwner() && (S.conversationId === deleteCid || !S.conversationId); }
       if (!(await askConfirm('删除对话', '确定删除当前对话吗？删除后不可恢复。', '删除'))) return;
@@ -17499,14 +18124,46 @@ function showChatMessages() {
             }
           }
         } else {
-          if (currentDelete()) notify('删除失败');
+          _delFailed = { r: dr };
         }
       } catch (e) {
-        if (currentDelete()) notify(recreateSeq ? '对话已删除，新对话创建失败，请点击“新对话”重试' : '删除失败');
+        // ★ L20：recreateSeq > 0 说明删除已成功、失败在建新对话 —— 那不是
+        //   删除失败，走原有文案；只有删除本身失败才记下来、finally 后处理。
+        if (recreateSeq) { if (currentDelete()) notify('对话已删除，新对话创建失败，请点击“新对话”重试'); }
+        else _delFailed = { error: e };
       } finally {
         if (recreateSeq && recreateSeq === S._newChatRequestId) S._newChatBusy = false;
         deletions.delete(deleteCid);
         delBtn.disabled = false;
+      }
+      // ★ L20：删除失败的后处理（finally 之后，删锁已放、按钮已恢复）。
+      if (_delFailed && currentDeleteOwner()) {
+        // 结果未确认时先重拉一次列表 —— 服务端可能已删、只是响应丢了；
+        // 列表里已无该会话则按已删除处理：本地清掉当前对话、不报失败。
+        if (isDeleteResultUncertain(_delFailed) && (await confirmDeleteGone(deleteCid)) && currentDeleteOwner()) {
+          S.conversations = (S.conversations || []).filter(function(row) { return row.conversation_id !== deleteCid; });
+          invalidateConversationListCache();
+          if (S._forgetAiComposerDraft) S._forgetAiComposerDraft(deleteCid);
+          clearAiConversationHistoryCache(deleteCid, 'normal');
+          if (S._voiceConversation) S._voiceConversation.setEnabled(false);
+          if (S._aiChatFilesCleanup) S._aiChatFilesCleanup();
+          abortCurrentRequest('chat'); S.historyRequestId += 1; S._currentReqId = null;
+          S.loading = false; S.loadingMore = false; S._pendingLocalMsgs = [];
+          writeConvId(null);
+          S.messages = []; S.oldestCursor = null; S.hasMore = false; S.conversationId = null;
+          if (S.messagesEl) {
+            S.messagesEl.innerHTML = '';
+            if (typeof appendEmptyState === 'function') appendEmptyState(S.messagesEl);
+          }
+          if (S._updateContextCapacity) S._updateContextCapacity();
+          setAiRootState('ai-empty');
+          notify('已删除');
+        } else if (currentDeleteOwner()) {
+          // 失败分支给“重试”按钮（确认框），文案区分错误类型。
+          if (await askConfirm('删除失败', describeDeleteFailure(_delFailed) + '，是否重试？', '重试')) {
+            delBtn.click();
+          }
+        }
       }
     });
 
@@ -17713,7 +18370,7 @@ function showChatMessages() {
     messagesEl.addEventListener('touchmove',function(event){if(touchReadY!==null&&event.touches[0]&&event.touches[0].clientY>touchReadY+4)markReadingHistory();},{passive:true});
     messagesEl.addEventListener('keydown',function(event){if(['ArrowUp','PageUp','Home'].indexOf(event.key)>=0&&!/INPUT|TEXTAREA|SELECT/.test(event.target.tagName))markReadingHistory();});
     messagesEl.addEventListener('scroll', window.throttleRAF(function() {
-      var _nearBottom = isNearBottom(messagesEl, 84);
+      var _nearBottom = isNearBottom(messagesEl);
       // Layout growth also emits scroll events. Only a real upward move at a
       // stable content height (or an explicit reading gesture) unpins a reply.
       if(messagesEl.scrollTop<lastReadTop-4&&Math.abs(messagesEl.scrollHeight-lastReadHeight)<2)userReadingHistory=true;
@@ -17738,12 +18395,12 @@ function showChatMessages() {
       // ★ A-L1：加载中收到新的上翻请求不再丢弃，记待处理标志等本页完成再补拉一次。
       if (messagesEl.scrollTop < 60 && S.hasMore && S.oldestCursor) {
         if (S.loading || S.loadingMore) S._historyPagePending = true;
-        else loadHistory(messagesEl, S.oldestCursor);
+        else { S._historyAutoChain = 0; loadHistory(messagesEl, S.oldestCursor); } // ★ L22：手动上翻重置自动续拉预算
       }
     }));
     root.appendChild(messagesEl);
     var newContent=el('button',{type:'button',class:'ai-new-content',text:'有新内容 ↓','aria-label':'查看最新回复'});newContent.hidden=true;root.appendChild(newContent);
-    S._newContentPrompt=function(){if(messagesEl.isConnected&&!isNearBottom(messagesEl,100)&&!S.autoScrollPinned)newContent.hidden=false;};
+    S._newContentPrompt=function(){if(messagesEl.isConnected&&!isNearBottom(messagesEl)&&!S.autoScrollPinned)newContent.hidden=false;};
     newContent.addEventListener('click',function(){
       S.autoScrollPinned=true;
       userReadingHistory=false;
@@ -17755,7 +18412,7 @@ function showChatMessages() {
       }else{
         scrollToBottom(messagesEl,true);
       }
-    });messagesEl.addEventListener('scroll',function(){if(isNearBottom(messagesEl,100))newContent.hidden=true;},{passive:true});
+    });messagesEl.addEventListener('scroll',function(){if(isNearBottom(messagesEl))newContent.hidden=true;},{passive:true});
 
     // 历史会话提示栏
     var histInfo = el('div', { id: 'aiChatHistoryInfo', style: 'display:none;padding:8px 12px;font-size:12px;color:#666;text-align:center;border-bottom:1px solid var(--border,rgba(140,196,158,0.30))' });
@@ -17801,6 +18458,16 @@ function showChatMessages() {
       'deepseek-flash': 'DeepSeek-V4.1-Flash-1017'
     };
     var thinkLabels = { off: '关闭', low: '轻度', medium: '中度', high: '深度', max: '极致' };
+    // ★ L25：摘要初始文案从当前状态实时生成 —— 模板曾硬编码
+    //   DeepSeek-V4.1-Flash-1017 / 轻度，自定义模型或 max 思考档的用户
+    //   首次打开 + 面板会先看到错的、再被 updateModelUI/updateThinkUI 纠正。
+    function modelSummaryText() {
+      if (isCustomModelId(S.selectedModel)) return customModelDisplayName(S.selectedModel) || '自定义模型';
+      return modelLabels[S.selectedModel] || S.selectedModel;
+    }
+    function thinkSummaryText() {
+      return thinkLabels[S.thinkingMode] || S.thinkingMode;
+    }
 
     // 固定盒包一层，杜绝 active 阴影/描边把 + 按钮顶得上下抽
     var plusWrap = el('div', { class: 'ai-plus-wrap', id: 'aiPlusWrap' });
@@ -17905,7 +18572,7 @@ function showChatMessages() {
                 '<span class="ai-panel-row-icon ai-panel-row-icon--model" aria-hidden="true">' + ICO.model + '</span>' +
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">模型</span></span>' +
                 rowEnd(
-                  '<span class="ai-panel-row-value ai-panel-row-value--model" id="aiModelSummary">DeepSeek-V4.1-Flash-1017</span>',
+                  '<span class="ai-panel-row-value ai-panel-row-value--model" id="aiModelSummary">' + escapeHtml(modelSummaryText()) + '</span>',
                   '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>'
                 ) +
               '</button>' +
@@ -17913,7 +18580,7 @@ function showChatMessages() {
                 '<span class="ai-panel-row-icon ai-panel-row-icon--think" aria-hidden="true">' + ICO.think + '</span>' +
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">思考程度</span></span>' +
                 rowEnd(
-                  '<span class="ai-panel-row-value ai-panel-row-value--think" id="aiThinkSummary">轻度</span>',
+                  '<span class="ai-panel-row-value ai-panel-row-value--think" id="aiThinkSummary">' + escapeHtml(thinkSummaryText()) + '</span>',
                   '<span class="ai-panel-row-trail" aria-hidden="true">' + ICO.chev + '</span>'
                 ) +
               '</button>' +
@@ -18204,8 +18871,7 @@ function showChatMessages() {
       if(S._updateContextCapacity)S._updateContextCapacity();
       var sum = panelShell.querySelector('#aiModelSummary');
       if (sum) {
-        if (isCustomModelId(S.selectedModel)) sum.textContent = customModelDisplayName(S.selectedModel) || '自定义模型';
-        else sum.textContent = modelLabels[S.selectedModel] || S.selectedModel;
+        sum.textContent = modelSummaryText(); // ★ L25：与模板初始文案同一来源
         if (flash) flashPanelValue(sum);
       }
       var ratePill = panelShell.querySelector('#aiQuotaRatePill');
@@ -18217,7 +18883,7 @@ function showChatMessages() {
     function updateThinkUI(flash) {
       var sum = panelShell.querySelector('#aiThinkSummary');
       if (sum) {
-        sum.textContent = thinkLabels[S.thinkingMode] || S.thinkingMode;
+        sum.textContent = thinkSummaryText(); // ★ L25：与模板初始文案同一来源
         if (flash) flashPanelValue(sum);
       }
     }
@@ -18492,7 +19158,10 @@ function showChatMessages() {
         ? Math.max(minLeft, Math.round(vpLeft + vpW - panelW - 12))
         : Math.max(minLeft, Math.min(vpLeft + vpW - panelW - 8, bar.right - panelW - 8));
       var left = Math.round(Math.min(maxLeft, Math.max(minLeft, btnRect.left - 4)));
-      var bottom = Math.max(8, Math.round(window.innerHeight - bar.top + gap));
+      // ★ 03-M9：bottom 与 maxH 必须同源。此前 bottom 用 window.innerHeight（布局视口），maxH 用
+      //   visualViewport.height，键盘弹起时两者差一个键盘高度，面板位置会错位或被键盘遮挡。
+      //   统一用 visualViewport：bar.top 先减 vpTop 换算到可视视口坐标；无键盘时 vpTop=0、vpH≈innerHeight，与旧行为一致。
+      var bottom = Math.max(8, Math.round(vpH - (bar.top - vpTop) + gap));
       var originX = Math.round(btnRect.left + btnRect.width / 2 - left);
       if (originX < 16) originX = 16;
       if (originX > panelW - 16) originX = panelW - 16;
@@ -18695,6 +19364,7 @@ function showChatMessages() {
           S._userPickedModel = true;
           S._catFallbackNotified = false;
           try { scopedStorageSet('xtj_ai_model', value); } catch (err) {}
+          try { persistChatModelPref(value); } catch (err2) {}
           var _pickedLabel = isCustomModelId(value) ? customModelDisplayName(value) : (modelLabels[value] || value);
           if (value === 'xtj-cat-qwen2.5-vl-7b' && S.catCustomModelEnabled === false) {
             notify('小猫 7B 暂未在服务端启用，当前会自动使用 DeepSeek');
@@ -18778,6 +19448,7 @@ function showChatMessages() {
       panelShell.style.pointerEvents = '';
       panelShell.classList.remove('is-closing');
       panelShell.classList.add('is-opening', 'open');
+      scheduleAiGlassRetry();
       panelShell.inert = false;
       panelShell.setAttribute('aria-hidden', 'false');
       plusBtn.classList.add('active');
@@ -18810,7 +19481,7 @@ function showChatMessages() {
         try { window.xtjMorph.abort(panelShell, { suppressHide: true }); } catch (_eAbortC) {}
       }
       // 手机与桌面统一从当前位置沿 transform-origin（+ 按钮圆心）收缩放回「+」按钮。
-      panelShell.style.pointerEvents = '';
+      // ★ 03-L9：此处原来紧跟一句 pointerEvents=''，与上方的 ='none' 同步执行等于没置过，已删；只留 inert + .is-closing 守卫。
       panelShell.classList.remove('is-opening', 'open');
       panelShell.classList.add('is-closing');
       showPanelPage('primary');
@@ -19776,8 +20447,10 @@ function showChatMessages() {
         return;
       }
       if (action === 'search') {
+        // ★ 2026-12-08（审计 02 L6）：整行点击改为三档循环 off → auto →
+        //   required → off。此前深搜档点一下直接变 off，与“降回自动”的预期相反。
         var mode = networkSettings().networkMode;
-        var next = mode === 'off' ? 'auto' : 'off';
+        var next = mode === 'off' ? 'auto' : (mode === 'auto' ? 'required' : 'off');
         setNetworkMode(next);
       }
     });
@@ -19833,7 +20506,7 @@ function showChatMessages() {
       style: 'display:none'
     });
     fileBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>';
-    var fileInput = el('input', { type: 'file', id: 'aiChatFileInp', multiple: '', style: 'display:none' });
+    var fileInput = el('input', { type: 'file', id: 'aiChatFileInp', multiple: '', accept: 'image/*,.pdf,.docx,.txt,.md,.csv,.tsv,.xlsx,.xls', style: 'display:none' });
     var filePreview = el('div', { class: 'ai-chat-file-preview', id: 'aiChatFilePreview', style: 'display:none' });
     var input = el('textarea', {
       class: 'ai-chat-input',
@@ -19925,6 +20598,9 @@ function showChatMessages() {
     S._voiceInputCleanup = function() { if (voiceController) voiceController.dispose(); S._voiceConversation = null; };
     voiceBtn.addEventListener('click',function() { if (voiceController) voiceController.listen(); else notify('语音模块未加载，请刷新后重试'); });
     voiceModeBtn.addEventListener('click',function() { if (!voiceController) return; voiceController.setEnabled(!voiceController.isEnabled()); closePanel(true); });
+    // ★ 2026-12-08（审计 02 M11）：面板重开时把持久化的语音开关状态同步到行上
+    //   （只同步显示、不自动开麦——自动开麦会无故弹权限）。
+    try { if (voiceController && typeof voiceController.syncState === 'function') voiceController.syncState(); } catch (_) {}
     stopVoiceBtn.addEventListener('click',function() { if (voiceController) voiceController.stopSpeech(); });
 
     var composerPill = el('div', { class: 'ai-dm-composer-pill' });
@@ -19932,6 +20608,9 @@ function showChatMessages() {
       var has = !!(String(input.value || '').trim() || (_aiChatFiles && _aiChatFiles.length));
       composerPill.classList.toggle('has-input', has);
       composerPill.classList.toggle('is-sending', !!S.sending);
+      // ★ L14：disabled 与视觉态同步 —— 无输入且未发送时禁用（退出 Tab
+      //   顺序），有输入或发送中时可用；与 setAiSendBtnDisabled 同一条规则。
+      try { if (sendBtn) sendBtn.disabled = !has && !S.sending; } catch (e) {}
     }
     S._syncComposerAction = syncComposerAction;
 
@@ -19944,12 +20623,22 @@ function showChatMessages() {
       updateInputMetrics();
     }
 
+    var _lastEmptyHintAt = 0;
     function doSend() {
       // ★ 2026-12-06：不再强制 blur 手机键盘，也绝不打断正在进行的上一条回复，
       //   用户发完一条可立刻继续打字发第二条，各发各的。
       var text = String(input.value || '').trim();
       var fileList = (_aiChatFiles && _aiChatFiles.length) ? _aiChatFiles.slice(0, 10) : [];
-      if (!text && !fileList.length) return;
+      if (!text && !fileList.length) {
+        // ★ L10：空输入/纯空格发送不再静默无操作 —— 给一次轻提示（3 秒内
+        //   只提示一次，防连敲回车刷屏），仍不发送。
+        var _nowEmpty = Date.now();
+        if (!_lastEmptyHintAt || _nowEmpty - _lastEmptyHintAt > 3000) {
+          _lastEmptyHintAt = _nowEmpty;
+          notify('请输入内容');
+        }
+        return;
+      }
       cancelAutonomousTimers();
       cleanupVoiceInput();
       if (voiceController) voiceController.stopSpeech();
@@ -19962,7 +20651,8 @@ function showChatMessages() {
     //   供 assistant 消息上的「重新生成」按钮调用，复用现有发送与附件预览机制。
     S._resendFn = function(resendText, resendAttachments) {
       try {
-        if (S.sending) { notify('请等待当前回复完成后重试'); return; }
+        // ★ M7：重发走与普通发送相同的并行轮次（doSend → handleSendMessage
+        //   独立登记 activeTurns），不再被全局 S.sending 锁挡住。
         var t = String(resendText || '').trim();
         if (!t && !(resendAttachments && resendAttachments.length)) return;
         if (_aiChatFiles.length) clearAiChatFilePreview();
@@ -20026,13 +20716,16 @@ function showChatMessages() {
       },200);
     }
     input.addEventListener('input',function(){cancelAutonomousTimers();scheduleCapacity();});S._updateContextCapacity=updateCapacity;updateCapacity();
-    // ★ D-M3：粘贴超长时给一次提示（不要静默截断无提示）。maxlength 会拦住
-    //   超出部分但浏览器不提示；只在「粘贴前未满、粘贴后已满」的跨越时提示一次。
-    input.addEventListener('paste', function() {
-      var _beforeLen = input.value.length;
-      setTimeout(function() {
-        if (_beforeLen < 50000 && input.value.length >= 50000) notify('消息过长，最多 50000 字符，请精简后重试');
-      }, 0);
+    // ★ L9：打字也会撞到 50000 上限 —— maxlength 静默拦住多余输入，用户
+    //   继续打字却不见字上屏、无任何解释。input 事件（粘贴同样会触发）上
+    //   检测：长度达到上限时提示一次，删回 49500 以下后恢复，下次再撞到
+    //   再提示。替代旧的只监听 paste 的 D-M3 提示（粘贴跨越同样被覆盖）。
+    var _lenWarned = false;
+    input.addEventListener('input', function() {
+      var _len = input.value.length;
+      if (_len >= 50000) {
+        if (!_lenWarned) { _lenWarned = true; notify('消息已达 50000 字符上限，多余内容无法输入'); }
+      } else if (_len < 49500) { _lenWarned = false; }
     });
     async function runModelComparison(model,text,history,signal,onEvent){
       var config=model.config,body={message:text,messages:history,messages_include_current:false,context_management:true,context_window_tokens:contextWindowTokens(),model:model.id,thinking_mode:model.thinkingMode,client_request_id:'compare_'+Date.now()+'_'+Math.random().toString(36).slice(2),web_search:false,network_mode:networkSettings().networkMode,followup_suggestions:false};
@@ -20082,23 +20775,44 @@ function showChatMessages() {
       if (key === nextKey) return;
       if (input.value) { composerDrafts.delete(key); composerDrafts.set(key, { text: input.value, start: input.selectionStart, end: input.selectionEnd }); }
       else composerDrafts.delete(key);
+      // ★ H3：切会话时同步持久化当前草稿（空输入则清掉旧持久草稿，防已发送内容重现）。
+      persistAiComposerDraft(key, input.value, input.selectionStart, input.selectionEnd);
       while (composerDrafts.size > 50) composerDrafts.delete(composerDrafts.keys().next().value);
-      var draft = composerDrafts.get(nextKey);
+      var draft = composerDrafts.get(nextKey) || readPersistedAiComposerDraft(nextKey);
       input.value = draft ? draft.text : '';
       if (draft) input.setSelectionRange(draft.start, draft.end);
       autoresize();
     };
     S._forgetAiComposerDraft = function(cid) {
       composerDrafts.delete(cid || '');
+      persistAiComposerDraft(cid || '', '');
       if (cid === S.conversationId) { input.value = ''; autoresize(); }
     };
     // ★ A-M2：把当前输入框草稿记进会话草稿表（不切换会话、不动输入框），
     //   供“继续生成”等程序触发的发送先保存草稿再发；切会话回来仍能恢复。
+    //   ★ H3：同时持久化到 sessionStorage，关闭面板/重建后按会话恢复；
+    //   输入已空时清掉持久草稿，避免已发送的文字下次重开又冒出来。
     S._saveAiComposerDraft = function() {
-      if (!input.value) return;
+      if (!input.value) {
+        composerDrafts.delete(S.conversationId || '');
+        persistAiComposerDraft(S.conversationId || '', '');
+        return;
+      }
       composerDrafts.set(S.conversationId || '', { text: input.value, start: input.selectionStart, end: input.selectionEnd });
+      persistAiComposerDraft(S.conversationId || '', input.value, input.selectionStart, input.selectionEnd);
       while (composerDrafts.size > 50) composerDrafts.delete(composerDrafts.keys().next().value);
     };
+    // ★ H3：重开面板时按会话恢复上次关闭前保存的草稿（sessionStorage 持久化）。
+    (function restorePersistedAiComposerDraft() {
+      try {
+        if (input.value) return;
+        var d = readPersistedAiComposerDraft(S.conversationId || '');
+        if (!d) return;
+        input.value = d.text;
+        try { input.setSelectionRange(d.start || 0, d.end || 0); } catch (_) {}
+        autoresize();
+      } catch (_) {}
+    })();
     S._aiChatFileSelectionVersion = function() { return _aiChatFileSelectionSeq; };
     // ★ 加固：_aiChatFiles 是 renderAiRoot 的闭包变量，closeAiChat 在外部作用域无法直接访问，
     //   此前关闭聊天/登出后附件数组不会被清理（会话残留）。此处把清理函数挂到 S 上，
@@ -20108,6 +20822,11 @@ function showChatMessages() {
       S._aiChatFilesLoading = false;
       filePreview.style.display = 'none'; filePreview.innerHTML = ''; fileInput.value = '';
     };
+    // ★ H3：供 closeAiChat 判断关闭前是否还有未发送附件（有则明确提示将丢弃）。
+    S._aiChatFilesCount = function() { try { return _aiChatFiles.length; } catch (e) { return 0; } };
+    // ★ L4：供 handleSendMessage 的失败重试取附件栏当前内容 —— _aiChatFiles
+    //   是本闭包变量，外部读不到；重试以用户失败后改过的最新附件为准。
+    S._getAiChatFiles = function() { try { return _aiChatFiles.slice(0, 10); } catch (e) { return []; } };
     // ★ 2026-09-29（审计 M5「发送失败只回填文字，附件不可恢复」）：
     //   供 handleSendMessage 的失败收尾（restoreInputText）把本次附件放回输入区
     //   并重新渲染预览 —— 此前失败后附件预览永久丢失，用户必须重新选一遍文件。
@@ -20120,6 +20839,8 @@ function showChatMessages() {
     };
     function clearAiChatFilePreview() {
       _aiChatFileSelectionSeq++;
+      // ★ 2026-12-08（审计 02 M8）：清预览时正在读的文件也一并 abort。
+      try { abortAiAttachmentReads(); } catch (_) {}
       S._aiChatFilesLoading = false;
       _aiChatFiles = [];
       filePreview.style.display = 'none';
@@ -20128,25 +20849,44 @@ function showChatMessages() {
       syncComposerAction();
       updateInputMetrics();
     }
+    // ★ 2026-12-08（审计 02 M9）：照抄 renderDtFiles 的逐文件 chip 做法——
+    //   每张图一个缩略图 + 文件名 + 单独 ×，移除只剔除该张，不再只能全部清空。
+    function removeAiChatFileAt(index) {
+      var live = (filePreview._files && filePreview._files.length ? filePreview._files : _aiChatFiles);
+      if (!live || index < 0 || index >= live.length) return;
+      live.splice(index, 1);
+      _aiChatFiles = live.slice();
+      if (!_aiChatFiles.length) { clearAiChatFilePreview(); return; }
+      renderAiMultiFilePreview(_aiChatFiles);
+    }
     function renderAiMultiFilePreview(files) {
+      filePreview._files = files;
       filePreview.innerHTML = '';
       if (!files.length) { filePreview.style.display = 'none'; syncComposerAction(); updateInputMetrics(); return; }
-      var first = files[0];
-      var thumb = String(first.type || '').indexOf('image/') === 0
-        ? el('img', { src: first.dataUrl, class: 'ai-file-thumb', alt: '' })
-        : el('div', { class: 'ai-file-icon' }, '📄');
-      var totalBytes = 0;
-      for (var fi = 0; fi < files.length; fi++) totalBytes += aiAttachmentBytes(files[fi]);
-      var totalKB = Math.ceil(totalBytes / 1024);
-      var label = files.length === 1
-        ? (first.name + ' (' + totalKB + 'KB)')
-        : (first.name + ' 等 ' + files.length + ' 个文件（约 ' + totalKB + 'KB）');
-      var info = el('span', { class: 'ai-file-info', text: label });
-      var removeBtn = el('button', { type: 'button', class: 'ai-file-remove', 'aria-label': '移除所选附件' }, '×');
-      removeBtn.addEventListener('click', clearAiChatFilePreview);
-      filePreview.appendChild(thumb);
-      filePreview.appendChild(info);
-      filePreview.appendChild(removeBtn);
+      files.forEach(function(f, idx) {
+        var chip = el('div', { class: 'ai-file-chip' });
+        var thumb = String(f.type || '').indexOf('image/') === 0
+          ? el('img', { src: f.dataUrl, class: 'ai-file-thumb', alt: '' })
+          : el('div', { class: 'ai-file-icon' }, '📄');
+        var info = el('span', { class: 'ai-file-info', text: f.name + ' (' + Math.ceil(aiAttachmentBytes(f) / 1024) + 'KB)' });
+        var removeBtn = el('button', { type: 'button', class: 'ai-file-remove', 'aria-label': '移除附件 ' + f.name }, '×');
+        removeBtn.addEventListener('click', function() { removeAiChatFileAt(idx); });
+        chip.appendChild(thumb);
+        chip.appendChild(info);
+        chip.appendChild(removeBtn);
+        filePreview.appendChild(chip);
+      });
+      // ★ 2026-12-08（审计 02 M8）：读取期间放一个“取消读取”按钮，点后 abort
+      //   全部未读文件并清空已读部分；读完后不再显示。
+      if (S._aiChatFilesLoading) {
+        var cancelBtn = el('button', { type: 'button', class: 'ai-file-cancel-read', text: '取消读取' });
+        cancelBtn.addEventListener('click', function() {
+          try { abortAiAttachmentReads(); } catch (_) {}
+          clearAiChatFilePreview();
+          notify('已取消读取');
+        });
+        filePreview.appendChild(cancelBtn);
+      }
       // C-9：上传披露——文件会发给第三方模型厂商处理。
       filePreview.appendChild(el('div', { class: 'ai-file-third-party-note', text: '文件将发送给第三方模型厂商处理' }));
       filePreview.style.display = 'flex';
@@ -20201,6 +20941,9 @@ function showChatMessages() {
           if (fileData) {
             attachments.push({ name: fileData.name, type: fileData.type || 'application/octet-stream', dataUrl: fileData.dataUrl, size: Number(f.size || 0) });
             totalBytes += Math.ceil((fileData.dataUrl.length * 3) / 4);
+            // ★ 2026-12-08（审计 02 M8）：已读完的文件先渲染预览、可单独移除，
+            //   不再等全部读完才出预览区。
+            try { renderAiMultiFilePreview(attachments); } catch (_) {}
           } else { skipped++; }
           next(i + 1);
         }, { sizeMsg: '文件不能超过 50MB', isCurrent: currentFiles, onError: function() { skipped++; next(i + 1); } });
@@ -20259,6 +21002,13 @@ function showChatMessages() {
   // Detach the AI surface for a Dock tab switch without aborting the stream.
   // The request, renderer and DOM stay alive; only visibility changes.
   function hideAiChatForTabSwitch() {
+    // ★ M11：切走只停掉当前的收听/朗读，不断语音开关本身 —— 记住开启状态，
+    //   切回时由 restoreHiddenAiChat 按记忆恢复（与 voice 模块自身的
+    //   visibility 挂起/恢复行为一致：enabled 保持，回来继续聆听并 toast 一声）。
+    //   直接 setEnabled(false) 会把 enabled 置 false，开关切回后仍显示"关闭"。
+    try {
+      S._voiceEnabledBeforeTabHide = !!(S._voiceConversation && S._voiceConversation.isEnabled && S._voiceConversation.isEnabled());
+    } catch (_) { S._voiceEnabledBeforeTabHide = false; }
     if (S._voiceConversation) { try { S._voiceConversation.setEnabled(false); } catch (_) {} }
     try { closeCopyMenu(); } catch (_) {}
     try { closeAiOwnedModals(); } catch (_) {}
@@ -20338,6 +21088,7 @@ function showChatMessages() {
     //   panelAiChat 仍是 display:none；而 S.active 依旧为 true，再点 AI tab
     //   也走不到重建分支，AI 页面就此永久打不开，只能刷新。
     panel.classList.remove('hidden', 'is-entering', 'is-leaving');
+    panel.classList.add('no-enter-anim'); // ★ L23：切回 tab 不重播进场动画
     panel.classList.add('active');
     panel.inert = false;
     panel.setAttribute('aria-hidden', 'false');
@@ -20358,13 +21109,60 @@ function showChatMessages() {
       //   否则消息列表底部 padding 少 12px，最后一条会被输入栏压住。
       try { updateInputMetrics(); } catch (eMetrics) {}
       try {
-        if (restoreResearch) scrollToBottom(document.getElementById('dtMessages'), true);
-        else scrollToBottom(S.messagesEl, true);
+        // ★ M12：只在用户切走前就在底部（autoScrollPinned / _aiFollow）时才滚底；
+        //   正在往上翻历史时保持原滚动位置，不再强制拉到底部。
+        if (restoreResearch) {
+          var dtEl = document.getElementById('dtMessages');
+          if (dtEl && dtEl._aiFollow !== false) scrollToBottom(dtEl, true);
+        } else if (S.autoScrollPinned) {
+          scrollToBottom(S.messagesEl, true);
+        }
       } catch (eScroll) {}
+      // ★ M11：切走前开着语音对话的，切回时按记忆恢复（setEnabled(true) 自带
+      //   toast 提示并重新开始聆听；开关 UI 经 onState 同步回"开启"）。
+      if (S._voiceEnabledBeforeTabHide) {
+        S._voiceEnabledBeforeTabHide = false;
+        try { if (S._voiceConversation) S._voiceConversation.setEnabled(true); } catch (eVoice) {}
+      }
+      // ★ 03-L14：键盘弹起/收起瞬间输入栏位置可能闪跳——布局落定后再补测一次输入栏高度。
+      requestAnimationFrame(function() {
+        try { updateInputMetrics(); } catch (eMetrics2) {}
+      });
     });
     // ★ D-M4：切回 tab 时重建三个轮询定时器（hide 时已停掉）。
     startAiPollTimers();
     return true;
+  }
+
+  // ★ 03-L8：WebGL2 严格探针一旦误判，AI 面板玻璃会静默回退到 CSS 重磨砂，且探针结论被缓存、无重试入口。
+  //   只动 AI 面板回退逻辑（绝不动 Dock 液态玻璃与引擎文件）：面板打开后延迟复查一次，若 AI 玻璃面仍未就绪，
+  //   调引擎已有的 scan() 再扫一次（已挂接的面会直接跳过，Dock 不受影响）；仍未就绪只记一条诊断日志，不打扰用户。
+  var _aiGlassRetryTimer = null;
+  function scheduleAiGlassRetry() {
+    if (_aiGlassRetryTimer) return;
+    _aiGlassRetryTimer = setTimeout(function() {
+      _aiGlassRetryTimer = null;
+      try {
+        var panel = document.getElementById('panelAiChat');
+        if (!panel || !S.active) return;
+        var pending = [];
+        var inputBar = document.getElementById('aiChatInputBar');
+        if (inputBar && !inputBar.hasAttribute('data-glass-ready')) pending.push(inputBar);
+        var plusShell = document.getElementById('aiPlusPanelShell');
+        if (plusShell && plusShell.classList.contains('open') && !plusShell.hasAttribute('data-glass-ready')) pending.push(plusShell);
+        panel.querySelectorAll('[data-glass-popup="1"]').forEach(function(host) {
+          if (!host.hasAttribute('data-glass-ready') && host.getClientRects().length > 0) pending.push(host);
+        });
+        if (!pending.length) return;
+        if (window.XTJLiquidGlass && typeof window.XTJLiquidGlass.scan === 'function') window.XTJLiquidGlass.scan();
+        setTimeout(function() {
+          try {
+            var still = pending.filter(function(host) { return host.isConnected && !host.hasAttribute('data-glass-ready'); });
+            if (still.length) console.warn('[ai-glass] WebGL glass not ready, CSS fallback in use for ' + still.length + ' AI surface(s)');
+          } catch (eGlassLog) {}
+        }, 1500);
+      } catch (eGlassRetry) {}
+    }, 1200);
   }
 
   async function openAiChat(opts) {
@@ -20380,6 +21178,8 @@ function showChatMessages() {
     //   _tabHidden=true 会让后续 hide 误以为「已隐藏」，AI 面板可能永久盖住其它 tab。
     S._tabHidden = false;
     S._tabHiddenResearch = false;
+    // ★ 03-M1：重建分支同样复位历史抽屉标志（上一次可能没走 closeAiChat 就丢了 active）。
+    S.showingHistory = false;
     // ★ 小猫AI 页面始终可打开（即使未登录也进入独立页面；随后 ensureUserAuthOrNotify
     //   会在未登录/凭证失效时提示登录并在面板内给出提示，而不是什么都不发生）。
     // ★ M: 恢复深入研究模式状态
@@ -20414,6 +21214,8 @@ function showChatMessages() {
     var appContainer = document.querySelector('.app-container');
     if (appContainer && aiPanel.parentNode !== appContainer) appContainer.appendChild(aiPanel);
     aiPanel.classList.remove('hidden');
+    aiPanel.classList.remove('no-enter-anim'); // ★ L23：完整打开恢复进场动画
+    aiPanel.classList.remove('is-leaving'); // ★ L23：300ms 内重开时清掉未播完的出场动画
     aiPanel.classList.add('active');
     aiPanel.setAttribute('aria-hidden', 'false');
     // ★ 修复：桌面端作为"独立页面"打开——隐藏底层主内容，避免"覆盖在其他窗口上"的观感
@@ -20421,6 +21223,21 @@ function showChatMessages() {
     aiPanel.removeAttribute('aria-busy');
     aiPanel.innerHTML = '';
     updateSecondaryPageState(true, 'ai-chat');
+    // ★ 03-M4：非 Dock 入口（帖子/搜索/聊天页“问小猫”）进 AI 时，移动端 Dock 高亮与指示器仍停在旧 tab。
+    //   Dock 入口已由 switchDockTab('ai-chat') 先同步过，这里只补非 Dock 入口；只改 DOM 高亮 + 存储 +
+    //   指示器，不走 switchDockTab（它会回头调 opener，造成重入）。桌面端 Dock 不显示，桌面导航由
+    //   desktop-shell 的 MutationObserver 自行同步，这里不动。
+    try {
+      var _dockBar = document.getElementById('dockBar');
+      var _aiTabBtn = (_dockBar && _dockBar.getClientRects().length) ? document.querySelector('.dock-tab[data-tab="ai-chat"]') : null;
+      if (_aiTabBtn && !_aiTabBtn.classList.contains('active')) {
+        document.querySelectorAll('.dock-tab').forEach(function(t) { t.classList.remove('active'); });
+        _aiTabBtn.classList.add('active');
+        if (typeof window.__xtjSetCurrentDockTab === 'function') window.__xtjSetCurrentDockTab('ai-chat');
+        try { window.safeStorage.set('xtj_current_tab', 'ai-chat'); } catch (eSt) {}
+        if (typeof window.syncDockIndicator === 'function') requestAnimationFrame(window.syncDockIndicator);
+      }
+    } catch (eDockSync) {}
 
     var r = renderAiRoot();
     aiPanel.appendChild(r.root);
@@ -20446,6 +21263,7 @@ function showChatMessages() {
       try { S.viewportCleanup(); } catch (e3) {}
     }
     S.viewportCleanup = bindVisualViewport(r.messagesEl, r.input, r.inputBar);
+    scheduleAiGlassRetry();
 
     // Do not make opening the chat wait for an auth refresh. The shell is useful immediately.
     ensureUserAuthOrNotify({ allowGuest: true, fastPath: true }).then(function(authOk) {
@@ -20495,7 +21313,14 @@ function showChatMessages() {
     }).then(function() {
       if (lifecycleId !== S.lifecycleId || !S.active || r.messagesEl !== S.messagesEl) return;
       setTimeout(function() {
-        if (!document.body.classList.contains('xtj-research-open') && S.active && r.input === S.inputEl) { try { r.input.focus(); } catch (e) {} }
+        // ★ 03-L2：80ms 定时器开火前再守卫一次——面板可能已被切走（hide 置 _tabHidden）或生命周期已换代，
+        //   否则焦点会跑到已隐藏的面板，updateInputMetrics 也会在隐藏输入栏上测出 0 高。
+        if (lifecycleId !== S.lifecycleId || !S.active || S._tabHidden || r.messagesEl !== S.messagesEl) return;
+        // ★ L15：移动端不自动聚焦 —— 聚焦会弹起键盘遮住半屏消息；只在
+        //   桌面端自动聚焦，且 preventScroll 防页面滚动跳动。
+        if (!_isTouchMobile && !document.body.classList.contains('xtj-research-open') && S.active && r.input === S.inputEl) {
+          try { r.input.focus({ preventScroll: true }); } catch (e) { try { r.input.focus(); } catch (e2) {} }
+        }
         updateInputMetrics();
         scheduleAutonomousReturnCheck(2500);
       }, 80);
@@ -20562,6 +21387,13 @@ function showChatMessages() {
   }
 
   function closeAiChat(force) {
+    // ★ H3：关闭前先保存输入草稿（持久化到 sessionStorage，重开面板按会话恢复）。
+    //   附件是 data URL、无法持久化：关闭前仍有未发送附件时明确提示将丢弃。
+    var _closingFiles = 0;
+    try { if (typeof S._saveAiComposerDraft === 'function') S._saveAiComposerDraft(); } catch (eDraft) {}
+    try { if (typeof S._aiChatFilesCount === 'function') _closingFiles = S._aiChatFilesCount(); } catch (eFiles) {}
+    if (_closingFiles > 0) { try { notify('输入草稿已保存，未发送的附件已丢弃'); } catch (eNotify) {} }
+    S._voiceEnabledBeforeTabHide = false;
     clearAiHeaderLiveStatus();
     if(aiFeatureRequestClient)aiFeatureRequestClient.clear();
     if(S._toolRetryFlights){S._toolRetryFlights.forEach(function(abort){abort.abort();});S._toolRetryFlights.clear();}
@@ -20590,6 +21422,8 @@ function showChatMessages() {
     S._dockMode = false;
     S._tabHidden = false;
     S._tabHiddenResearch = false;
+    // ★ 03-M1：关闭时复位历史抽屉标志，否则重进后第一次点历史按钮只清标志、第二次才生效。
+    S.showingHistory = false;
     S.active = false;
     S.lifecycleId += 1;
     S._newChatRequestId = (S._newChatRequestId || 0) + 1;
@@ -20702,9 +21536,27 @@ function showChatMessages() {
 
     var aiPanel = document.getElementById('panelAiChat');
     if (aiPanel) {
-      aiPanel.classList.add('hidden');
-      aiPanel.classList.remove('active');
-      aiPanel.setAttribute('aria-hidden', 'true');
+      // ★ L23：关闭先播 0.26s 淡出（is-leaving），动画结束/300ms 兜底后
+      //   再 display:none；减动效时直接隐藏。状态清理已在前面做完，这里
+      //   只延迟视觉隐藏，快速重开不受影响。
+      var _leaveDone = false;
+      var _hidePanel = function() {
+        if (_leaveDone) return;
+        _leaveDone = true;
+        // ★ L23：300ms 内已重开（S.active 又为真）则不隐藏 —— 否则
+        //   待执行的隐藏会把刚打开的面板藏起来。
+        if (S.active) { aiPanel.classList.remove('is-leaving'); return; }
+        aiPanel.classList.remove('is-leaving');
+        aiPanel.classList.add('hidden');
+        aiPanel.classList.remove('active');
+        aiPanel.setAttribute('aria-hidden', 'true');
+      };
+      if (prefersReducedMotion()) { _hidePanel(); }
+      else {
+        aiPanel.classList.add('is-leaving');
+        aiPanel.addEventListener('animationend', _hidePanel, { once: true });
+        setTimeout(_hidePanel, 300);
+      }
     }
     // ★ 修复：关闭后恢复主内容显示
     try { document.body.classList.remove('xtj-ai-page-open'); } catch (eBody) {}
