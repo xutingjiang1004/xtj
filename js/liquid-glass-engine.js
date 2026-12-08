@@ -4793,8 +4793,14 @@ async function createRuntime() {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
     } else gl.bindTexture(gl.TEXTURE_2D, tex)
+    // A texture whose min filter asks for mipmaps but has none is mipmap-incomplete and
+    // samples as opaque black (0,0,0,1) — silently, with no GL error. The fg layer is never
+    // mipmapped (render() passes false), so it must not ask for them; otherwise the shader's
+    // `col = fg + base * (1 - fg.a)` collapses to opaque black over the whole view canvas,
+    // which is why every WebGL switch (.ai-dm-sw) painted a solid black rectangle. Same rule
+    // as the engine core's filters() above: LINEAR unless mipmaps are actually built.
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mipmapped ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, layer)
     if (mipmapped) gl.generateMipmap(gl.TEXTURE_2D)
     return tex
@@ -6027,7 +6033,12 @@ function getGlassRuntime() {
           invalidateDockSnapshot();
           return;
         }
-        scheduleRestRefresh(restRefreshDelay());
+        // 滚出快照覆盖范围（或滚动容器变了、快照已作废）：窗口拷贝已画不出正确位置，
+        // 必须立刻作废重拍，不能只等 140–360ms 后的 rest refresh——那段时间里胶囊一直
+        // 显示旧帧：折叠态下滑帖子甩得快时，pill 里的折射就是上一屏的内容，看起来像
+        // 玻璃错位/残影，时有时无全看甩的速度有没有超过拍快照那一下的余量。重拍只在
+        // 下一帧走一次 DOM（之后按当时速度留的余量又能走窗口拷贝），不会每帧重拍。
+        invalidateDockSnapshot();
       };
       document.addEventListener('scroll', onDockScroll, { capture: true, passive: true, signal: sig });
       window.addEventListener('scroll', onDockScroll, { signal: sig, passive: true });

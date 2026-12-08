@@ -197,13 +197,20 @@
       section = document.createElement('section');
       section.id = 'dockGroupSection'; section.className = 'grp-section grp-ui'; section.hidden = true;
       section.setAttribute('aria-label', '群聊');
-      section.innerHTML = '<div class="grp-section-head"><span>群聊</span><span class="grp-section-count" id="dockGroupCount"></span>' +
+      section.innerHTML = '<div class="grp-section-head"><button type="button" class="grp-collapse-btn" data-group-collapse aria-expanded="false" aria-label="展开群聊">▸</button><span>群聊</span><span class="grp-section-count" id="dockGroupCount"></span>' +
         '<button type="button" class="grp-create-btn" data-group-create aria-label="发起群聊"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>发起群聊</button></div>' +
         '<div id="dockGroupList" class="grp-list" role="list"></div>';
       var tools = view.querySelector('.chat-list-tools');
       view.insertBefore(section, tools && tools.parentNode === view ? tools : list);
+      // ★ 04 L-07：群聊分区默认收起（标题行保留未读汇总），点标题旁的 ▸/▾ 展开/收起，状态记本地。
+      //   必须在 insertBefore 之后调——applyGroupSectionCollapsed 用 getElementById 找节点，
+      //   未入文档时找不到会直接返回。
+      applyGroupSectionCollapsed();
       section.addEventListener('click', function (event) {
+        if (event.target.closest('[data-group-collapse]')) { toggleGroupSection(); return; }
         if (event.target.closest('[data-group-create]')) { openCreateSheet(); return; }
+        // ★ 04 M-08：不可用空态的重试按钮。
+        if (event.target.closest('[data-group-retry]')) { loadGroups(); return; }
         var row = event.target.closest('[data-group-id]');
         if (row) openGroup(row.getAttribute('data-group-id'));
       });
@@ -241,12 +248,47 @@
       '<div class="cli-right"><span class="cli-time">' + esc(last ? formatTime(last.created_at) : '') + '</span>' + badge + '</div></div>';
   }
 
+  // ★ 04 L-07：群聊分区折叠状态（默认收起，记本地）与标题行汇总。
+  function isGroupSectionCollapsed() {
+    try { return localStorage.getItem('xtj_grp_collapsed') !== '0'; } catch (_) { return true; }
+  }
+  function applyGroupSectionCollapsed() {
+    var section = $('dockGroupSection'); if (!section) return;
+    var collapsed = isGroupSectionCollapsed();
+    section.classList.toggle('is-collapsed', collapsed);
+    var btn = section.querySelector('[data-group-collapse]');
+    if (btn) { btn.textContent = collapsed ? '▸' : '▾'; btn.setAttribute('aria-expanded', String(!collapsed)); btn.setAttribute('aria-label', collapsed ? '展开群聊' : '收起群聊'); }
+    syncGroupSectionHead();
+  }
+  function toggleGroupSection() {
+    var collapsed = !isGroupSectionCollapsed();
+    try { localStorage.setItem('xtj_grp_collapsed', collapsed ? '1' : '0'); } catch (_) {}
+    applyGroupSectionCollapsed();
+  }
+  function syncGroupSectionHead() {
+    var count = $('dockGroupCount'); if (!count) return;
+    if (state.unavailable) { count.textContent = '暂不可用'; return; }
+    var n = state.groups.length;
+    if (!n) { count.textContent = ''; return; }
+    if (isGroupSectionCollapsed()) {
+      var unread = groupUnreadTotal();
+      count.textContent = n + ' 个群' + (unread ? ' · ' + (unread > 99 ? '99+' : unread) + ' 条未读' : '');
+    } else {
+      count.textContent = String(n);
+    }
+  }
   function renderGroupList() {
     var section = ensureListSection(); if (!section) return;
     var list = $('dockGroupList');
-    section.hidden = !me() || state.unavailable;
+    // ★ 04 M-08：后端不可用时不再隐藏整个群聊入口（用户无法分辨“没群”还是“功能坏了”）。
+    //   保留入口，显示不可用空态 + 重试按钮；发起群聊按钮仍隐藏（建群同样走后端）。
+    section.hidden = !me();
     var headerButton = $('chatGroupCreateButton'); if (headerButton) headerButton.hidden = !me() || state.unavailable;
-    var count = $('dockGroupCount'); if (count) count.textContent = state.groups.length ? String(state.groups.length) : '';
+    syncGroupSectionHead();
+    if (state.unavailable) {
+      list.innerHTML = '<div class="grp-unavailable"><span>群聊暂不可用</span><button type="button" data-group-retry>重试</button></div>';
+      return;
+    }
     if (!state.groups.length) {
       list.innerHTML = state.groupsLoaded ? '<button type="button" class="grp-empty-cta" data-group-create><span>和好友一起聊</span><small>最多 1000 人，群主可管理成员、公告和二维码</small></button>' : '';
       return;
@@ -297,8 +339,8 @@
       if (state.active) syncActiveFromList();
     } catch (error) {
       if (error.code === 'identity_changed') return;
-      // Server without the group tables yet (or the API missing): hide the entry
-      // instead of offering a feature that cannot work; a later refresh brings it back.
+      // ★ 04 M-08：后端不可用时不再隐藏入口——只标记 unavailable，renderGroupList
+      //   显示“群聊暂不可用，点击重试”空态；下次刷新成功后恢复。
       if (seq === state.listSeq) { state.groupsLoaded = true; state.unavailable = error.code === 'group_unavailable' || error.status === 404; renderGroupList(); }
     }
   }
@@ -488,6 +530,7 @@
         '<div class="grp-reply" id="groupReplyBar" hidden><span></span><button type="button" data-grp="cancel-reply" aria-label="取消引用">×</button></div>' +
         '<div class="grp-mention-pop" id="groupMentionPop" hidden role="listbox" aria-label="选择要 @ 的成员"></div>' +
         '<div class="grp-compose-row"><button type="button" class="grp-icon-btn" data-grp="image" aria-label="发送图片"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4.5 17 5-4.5 3.5 3 2.5-2 4 3.5"/></svg></button>' +
+        '<button type="button" class="grp-icon-btn" data-grp="emoji" data-xtj-emoji-btn aria-label="插入表情">😊</button>' +
         '<textarea id="groupChatInput" rows="1" maxlength="2000" placeholder="发消息，输入 @ 提醒成员" aria-label="输入群消息" enterkeyhint="send"></textarea>' +
         '<button type="button" class="grp-send" data-grp="send" id="groupSendBtn" aria-label="发送" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div>' +
         '<input type="file" id="groupImageInput" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif" multiple hidden>' +
@@ -543,13 +586,10 @@
     state.active = newConversation(id);
     var conv = state.active;
     var group = findGroup(id);
-    var didEarlyMarkRead = false;
-    if (group && group.unread && document.visibilityState === 'visible') {
-      group.unread = 0; group.mentioned = false; renderGroupList();
-      if (typeof window.__xtjSetGroupUnread === 'function') window.__xtjSetGroupUnread(groupUnreadTotal());
-      flushMarkRead(conv);
-      didEarlyMarkRead = true;
-    }
+    // ★ 04 M-16：旧实现打开群聊就先把未读清零（本地 + 服务端 mark_read），
+    //   随后拉消息失败时用户根本没看到内容，指示却已丢失。改为拉取成功后
+    //   再清零（下方 Promise.all 成功分支调 markRead，fetchLatest 失败时
+    //   返回 false，不会走到清零）；失败时未读与角标原样保留。
     $('groupStream').innerHTML = '';
     $('groupOlder').hidden = true;
     $('groupJumpLatest').hidden = true;
@@ -570,7 +610,7 @@
     $('groupStream').innerHTML = '<div class="grp-loading"><span class="grp-spinner"></span></div>';
     Promise.all([refreshDetail(conv), fetchLatest(conv)]).then(function (results) {
       if (state.active !== conv) return;
-      if (results && results[1] && !didEarlyMarkRead) markRead(conv);
+      if (results && results[1]) markRead(conv);
       if (!view.classList.contains('is-split')) focusInput(true);
     }).catch(function () {});
     startPolling();
@@ -1068,6 +1108,27 @@
   function collectMentions(conv, text) {
     var out = [];
     Object.keys(conv.mentions).forEach(function (label) { if (text.indexOf('@' + label) >= 0 && out.indexOf(conv.mentions[label]) < 0) out.push(conv.mentions[label]); });
+    // ★ 04 M-07：手动打字 @xxx 此前无效——只认从候选弹窗里选中的人。发送前对正文
+    //   再做一次 @ 解析：按成员昵称/用户名匹配（与弹窗的匹配逻辑同款），上限 8 条；
+    //   同位置有更长成员名时按最长匹配（如成员“阿”与“阿明”并存时 @阿明 只提醒阿明）。
+    if (conv.detail && Array.isArray(conv.detail.members)) {
+      var labels = [];
+      conv.detail.members.forEach(function (m) {
+        if (!m.active || m.user_name === me()) return;
+        var label = m.nickname || m.user_name;
+        if (label) labels.push({ label: label, user: m.user_name });
+        if (label !== m.user_name) labels.push({ label: m.user_name, user: m.user_name });
+      });
+      labels.sort(function (a, b) { return b.label.length - a.label.length; });
+      labels.forEach(function (cand) {
+        if (out.length >= 8 || out.indexOf(cand.user) >= 0) return;
+        var at = text.indexOf('@' + cand.label);
+        if (at < 0) return;
+        var longer = labels.some(function (other) { return other.label.length > cand.label.length && text.indexOf('@' + other.label, at) === at; });
+        if (!longer) out.push(cand.user);
+      });
+      if (out.length < 8 && conv.detail.me.role !== 'member' && text.indexOf('@所有人') >= 0 && out.indexOf('@all') < 0) out.push('@all');
+    }
     return out;
   }
 
@@ -1106,6 +1167,18 @@
 
   async function prepareImage(file) {
     var type = String(file.type || '').toLowerCase();
+    // ★ 04 M-17：iPhone 默认拍 HEIC，服务端 sharp 不支持 HEIC/HEVC。
+    //   复用私聊的 HEIC 分支（__xtjPrepareDmImageForUpload，浏览器内转 JPEG q0.95
+    //   且不缩放）；转换器未加载时走下方本地 canvas 路径（iOS Safari 能解 HEIC）。
+    var isHeic = /heic|heif/i.test(type) || /\.(heic|heif)$/i.test(String(file.name || ''));
+    if (isHeic && typeof window.__xtjPrepareDmImageForUpload === 'function') {
+      try {
+        var prepared = await window.__xtjPrepareDmImageForUpload(file, { original: true });
+        if (prepared && prepared.file) return { blob: prepared.file, type: 'image/jpeg' };
+      } catch (e) {
+        throw new Error('当前浏览器无法转换 HEIC 照片：请在 iPhone 相册里打开该照片 → 编辑 → 存储为 JPEG，或改用「文件」里的 JPG 发送');
+      }
+    }
     if (type === 'image/gif') return { blob: file, type: type };
     var bitmap = null, img = null, w, h;
     try {
@@ -1115,7 +1188,7 @@
       img = await new Promise(function (resolve, reject) {
         var el = new Image(), url = URL.createObjectURL(file);
         el.onload = function () { URL.revokeObjectURL(url); resolve(el); };
-        el.onerror = function () { URL.revokeObjectURL(url); reject(new Error('无法读取这张图片')); };
+        el.onerror = function () { URL.revokeObjectURL(url); reject(new Error(isHeic ? '当前浏览器无法转换 HEIC 照片：请在 iPhone 相册里打开该照片 → 编辑 → 存储为 JPEG，或改用「文件」里的 JPG 发送' : '无法读取这张图片')); };
         el.src = url;
       });
       w = img.naturalWidth; h = img.naturalHeight;
@@ -1155,7 +1228,10 @@
     for (var i = 0; i < list.length; i++) {
       var file = list[i];
       // 修复：仅允许常见光栅图，拒绝 image/svg+xml（SVG 可内嵌脚本造成 XSS）
-      if (!/^image\/(?:png|jpe?g|gif|webp|bmp|avif)$/i.test(file.type || '')) { toast('目前群聊只支持发送 PNG/JPG/GIF/WebP 图片'); continue; }
+      // ★ 04 M-17：HEIC/HEIF 也放行（按类型或扩展名判断，部分浏览器 type 为空），
+      //   由 prepareImage 复用私聊分支在浏览器内转成 JPEG 再发。
+      var isHeicPick = /heic|heif/i.test(String(file.type || '')) || /\.(heic|heif)$/i.test(String(file.name || ''));
+      if (!isHeicPick && !/^image\/(?:png|jpe?g|gif|webp|bmp|avif)$/i.test(file.type || '')) { toast('目前群聊只支持发送 PNG/JPG/GIF/WebP/HEIC 图片'); continue; }
       if (file.size > 40 * 1024 * 1024) { toast('图片太大了'); continue; }
       var preview = URL.createObjectURL(file);
       var dims = await new Promise(function (resolve) { var probe = new Image(); probe.onload = function () { resolve([probe.naturalWidth, probe.naturalHeight]); }; probe.onerror = function () { resolve([0, 0]); }; probe.src = preview; });
@@ -1359,6 +1435,7 @@
         else if (what === 'info') openInfo();
         else if (what === 'send') sendText();
         else if (what === 'image') { if (window.XTJHaptics) window.XTJHaptics.play('selection'); view.querySelector('#groupImageInput').click(); }
+        else if (what === 'emoji') { if (window.__xtjToggleEmojiPicker) window.__xtjToggleEmojiPicker(view.querySelector('#groupChatInput'), t); }
         else if (what === 'cancel-reply') setReply(null);
         else if (what === 'retry' && conv) fetchLatest(conv);
         else if (what === 'retry-older' && conv) fetchOlder(conv);
@@ -2186,6 +2263,19 @@
       if (document.visibilityState === 'visible' && me()) { scheduleListRefresh(100); if (state.active) fetchNewer(state.active); }
     });
     window.addEventListener('resize', placeView);
+    // ★ 04 M-18：群聊复用私聊的 visualViewport/键盘跟随机制。输入框定位、
+    //   面板收缩（--xtj-app-height）、Dock 隐藏、xtj-keyboard-open 样式都由
+    //   共享的 updateIOSViewport（06）处理——它已认 groupChatInput，群聊
+    //   无需自建一套。这里只补群聊独有的“键盘弹出时跟随到最新消息”：监听
+    //   同一 xtj:visual-viewport-change 事件，键盘打开且焦点在群输入框、
+    //   且已在底部附近时滚到底（与私聊的 keyboardFollowLatest 同款逻辑）。
+    window.addEventListener('xtj:visual-viewport-change', function () {
+      if (!state.active) return;
+      if (document.activeElement !== $('groupChatInput')) return;
+      if (!document.documentElement.classList.contains('xtj-keyboard-open')) return;
+      if (!isNearBottom()) return;
+      scrollToBottom();
+    });
     if (typeof ResizeObserver === 'function') {
       var observe = function () { var d = $('dockChatDetailView'), c = $('dockChatContainer'); if (!d || !c) return; var ro = new ResizeObserver(function () { if (state.active) placeView(); }); ro.observe(d); ro.observe(c); };
       observe();

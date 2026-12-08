@@ -443,7 +443,9 @@ test('pause actually cancels a reasoning-only stream and keeps the question and 
  const page=await fixture(t);await page.locator('#aiChatMsgInput').fill('没有完成的问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>window.stream);
  await page.evaluate(()=>emit({type:'reasoning',text:'思考到这里还没完成。'}));await page.waitForFunction(()=>document.querySelector('.ai-thinking-body').textContent.includes('思考到这里'));
  await page.evaluate(()=>document.getElementById('aiChatPauseBtn').click());await page.waitForFunction(()=>turns[0].signal.aborted);
- assert.equal(await page.locator('.ai-msg.generating').count(),0);assert.equal(await page.locator('#aiChatSendBtn').isEnabled(),true);
+ assert.equal(await page.locator('.ai-msg.generating').count(),0);
+ // ★ 01 L14：暂停后输入框为空，发送按钮按规则应为 disabled（旧行为是常驻可用）；下文填入新问题后照常可发。
+ assert.equal(await page.locator('#aiChatSendBtn').isDisabled(),true);
  await page.evaluate(()=>__xtjAiAgent.close());await page.evaluate(()=>__xtjAiAgent.open());await page.waitForFunction(()=>document.querySelector('.ai-msg.user'));
  assert.match(await page.locator('#panelAiChat').textContent(),/没有完成的问题/);assert.match(await page.locator('.ai-thinking-body').textContent(),/思考到这里/);
  await page.locator('#aiChatMsgInput').fill('继续回答新的问题');await page.locator('#aiChatSendBtn').click();await page.waitForFunction(()=>turns.length===2);

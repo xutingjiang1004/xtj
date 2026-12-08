@@ -1913,6 +1913,25 @@
   // 2) 错误 UI 延迟到重试窗口之后才显示；3) 任意成功加载立即清除错误 UI。
   var errorUiTimer = 0;
   var ERROR_UI_DELAY_MS = 3600;
+  // ★ 04 M-01：error 事件的 3.6s 延迟分开展示——1.5s 先出“加载较慢”弱提示，
+  //   3.6s 再出错误 UI（3.6s 不能再短：要等 preview.js 的 3 次重试 500/1000/1500ms 跑完）。
+  var slowHintTimer = 0;
+  function showSlowHint() {
+    var img = previewImage();
+    if (!img || !img.isConnected || img.id !== 'photoPreviewImage') return;
+    if (img.complete && img.naturalWidth > 0) return;
+    var loader = img.__xtjLoadingElement;
+    if (!loader) return;
+    var label = loader.querySelector('.pp-loading-text');
+    if (label) label.textContent = '加载较慢，请稍候…';
+    loader.hidden = false;
+  }
+  function resetSlowHint() {
+    if (slowHintTimer) { clearTimeout(slowHintTimer); slowHintTimer = 0; }
+    var img = previewImage();
+    var loader = img && img.__xtjLoadingElement;
+    if (loader) { var label = loader.querySelector('.pp-loading-text'); if (label) label.textContent = '加载中…'; }
+  }
 
   function clearErrorUiTimer() {
     if (errorUiTimer) { clearTimeout(errorUiTimer); errorUiTimer = 0; }
@@ -1952,11 +1971,15 @@
         placeholder.appendChild(retry);
         slot.appendChild(placeholder);
     }
-    img.addEventListener('xtj:image-timeout', function () { clearErrorUiTimer(); showImageError(); });
+    img.addEventListener('xtj:image-timeout', function () { clearErrorUiTimer(); resetSlowHint(); showImageError(); });
+    img.addEventListener('xtj:image-slow', function () { showSlowHint(); });
     img.addEventListener('xtj:image-request', clearImageError);
     img.addEventListener('error', function () {
       if (img.id !== 'photoPreviewImage') return;
       clearErrorUiTimer();
+      // ★ 04 M-01：error 后 1.5s 先出弱提示，3.6s 再出错误 UI（分开展示）。
+      if (slowHintTimer) clearTimeout(slowHintTimer);
+      slowHintTimer = window.setTimeout(function () { slowHintTimer = 0; showSlowHint(); }, 1500);
       errorUiTimer = window.setTimeout(function () {
         errorUiTimer = 0;
         showImageError();
@@ -1965,12 +1988,14 @@
     img.addEventListener('load', function () {
       if (img.id !== 'photoPreviewImage') return;
       clearErrorUiTimer();
+      resetSlowHint();
       clearImageError();
     });
   }
 
   function clearImageError() {
     clearErrorUiTimer();
+    resetSlowHint();
     var root = overlay();
     var img = previewImage();
     if (root) {
@@ -2030,7 +2055,8 @@
       var loader=document.createElement('div'); loader.className='pp-image-loading';
       img.__xtjLoadingElement=loader;
       loader.setAttribute('aria-hidden','true');
-      loader.innerHTML='<span class="pp-sweep"></span>';
+      // ★ 04 H-03：轻量加载反馈用转圈 + “加载中”文字（不用用户不喜欢的光扫骨架）。
+      loader.innerHTML='<span class="pp-spinner" aria-hidden="true"></span><span class="pp-loading-text">加载中…</span>';
       slot.appendChild(loader);
       var delayed = 0;
       loader.hidden = true;
@@ -2039,8 +2065,12 @@
         syncPreviewImageFit(img);
         // Loading is source readiness, never a transition's temporary opacity.
         var ready=img.complete&&img.naturalWidth>0;
-        // 2026-11-01 用户不喜欢「光扫过」的骨架加载动画：加载反馈只用底部的樱花进度条，这里不再显示任何骨架。
-        loader.hidden=true;
+        if (ready) { loader.hidden=true; var _lt=loader.querySelector('.pp-loading-text'); if (_lt) _lt.textContent='加载中…'; return; }
+        // ★ 04 H-03：图片未就绪时 250ms 后显示加载反馈（快开不闪、慢网不黑屏）；
+        //   load/error 后隐藏。缩略图分支同样走这里（同一张 img）。
+        if (loader.hidden) {
+          delayed=setTimeout(function(){ if (!(img.complete&&img.naturalWidth>0)) loader.hidden=false; }, 250);
+        }
       }
       img.addEventListener('load',sync); img.addEventListener('error',function(){clearTimeout(delayed);loader.hidden=true;});
       // 2026-12-06 照片墙 P0-4：去掉 style 监听 —— 双指缩放/平移/下拉每帧都在写 4 个 CSS 变量，

@@ -89,7 +89,10 @@
                 if (!userName || !message) return;
                 var preferences = window.__xtjProfileMessagePreferences;
                 var ownPreferences = preferences && preferences.owner === currentUser && preferences.epoch === _authStateEpoch;
-                if (ownPreferences ? preferences.enabled === false : window.safeStorage.get('xtj-notif') === 'off') return;
+                // ★ 04 L-13：xtj-notif 本地键已死（从未被写入）——此前无偏好时回退读它，
+                //   服务端“站内消息提醒=关”在设置未加载完的前几秒不生效。改为无偏好时
+                //   默认不弹（按“关”处理）；偏好由 profile-settings 在 auth-ready 后尽早同步。
+                if (!ownPreferences || preferences.enabled === false) return;
                 if (currentDockTab === 'chat' && !document.hidden && !isGroupChatActive() && dockChatActiveUser === userName) return;
 
                 const container = document.getElementById('notificationContainer');
@@ -1194,14 +1197,22 @@
                         .subscribe(function (status) {
                             if (status === "SUBSCRIBED") {
                                 dmBroadcast.attempts = 0;
+                                // ★ 04 H-01：恢复后复位断线提示标记，下一次断线 episode 可再次提示。
+                                dmBroadcast._warnedUnstable = false;
                                 refreshChatStateFromEvent({kind:'reconnect'});
                                 if (typeof window.__xtjRefreshChatPresence === 'function') window.__xtjRefreshChatPresence();
                                 return;
                             }
                             if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
                                 console.warn("[dm-realtime]", status);
-                                if (document.hidden || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+                                // ★ 04 H-01：Broadcast 反复断线时给一次可见提示（每轮断线 episode 只提示一次），
+                                //   否则用户只会发现新消息迟迟不到。单次闪断不打扰。
                                 dmBroadcast.attempts += 1;
+                                if (dmBroadcast.attempts >= 3 && !dmBroadcast._warnedUnstable && typeof window.showToast === 'function') {
+                                    dmBroadcast._warnedUnstable = true;
+                                    try { window.showToast('实时消息连接不稳定，新消息可能延迟，正在重试'); } catch (_) {}
+                                }
+                                if (document.hidden || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
                                 var backoff = Math.min(1000 * Math.pow(2, dmBroadcast.attempts), 30000);
                                 setTimeout(function () {
                                     // 代次校验：期间若已重建订阅，旧定时器必须彻底放弃（与 P1-01 同一教训）
@@ -1429,7 +1440,7 @@
                     }
                     ensureDmBroadcastSubscribed();
                     // ★ F-H1 修复：切回前台立即补拉一次——Broadcast 若仍断着，
-                    //   光重建订阅不够，隐藏期间的消息要等下一轮 300s 轮询。
+                    //   光重建订阅不够，隐藏期间的消息要等下一轮 120s 轮询。
                     //   Broadcast 正常时 SUBSCRIBED 后 180ms 也会刷新一次，
                     //   pollDmNow 自带进行中守卫，不会重复拉取。
                     pollDmNow();
@@ -1534,8 +1545,10 @@
 
             function startDMPolling(interval, skipImmediate) {
                 // Broadcast is immediate; polling is only the fallback.
-                // 下限 30s：调用方当前最小就是 30s（会话内），列表 5 分钟、
+                // 下限 30s：调用方当前最小就是 30s（会话内），列表 120s、
                 // 会话 60s 都按传入值生效。
+                // ★ 04 H-01：postgres_changes 已知不投递、Broadcast 失效时列表
+                //   轮询 300s 意味着新消息最长 5 分钟才出现，缩短到 120s。
                 interval = Math.max(30000, Number(interval) || 30000);
                 if (dmpollTimer) {
                     if (dmpollInterval === interval) return;
@@ -1810,6 +1823,22 @@
                 var dockBar = document.getElementById('dockBar');
                 var indicator = document.getElementById('dockIndicator');
                 if (!dockBar || !indicator) return;
+                // ★ 04 L-33：页面隐藏时量到的 rect 是冻结/为 0 的旧值，画上去就错，
+                //   且之后没人重跑，指示器会一直停在错位上。隐藏时只记一笔待同步，
+                //   切回可见时重跑一次（轨道路径自带 visibilitychange 补同步，这里
+                //   覆盖的是无轨道的直接绘制路径；双重保险，重复调用无副作用）。
+                if (document.hidden) {
+                    if (!syncDockIndicator._pending) {
+                        syncDockIndicator._pending = true;
+                        document.addEventListener('visibilitychange', function onDockIndicatorVisible() {
+                            if (document.hidden) return;
+                            document.removeEventListener('visibilitychange', onDockIndicatorVisible);
+                            syncDockIndicator._pending = false;
+                            syncDockIndicator();
+                        });
+                    }
+                    return;
+                }
                 if (dockBar.__xtjSelectionRail) { dockBar.__xtjSelectionRail.sync(); return; }
                 var activeBtn = dockBar.querySelector('.dock-tab.active') || dockBar.querySelector('.dock-tab[data-tab="' + currentDockTab + '"]');
                 if (!activeBtn) {
@@ -1825,6 +1854,9 @@
                 indicator.style.opacity = '1';
             }
             window.syncDockIndicator = syncDockIndicator;
+            // ★ 03-M4：ai-agent.js 从非 Dock 入口打开小猫AI 时，需把闭包里的 currentDockTab 同步为 'ai-chat'，
+            //   否则下次点 Dock「帖子」会被当成同 tab 点击（只回顶，不切页）。只暴露这一个 setter，不改其它行为。
+            window.__xtjSetCurrentDockTab = function(tab) { if (typeof tab === 'string' && tab) currentDockTab = tab; };
 
             function setPhotoWallLockedState(isLocked) {
                 var sort = document.getElementById('pwAlbumSort');

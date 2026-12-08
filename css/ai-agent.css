@@ -1249,7 +1249,7 @@ html.xtj-reduce-motion .ai-rail-beat.is-open .ai-rail-reason {
 .ai-site-search-status { max-width: 680px; margin: 18px auto 10px; color: #71847f; font-size: 13px; }
 .ai-site-search-results { display: grid; gap: 10px; max-width: 680px; margin: 0 auto; }
 .ai-site-search-results.is-loading { gap: 9px; }
-.ai-site-search-skeleton { min-height: 78px; padding: 15px; border: 1px solid rgba(111, 165, 149, .13); border-radius: 15px; background: rgba(255, 255, 255, .45); }
+.ai-site-search-skeleton { min-height: 108px; padding: 15px; border: 1px solid rgba(111, 165, 149, .13); border-radius: 15px; background: rgba(255, 255, 255, .45); }
 .ai-site-search-skeleton i { display: block; block-size: 10px; border-radius: 999px; background: rgba(99, 157, 140, .13); animation: ai-search-pulse 1.15s ease-in-out infinite alternate; }
 .ai-site-search-skeleton i + i { inline-size: 76%; margin-top: 10px; animation-delay: .12s; }
 .ai-site-search-skeleton i + i + i { inline-size: 42%; margin-top: 12px; animation-delay: .24s; }
@@ -4333,6 +4333,7 @@ html[data-xtj-motion=weak] .ai-search-status .ai-search-status-label::before {
 
 /* Markdown 排版样式 */
 .ai-msg-bubble pre {
+  position: relative;
   background: rgba(0,0,0,0.04);
   border-radius: 6px;
   padding: 10px 12px;
@@ -4341,6 +4342,52 @@ html[data-xtj-motion=weak] .ai-search-status .ai-search-status-label::before {
   font-size: 12px;
   line-height: 1.5;
 }
+/* 代码块右上角复制按钮（M16）：只复制本块代码，不取整条气泡文本 */
+.ai-code-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--ai-text-muted, #667674);
+  background: rgba(255,255,255,0.88);
+  border: 1px solid rgba(0,0,0,0.12);
+  border-radius: 6px;
+  cursor: pointer;
+}
+[data-theme="dark"] .ai-code-copy {
+  background: rgba(0,0,0,0.5);
+  border-color: rgba(255,255,255,0.16);
+  color: #c8d2cc;
+}
+.ai-code-copy:active { transform: scale(0.96); }
+/* 发送失败后的"重试"行（L4）：失败文案 + 一键重发按钮 */
+.ai-send-failed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 4px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(220, 38, 38, 0.07);
+  border: 1px solid rgba(220, 38, 38, 0.16);
+  font-size: 13px;
+  color: var(--ai-text-muted, #667674);
+}
+.ai-send-failed-text { flex: 1; min-width: 0; }
+.ai-send-retry-btn {
+  flex: none;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(5, 150, 105, 0.35);
+  background: rgba(5, 150, 105, 0.10);
+  color: var(--ai-primary, #2E9465);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ai-send-retry-btn:active { transform: scale(0.96); }
 [data-theme="dark"] .ai-msg-bubble pre {
   background: rgba(255,255,255,0.04);
 }
@@ -4637,7 +4684,7 @@ html[data-xtj-motion=weak] .ai-search-status .ai-search-status-label::before {
   display: flex;
   align-items: flex-end;
   gap: 10px;
-  padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+  padding: 12px calc(16px + env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left, 0px));
   background: rgba(255, 255, 255, .78);
   border-top: 1px solid rgba(140, 196, 158, .16);
   backdrop-filter: blur(18px);
@@ -5961,6 +6008,12 @@ html.xtj-reduce-motion .ai-copy-menu .ai-reply-menu-panel { animation: none; }
   flex-wrap: wrap;
   max-width: 260px;
   box-sizing: border-box;
+  /* ★ 2026-12-08（审计回归 02 M9）：逐文件 chip 后 10 个文件会把预览撑到
+     600px+，输入栏被顶出可视区；加高度上限、内部滚动。键盘态另有
+     ai-composer-compact 的 48px 上限（css/ai-assistant-features.css），
+     其选择器优先级更高，键盘态仍以 48px 为准。 */
+  max-height: 132px;
+  overflow-y: auto;
 }
 /* ★ B-05：附件预览独占一行，不再与输入框抢同一行宽度。360px 屏上
    固定件（+40/语音 52/发送 50/边距 20/间距 32）已占 194px，剩 166px
@@ -8045,6 +8098,23 @@ html[data-xtj-motion="weak"] .ai-stream-cursor { animation: none !important; opa
   from { opacity: 0; transform: translate3d(0, 8px, 0); }
   to   { opacity: 1; transform: translate3d(0, 0, 0); }
 }
+/* ★ L23：关闭出场动画 —— 与进场同款 0.26s 淡出（由 closeAiChat 加
+   is-leaving 触发，动画结束/300ms 兜底后再 display:none）；切回 tab
+   时加 no-enter-anim，不重播进场动画。减动效时两者都直接关。 */
+#panelAiChat.ai-secondary-panel.is-leaving {
+  animation: xtj-ai-panel-leave 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  pointer-events: none;
+}
+@keyframes xtj-ai-panel-leave {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to   { opacity: 0; transform: translate3d(0, 8px, 0); }
+}
+#panelAiChat.ai-secondary-panel.active.no-enter-anim { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  #panelAiChat.ai-secondary-panel.is-leaving { animation: none; }
+}
+html.xtj-reduce-motion #panelAiChat.ai-secondary-panel.is-leaving,
+html[data-xtj-motion="off"] #panelAiChat.ai-secondary-panel.is-leaving { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   #panelAiChat.ai-secondary-panel.active { animation: none; }
 }
@@ -8052,7 +8122,10 @@ html.xtj-reduce-motion #panelAiChat.ai-secondary-panel.active,
 html[data-xtj-motion="off"] #panelAiChat.ai-secondary-panel.active { animation: none; }
 
 /* dock 模式：即便意外渲染出返回按钮也隐藏（底部 dock 即导航） */
-#panelAiChat .ai-chat-root.ai-chat-dock .ai-chat-back { display: inline-flex; }
+/* ★ L24：注释与样式曾直接矛盾（注释说隐藏，规则却是 inline-flex 显示）。
+   按注释与 Dots 产品决定执行：Dock 模式下 Dock 即导航，返回键隐藏；
+   非 Dock 模式保留返回键（兼容路径的返回入口）。 */
+#panelAiChat .ai-chat-root.ai-chat-dock .ai-chat-back { display: none !important; }
 
 /* ===================== 自定义「模型 / 思考」选择弹层 =====================
    替代系统原生 select（部分设备原生下拉渲染不全/错位），全部由站点自绘。 */
@@ -8448,7 +8521,11 @@ html.xtj-ios-viewport.xtj-keyboard-open .ai-chat-input-bar { padding-bottom:8px!
 }
 
 /* Rich replies own their paragraph spacing; raw user input retains its newlines. */
-.ai-msg.user .ai-msg-bubble { white-space:normal; }
+/* ★ L12：用户气泡恢复 pre-wrap —— renderUserMessageText 已把换行转 <br>，
+   但 white-space:normal 会把正文里的连续空格折叠（缩进、贴的代码、
+   对齐的文本全塌掉）。助手气泡保持 normal：Markdown 渲染的软换行
+   依赖 normal 折叠成空格，改 pre-wrap 会把每处软换行变成真换行。 */
+.ai-msg.user .ai-msg-bubble { white-space:pre-wrap; }
 .ai-msg.user .ai-msg-bubble > p { margin:0; }
 .ai-msg.user .ai-msg-bubble > p + p { margin-top:.7em; }
 .ai-msg.user .ai-msg-bubble > :first-child { margin-top:0; }
