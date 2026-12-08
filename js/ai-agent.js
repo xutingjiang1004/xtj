@@ -17889,12 +17889,12 @@ function showChatMessages() {
               '<button type="button" class="ai-panel-row ai-study-toggle" id="aiStudyToggle" data-action="study-mode" aria-label="学习模式" aria-pressed="false">' +
                 '<span class="ai-panel-row-icon ai-panel-row-icon--study" aria-hidden="true">' + AI_STUDY_ICON + '</span>' +
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">学习模式</span><span class="ai-panel-row-sub">拍照答疑、语法讲解、作文批改</span></span>' +
-                rowEnd('', '<i class="ai-dm-sw" id="aiStudySwitch" aria-hidden="true"></i>') +
+                rowEnd('', '<i class="ai-dm-sw" id="aiStudySwitch" data-glass-skip aria-hidden="true"></i>') +
               '</button>' +
               '<button type="button" class="ai-panel-row" id="aiTaskModeToggle" data-action="task-mode" aria-pressed="true">' +
                 '<span class="ai-panel-row-icon ai-panel-row-icon--task" aria-hidden="true">' + ICO.task + '</span>' +
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">任务模式</span><span class="ai-panel-row-sub">复杂的事拆成步骤去做</span></span>' +
-                rowEnd('', '<i class="ai-dm-sw on" id="aiTaskModeSwitch" aria-hidden="true"></i>') +
+                rowEnd('', '<i class="ai-dm-sw on" id="aiTaskModeSwitch" data-glass-skip aria-hidden="true"></i>') +
               '</button>' +
             '</div>' +
           '</div>' +
@@ -17922,7 +17922,7 @@ function showChatMessages() {
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">联网搜索</span><span class="ai-panel-row-sub">需要时自动查网页</span></span>' +
                 rowEnd(
                   '<span class="ai-panel-row-value ai-dm-sr-meta" id="aiSearchRemainHint">—</span><span class="ai-panel-row-value ai-dm-sr-meta" id="aiSearchStatus">自动</span>',
-                  '<i class="ai-dm-sw on" id="aiSearchSwitch" aria-hidden="true"></i>'
+                  '<i class="ai-dm-sw on" id="aiSearchSwitch" data-glass-skip aria-hidden="true"></i>'
                 ) +
               '</button>' +
               '<div class="ai-dm-network-block">' +
@@ -17952,7 +17952,7 @@ function showChatMessages() {
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">自主回复与跟踪</span></span>' +
                 rowEnd(
                   '<span class="ai-panel-row-value ai-dm-sr-meta" id="aiAutonomousStatus">' + (S.autonomousMode !== false ? '开启' : '关闭') + '</span>',
-                  '<i class="ai-dm-sw' + (S.autonomousMode !== false ? ' on' : '') + '" id="aiAutonomousSwitch" aria-hidden="true"></i>'
+                  '<i class="ai-dm-sw' + (S.autonomousMode !== false ? ' on' : '') + '" id="aiAutonomousSwitch" data-glass-skip aria-hidden="true"></i>'
                 ) +
               '</button>' +
               '<button type="button" class="ai-panel-row ai-panel-row--pro" data-action="pro" id="aiProOpenBtn">' +
@@ -19887,7 +19887,7 @@ function showChatMessages() {
     var voiceLabel = el('span'), stopVoiceBtn = el('button',{type:'button',class:'ai-msg-act',text:'停止朗读'});
     stopVoiceBtn.hidden = true; voiceStatus.appendChild(voiceLabel); voiceStatus.appendChild(stopVoiceBtn);
     var voiceModeBtn = el('button',{type:'button',class:'ai-panel-row ai-voice-mode',role:'switch','aria-checked':'false','aria-label':'语音对话'});
-    voiceModeBtn.innerHTML = '<span class="ai-panel-row-icon" aria-hidden="true">' + voiceBtn.innerHTML + '</span><span class="ai-panel-row-copy"><span class="ai-panel-row-title">语音对话</span></span><span class="ai-panel-row-end"><span class="ai-panel-row-value ai-dm-sr-meta">关闭</span><i class="ai-dm-sw" aria-hidden="true"></i></span>';
+    voiceModeBtn.innerHTML = '<span class="ai-panel-row-icon" aria-hidden="true">' + voiceBtn.innerHTML + '</span><span class="ai-panel-row-copy"><span class="ai-panel-row-title">语音对话</span></span><span class="ai-panel-row-end"><span class="ai-panel-row-value ai-dm-sr-meta">关闭</span><i class="ai-dm-sw" data-glass-skip aria-hidden="true"></i></span>';
     var secondaryGroup = panelShell.querySelector('.ai-dm-group--secondary') || panelShell.querySelector('.ai-panel-menu-list .ai-panel-group:last-child');
     if (secondaryGroup) {
       var proBtnInGroup = secondaryGroup.querySelector('#aiProOpenBtn');

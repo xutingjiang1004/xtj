@@ -44,3 +44,23 @@ test('a successful load stores the page for next time', async () => {
   await b.win.__xtjEarlyFeedPromise;
   assert.equal(JSON.parse(b.store.get('xtj_feed_cache_v1')).data.posts[0].id, 'first');
 });
+
+// ★ 2026-12-09 首屏秒显修复：已登录用户的 early-feed 请求（裸 fetch 无 Bearer）会被
+//   /api/feed 当访客，返回 viewer_id='' + guest_limited=true + 公开帖。
+test('logged-in user gets instant first paint from guest_limited public posts, WITHOUT poisoning account cache', async () => {
+  const guestPayload = Object.assign(feed('guest-public'), { viewer_id: '', guest_limited: true });
+  const b = boot({ user: 'alice', fetchImpl: () => Promise.resolve({ ok: true, status: 200, json: async () => guestPayload }) });
+  await b.win.__xtjEarlyFeedPromise;
+  assert.equal(b.win.__xtjEarlyFeed.status, 'ok', 'guest public page is accepted for instant paint');
+  assert.equal(b.win.__xtjEarlyFeed.data.posts[0].id, 'guest-public');
+  // 关键：访客页绝不能写入该账号的缓存，否则下次冷启动会把公开页当用户首页。
+  assert.equal(b.store.has('xtj_feed_cache_v1'), false, 'guest page must not be cached under the account');
+});
+
+// 真账号错配仍须丢弃（防串号）：服务端识别出的 viewer_id ≠ 本地 bootUser。
+test('a real viewer mismatch still discards the payload and clears cache', async () => {
+  const b = boot({ user: 'alice', cache: saved, fetchImpl: () => Promise.resolve({ ok: true, status: 200, json: async () => Object.assign(feed('bob-private'), { viewer_id: 'bob', guest_limited: false }) }) });
+  await flush(); await flush();
+  assert.notEqual(b.win.__xtjEarlyFeed.status, 'ok', 'mismatched viewer payload is rejected');
+  assert.equal(b.store.has('xtj_feed_cache_v1'), false, 'cache cleared on viewer mismatch');
+});

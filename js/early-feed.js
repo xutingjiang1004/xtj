@@ -514,8 +514,28 @@
           clearTimeout(timer);
           if (!sameBootViewer()) return;
           if (!json || !json.ok) throw new Error((json && json.error) || 'feed_not_ok');
-          if (typeof json.viewer_id === 'string' && String(json.viewer_id).trim() !== String(state.bootUser || '').trim()) {
+          // ★ 2026-12-09 首屏秒显修复：
+          //   early-feed 是裸 fetch（只带 cookie、不带 Authorization），而 /api/feed 的
+          //   optionalAuth 只读 Bearer header；access token 存在内存里、靠 refresh 端点
+          //   异步刷新（Render 冷启动可达 ~13s）。于是已登录用户首屏请求必然被当访客：
+          //   viewer_id='' + guest_limited=true + 最新 10 条公开帖。旧逻辑在这里用
+          //   viewer_id !== bootUser 直接丢弃 → 首屏一直空白，直到 core 拿到刷新后的
+          //   token 重新请求才出帖（实测 13s）。
+          //   修复：guest_limited 且 viewer 为空时，允许把这份公开帖用于「首屏即时预热」，
+          //   但绝不写账号缓存（防止把访客页当成该账号的首页缓存）；core 侧已有
+          //   earlyIsGuestPage() 保护，会拒绝用它替换登录用户的真实信息流，仍走带令牌
+          //   的正式请求，所以不会漏掉自己的私密帖，也不会串号。
+          var viewedId = typeof json.viewer_id === 'string' ? String(json.viewer_id).trim() : '';
+          var bootUser = String(state.bootUser || '').trim();
+          var isGuestPremature = !!json.guest_limited && !viewedId && !!bootUser;
+          if (viewedId && viewedId !== bootUser) {
+            // 真正的账号错配（服务端识别到的用户 ≠ 本地账号）：照旧丢弃并清缓存，防串号。
             try { localStorage.removeItem(FEED_CACHE_KEY); } catch (_) {}
+            return;
+          }
+          if (isGuestPremature) {
+            // 已登录但 access token 尚未刷新完成：只做首屏视觉预热，不写缓存、不触发 stale 替换。
+            if (!servedStale) finishOk(json);
             return;
           }
           writeFeedCache(json);

@@ -6545,6 +6545,10 @@ function getGlassRuntime() {
 
     // E. All visible sitewide Switches (WebGL2 optical glass knob)
     document.querySelectorAll('#panelAiChat .ai-dm-sw').forEach(function(sw) {
+      // ★ 2026-12-09：部分 iOS/WebGL2 设备在这几个面板开关上渲染出整块纯黑 canvas
+      //   （canvas 尺寸约 103×96px 远大于 55×24 的开关本体，溢出盖住相邻行）。
+      //   标记 data-glass-skip 的开关跳过玻璃特效，回退到原生 CSS 开关（动画完整、无黑块）。
+      if (sw.hasAttribute && sw.hasAttribute('data-glass-skip')) return;
       if (!isElementShown(sw)) return;
       var row = sw.closest('button, [role="switch"]') || sw.parentElement;
       attachSwitch(sw, {
