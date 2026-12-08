@@ -2547,9 +2547,6 @@ function isAdmin() {
                 }
             }).catch(function(err) {
                 console.error('[XTJ] photo preview lazy load failed:', err);
-                // ★ 04 M-02：照片墙入口模块加载失败时此前静默无反应。给一次可见反馈，
-                //   再次点击可重试（懒加载桩仍在）。
-                if (typeof window.showToast === 'function') window.showToast('照片预览加载失败，请重试');
             });
         }
         if (typeof window.openPhotoPreview !== 'function') {
@@ -3694,13 +3691,6 @@ function isAdmin() {
                 if (!upcNameEl || !upcLoginEl || !msgBtn) return;
                 upcNameEl.textContent = userName;
                 upcLoginEl.textContent = '最近登录：加载中...';
-                // ★ 2026-12-08（审计 04 L-16）：切用户时先清空签名槽位，防上一个用户的签名
-                //   在新数据回来前残留。签名本体由服务端 /api/profile/posts/:userName 经
-                //   publicProfile 返回（profile.signature，已有字段、无需补接口/迁移），
-                //   openUserProfile 下方触发的 __xtjOpenAuthorPosts 取回后由 author-posts.js
-                //   的 render 填入 #authorPostsSignature（index.html 里的固定槽位）。
-                var upcSigEl = document.getElementById('authorPostsSignature');
-                if (upcSigEl) upcSigEl.textContent = '';
                 
                 var avatarEl = document.getElementById('upcAvatar');
                 if (!avatarEl) return;
@@ -4326,15 +4316,15 @@ function isAdmin() {
                 // H-36: 登出只清除会话相关键，保留用户偏好与设备身份：
                 // xtj-theme（主题偏好，theme-toggle.js 实际使用连字符 key）、xtj_device_id（设备 ID，设备追踪）、
                 // xtj_pending_behavior（未上报的遥测队列）。
-                // ★ 修复：新增 xtj_report_reply_check（举报回复提醒）、
-                //   xtj_current_tab（最近停留 tab）等用户偏好键，避免登出静默重置用户设置。
-                //   ★ 04 L-13：xtj-notif 已从保留键里删除——该键从未被写入，是死键。
+                // ★ 修复：新增 xtj-notif（通知开关偏好）、xtj_report_reply_check（举报回复提醒）、
+                // xtj_current_tab（最近停留 tab）等用户偏好键，避免登出静默重置用户设置。
                 var xtjPreserveKeys = {
                     'xtj-theme': 1,
                     'xtj_theme': 1,
                     'xtj_device_id': 1,
                     'xtj_pending_refresh_request': 1,
                     'xtj_pending_behavior': 1,
+                    'xtj-notif': 1,
                     'xtj_report_reply_check': 1,
                     'xtj_current_tab': 1
                 };
@@ -4547,13 +4537,15 @@ function isAdmin() {
                 if (!currentUser) {
                     return {
                         html: '<div class="profile-activity-empty">登录后，这里会显示你的点赞和评论记录。</div>',
-                        totalCount: 0
+                        totalCount: 0,
+                        hasMore: false
                     };
                 }
                 if (!items.length) {
                     return {
                         html: '<div class="profile-activity-empty">' + (isLikes ? '你还没有点赞任何帖子。' : '你还没有留下评论记录。') + '</div>',
-                        totalCount: 0
+                        totalCount: 0,
+                        hasMore: false
                     };
                 }
                 var visibleItems = typeof limit === 'number' ? items.slice(0, limit) : items.slice();
@@ -4599,21 +4591,23 @@ function isAdmin() {
                 }).join('');
                 return {
                     html: html,
-                    // ★ 04 L-20：hasMore 已删除——此前恒为真（总数 > 1 即真），是死代码，无人读取。
-                    totalCount: exactCount || items.length || 0
+                    totalCount: exactCount || items.length || 0,
+                    hasMore: (exactCount || items.length || 0) > 1
                 };
             }
             
-// ★ 04 M-13/L-30：卡片内嵌列表与“查看更多”按钮是死 markup，已从 index.html 删除。
-//   这里只保留真正有用的部分：更新计数与卡片空态；无条件隐藏分支随死 markup 一并删除。
-//   列表内容走 modal 路径（renderProfileActivityModal / loadPersonalRecordPage）。
 function renderProfileActivityList(kind) {
                 var isLikes = kind === 'likes';
+                var listEl = document.getElementById(isLikes ? 'profileLikesList' : 'profileCommentsList');
                 var countEl = document.getElementById(isLikes ? 'profileLikesCount' : 'profileCommentsCount');
+                var moreBtn = document.getElementById(isLikes ? 'profileLikesMoreBtn' : 'profileCommentsMoreBtn');
                 var cardEl = document.getElementById(isLikes ? 'profileLikesCard' : 'profileCommentsCard');
-                if (!countEl) return;
+                if (!listEl || !countEl || !moreBtn) return;
                 var payload = buildProfileActivityListMarkup(kind, 0);
                 countEl.textContent = String(payload.totalCount || 0);
+                listEl.innerHTML = '';
+                listEl.style.display = 'none';
+                moreBtn.style.display = 'none';
                 if (cardEl) {
                     cardEl.classList.toggle('is-empty', !payload.totalCount);
                     cardEl.setAttribute('aria-label', (isLikes ? '点赞记录' : '评论记录') + '，共 ' + String(payload.totalCount || 0) + ' 条');
@@ -4935,9 +4929,7 @@ function renderProfileActivityList(kind) {
                     });
                     var totals = {
                         posts: postsCountRes.count || 0,
-                        // ★ 04 M-10：点赞总数改取服务端精确 count（与评论数同款），
-                        //   不再取 limit=160 的数组长度，否则超过 160 会被截断显示。
-                        likes: likesRes.count || likes.length,
+                        likes: likes.length,
                         comments: commentsRes.count || comments.length,
                         reports: reports.length
                     };
@@ -4972,14 +4964,13 @@ function renderProfileActivityList(kind) {
                     profileActivityState.loadedUser = username;
                     profileActivityState.lastLoadedAt = Date.now();
                     renderProfileActivity();
-                    return true;
                 } catch (e) {
                     if (!isCurrentRequest()) return;
                     console.error('loadProfileActivity error:', e);
-                    // ★ 04 M-13：卡片内嵌列表已删除，加载失败改用 toast 提示（不再往死节点写错误文案）。
-                    if (typeof showToast === 'function') showToast('点赞/评论记录加载失败，请稍后重试');
-                    // ★ 04 L-22：返回 false，让双击刷新能感知失败（其余调用方忽略返回值）。
-                    return false;
+                    var likesList = document.getElementById('profileLikesList');
+                    var commentsList = document.getElementById('profileCommentsList');
+                    if (likesList) likesList.innerHTML = '<div class="profile-activity-empty">点赞记录加载失败，请稍后重试。</div>';
+                    if (commentsList) commentsList.innerHTML = '<div class="profile-activity-empty">评论记录加载失败，请稍后重试。</div>';
                 } finally {
                     if (requestGeneration === profileActivityState.requestGeneration) {
                         profileActivityState.loading = false;
@@ -5287,33 +5278,14 @@ function renderProfileActivityList(kind) {
                 try {
                     if (isGlobal) {
                         window.__catAiPollStatus = {};
-                        clearAllCatAiPending();
                     } else if (commentIdStr) {
                         delete window.__catAiPollStatus[commentIdStr];
-                        clearCatAiPending(commentIdStr);
                     }
                 } catch(e) {}
                 // 6. 记录取消原因（全局清理时忽略）
                 if (!isGlobal && reason) {
                     console.log('[CAT_AI] task cancelled for comment', commentIdStr, 'reason:', reason);
                 }
-            }
-
-            // ★ 2026-12-08（审计 02 L10）：进行中的 @小猫任务持久化到 localStorage，
-            //   刷新/重进页面后由 restoreCatAiRetryableStatuses 恢复轮询。终态
-            //   （完成/失败/拦截/限流）时清除；取消任务时由 cancelCatAiTask 清除。
-            function saveCatAiPending(commentId, postId) {
-                try { localStorage.setItem('xtj_cat_ai_pending_' + String(commentId), JSON.stringify({ postId: String(postId || ''), ts: Date.now() })); } catch (e) {}
-            }
-            function clearCatAiPending(commentId) {
-                try { localStorage.removeItem('xtj_cat_ai_pending_' + String(commentId)); } catch (e) {}
-            }
-            function clearAllCatAiPending() {
-                try {
-                    var keys = [];
-                    for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('xtj_cat_ai_pending_') === 0) keys.push(k); }
-                    keys.forEach(function(k) { try { localStorage.removeItem(k); } catch (e) {} });
-                } catch (e) {}
             }
 
             function pollCatAiReply(commentId, postId, immediate) {
@@ -5335,9 +5307,6 @@ function renderProfileActivityList(kind) {
                 var accumulatedRunTime = 0;
                 var activeTickStart = Date.now();
                 var maxRunTime = 90000; // 前台累计活跃最多 90 秒
-                // ★ 2026-12-08（审计 02 L11）：90 秒后的低频兜底轮询——每 30 秒查
-                //   一次，最多再查 10 次（约 5 分钟），任务随后完成仍能自动贴出回复。
-                var fallbackRoundsLeft = 10;
                 var lastPollStart = 0;
                 var pausedAt = 0;
                 var notTriggeredCount = 0; // not_triggered 连续计数
@@ -5352,7 +5321,6 @@ function renderProfileActivityList(kind) {
                 var myCommentEpoch = window.__catAiCancelledByComment[commentIdStr];
                 // Phase 3-P0-5: 记录 postId 以供 visibilitychange 恢复轮询使用
                 window.__catAiPollStatus[commentIdStr] = { postId: String(postId) };
-                saveCatAiPending(commentIdStr, postId);
 
                 // 显示临时状态
                 showCatAiStatus(commentIdStr, '小猫正在回复中…');
@@ -5382,18 +5350,8 @@ function renderProfileActivityList(kind) {
                     activeTickStart = nowTs;
                     // 前台累计活跃到点必停，避免超长空转
                     if (accumulatedRunTime > maxRunTime) {
-                        // ★ 2026-12-08（审计 02 L11）：不停表，改低频兜底轮询——
-                        //   每 30 秒查一次、最多再查 10 次，任务随后完成自动贴出回复。
-                        //   兜底轮次用完才停表、留重试按钮。
-                        if (fallbackRoundsLeft > 0) {
-                            fallbackRoundsLeft--;
-                            showCatAiStatus(commentIdStr, '小猫仍在回复中，稍后自动出现');
-                            window.__catAiPollTimers[commentIdStr] = setTimeout(poll, 30000);
-                            return;
-                        }
                         showCatAiStatus(commentIdStr, '小猫暂时无法回复，点击重试', true);
                         retryBtnSetup(commentIdStr, postId);
-                        clearCatAiPending(commentIdStr);
                         delete window.__catAiPollTimers[commentIdStr];
                         delete window.__catAiPollControllers[commentIdStr];
                         return;
@@ -5418,7 +5376,6 @@ function renderProfileActivityList(kind) {
                                         clearTimeout(timeoutId); // F5：终态分支同步清掉 abort 定时器，避免冗余 abort
                                         console.error('[CatAI] invalid comment_id:', commentIdStr);
                                         showCatAiStatus(commentIdStr, '评论ID格式错误，请刷新页面重试', true);
-                                        clearCatAiPending(commentIdStr);
                                         delete window.__catAiPollTimers[commentIdStr];
                                         delete window.__catAiPollControllers[commentIdStr];
                                         return;
@@ -5435,10 +5392,6 @@ function renderProfileActivityList(kind) {
                                 (window.__catAiCancelledByComment[commentIdStr] || 0) !== myCommentEpoch) { return; }
                             clearTimeout(timeoutId);
                             retryCount = 0; // 成功请求后重置重试计数
-                            // ★ 2026-12-08（审计 02 L10）：终态不再是进行中，清除 pending 持久化。
-                            if (data.status === 'completed' || data.status === 'failed' || data.status === 'blocked' || data.status === 'rate_limited' || data.status === 'reply_deleted' || data.status === 'reply_missing' || data.status === 'repair_required') {
-                                clearCatAiPending(commentIdStr);
-                            }
                             if (data.status === 'completed') {
                                 // ★ 严格验证：必须包含完整字段，使用 String() 比较
                                 var aiComment = data.data;
@@ -5477,7 +5430,6 @@ function renderProfileActivityList(kind) {
                                 } else {
                                     showCatAiStatus(commentIdStr, '未能创建回复任务，点击重试', true);
                                     retryBtnSetup(commentIdStr, postId);
-                                    clearCatAiPending(commentIdStr);
                                     delete window.__catAiPollTimers[commentIdStr];
                                     delete window.__catAiPollControllers[commentIdStr];
                                 }
@@ -5539,7 +5491,6 @@ function renderProfileActivityList(kind) {
                             } else {
                                 showCatAiStatus(commentIdStr, '小猫暂时无法回复，点击重试', true);
                                 retryBtnSetup(commentIdStr, postId);
-                                clearCatAiPending(commentIdStr);
                                 delete window.__catAiPollTimers[commentIdStr];
                                 delete window.__catAiPollControllers[commentIdStr];
                             }
@@ -5570,13 +5521,6 @@ function renderProfileActivityList(kind) {
                     var payload = await resp.json().catch(function() { return {}; });
                     if (!resp.ok) {
                         var errMsg = payload.message || payload.error || '重试失败';
-                        // ★ 2026-12-08（审计 02 M12）：作者被限制时直接显示、不可重试——
-                        //   不再给重试按钮，否则被限制用户点重试又会建任务。
-                        if (payload.code === 'author_restricted') {
-                            showCatAiStatus(commentIdStr, '该账号已被限制，暂不可用小猫回复', true);
-                            try { localStorage.removeItem('xtj_cat_ai_retryable_' + commentIdStr); } catch (e) {}
-                            return;
-                        }
                         showCatAiStatus(commentIdStr, errMsg, true);
                         retryBtnSetup(commentIdStr, postId);
                         return;
@@ -5819,30 +5763,6 @@ function renderProfileActivityList(kind) {
                         retryBtnSetup(item.commentId, item.postId);
                     }
                 });
-                // ★ 2026-12-08（审计 02 L10）：恢复刷新前进行中的任务轮询——
-                //   扫描未完成的 pending 任务（1 小时内），评论在 DOM 里且没有
-                //   retryable 终态时，重新开始轮询并显示“小猫正在回复中…”。
-                try {
-                    var pendingKeys = [];
-                    for (var pi = 0; pi < localStorage.length; pi++) {
-                        var pkey = localStorage.key(pi);
-                        if (pkey && pkey.indexOf('xtj_cat_ai_pending_') === 0) pendingKeys.push(pkey);
-                    }
-                    pendingKeys.forEach(function(pkey) {
-                        var pid = pkey.substring('xtj_cat_ai_pending_'.length);
-                        var pentry = null;
-                        try { pentry = JSON.parse(localStorage.getItem(pkey) || '{}'); } catch (e) { pentry = null; }
-                        if (!pentry || !pentry.ts || (now - pentry.ts) > 60 * 60 * 1000) {
-                            try { localStorage.removeItem(pkey); } catch (e) {}
-                            return;
-                        }
-                        try { if (localStorage.getItem('xtj_cat_ai_retryable_' + pid)) return; } catch (e) {}
-                        if (window.__catAiPollTimers && window.__catAiPollTimers[pid]) return;
-                        var pEl = document.querySelector('.comment-item[data-comment-id="' + catAiCssValue(pid) + '"]');
-                        if (!pEl) return;
-                        try { pollCatAiReply(pid, pentry.postId || '', true); } catch (e) {}
-                    });
-                } catch (e) {}
             }
             window.__xtjRestoreCatAiRetryable = restoreCatAiRetryableStatuses;
 
@@ -5877,14 +5797,10 @@ function renderProfileActivityList(kind) {
                 var reportBtnWrapper = document.getElementById("report-btn-wrapper");
                 var profileName = document.getElementById("profileName");
                 var profileStatus = document.getElementById("profileStatus");
-                var myNameEl = document.getElementById("myName");
-                var myAvatarEl = document.getElementById("myAvatar");
                 var publishBox = document.getElementById("publishBox");
 
                 // 缺失关键元素时不崩溃：仅做必要的登录态兜底
-                // ★ 04 L-19：myName/myAvatar/profileName/profileStatus 原先无守卫，
-                //   元素缺失时 initUI 会 TypeError 崩溃；参照 annBtnWrapper 纳入同一守卫。
-                if (!unauthUI || !authUI || !annBtnWrapper || !myNameEl || !myAvatarEl || !profileName || !profileStatus) {
+                if (!unauthUI || !authUI || !annBtnWrapper) {
                     if (currentUser) {
                         queueDeferredStartupTasks();
                     } else {
@@ -5903,9 +5819,10 @@ function renderProfileActivityList(kind) {
                     annBtnWrapper.style.display = "block";
                     if (reportBtnWrapper) reportBtnWrapper.style.display = "block";
                     if (typeof window.bindHeaderActionButtons === 'function') window.bindHeaderActionButtons();
-                    myNameEl.textContent = currentUser;
-                    myAvatarEl.textContent = currentUser[0].toUpperCase();
-                    myAvatarEl.className = "avatar";
+                    document.getElementById("myName").textContent = currentUser;
+                    var avatar = document.getElementById("myAvatar");
+                    avatar.textContent = currentUser[0].toUpperCase();
+                    avatar.className = "avatar";
                     
                     // 更新我的页面显示
                     profileName.textContent = currentUser;
@@ -5936,8 +5853,10 @@ function renderProfileActivityList(kind) {
                     // 更新"我的"页面显示（未登录状态）
                     profileName.textContent = "未登录";
                     profileStatus.textContent = "点击登录";
-                    myNameEl.textContent = "";
-                    myAvatarEl.textContent = "?"; myAvatarEl.className = "avatar";
+                    var myNameEl = document.getElementById("myName");
+                    if (myNameEl) myNameEl.textContent = "";
+                    var myAvatarEl = document.getElementById("myAvatar");
+                    if (myAvatarEl) { myAvatarEl.textContent = "?"; myAvatarEl.className = "avatar"; }
                     
                     // 隐藏发布区域
                     if (publishBox) publishBox.style.display = "none";
@@ -6988,14 +6907,7 @@ function renderProfileActivityList(kind) {
                         // 小猫后跟非汉字字符，导致 @小猫帮我看看 不匹配（"帮"是汉字）。
                         // 改为负向断言 (?![猫])：仅排除 小猫咪，@小猫帮我看看 可匹配。
                         if (content && insertedComment && (/[@＠]小猫(?![猫咪])/.test(content) || (reply && reply.parentIsAi))) {
-                            // ★ 2026-12-08（审计 02 M12）：服务端 cat_ai 字段说明作者被限制
-                            //   时，直接显示、不可重试——不启动轮询（轮询只会走到
-                            //   not_triggered 耗尽，再给重试按钮绕过限制）。
-                            if (result && result.cat_ai && result.cat_ai.skipped === 'author_restricted') {
-                                if (typeof showCatAiStatus === 'function') showCatAiStatus(insertedComment.id, '该账号已被限制，暂不可用小猫回复', true);
-                            } else {
-                                pollCatAiReply(insertedComment.id, targetPostId);
-                            }
+                            pollCatAiReply(insertedComment.id, targetPostId);
                         }
                     } catch (e) {
                         if (!postActionIdentityCurrent(identity)) return;
@@ -11021,25 +10933,13 @@ function renderProfileActivityList(kind) {
                 var errEl = document.getElementById('feedLoadMoreError');
                 if (errEl && errEl.parentNode) errEl.parentNode.removeChild(errEl);
                 var feed = document.getElementById("feed");
+                if (feed) {
+                    feed.innerHTML = (window.xtjFeedLoadingHtml && window.xtjFeedLoadingHtml('正在加载帖子')) || getXtjLoadingHtml('内容加载中..', '', 'feed');
+                }
                 if (previousKeyword || getPostSearchState().keyword) {
                     feedAllPosts=[];feedAllComments=[];feedAllLikes=[];feedLoadedPages=[];feedNextOffset=0;feedNextCursor=null;feedEndReached=false;
                     _resetCommentExpandState();
-                    markFeedStateChanged();clearFeedCache();
-                    // ★ 04 L-24：搜索时不再整段换骨架闪烁。列表已有帖子时保留旧列表，
-                    //   只在顶部挂一个弱提示“搜索中…”（loadFeed 成功重绘 / 搜索失败换
-                    //   重试按钮时都会把它带走）；列表为空时才画骨架。
-                    if (feed && feed.querySelector('.post')) {
-                        if (!feed.querySelector('.xtj-feed-searching')) {
-                            var searching = document.createElement('div');
-                            searching.className = 'xtj-feed-searching';
-                            searching.setAttribute('role', 'status');
-                            searching.textContent = '搜索中…';
-                            feed.insertBefore(searching, feed.firstChild);
-                        }
-                    } else if (feed) {
-                        feed.innerHTML = (window.xtjFeedLoadingHtml && window.xtjFeedLoadingHtml('正在加载帖子')) || getXtjLoadingHtml('内容加载中..', '', 'feed');
-                    }
-                    return loadFeed(true);
+                    markFeedStateChanged();clearFeedCache();return loadFeed(true);
                 }
                 renderFeed({ posts: feedAllPosts, comments: feedAllComments, likes: feedAllLikes });
             };
@@ -11079,21 +10979,9 @@ function renderProfileActivityList(kind) {
                     feedNextOffset = 0; feedNextCursor = null; feedEndReached = false;
                     _resetCommentExpandState();
                     markFeedStateChanged(); clearFeedCache();
-                    // ★ 04 L-25：清除筛选后给结果条数反馈。条数只有重查落定后才知道，
-                    //   因此等 loadFeed 完成再 toast 真实条数（失败时只报已清除）。
-                    var cleared = loadFeed(true);
-                    if (cleared && typeof cleared.then === 'function') {
-                        cleared.then(function() {
-                            if (typeof window.showToast === 'function') window.showToast('已清除筛选，共 ' + feedAllPosts.length + ' 条');
-                        }, function() {
-                            if (typeof window.showToast === 'function') window.showToast('已清除筛选');
-                        });
-                    }
-                    return cleared;
+                    return loadFeed(true);
                 }
                 renderFeed({ posts: feedAllPosts, comments: feedAllComments, likes: feedAllLikes });
-                // ★ 04 L-25：同步渲染路径直接 toast 条数。
-                if (typeof window.showToast === 'function') window.showToast('已清除筛选，共 ' + feedAllPosts.length + ' 条');
             };
 
             function bindPostFilterEvents() {
@@ -11114,15 +11002,14 @@ function renderProfileActivityList(kind) {
                     if (!el) return;
                     var eventName = el.type === "checkbox" || el.tagName === "SELECT" || el.type === "date" ? "change" : "input";
                     if (eventName === "input") {
-                        // ★ 修复：搜索输入防抖 300ms → 500ms，避免每次击键全量重建 feed DOM
-                        //   （04 L-24：配合 applyPostFilters 的弱提示，连续输入不再闪骨架）
+                        // ★ 修复：搜索输入防抖 300ms，避免每次击键全量重建 feed DOM
                         var debounceTimer = null;
                         el.addEventListener(eventName, function() {
                             if (debounceTimer) clearTimeout(debounceTimer);
                             debounceTimer = setTimeout(function() {
                                 debounceTimer = null;
                                 window.applyPostFilters();
-                            }, 500);
+                            }, 300);
                         });
                     } else {
                         el.addEventListener(eventName, function() {
@@ -11150,22 +11037,9 @@ function renderProfileActivityList(kind) {
                 var margin = 12, wide = vw >= 700, width = wide ? Math.min(420, vw - margin * 2) : vw - margin * 2;
                 var left = wide ? Math.max(margin, Math.min(vw - width - margin, r.right - width)) : margin;
                 var top = Math.round(r.bottom + 10);
-                // ★ 2026-12-08（审计回归 04 M-21）：面板是 position: fixed，但
-                //   #panelPosts.active 常驻 translate3d(0,0,0)，fixed 改为相对该
-                //   容器定位、跟随内容滚动；容器滚过后 style.top 会被 scrollTop 顶出
-                //   视口（实测 top:67px、scrollTop:833 → 视口 -766px）。检测到最近
-                //   的定位祖先确实带 transform/filter/perspective 时，把它的 scrollTop
-                //   加回 style.top，让面板按视口定位；减效模式（transform:none）下
-                //   fixed 仍相对视口，不加，避免反向顶出。maxHeight 仍按视口内的 top 算。
-                var scrolled = 0, anc = panel.parentElement;
-                while (anc) {
-                    var acs = window.getComputedStyle ? getComputedStyle(anc) : null;
-                    if (acs && ((acs.transform && acs.transform !== 'none') || (acs.filter && acs.filter !== 'none') || (acs.perspective && acs.perspective !== 'none'))) { scrolled = anc.scrollTop || 0; break; }
-                    anc = anc.parentElement;
-                }
                 // Keep clear of the bottom navigation strip (a fixed reserve; this panel never reads or touches that strip).
                 var limit = vh - 104;
-                panel.style.left = Math.round(left) + 'px'; panel.style.top = (top + scrolled) + 'px'; panel.style.width = Math.round(width) + 'px';
+                panel.style.left = Math.round(left) + 'px'; panel.style.top = top + 'px'; panel.style.width = Math.round(width) + 'px';
                 panel.style.maxHeight = Math.max(220, Math.round(limit - top)) + 'px';
             }
             var postFilterOutside = null, postFilterScroll = null, postFilterScrollFrame = 0;
@@ -11178,7 +11052,6 @@ function renderProfileActivityList(kind) {
                     postFilterScroll = null;
                 }
                 window.removeEventListener('resize', placePostFilterPanel);
-                if (window.visualViewport) window.visualViewport.removeEventListener('resize', placePostFilterPanel);
                 postFilterScrollFrame = 0;
                 if (btn) { btn.classList.remove("active"); btn.setAttribute("aria-expanded", "false"); }
                 if (!panel || panel.style.display === 'none') return;
@@ -11235,12 +11108,6 @@ function renderProfileActivityList(kind) {
                 document.addEventListener('pointerdown', postFilterOutside, true);
                 document.addEventListener('keydown', postFilterOutside, true);
                 window.addEventListener('resize', placePostFilterPanel);
-                // ★ 04 L-28：键盘弹出时 visualViewport 高度变化只发 resize 事件（window
-                //   resize 不发），旧实现只监听了 scroll，maxHeight 不重算、面板底部会被
-                //   键盘盖住。补一个 visualViewport resize 监听，只重算位置与 maxHeight，
-                //   不走带“按钮出界就收起”逻辑的 scroll 处理（键盘顶起页面时按钮常在可视区外，
-                //   用 scroll 处理会在用户刚点进搜索框时把面板收掉）。
-                if (window.visualViewport) window.visualViewport.addEventListener('resize', placePostFilterPanel, { passive: true });
                 postFilterScroll = function() {
                     if (postFilterScrollFrame) return;
                     postFilterScrollFrame = (window.requestAnimationFrame || setTimeout)(function() {
@@ -11256,11 +11123,7 @@ function renderProfileActivityList(kind) {
                 };
                 window.addEventListener('scroll', postFilterScroll, { passive: true, capture: true });
                 if (window.visualViewport) window.visualViewport.addEventListener('scroll', postFilterScroll, { passive: true });
-                // ★ 04 L-34：鼠标在桌面端（细指针）点开也聚焦搜索框，可直接打字；
-                //   触屏不聚焦，避免一打开就弹键盘盖住面板。键盘触发（detail === 0）沿用旧行为。
-                var finePointer = false;
-                try { finePointer = !!(window.matchMedia && window.matchMedia('(pointer:fine)').matches); } catch (_) {}
-                if ((event && event.detail === 0) || finePointer) {
+                if (event && event.detail === 0) {
                     var search = document.getElementById('postSearchInput');
                     if (search) search.focus({ preventScroll: true });
                 }
@@ -14747,10 +14610,7 @@ function renderProfileActivityList(kind) {
                 if (!userName || !message) return;
                 var preferences = window.__xtjProfileMessagePreferences;
                 var ownPreferences = preferences && preferences.owner === currentUser && preferences.epoch === _authStateEpoch;
-                // ★ 04 L-13：xtj-notif 本地键已死（从未被写入）——此前无偏好时回退读它，
-                //   服务端“站内消息提醒=关”在设置未加载完的前几秒不生效。改为无偏好时
-                //   默认不弹（按“关”处理）；偏好由 profile-settings 在 auth-ready 后尽早同步。
-                if (!ownPreferences || preferences.enabled === false) return;
+                if (ownPreferences ? preferences.enabled === false : window.safeStorage.get('xtj-notif') === 'off') return;
                 if (currentDockTab === 'chat' && !document.hidden && !isGroupChatActive() && dockChatActiveUser === userName) return;
 
                 const container = document.getElementById('notificationContainer');
@@ -15855,22 +15715,14 @@ function renderProfileActivityList(kind) {
                         .subscribe(function (status) {
                             if (status === "SUBSCRIBED") {
                                 dmBroadcast.attempts = 0;
-                                // ★ 04 H-01：恢复后复位断线提示标记，下一次断线 episode 可再次提示。
-                                dmBroadcast._warnedUnstable = false;
                                 refreshChatStateFromEvent({kind:'reconnect'});
                                 if (typeof window.__xtjRefreshChatPresence === 'function') window.__xtjRefreshChatPresence();
                                 return;
                             }
                             if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
                                 console.warn("[dm-realtime]", status);
-                                // ★ 04 H-01：Broadcast 反复断线时给一次可见提示（每轮断线 episode 只提示一次），
-                                //   否则用户只会发现新消息迟迟不到。单次闪断不打扰。
-                                dmBroadcast.attempts += 1;
-                                if (dmBroadcast.attempts >= 3 && !dmBroadcast._warnedUnstable && typeof window.showToast === 'function') {
-                                    dmBroadcast._warnedUnstable = true;
-                                    try { window.showToast('实时消息连接不稳定，新消息可能延迟，正在重试'); } catch (_) {}
-                                }
                                 if (document.hidden || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+                                dmBroadcast.attempts += 1;
                                 var backoff = Math.min(1000 * Math.pow(2, dmBroadcast.attempts), 30000);
                                 setTimeout(function () {
                                     // 代次校验：期间若已重建订阅，旧定时器必须彻底放弃（与 P1-01 同一教训）
@@ -16098,7 +15950,7 @@ function renderProfileActivityList(kind) {
                     }
                     ensureDmBroadcastSubscribed();
                     // ★ F-H1 修复：切回前台立即补拉一次——Broadcast 若仍断着，
-                    //   光重建订阅不够，隐藏期间的消息要等下一轮 120s 轮询。
+                    //   光重建订阅不够，隐藏期间的消息要等下一轮 300s 轮询。
                     //   Broadcast 正常时 SUBSCRIBED 后 180ms 也会刷新一次，
                     //   pollDmNow 自带进行中守卫，不会重复拉取。
                     pollDmNow();
@@ -16203,10 +16055,8 @@ function renderProfileActivityList(kind) {
 
             function startDMPolling(interval, skipImmediate) {
                 // Broadcast is immediate; polling is only the fallback.
-                // 下限 30s：调用方当前最小就是 30s（会话内），列表 120s、
+                // 下限 30s：调用方当前最小就是 30s（会话内），列表 5 分钟、
                 // 会话 60s 都按传入值生效。
-                // ★ 04 H-01：postgres_changes 已知不投递、Broadcast 失效时列表
-                //   轮询 300s 意味着新消息最长 5 分钟才出现，缩短到 120s。
                 interval = Math.max(30000, Number(interval) || 30000);
                 if (dmpollTimer) {
                     if (dmpollInterval === interval) return;
@@ -16481,22 +16331,6 @@ function renderProfileActivityList(kind) {
                 var dockBar = document.getElementById('dockBar');
                 var indicator = document.getElementById('dockIndicator');
                 if (!dockBar || !indicator) return;
-                // ★ 04 L-33：页面隐藏时量到的 rect 是冻结/为 0 的旧值，画上去就错，
-                //   且之后没人重跑，指示器会一直停在错位上。隐藏时只记一笔待同步，
-                //   切回可见时重跑一次（轨道路径自带 visibilitychange 补同步，这里
-                //   覆盖的是无轨道的直接绘制路径；双重保险，重复调用无副作用）。
-                if (document.hidden) {
-                    if (!syncDockIndicator._pending) {
-                        syncDockIndicator._pending = true;
-                        document.addEventListener('visibilitychange', function onDockIndicatorVisible() {
-                            if (document.hidden) return;
-                            document.removeEventListener('visibilitychange', onDockIndicatorVisible);
-                            syncDockIndicator._pending = false;
-                            syncDockIndicator();
-                        });
-                    }
-                    return;
-                }
                 if (dockBar.__xtjSelectionRail) { dockBar.__xtjSelectionRail.sync(); return; }
                 var activeBtn = dockBar.querySelector('.dock-tab.active') || dockBar.querySelector('.dock-tab[data-tab="' + currentDockTab + '"]');
                 if (!activeBtn) {
@@ -16512,9 +16346,6 @@ function renderProfileActivityList(kind) {
                 indicator.style.opacity = '1';
             }
             window.syncDockIndicator = syncDockIndicator;
-            // ★ 03-M4：ai-agent.js 从非 Dock 入口打开小猫AI 时，需把闭包里的 currentDockTab 同步为 'ai-chat'，
-            //   否则下次点 Dock「帖子」会被当成同 tab 点击（只回顶，不切页）。只暴露这一个 setter，不改其它行为。
-            window.__xtjSetCurrentDockTab = function(tab) { if (typeof tab === 'string' && tab) currentDockTab = tab; };
 
             function setPhotoWallLockedState(isLocked) {
                 var sort = document.getElementById('pwAlbumSort');
@@ -16740,7 +16571,7 @@ function renderProfileActivityList(kind) {
                 if (!el) return false;
                 var id = el.id || '';
                 if (id === 'panelPosts') return currentDockTab === 'posts';
-                if (id === 'panelAi' || id === 'photoWallContainer' || id === 'pwAlbumContainer') return currentDockTab === 'ai';
+                if (id === 'panelAi' || id === 'photoWallContainer') return currentDockTab === 'ai';
                 if (id === 'panelProfile') return currentDockTab === 'profile';
                 if (id === 'panelChat' || id === 'dockChatListView' || id === 'dockChatList') {
                     return currentDockTab === 'chat' && canDockCollapseOnActiveView();
@@ -16752,9 +16583,7 @@ function renderProfileActivityList(kind) {
                 var dockBar = document.getElementById('dockBar');
                 if (!dockBar || dockBar.__xtjScrollCollapseInstalled) return;
                 dockBar.__xtjScrollCollapseInstalled = true;
-                // ★ 2026-12-08（审计 04 M-22）：相册视图的滚动容器 pwAlbumContainer 与
-                //   photoWallContainer 同款处理，接入 Dock 收缩监听（另见 isDockScrollerActive）。
-                var scrollerIds = ['panelPosts', 'panelAi', 'photoWallContainer', 'pwAlbumContainer', 'panelChat', 'dockChatListView', 'dockChatList', 'panelProfile'];
+                var scrollerIds = ['panelPosts', 'panelAi', 'photoWallContainer', 'panelChat', 'dockChatListView', 'dockChatList', 'panelProfile'];
                 function handleScrollerScroll(event) {
                     var target = event && event.currentTarget;
                     if (!target) return;
@@ -16915,19 +16744,6 @@ function renderProfileActivityList(kind) {
             window.addEventListener('popstate', function() {
                 var tab = xtjTabFromPath(location.pathname);
                 if (!tab) return;
-                // ★ 04 M-20：会话级路由。进入会话时推了一条带 xtjPeer 的历史记录
-                //   （URL 仍是 /chat）。回到这条记录 = 回到会话（前进键）；回到
-                //   不带 peer 的记录且正在会话中 = 先收起会话回列表，而不是直接跳帖子页。
-                var popState = null;
-                try { popState = history.state || null; } catch (eState) {}
-                if (popState && popState.xtjPeer) {
-                    if (dockChatActiveUser !== popState.xtjPeer) window.openChat(popState.xtjPeer);
-                    return;
-                }
-                if (dockChatActiveUser) {
-                    window.dockChatGoBack();
-                    return;
-                }
                 if (tab === 'ai-chat') {
                     if (currentDockTab !== 'ai-chat' || !window.__xtjAiChatActive) {
                         window.switchDockTab('ai-chat', true, { source: 'history', skipHistory: true, animate: false });
@@ -17010,14 +16826,6 @@ function renderProfileActivityList(kind) {
                     try { var imv = document.getElementById('imgViewer'); if (imv && imv.classList.contains('active')) closeImageViewer(); } catch(e) {}
                     try { var am = document.getElementById('announcementModal'); if (am && am.classList.contains('active')) closeAnnouncementModal(); } catch(e) {}
                     try { var sm = document.getElementById('statModal'); if (sm && sm.classList.contains('active') && typeof closeModal === 'function') closeModal('statModal'); } catch(e) {}
-                    // ★ 04 L-32：打赏弹窗是 <dialog>（showModal 打开），不在下方
-                    //   .modal-overlay 清理范围内；切 tab 时不关会整屏盖在新 tab 上。
-                    //   与 closeModal 同级清理（dockChatGoBack 已有关闭）。
-                    try { closeAuthorSupport(); } catch(e) {}
-                    // ★ 04 M-19：好友抽屉与聊天搜索面板是聊天 tab 内的浮层，切 tab 时
-                    //   不关会残留在新 tab 上（它们也不在 .modal-overlay 清理范围内）。
-                    try { closeDockChatSocialSheet(); } catch(e) {}
-                    try { closeChatHistory(); } catch(e) {}
                     // FIX NAVA-01: body 级弹窗（帖子详情、个人资料、举报、登录等）不受
                     // .dock-panel inert 影响。切 tab 时必须统一走 closeModal 清理状态，
                     // 否则会整屏盖在新 tab 上，并残留 activePostId / 在途详情请求。
@@ -17047,9 +16855,6 @@ function renderProfileActivityList(kind) {
                     if (isDoubleTap && !isRefreshing[tab]) {
                         // 双击：执行刷新
                         isRefreshing[tab] = true;
-                        // ★ 04 H-10：记一笔双击刷新标记，供桌面 dblclick 处理去重
-                        //   （桌面两次 click 已触发这里的刷新，dblclick 再刷就是第三次往返）。
-                        window.__xtjDoubleTapRefresh = { tab: tab, at: Date.now() };
                         lastTabTapCount[tab] = (lastTabTapCount[tab] || 0) + 1;
 
                         if (tab === 'ai') {
@@ -17130,28 +16935,12 @@ function renderProfileActivityList(kind) {
                                 });
                         } else if (tab === 'profile') {
                             // 个人页刷新
-                            // ★ 04 L-22：旧实现不 await 三个刷新就报“刷新完成”，失败也不纠正；
-                            //   改为聊天分支 C14 模式：等三个刷新都落定才给结果提示，失败报失败，
-                            //   锁在 finally 里释放。loadProfileActivity 内部已吞错并 toast，
-                            //   用它的返回值（false = 失败）转成拒绝，让 Promise.all 能感知。
                             window.showToast('正在刷新...');
-                            var profileRefreshJobs = [Promise.resolve().then(function() { return syncProfileUser(); })];
-                            if (currentUser) profileRefreshJobs.push(Promise.resolve().then(function() { return loadUserAvatar(); }));
-                            profileRefreshJobs.push(Promise.resolve().then(function() { return loadProfileActivity(true); }).then(function(ok) {
-                                if (ok === false) throw new Error('profile activity refresh failed');
-                            }));
-                            Promise.all(profileRefreshJobs)
-                                .then(function() {
-                                    window.showToast('刷新完成');
-                                })
-                                .catch(function(err) {
-                                    console.error('[profile] refresh failed', err);
-                                    window.showToast('刷新失败');
-                                })
-                                .then(function() {
-                                    // finally 语义：无论成功/失败都释放锁
-                                    isRefreshing[tab] = false;
-                                });
+                            syncProfileUser();
+                            if (currentUser) loadUserAvatar();
+                            loadProfileActivity(true);
+                            isRefreshing[tab] = false;
+                            window.showToast('刷新完成');
                         }
                     } else {
                         // 单击：执行返回顶部操作
@@ -17191,10 +16980,7 @@ function renderProfileActivityList(kind) {
                 }
 
                 // 记录本次点击的 tab
-                // ★ 04 L-23：切页这次点击不计入双击判断——两次点击必须都发生在
-                //   同一 tab 已激活状态下，否则刚切入 300ms 内再点一次会误触发双击刷新。
-                //   此前这里记了 lastTabTapTime[tab] = now，切页后紧接着的单击被当成双击。
-                lastTabTapTime[tab] = 0;
+                lastTabTapTime[tab] = now;
                 lastTabTapCount[tab] = 1;
                 var previousPanel = document.querySelector('.dock-panel.active');
                 // Keep receiving sitewide messages; off-tab polling only reads the list.
@@ -17212,17 +16998,19 @@ function renderProfileActivityList(kind) {
                 var reduceDockMotion = document.documentElement.getAttribute('data-xtj-motion') === 'off';
                 try { reduceDockMotion = reduceDockMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) {}
                 document.querySelectorAll('.dock-panel').forEach(function(candidate) {
-                    if (candidate !== previousPanel && candidate !== panel) candidate.classList.remove('active');
+                    if (candidate !== previousPanel && candidate !== panel) candidate.classList.remove('active', 'is-entering', 'is-leaving');
                     candidate.inert = candidate !== panel;
                     candidate.setAttribute('aria-hidden', candidate === panel ? 'false' : 'true');
                 });
                 if (panel) {
                     if (!previousPanel || previousPanel === panel || reduceDockMotion) {
-                        if (previousPanel && previousPanel !== panel) previousPanel.classList.remove('active');
+                        if (previousPanel && previousPanel !== panel) previousPanel.classList.remove('active', 'is-entering', 'is-leaving');
                         panel.classList.add('active');
+                        panel.classList.remove('is-entering', 'is-leaving');
                     } else {
-                        previousPanel.classList.remove('active');
+                        previousPanel.classList.remove('active', 'is-entering', 'is-leaving');
                         panel.classList.add('active');
+                        panel.classList.remove('is-entering', 'is-leaving');
                         var animatedSurface = panel;
                         if (animatedSurface && typeof animatedSurface.animate === 'function') {
                             dockPanelAnimation = animatedSurface.animate([
@@ -17256,7 +17044,7 @@ function renderProfileActivityList(kind) {
                         loadDockChatList();
                     }
                     syncDockChatLayoutState();
-                    startDMPolling(120000, !!(options && options.source === 'openChat'));
+                    startDMPolling(300000, !!(options && options.source === 'openChat'));
                 }
                 if (tab === 'ai') {
                     if (!window.currentUser) {
@@ -17295,10 +17083,7 @@ function renderProfileActivityList(kind) {
                         }, 100);
                     }
                 }
-                // ★ 04 M-09：一进“我的”页就清举报回复红点（还发 mark-read），用户可能根本没
-                //   看到管理员回复。只在真正打开举报记录时清（见 03-profile-report-ai.js
-                //   toggleReportRecords），这里不再清。
-                if (tab === 'profile') { syncProfileUser(); if (currentUser) loadUserAvatar(); loadProfileActivity(false); }
+                if (tab === 'profile') { syncProfileUser(); if (currentUser) loadUserAvatar(); loadProfileActivity(false); if (typeof clearReportReplyBadge === 'function') clearReportReplyBadge(); }
             };
 
             // Animation class mapping
@@ -17803,12 +17588,6 @@ function renderProfileActivityList(kind) {
             };
 
             function dockChatGoBack() {
-                // ★ 04 M-20：会话有自己的历史记录时，站内返回先退掉这条记录，让
-                //   popstate 接管视图切换；直接切视图会让这条记录残留在栈里，
-                //   之后系统返回会莫名其妙重进会话。无会话记录时走原来的直接切视图。
-                try {
-                    if (history.state && history.state.xtjPeer) { history.back(); return; }
-                } catch (eHist) {}
                 var leavingPeer = dockChatActiveUser;
                 var routeExit = prepareDockChatExit();
                 saveChatAttachmentDraft(); _chatContextSeq++;
@@ -17830,7 +17609,7 @@ function renderProfileActivityList(kind) {
                 if (conversationButton) conversationButton.hidden = true;
                 dockChatActiveUser = null;
                 dockChatSending = false;
-                discardQueuedDockChatMessages();
+                _dockChatSendQueue = [];
                 _dockChatLoadSeq += 1;
                 // 如果当前处于 AI 聊天状态，优先隐藏 AI 并恢复标准 UI（保留在途回复）
                 if (window.__xtjAiChatActive) {
@@ -17872,7 +17651,7 @@ function renderProfileActivityList(kind) {
                 }
                 loadDockChatList();
                 if (hadLeavingUnread && typeof updateUnreadBadge === 'function') updateUnreadBadge(true);
-                startDMPolling(120000);
+                startDMPolling(300000);
                 if (typeof window.__xtjResetIOSChatViewport === 'function') {
                     window.__xtjResetIOSChatViewport();
                 }
@@ -17918,14 +17697,14 @@ function renderProfileActivityList(kind) {
                     try { showDockChatPresence('', false); } catch (_) {}
                     dockChatActiveUser = null;
                     dockChatSending = false;
-                    discardQueuedDockChatMessages();
+                    _dockChatSendQueue = [];
                     _dockChatLoadSeq += 1;
                     restorePostsScroll = null;
                     var conversationButton = document.getElementById('dockChatConversationBtn');
                     if (conversationButton) conversationButton.hidden = true;
                     document.querySelectorAll('#dockChatList .chat-list-item.active').forEach(function(n) { n.classList.remove('active'); });
                     syncDockChatLayoutState();
-                    startDMPolling(120000);
+                    startDMPolling(300000);
                 }
             };
 
@@ -17973,13 +17752,6 @@ function renderProfileActivityList(kind) {
                     _chatDomSnapshots.set(getDockChatCacheKey(dockChatActiveUser),Array.from(oldMessages.children));
                     while (_chatDomSnapshots.size>6) _chatDomSnapshots.delete(_chatDomSnapshots.keys().next().value);
                 }
-                // ★ 04 H-02（补）：切到另一个会话时，在途发送已在上面被 abort，
-                //   其 finally 会提前 return 而不再 drain——排队消息会永远挂在
-                //   队列里。切走前先处理：删掉已显示的「发送中」气泡、把文字放回
-                //   原会话草稿、提示一次。放这里（重赋值前）是因为上面的草稿
-                //   定时块会先把已清空的输入框值写回旧会话草稿，discard 的恢复
-                //   必须在它之后。同会话重进不处理（排队消息仍属当前会话，照常发出）。
-                if (userName && dockChatActiveUser && userName !== dockChatActiveUser) discardQueuedDockChatMessages();
                 dockChatActiveUser = userName;
                 _chatPresenceSnapshot=null;
                 showDockChatPresence('',false);
@@ -18006,15 +17778,6 @@ function renderProfileActivityList(kind) {
                 updateDockChatComposerPermission(userName);
                 animateDockChatRoute(true);
                 switchDockTab('chat', true, { source: 'openChat' });
-                // ★ 04 M-20：会话级路由——进入会话推一条带 xtjPeer 的历史记录
-                //   （URL 仍是 /chat，不用 ?chat_peer=，避免 openChatPushLink 在
-                //   下次 presence 心跳时误消费重开）。系统返回时 popstate 先回
-                //   到会话列表；站内返回键见 dockChatGoBack。
-                try {
-                    if (!(history.state && history.state.xtjPeer === userName)) {
-                        history.pushState({ xtjTab: 'chat', xtjPeer: userName }, '');
-                    }
-                } catch (eRoute) {}
                 loadDockChatMessages(userName, true);
                 startDMPolling(60000, true);
             };
@@ -18080,28 +17843,6 @@ function renderProfileActivityList(kind) {
                     console.warn('[chat-list] 补拉更大会话窗口失败（保持首屏结果）:', eCatch && eCatch.message);
                     return null;
                 }
-            }
-
-            // ★ 04 M-15：180/500 条窗口可能被单一高频会话占满，旧会话从列表消失。
-            //   后端无会话级聚合/游标（彻底解法需服务端接口），前端只做提示：窗口满时
-            //   在列表底部挂“可能还有更多会话未加载”；补拉失败时保留旧角标（补拉路径
-            //   本就不动角标，见 fetchDockChatListCatchUp 的 null 返回）。
-            var _dockChatListTruncated = false;
-            function syncDockChatListTruncatedHint(el) {
-                if (!el) el = document.getElementById('dockChatList');
-                if (!el) return;
-                var hint = el.querySelector('.chat-list-truncated-hint');
-                var filterInput = document.getElementById('dockChatListFilter');
-                if (!_dockChatListTruncated || (filterInput && filterInput.value.trim())) {
-                    if (hint) hint.remove();
-                    return;
-                }
-                if (!hint) {
-                    hint = document.createElement('div');
-                    hint.className = 'chat-list-truncated-hint';
-                    hint.textContent = '可能还有更多会话未加载';
-                }
-                el.appendChild(hint);
             }
 
             // Keep only contact names for this tab and account. The first paint can show
@@ -18242,10 +17983,6 @@ function renderProfileActivityList(kind) {
                     _dockChatListEverLoaded = true;
                     renderDockChatFixedEntry(el);
                     syncDockChatLayoutState();
-                    // ★ 04 M-15：首屏窗口满（180 条）时先挂截断提示；补拉落定后再按
-                    //   500 条窗口是否仍满来更新。服务端聚合路径（authoritative）不截断。
-                    _dockChatListTruncated = !authoritative && rawRows.length >= 180;
-                    syncDockChatListTruncatedHint(el);
                     // 非阻塞加载头像: 先显示列表, 头像后台补上（包含固定入口 xxz）
                     var avatarUsers = convs.map(function(c) { return c.other_user; });
                     if (window.currentUser !== 'xxz') avatarUsers.push('xxz');
@@ -18256,19 +17993,7 @@ function renderProfileActivityList(kind) {
                     // result now, then extend the list without blocking its first paint.
                     if (!authoritative && rawRows.length >= 180) {
                         fetchDockChatListCatchUp(listOwner, listResultStale).then(function(widerRows) {
-                            if (listResultStale()) return;
-                            if (!widerRows) {
-                                // ★ 04 M-15：补拉失败，保留旧角标与首屏列表；提示留在底部
-                                //   （重画可能已把它清掉，这里补挂一次）。
-                                syncDockChatListTruncatedHint(el);
-                                return;
-                            }
-                            if (widerRows.length <= rawRows.length) {
-                                // 500 条窗口没有比 180 条多出内容——全部消息都在窗口内，无截断。
-                                _dockChatListTruncated = false;
-                                syncDockChatListTruncatedHint(el);
-                                return;
-                            }
+                            if (listResultStale() || !widerRows || widerRows.length <= rawRows.length) return;
                             var widerMsgs = mergeDockChatRowsById(rawRows.concat(widerRows), false, 500);
                             if (widerMsgs.length <= allMsgs.length) return;
                             var widerGrouped = buildDockChatConversations(widerMsgs);
@@ -18279,13 +18004,10 @@ function renderProfileActivityList(kind) {
                             cacheDockChatContactNames(listOwner, widerGrouped.convs);
                             renderDockChatFixedEntry(el);
                             syncDockChatLayoutState();
-                            // ★ 04 M-15：500 条窗口仍满，旧会话仍可能被藏住，提示保留。
-                            _dockChatListTruncated = widerRows.length >= 500;
-                            syncDockChatListTruncatedHint(el);
                             hydrateDockChatAvatars(widerGrouped.convs.map(function(c) { return c.other_user; }), function(changed) {
                                 if (changed && !listResultStale()) patchDockChatConversationAvatars(el);
                             });
-                        }).catch(function(err) { console.warn('[chat-list] 后台补全失败:', err); syncDockChatListTruncatedHint(el); });
+                        }).catch(function(err) { console.warn('[chat-list] 后台补全失败:', err); });
                     }
                 } catch(e) {
                     if (listResultStale()) return;
@@ -18537,10 +18259,6 @@ function renderProfileActivityList(kind) {
                 var nextListSignature = convs.map(buildDockChatConversationSignature).join('|');
                 var existingRows = el.querySelectorAll('.chat-list-item[data-signature]');
                 if (_dockChatListRenderSignature === nextListSignature && existingRows.length === convs.length && !el.querySelector('.chat-list-skeleton')) {
-                    // ★ 04 M-05：签名一致跳过重画时也要补一次筛选（行还在，筛选态保留即可重算）。
-                    applyDockChatListFilter();
-                    // ★ 04 M-15：跳过重画不代表提示还在，重画路径外的调用也可能清掉它，这里补挂。
-                    syncDockChatListTruncatedHint(el);
                     return nextListSignature;
                 }
                 var existingMap = Object.create(null);
@@ -18576,44 +18294,7 @@ function renderProfileActivityList(kind) {
                     });
                 }
                 _dockChatListRenderSignature = nextListSignature;
-                // ★ 04 M-05：重画后补一次筛选（replaceChildren 会丢掉行的 hidden 态）。
-                applyDockChatListFilter();
-                // ★ 04 M-15：replaceChildren 会清掉列表底部的截断提示，重画后补挂。
-                syncDockChatListTruncatedHint(el);
                 return nextListSignature;
-            }
-
-            // ★ 04 M-05：聊天列表即时筛选——只按会话名/备注过滤已加载列表，不发请求；
-            //   与顶部服务端搜索（至少 2 字）互补。列表重画后由 renderDockChatConversationList 补调。
-            function applyDockChatListFilter() {
-                var input = document.getElementById('dockChatListFilter');
-                var listEl = document.getElementById('dockChatList');
-                if (!input || !listEl) return;
-                var q = input.value.trim().toLowerCase();
-                var clearBtn = document.getElementById('dockChatListFilterClear');
-                if (clearBtn) clearBtn.hidden = !q;
-                var visible = 0, total = 0;
-                listEl.querySelectorAll('.chat-list-item[data-chat-user]').forEach(function(row) {
-                    total++;
-                    if (!q) { row.hidden = false; visible++; return; }
-                    var user = (row.getAttribute('data-chat-user') || '').toLowerCase();
-                    var nameEl = row.querySelector('.cli-name-text');
-                    var name = nameEl ? nameEl.textContent.toLowerCase() : '';
-                    var match = user.indexOf(q) !== -1 || name.indexOf(q) !== -1;
-                    row.hidden = !match;
-                    if (match) visible++;
-                });
-                var empty = document.getElementById('dockChatListFilterEmpty');
-                if (q && total > 0 && visible === 0) {
-                    if (!empty) {
-                        empty = document.createElement('div');
-                        empty.id = 'dockChatListFilterEmpty';
-                        empty.className = 'chat-empty';
-                        empty.textContent = '没有匹配的会话';
-                        listEl.appendChild(empty);
-                    }
-                    empty.hidden = false;
-                } else if (empty) empty.hidden = true;
             }
 
             // The chat list contains real direct-message contacts only. AI is
@@ -19295,7 +18976,7 @@ function renderProfileActivityList(kind) {
                 //   真实字节进度由 setDockChatUploadProgress 实时 patch 到环与百分比上。
                 //   失败标记也从气泡内挪到 meta 行，与状态信息同一层。
                 var failMark = message.__failed
-                    ? '<span class="msg-fail-mark" title="' + escapeHtml(String(message.__failReason || '发送失败')) + '">发送失败</span>'
+                    ? '<span class="msg-fail-mark" title="' + escapeHtml(String(message.__failReason || '发送失败')) + '">发送失败 · 长按重发</span>'
                     : '';
                 // ★ 2026-09-26（审计 P2-27）：属性值必须转义。__tempId 目前由本地生成
                 //   （不可注入），但同函数其它属性全部走 escapeHtml，这里补齐以防未来
@@ -19324,7 +19005,7 @@ function renderProfileActivityList(kind) {
                     bubble = '<div class="' + bubbleClass + '"' + tempAttr + '>' + bubbleBody + (message.__failed ? failMark : '') + '<span class="msg-meta">' + readStatus + timeHtml + '</span></div>';
                     inner = bubble;
                 }
-                if (sent) return '<div data-message-id="' + escapeHtml(String(message.id || '')) + '" class="chat-msg-row sent' + (rowMedia ? ' has-media' : '') + '">' + (message.__failed ? '<button type="button" class="msg-retry-btn" data-dm-retry aria-label="重新发送">!</button>' : '') + inner + '<div class="chat-msg-avatar">' + avatarHtml + '</div></div>';
+                if (sent) return '<div data-message-id="' + escapeHtml(String(message.id || '')) + '" class="chat-msg-row sent' + (rowMedia ? ' has-media' : '') + '">' + inner + '<div class="chat-msg-avatar">' + avatarHtml + '</div></div>';
                 return '<div data-message-id="' + escapeHtml(String(message.id || '')) + '" class="chat-msg-row received' + (rowMedia ? ' has-media' : '') + '"><div class="chat-msg-avatar">' + avatarHtml + '</div>' + inner + '</div>';
             }
 
@@ -20141,10 +19822,6 @@ function renderProfileActivityList(kind) {
                 return { file: nextFile, converted: true, originalSize: file.size, newSize: nextFile.size, w: tw, h: th };
             }
 
-            // ★ 04 M-17：群聊复用同一支 HEIC→JPEG 转换（服务端 sharp 不支持 HEIC/HEVC，
-            //   必须在浏览器里转码；见 js/chat-groups.js prepareImage）。
-            window.__xtjPrepareDmImageForUpload = prepareDmImageForUpload;
-
             // ★ 2026-10-31：Safari 的「Load failed」/ Chrome 的「Failed to fetch」都是请求没拿到回包——
             //   最常见的原因是服务器正在重启（部署）或网络瞬断，几秒后就恢复。以前这种情况直接变成红色失败气泡。
             //   现在先等一等再试：重试前先查会话最近消息，确认这条是不是其实已经入库（回包丢了），
@@ -20245,30 +19922,6 @@ function renderProfileActivityList(kind) {
                 _dockChatSendQueue.shift();
                 return sendDockChatMessageSingle(null, next.content, { queued: true, replyDraft: next.replyDraft || null, tempId: next.tempId, clientMessageId: next.clientMessageId, createdAt: next.createdAt });
             }
-            // ★ 04 H-02：返回列表 / 打开群聊时清空队列前，先处理排队消息——
-            //   删掉已显示的「发送中」气泡、把文字放回原会话草稿、并 toast 提示一次。
-            //   直接 `_dockChatSendQueue = []` 会让气泡永久停在「发送中」，文字静默丢失。
-            //   与 drainDockChatSendQueue 的丢弃分支同款处理（删气泡+放回草稿+toast），
-            //   只是这里一次处理整条队列、只提示一次。
-            function discardQueuedDockChatMessages() {
-                if (!_dockChatSendQueue.length) return;
-                var restoredAny = false, droppedAny = false;
-                while (_dockChatSendQueue.length) {
-                    var item = _dockChatSendQueue.shift();
-                    if (!item || item.owner !== window.currentUser || item.epoch !== _authStateEpoch) continue;
-                    droppedAny = true;
-                    if (item.tempId) { try { removeDockChatCacheMessage(item.peer, item.tempId); } catch (eDropQ) {} }
-                    if (item.content) {
-                        try {
-                            var draftKey = item.owner + '\u0000' + item.peer;
-                            var existingDraft = _dockChatLocalDrafts[draftKey] ? _dockChatLocalDrafts[draftKey].value : '';
-                            persistDockChatDraft(item.peer, existingDraft ? item.content + '\n' + existingDraft : item.content);
-                            restoredAny = true;
-                        } catch (eRestoreQ) {}
-                    }
-                }
-                if (droppedAny) showToast(restoredAny ? '未发出的消息已放回草稿' : '排队消息已取消');
-            }
             async function sendDockChatMessageSingle(queuedFile, queuedText, retryOptions) {
                 var forwarding = !!(retryOptions && retryOptions.forwardTo);
                 if (!forwarding) {
@@ -20290,9 +19943,7 @@ function renderProfileActivityList(kind) {
                 var replyDraftSource = (retrying || queuedSend || forwarding) ? null : _chatReplyDraft;
                 var replyDraft = replyDraftSource ? Object.assign({}, replyDraftSource) : null;
                 if ((retrying || queuedSend) && retryOptions && retryOptions.replyDraft) replyDraft = Object.assign({}, retryOptions.replyDraft);
-                // ★ 04 L-02：空消息/空发送此前静默 return。给一次轻提示
-                //   （发送按钮空输入时已禁用，见 syncDockChatComposer；这里覆盖回车键路径）。
-                if (!content && !file) { showToast('请输入消息内容'); return; }
+                if (!content && !file) return;
                 var targetUser = forwarding ? String(retryOptions.forwardTo || '') : dockChatActiveUser;
                 if (!targetUser) {
                     if (content) showToast('请先选择一个聊天对象');
@@ -20368,8 +20019,6 @@ function renderProfileActivityList(kind) {
                 var flight={controller:new AbortController(),owner:sendOwner,epoch:sendEpoch};_chatSendFlight=flight;
                 dockChatSending = true;
                 if (!forwarding && !retrying && !queuedSend && (!queuedFile || inp.value.trim()===content)) inp.value = '';
-                // ★ 04 M-06：发送清空输入框后同步高度与发送按钮启用态。
-                try { syncDockChatComposer(); } catch (_) {}
                 if (!forwarding && !retrying) rememberDockChatDraft(targetUser,inp.value);
                 if (!forwarding) sendDockChatTyping(false);
                 if (_dockChatDraftTimer && !retrying) { clearTimeout(_dockChatDraftTimer); _dockChatDraftTimer = null; }
@@ -20670,8 +20319,6 @@ function renderProfileActivityList(kind) {
                     try { if (typeof window.__xtjNotifyChatSending === 'function') window.__xtjNotifyChatSending(false); } catch (e) {}
                     setTimeout(function() {
                         try { drainDockChatSendQueue(); } catch (eDrainQueue) {}
-                        // ★ 04 L-06：单条发送锁释放后，排队的附件也自动发出。
-                        try { flushPendingChatAttachments(targetUser, sendOwner, sendEpoch); } catch (eFlushPending) {}
                     }, 0);
                 }
                 return { queued: true, tempId: tempId };
@@ -21518,11 +21165,6 @@ function renderProfileActivityList(kind) {
             }
             function setChatSearchMode(mode) {
                 _chatSearchSeq++; _chatSearchMode=mode; _chatSearchCursor=null;
-                // ★ 04 L-26：切换找人/聊天记录时清空输入（旧关键词留在另一模式下会误搜），
-                //   同时隐藏 × 清空按钮；结果与状态文案重置为新模式的初始提示。
-                document.getElementById('chatHistoryQuery').value = '';
-                var _clearBtn = document.getElementById('chatHistoryClear');
-                if (_clearBtn) _clearBtn.hidden = true;
                 document.getElementById('chatHistoryResults').replaceChildren();
                 document.getElementById('chatHistoryMore').hidden=true;
                 document.querySelector('#chatHistoryForm .chat-history-filters').hidden=mode==='users';
@@ -21755,46 +21397,6 @@ function renderProfileActivityList(kind) {
                     } catch (_) { /* A failed summary read does not replace chat content. */ }
                 }, 180);
             }
-            // ★ 04 L-04：私聊/群聊共用的表情选择器——点表情插入到输入框光标处，
-            //   面板保持打开可连续点；点面板外 / Esc / 再点按钮关闭。群聊回应
-            //   未做：服务端无群聊回应接口（私聊 reactions 表/API 是私聊专用，
-            //   群 actions RPC 无 react 动作），需服务端接口 + 数据表后才能加。
-            var XTJ_EMOJI_SET = ['😀','😁','😂','🤣','😊','😍','😘','😎','😭','😡','👍','👎','🙏','👏','🎉','🔥','❤️','💔','✨','👀','🙌','😅','🤔','😴'];
-            var _xtjEmojiPanel = null, _xtjEmojiInput = null;
-            function _xtjEmojiOutside(event) { if (_xtjEmojiPanel && !_xtjEmojiPanel.contains(event.target) && !(event.target.closest && event.target.closest('[data-xtj-emoji-btn]'))) closeXtjEmojiPicker(); }
-            function closeXtjEmojiPicker() { if (_xtjEmojiPanel) { _xtjEmojiPanel.remove(); _xtjEmojiPanel = null; _xtjEmojiInput = null; } document.removeEventListener('pointerdown', _xtjEmojiOutside, true); }
-            window.__xtjToggleEmojiPicker = function(inputEl, anchorBtn) {
-                if (!inputEl) return;
-                if (_xtjEmojiPanel && _xtjEmojiInput === inputEl) { closeXtjEmojiPicker(); return; }
-                closeXtjEmojiPicker();
-                _xtjEmojiInput = inputEl;
-                var panel = document.createElement('div');
-                panel.className = 'xtj-emoji-picker'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '选择表情');
-                XTJ_EMOJI_SET.forEach(function(emoji) {
-                    var button = document.createElement('button'); button.type = 'button'; button.textContent = emoji; button.setAttribute('aria-label', emoji);
-                    button.onclick = function() {
-                        if (inputEl.maxLength > 0 && inputEl.value.length >= inputEl.maxLength) { showToast('已达到字数上限'); return; }
-                        var start = inputEl.selectionStart == null ? inputEl.value.length : inputEl.selectionStart;
-                        var end = inputEl.selectionEnd == null ? inputEl.value.length : inputEl.selectionEnd;
-                        inputEl.value = inputEl.value.slice(0, start) + emoji + inputEl.value.slice(end);
-                        var caret = start + emoji.length;
-                        try { inputEl.setSelectionRange(caret, caret); } catch (_) {}
-                        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-                        inputEl.focus();
-                    };
-                    panel.appendChild(button);
-                });
-                var close = document.createElement('button'); close.type = 'button'; close.className = 'xtj-emoji-close'; close.textContent = '收起'; close.onclick = closeXtjEmojiPicker; panel.appendChild(close);
-                document.body.appendChild(panel);
-                var r = anchorBtn && anchorBtn.getBoundingClientRect ? anchorBtn.getBoundingClientRect() : null;
-                var pw = panel.offsetWidth, ph = panel.offsetHeight;
-                var left = r ? Math.max(8, Math.min(window.innerWidth - pw - 8, r.left + r.width / 2 - pw / 2)) : 8;
-                var top = r ? Math.max(8, r.top - ph - 8) : 8;
-                panel.style.left = left + 'px'; panel.style.top = top + 'px';
-                _xtjEmojiPanel = panel;
-                panel.addEventListener('keydown', function(event) { if (event.key === 'Escape') closeXtjEmojiPicker(); });
-                setTimeout(function() { document.addEventListener('pointerdown', _xtjEmojiOutside, true); }, 0);
-            };
             window.__xtjRefreshChatMessageExtras = function(payload) {
                 var peer = dockChatActiveUser, owner = window.currentUser;
                 if (!peer || !owner || (payload.peer && payload.peer !== peer)) return;
@@ -22032,20 +21634,7 @@ function renderProfileActivityList(kind) {
                 }
                 window.__xtjCancelChatVoiceHold=function() { clearTimeout(timer); timer=null; if (press) press.active=false; press=null; };
                 wrap.addEventListener('pointerdown',function(event) {
-                    if (!isChatHoldVoiceEnabled() || event.button!==0) return;
-                    if (input.disabled || input.value.trim() || _chatRecordedFile || document.getElementById('dockChatFileInp').files.length || _chatVoice || _chatEditDraft) {
-                        // ★ 04 L-05：条件不满足时此前长按无任何反馈。按住 450ms 仍不松开时
-                        //   给一次轻提示并指向可见的麦克风按钮；轻点（<450ms）不受影响。
-                        var holdReason = input.value.trim() ? '输入框有内容时不能长按录音' : _chatEditDraft ? '编辑消息时不能录音' : (_chatRecordedFile || document.getElementById('dockChatFileInp').files.length) ? '有待发送附件时不能长按录音' : _chatVoice ? '正在录音' : '长按录音暂不可用';
-                        var holdStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
-                        var holdTimer = setTimeout(function() { showToast(holdReason + '，请点麦克风按钮录音'); }, 450);
-                        var cancelHoldHint = function(e) { if (e && e.pointerId !== holdStart.id) return; clearTimeout(holdTimer); window.removeEventListener('pointerup', cancelHoldHint); window.removeEventListener('pointercancel', cancelHoldHint); wrap.removeEventListener('pointermove', moveHoldHint); };
-                        var moveHoldHint = function(e) { if (e.pointerId === holdStart.id && Math.hypot(e.clientX-holdStart.x, e.clientY-holdStart.y) > 10) cancelHoldHint(); };
-                        wrap.addEventListener('pointermove', moveHoldHint);
-                        window.addEventListener('pointerup', cancelHoldHint);
-                        window.addEventListener('pointercancel', cancelHoldHint);
-                        return;
-                    }
+                    if (!isChatHoldVoiceEnabled() || event.button!==0 || input.disabled || input.value.trim() || _chatRecordedFile || document.getElementById('dockChatFileInp').files.length || _chatVoice || _chatEditDraft) return;
                     event.preventDefault();
                     press={active:false,x:event.clientX,y:event.clientY,id:event.pointerId,cancel:false,peer:dockChatActiveUser,owner:window.currentUser};
                     var current=press;
@@ -22124,22 +21713,7 @@ function renderProfileActivityList(kind) {
                     update();
                 });
             }
-            var _chatAttachmentQueue=[], _chatAttachmentUrls=new Map(), _chatBatchSending=false, _chatBatchFlight=null, _chatAttachmentDrafts=new Map(), _chatPendingAttachments=new Map();
-            // ★ 04 L-06：发送中再选的附件排队表（按会话）。不用 _chatAttachmentDrafts，
-            //   因为批量循环每轮都会用剩余文件覆盖它；这里的待发附件在锁释放时自动发出。
-            function flushPendingChatAttachments(peer, owner, epoch) {
-                var pending = _chatPendingAttachments.get(peer);
-                if (!pending || !pending.files.length) return;
-                _chatPendingAttachments.delete(peer);
-                if (peer !== dockChatActiveUser || owner !== window.currentUser || epoch !== _authStateEpoch) {
-                    // 会话已切换：降级为附件草稿，回到该会话时恢复选择、可继续发送。
-                    _chatAttachmentDrafts.set(peer, { owner: pending.owner, epoch: pending.epoch, files: pending.files });
-                    return;
-                }
-                if (dockChatSending || _chatBatchSending) { _chatPendingAttachments.set(peer, pending); return; }
-                setChatAttachmentSelection(pending.files);
-                sendDockChatMessage();
-            }
+            var _chatAttachmentQueue=[], _chatAttachmentUrls=new Map(), _chatBatchSending=false, _chatBatchFlight=null, _chatAttachmentDrafts=new Map();
             function saveChatAttachmentDraft() {
                 if (_chatBatchFlight) { _chatBatchFlight.cancelled=true; _chatBatchFlight=null; _chatBatchSending=false; }
                 if (window.currentUser && dockChatActiveUser && _chatAttachmentQueue.length) {
@@ -22180,51 +21754,17 @@ function renderProfileActivityList(kind) {
                 return !!(input && input.disabled) || !!(notice && !notice.hidden);
             }
             function restoreDockChatSendAvailability() {
-                // ★ 04 M-06：发送按钮可用态与输入内容同步（见 syncDockChatComposer），
-                //   不再无条件启用——空输入时禁用（与群聊同款），有内容/附件/编辑草稿时启用。
-                syncDockChatComposer();
-            }
-            // ★ 04 M-06：私聊输入框改用可自适应高度的 textarea（与群聊一致）后，
-            //   在这里同步三件事：自适应高度（最高 120px）、字数计数（1500 字起显示）、
-            //   发送按钮启用态。输入事件、草稿恢复、发送清空后都要调一次。
-            function syncDockChatComposer() {
                 var input = document.getElementById('dockChatInput');
                 var send = document.getElementById('dockChatSendBtn');
-                if (input) {
-                    input.style.height = 'auto';
-                    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
-                    var count = document.getElementById('dockChatInputCount');
-                    if (count) {
-                        var len = input.value.length;
-                        count.hidden = len < 1500;
-                        if (!count.hidden) count.textContent = len + '/2000';
-                    }
-                }
-                if (send) {
-                    var hasText = !!(input && input.value.trim());
-                    var hasAttachment = _chatAttachmentQueue.length > 0 || !!_chatRecordedFile;
-                    send.disabled = !!(input && input.disabled) || (!hasText && !hasAttachment && !_chatEditDraft);
-                }
+                if (send) send.disabled = !!(input && input.disabled);
             }
             function selectChatAttachments(files) {
                 if (dockChatComposerLocked()) { syncChatAttachmentInput(); showToast('成为好友后才能发送附件'); return false; }
+                if(dockChatSending || _chatBatchSending){syncChatAttachmentInput();showToast('请等待当前附件发送完成');return false;}
                 var valid=Array.from(files||[]).map(normalizeDockChatMediaFile).filter(function(f){return f && getChatUploadKind(f) && !isBlockedDmFile(f) && f.size>0 && f.size<=50*1024*1024;});
                 if(valid.length!==files.length)showToast('部分附件类型或大小不支持，已跳过');
                 if(valid.length>9 || valid.reduce(function(n,f){return n+f.size;},0)>200*1024*1024){syncChatAttachmentInput();showToast('每批最多 9 个附件，总大小不超过 200MB');return false;}
                 if(!valid.length){syncChatAttachmentInput();return false;}
-                if(dockChatSending || _chatBatchSending){
-                    // ★ 04 L-06：发送中再选附件不再丢弃——排队到当前会话的待发附件，
-                    //   当前发送锁释放后自动发出（见 sendDockChatMessage 与
-                    //   sendDockChatMessageSingle 的 finally 里 flushPendingChatAttachments）。
-                    var pending=_chatPendingAttachments.get(dockChatActiveUser);
-                    var pendingFiles=pending && pending.owner===window.currentUser && pending.epoch===_authStateEpoch ? pending.files.slice() : [];
-                    var merged=pendingFiles.concat(valid);
-                    if(merged.length>9 || merged.reduce(function(n,f){return n+f.size;},0)>200*1024*1024){syncChatAttachmentInput();showToast('排队的附件太多，请等当前发送完成后再选');return false;}
-                    _chatPendingAttachments.set(dockChatActiveUser,{owner:window.currentUser,epoch:_authStateEpoch,files:merged});
-                    syncChatAttachmentInput();
-                    showToast('已排队 ' + valid.length + ' 个附件，当前发送完成后自动发出');
-                    return true;
-                }
                 setChatAttachmentSelection(valid);
                 return true;
             }
@@ -22256,8 +21796,6 @@ function renderProfileActivityList(kind) {
                     // 批次结束是另一个发送锁释放点，同样要触发队列回放，
                     // 否则批次期间排队的文本会一直挂到用户下次手动发送。
                     setTimeout(function() { try { drainDockChatSendQueue(); } catch (eBatchDrain) {} }, 0);
-                    // ★ 04 L-06：批次期间排队的附件，锁释放后自动发出。
-                    setTimeout(function() { try { flushPendingChatAttachments(peer, owner, epoch); } catch (eBatchFlush) {} }, 0);
                 }}
             }
             // 聊天图片下载完成后去掉扫光占位（load 不冒泡，用捕获阶段在文档上统一接）。
@@ -22360,33 +21898,16 @@ function renderProfileActivityList(kind) {
 
             var _chatPushSyncing=false, _chatPushPending=false, _chatPushOwner='', _chatPushEnabled=false;
             function chatPushSupported(){return window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;}
-            // ★ 04 H-08：站内消息提醒同时控制系统推送。此前两套开关完全不互通，
-            //   关掉站内提醒后系统推送照常到达。message_notifications 关时这里不订阅，
-            //   已有订阅则服务端退订 + 本地退订；本地意愿标记 xtj_chat_push_* 保持 'on'，
-            //   重新打开提醒后下次同步自动恢复订阅。
-            function messageNotificationsEnabled(){
-                var prefs = window.__xtjProfileMessagePreferences;
-                if (prefs && prefs.owner === window.currentUser && prefs.epoch === _authStateEpoch) return prefs.enabled !== false;
-                return true; // 偏好未加载完时不误关推送；偏好一加载完 profile-settings 会触发一次同步
-            }
             async function chatPushApi(path,body,owner,epoch){var response=await window.xtjProtectedFetch('/api/chat/push/'+path,Object.assign(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),timeoutMs:15000}:{timeoutMs:15000},{authOwner:owner,authEpoch:epoch}));var result=await response.json().catch(function(){return {};});if(!response.ok || !result.ok){var err=new Error(result.error||'通知设置暂不可用');err.status=response.status;throw err;}return result;}
             async function syncChatPushState(){
                 if(!chatPushSupported())return;
                 var owner=window.currentUser || '',epoch=_authStateEpoch,enabled=!!owner && localStorage.getItem('xtj_chat_push_'+owner)==='on';
                 function current(){return owner===(window.currentUser||'') && epoch===_authStateEpoch;}
-                function allowed(){return current() && localStorage.getItem('xtj_chat_push_'+owner)==='on' && Notification.permission==='granted' && messageNotificationsEnabled();}
+                function allowed(){return current() && localStorage.getItem('xtj_chat_push_'+owner)==='on' && Notification.permission==='granted';}
                 var registration=await navigator.serviceWorker.getRegistration('/');
                 if(!current())return;
-                if(registration && registration.active)registration.active.postMessage({type:'XTJ_CHAT_PUSH_STATE',owner:(enabled && messageNotificationsEnabled())?owner:'',peer:currentDockTab==='chat'?dockChatActiveUser || '':''});
+                if(registration && registration.active)registration.active.postMessage({type:'XTJ_CHAT_PUSH_STATE',owner:enabled?owner:'',peer:currentDockTab==='chat'?dockChatActiveUser || '':''});
                 if(!owner || !enabled || Notification.permission!=='granted'){_chatPushEnabled=false;_chatPushOwner='';return;}
-                if(!messageNotificationsEnabled()){
-                    // 站内提醒已关：退掉已有的系统推送订阅（服务端 + 本地），服务端不再推送；
-                    // 本地意愿标记保留，重新打开提醒后自动恢复订阅。
-                    try {
-                        if(registration){var existingSub=await registration.pushManager.getSubscription(); if(existingSub){ try{ await chatPushApi('unsubscribe',{endpoint:existingSub.endpoint},owner,epoch); }catch(_){} try{ await existingSub.unsubscribe(); }catch(_){} }}
-                    } catch(_){}
-                    _chatPushEnabled=false;_chatPushOwner='';return;
-                }
                 if(_chatPushSyncing){_chatPushPending=true;return;}
                 if(_chatPushOwner===owner)return;
                 _chatPushSyncing=true;
@@ -22426,8 +21947,6 @@ function renderProfileActivityList(kind) {
                     try{var registration=await navigator.serviceWorker.getRegistration('/'),subscription=registration && await registration.pushManager.getSubscription();if(!current())return;if(subscription){await chatPushApi('unsubscribe',{endpoint:subscription.endpoint},owner,epoch);if(!current())return;await subscription.unsubscribe();if(!current())return;}localStorage.setItem('xtj_chat_push_'+owner,'off');_chatPushOwner='';_chatPushEnabled=false;await syncChatPushState();if(current())showToast('系统消息通知已关闭');}catch(error){if(current())showToast(error.message);}return;
                 }
                 // Permission must be requested from this explicit user action, never at page startup.
-                // ★ 04 H-08：站内消息提醒关着时系统推送会被同步退订，这里先拦住并说明，避免开了又立刻被退订。
-                if(!messageNotificationsEnabled()){showToast('请先在设置页开启“站内消息提醒”，再开启系统推送');return;}
                 var permission=await Notification.requestPermission();if(permission!=='granted'){showToast('没有获得通知权限，可在浏览器设置中修改');return;}
                 if(!current())return;
                 localStorage.setItem('xtj_chat_push_'+owner,'on');await syncChatPushState();if(!current())return;
@@ -22443,57 +21962,7 @@ function renderProfileActivityList(kind) {
             function bindChatFeatures() {
                 document.getElementById('chatSearchButton').onclick = function() { openChatHistory(false); };
                 document.getElementById('chatMediaButton').onclick = function() { openChatHistory(true); };
-                // ★ 04 L-01：失败气泡旁的 ! 重试按钮（委托点击，行解析消息对象后复用
-                //   resendDmMessage；此前只能长按出菜单重发）。
-                (function bindDockChatRetry() {
-                    var dcmEl = document.getElementById('dockChatMessages');
-                    if (!dcmEl || dcmEl.__xtjRetryBound) return;
-                    dcmEl.__xtjRetryBound = true;
-                    dcmEl.addEventListener('click', function(event) {
-                        var btn = event.target && event.target.closest ? event.target.closest('[data-dm-retry]') : null;
-                        if (!btn) return;
-                        var row = btn.closest('.chat-msg-row');
-                        var message = findDockMessageByRow(row);
-                        if (!message) return;
-                        event.stopPropagation();
-                        resendDmMessage(message);
-                    });
-                })();
-                // ★ 04 M-05：聊天列表即时筛选框——输入即过滤已加载列表，Esc/× 清空。
-                (function bindDockChatListFilter() {
-                    var filterInput = document.getElementById('dockChatListFilter');
-                    if (!filterInput || filterInput.__xtjFilterBound) return;
-                    filterInput.__xtjFilterBound = true;
-                    filterInput.addEventListener('input', applyDockChatListFilter);
-                    filterInput.addEventListener('keydown', function(event) {
-                        if (event.key === 'Escape') { filterInput.value = ''; applyDockChatListFilter(); }
-                    });
-                    var clearBtn = document.getElementById('dockChatListFilterClear');
-                    if (clearBtn) clearBtn.addEventListener('click', function() {
-                        filterInput.value = '';
-                        filterInput.focus();
-                        applyDockChatListFilter();
-                    });
-                })();
-                // ★ 04 L-04：私聊表情选择器入口。
-                var emojiBtn = document.getElementById('dockChatEmojiBtn');
-                if (emojiBtn) emojiBtn.onclick = function() { window.__xtjToggleEmojiPicker(document.getElementById('dockChatInput'), emojiBtn); };
                 document.getElementById('chatHistoryClose').onclick = closeChatHistory;
-                // ★ 04 L-26：聊天搜索 × 清空按钮——有字时显示，点一下清空输入并重置结果区。
-                (function() {
-                    var queryEl = document.getElementById('chatHistoryQuery');
-                    var clearBtn = document.getElementById('chatHistoryClear');
-                    if (!queryEl || !clearBtn) return;
-                    queryEl.addEventListener('input', function() { clearBtn.hidden = !queryEl.value; });
-                    clearBtn.addEventListener('click', function() {
-                        queryEl.value = '';
-                        clearBtn.hidden = true;
-                        document.getElementById('chatHistoryResults').replaceChildren();
-                        document.getElementById('chatHistoryMore').hidden = true;
-                        document.getElementById('chatHistoryStatus').textContent = _chatSearchMode === 'users' ? '输入至少两个字搜索账号' : '输入至少两个字搜索消息';
-                        queryEl.focus();
-                    });
-                })();
                 document.querySelectorAll('[data-chat-search-mode]').forEach(function(button) { button.onclick=function() { setChatSearchMode(button.dataset.chatSearchMode); if (document.getElementById('chatHistoryQuery').value.trim().length>=2) runChatHistorySearch(false); }; });
                 document.getElementById('chatHistoryForm').onsubmit = function(event) { event.preventDefault(); runChatHistorySearch(false); };
                 document.getElementById('chatHistoryMore').onclick = function() { runChatHistorySearch(true); };
@@ -22505,8 +21974,6 @@ function renderProfileActivityList(kind) {
                 bindChatReplyGestures();
                 bindChatHoldVoice();
                 bindChatAudioPlayers();
-                // ★ 04 M-06：首屏同步一次输入框高度与发送按钮启用态（空输入时发送按钮禁用）。
-                try { syncDockChatComposer(); } catch (_) {}
                 window.addEventListener('pagehide', cancelChatVoice);
                 document.addEventListener('visibilitychange',function() { if (document.hidden) cancelChatVoice(); });
             }
@@ -23206,8 +22673,6 @@ function renderProfileActivityList(kind) {
                 var owner = window.currentUser,epoch=window._authStateEpoch||0,key=owner+'\u0000'+peer,localDraft=_dockChatLocalDrafts[key],cached=_dockChatConversationStates[peer];
                 var initial=localDraft&&localDraft.epoch===epoch?localDraft.value:Object.prototype.hasOwnProperty.call(_dockChatDraftConflicts,key)?_dockChatDraftConflicts[key]:cached&&cached.draft_text||'';
                 if (input) input.value = initial;
-                // ★ 04 M-06：草稿恢复后同步输入框高度与发送按钮启用态。
-                syncDockChatComposer();
                 var seq = ++_dockChatDraftLoadSeq;
                 requestDockChatSocial('/conversations/' + encodeURIComponent(peer),{authOwner:owner,authEpoch:epoch}).then(function(data) {
                     if (owner !== window.currentUser || epoch!==(window._authStateEpoch||0) || dockChatActiveUser !== peer || seq !== _dockChatDraftLoadSeq) return;
@@ -23219,8 +22684,6 @@ function renderProfileActivityList(kind) {
                         var conflictKey = owner + '\u0000' + peer;
                         input.value = Object.prototype.hasOwnProperty.call(_dockChatDraftConflicts,conflictKey)
                             ? _dockChatDraftConflicts[conflictKey] : (data.state.draft_text || '');
-                        // ★ 04 M-06：服务端草稿回填后同步输入框高度与发送按钮启用态。
-                        syncDockChatComposer();
                     }
                 }).catch(function(error) { if (owner===window.currentUser&&epoch===(window._authStateEpoch||0)&&error.code !== 'not_found') console.warn('[chat] draft load failed',error); });
             }
@@ -23257,8 +22720,6 @@ function renderProfileActivityList(kind) {
             if (_conversationInput) _conversationInput.addEventListener('input',function() {
                 var peer = dockChatActiveUser;
                 var value = _conversationInput.value;
-                // ★ 04 M-06：输入时同步自适应高度、字数计数与发送按钮启用态。
-                syncDockChatComposer();
                 if (!_chatEditDraft) rememberDockChatDraft(peer,value);
                 if (_chatTypingStopTimer) clearTimeout(_chatTypingStopTimer);
                 if (value.trim() && !_chatEditDraft) {
@@ -23909,29 +23370,7 @@ function renderProfileActivityList(kind) {
                 // iOS 键盘与可视视口适配
                 (function() {
                     const isIOS = window.__xtjTouchViewportDevice || /iPad|iPhone|iPod/.test(navigator.userAgent + ' ' + navigator.platform) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 0);
-                    if (!isIOS) {
-                        // ★ 03-L4：Android 键盘弹起时 Dock 原来不隐藏，AI 输入栏可能被 Dock 盖住。
-                        //   Android Chrome 弹键盘时 visualViewport 会缩小（本站未设 interactive-widget=resizes-content），
-                        //   只在输入框聚焦且视口明显缩小时隐藏 Dock，收起即恢复；iOS 走下方专属分支。
-                        var androidDockBar = document.getElementById('dockBar');
-                        var androidKbVisible = false;
-                        var updateAndroidDockForKeyboard = function() {
-                            if (!androidDockBar) return;
-                            var active = document.activeElement;
-                            var focused = !!(active && active.matches && active.matches('textarea,input:not([type=checkbox]):not([type=radio]):not([type=range]),[contenteditable=true]'));
-                            var vv = window.visualViewport;
-                            var gap = vv ? Math.max(0, window.innerHeight - vv.height) : 0;
-                            var visible = focused && gap > 100;
-                            if (visible !== androidKbVisible) {
-                                androidKbVisible = visible;
-                                androidDockBar.style.display = visible ? 'none' : '';
-                            }
-                        };
-                        document.addEventListener('focusin', function() { setTimeout(updateAndroidDockForKeyboard, 60); });
-                        document.addEventListener('focusout', function() { setTimeout(updateAndroidDockForKeyboard, 150); });
-                        if (window.visualViewport) window.visualViewport.addEventListener('resize', updateAndroidDockForKeyboard);
-                        return;
-                    }
+                    if (!isIOS) return;
 
                     const dockBar = document.getElementById('dockBar');
                     const root = document.documentElement;
@@ -26290,8 +25729,7 @@ function renderProfileActivityList(kind) {
 
         window.openReportModal = function() {
             if (!currentUser) { showToast('请先登录'); return; }
-            // ★ 04 M-09：打开举报表单不等于看过管理员回复，不在这里清举报回复红点；
-            //   只在真正打开举报记录时清（见 toggleReportRecords）。
+            if (typeof clearReportReplyBadge === 'function') clearReportReplyBadge();
             var overlay = document.getElementById('reportModal');
             if (!overlay) return;
             if (typeof window.__xtjResetReportAiScan === 'function') window.__xtjResetReportAiScan();
@@ -26652,7 +26090,7 @@ function renderProfileActivityList(kind) {
             });
         }
 
-        // 聊天输入框最长 2000 字（与群聊一致）：粘贴更长的文字时浏览器会悄悄截断，用户发出去才发现少了一截。
+        // 聊天输入框最长 500 字：粘贴更长的文字时浏览器会悄悄截断，用户发出去才发现少了一截。
         // 截断本身照旧（上限不变），只是把它告诉用户；showToast 自带去重，连续触发不会堆叠。
         (function installDockChatLengthNotice() {
             function limitOf(el) { var n = Number(el && el.getAttribute('maxlength')); return n > 0 ? n : 0; }
