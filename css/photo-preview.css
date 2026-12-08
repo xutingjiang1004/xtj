@@ -637,7 +637,6 @@ html.xtj-photo-preview-ready #photoPreviewOverlay .pp-slide-slot,
 html.xtj-photo-preview-ready #photoPreviewOverlay .pp-slide-img:not(#photoPreviewImage) { transform:none!important;will-change:auto!important; }
 
 /* A small mint sprout replaces the legacy large pulsing disc. */
-html.xtj-photo-preview-ready #photoPreviewOverlay .pp-slide-slot::before { content:none !important; animation:none !important; }
 #photoPreviewOverlay .pp-image-loading { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; pointer-events:none; color:#acd9ca; font-size:12px; z-index:0; }
 #photoPreviewOverlay .pp-image-loading[hidden] { display:none; }
 #photoPreviewOverlay .pp-image-loading svg { width:40px; height:40px; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
@@ -670,12 +669,17 @@ html.xtj-photo-preview-ready #photoPreviewOverlay .pp-nav-arrow svg { flex: 0 0 
 }
 
 /* 2026-10-31: the open-photo loader is a left-to-right light sweep (like X's skeletons) instead of the pulsing sprout. */
-#photoPreviewOverlay .pp-image-loading { display: block; overflow: hidden; z-index: 2; color: transparent; font-size: 0; background: rgba(255, 255, 255, .035); }
-#photoPreviewOverlay .pp-image-loading[hidden] { display: none; }
+/* 04 H-03（2026-12-08）：慢网下预览打开后长时间纯黑、无任何加载反馈。
+   恢复一种轻量反馈：居中转圈 + “加载中”文字，只在图片未就绪时显示、load 后隐藏。
+   2026-11-01 用户不喜欢的「光扫过」骨架（.pp-sweep）仍保持隐藏，不恢复。 */
+#photoPreviewOverlay .pp-image-loading { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; pointer-events:none; color:rgba(255,255,255,.85); font-size:12px; z-index:2; background:transparent; }
+#photoPreviewOverlay .pp-image-loading[hidden] { display:none; }
 #photoPreviewOverlay .pp-image-loading svg { display: none; }
-#photoPreviewOverlay .pp-image-loading .pp-sweep { position: absolute; top: 0; bottom: 0; left: 0; width: 60%; background: linear-gradient(100deg, transparent 0%, rgba(255, 255, 255, .16) 50%, transparent 100%); transform: translate3d(-100%, 0, 0); animation: ppSweep 1.3s cubic-bezier(.4, 0, .2, 1) infinite; will-change: transform; }
-@keyframes ppSweep { to { transform: translate3d(190%, 0, 0); } }
-@media (prefers-reduced-motion: reduce) { #photoPreviewOverlay .pp-image-loading .pp-sweep { animation: none; transform: translate3d(30%, 0, 0); opacity: .6; } }
+#photoPreviewOverlay .pp-image-loading .pp-sweep { display: none !important; animation: none !important; }
+#photoPreviewOverlay .pp-image-loading .pp-spinner { width:32px; height:32px; border-radius:50%; border:3px solid rgba(255,255,255,.25); border-top-color:#acd9ca; animation:ppSpin .9s linear infinite; }
+#photoPreviewOverlay .pp-image-loading .pp-loading-text { text-shadow:0 1px 2px rgba(0,0,0,.8); }
+@keyframes ppSpin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #photoPreviewOverlay .pp-image-loading .pp-spinner { animation: none; border-top-color: rgba(255,255,255,.6); } }
 
 /* 2026-10-31: smoother pan / zoom / swipe on high-refresh screens.
    - The slide track only ever translates, so it keeps its own compositor layer while the preview is open instead of
@@ -748,6 +752,14 @@ html.xtj-photo-preview-ready #photoPreviewOverlay.pp-gesturing .pp-preview-toolb
 #photoPreviewOverlay #ppOriginalBtn.pp-original-btn[hidden] { display: none !important; }
 #photoPreviewOverlay.pp-img-error #ppOriginalBtn.pp-original-btn { display: none !important; }
 
+/* ★ 04 M-03：窄屏下“查看原图”按钮（底部居中，占 7–35px）与左下角故事互动行
+   （stats 行占 18–62px）及右下工具栏垂直重叠，会遮住点赞/评论按钮。
+   按钮显示时把故事条与工具栏整体上移 36px 避让（内容区从 54px 起），按钮隐藏时回落。 */
+#photoPreviewOverlay:has(#ppOriginalBtn:not([hidden])) .photo-preview-info.pp-story,
+#photoPreviewOverlay:has(#ppOriginalBtn:not([hidden])) .pp-preview-toolbar {
+  bottom: calc(54px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
 /* 2026-12-01 原图樱花体积进度条：居中液态玻璃胶囊，樱花随进度逐朵开满，顶部清晰展示「已加载 / 总大小」体积进度（如 2.4MB / 10.0MB）。 */
 #photoPreviewOverlay .pp-load-progress {
   position: absolute; left: 0; right: 0; bottom: calc(7px + env(safe-area-inset-bottom, 0px)); z-index: 25;
@@ -787,7 +799,9 @@ html.xtj-photo-preview-ready #photoPreviewOverlay.pp-gesturing .pp-preview-toolb
 }
 
 /* 2026-11-01：去掉照片加载时「光扫过」的骨架动画（用户不喜欢）；加载反馈只留底部樱花进度条。 */
-#photoPreviewOverlay .pp-image-loading, #photoPreviewOverlay .pp-image-loading .pp-sweep { display: none !important; animation: none !important; }
+/* 04 H-03（2026-12-08）：慢网下只剩樱花进度条不够——原图未就绪前预览区纯黑。
+   恢复轻量反馈（转圈+“加载中”，见上方 .pp-image-loading），只隐藏用户不喜欢的光扫骨架。 */
+#photoPreviewOverlay .pp-image-loading .pp-sweep { display: none !important; animation: none !important; }
 
 /* 2026-11-13：看大图时左下角的作者、时间、浏览数叠在图片上，图片是浅色时几乎看不见。加深文字投影。 */
 #photoPreviewOverlay .pp-story .pp-user, #photoPreviewOverlay .pp-story .pp-time,

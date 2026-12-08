@@ -22,12 +22,13 @@ test('D-M3: 主输入框有 maxlength=50000，与发送校验一致', () => {
 });
 
 test('D-M3: 粘贴超长时给一次提示，不静默截断无提示', () => {
-  const pasteIdx = src.indexOf("input.addEventListener('paste'");
-  assert.ok(pasteIdx >= 0, '主输入框应有 paste 监听');
-  const handler = src.slice(pasteIdx, pasteIdx + 600);
-  assert.ok(handler.includes('50000'), 'paste 处理应按 50000 判定');
-  assert.ok(handler.includes('消息过长，最多 50000 字符，请精简后重试'),
-    '粘贴超长提示应与发送时文案一致');
-  assert.ok(handler.includes('_beforeLen') || handler.includes('beforeLen') || handler.includes('< 50000'),
-    '提示应只在“从未满到满”的跨越时给一次，不在每次粘贴时重复');
+  // ★ 01 L9：旧的 paste-only 监听已换成 input 事件监听（粘贴同样触发 input，
+  //   打字撞上限也提示）；新文案“消息已达 50000 字符上限，多余内容无法输入”。
+  const lenIdx = src.indexOf("notify('消息已达 50000 字符上限");
+  assert.ok(lenIdx >= 0, '主输入框应在撞到 50000 上限时提示一次');
+  const handler = src.slice(lenIdx - 500, lenIdx + 200);
+  assert.ok(handler.includes("input.addEventListener('input'"), '应为 input 事件监听（覆盖粘贴与打字）');
+  assert.ok(handler.includes('_lenWarned'), '提示应只给一次（_lenWarned 守卫）');
+  assert.ok(handler.includes('49500'), '删回 49500 以下后应恢复，下次再撞到再提示');
+  assert.ok(!src.includes("input.addEventListener('paste'"), '旧的 paste-only 提示监听应已移除');
 });

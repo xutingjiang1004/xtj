@@ -78,8 +78,8 @@ test('one unreadable file does not stop a multi-file selection or lose readable 
   });
   await f.page.locator('#aiChatFileInp').setInputFiles(['one.png', 'unreadable.png', 'three.png'].map(name => ({ name, mimeType: 'image/png', buffer: Buffer.concat([f.png,Buffer.alloc(4096-f.png.length)]) })));
   await f.page.waitForFunction(() => readFailures === 1);
-  await f.page.waitForFunction(() => document.getElementById('aiChatFilePreview').textContent.includes('2 个文件'), null, { timeout: 1500 });
-  assert.match(await f.page.locator('#aiChatFilePreview').textContent(), /约 8KB/);
+  await f.page.waitForFunction(() => document.querySelectorAll('#aiChatFilePreview .ai-file-chip').length === 2, null, { timeout: 1500 });
+  assert.deepEqual(await f.page.locator('#aiChatFilePreview .ai-file-info').allTextContents(), ['one.png (4KB)', 'three.png (4KB)']);
   await f.page.evaluate(() => {
     const base = fetch;
     window.fetch = (url, options) => {

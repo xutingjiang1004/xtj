@@ -3,7 +3,8 @@
 // Gradio 两步协议：POST /gradio_api/call/chat 拿 event_id，
 // 再 GET /gradio_api/call/chat/<event_id> 等 SSE 的 complete 事件。
 // 任何失败（HTTP 错误、error 事件、空回复、超时、流提前结束）都抛错，
-// 由调用方回落到 callDeepSeekAI。这里不重试：失败就回落，别在 Space 冷启动时反复烧额度。
+// 由调用方回落到 callDeepSeekAI。冷启动类失败（502/503/504、超时、空回复、
+// 流提前结束）会先等 5 秒唤醒重试一次；额度耗尽（429）则记到次日午夜。
 
 // 后端模型名（done 事件 / 落库 / 记账里用的名字，和 Space 的模型仓库对应）。
 const CAT_CUSTOM_MODEL_ID = 'xtj-cat-qwen2.5-vl-7b';
@@ -14,6 +15,12 @@ const DEFAULT_TIMEOUT_MS = 35000;
 // 即使环境变量误配很大，也不允许单条消息占用超过 45s。
 const MAX_TIMEOUT_MS = 45000;
 const DEFAULT_COOLDOWN_MS = 90 * 1000;
+// ★ 2026-12-08（审计 02 M3）：冷启动类失败（Space 睡眠唤醒、超时、空回复、
+//   流提前结束、502/503/504）只给短冷却，另给一次唤醒重试；真正的 5xx/429
+//   才走 90 秒长冷却。之前任何失败都熔断 90 秒，唤醒要 20–35 秒，
+//   一次睡眠失败会让唤醒后的 90 秒内无人能再试 7B。
+const DEFAULT_COLD_COOLDOWN_MS = 30 * 1000;
+const COLD_START_RETRY_DELAY_MS = 5000;
 let circuitOpenUntil = 0;
 let lastFailure = '';
 
@@ -21,24 +28,79 @@ function getCooldownMs() {
   var t = Number(process.env.CAT_CUSTOM_MODEL_COOLDOWN_MS || DEFAULT_COOLDOWN_MS);
   return Number.isFinite(t) && t > 0 ? t : DEFAULT_COOLDOWN_MS;
 }
+// ★ 2026-12-08（审计 02 M4）：ZeroGPU 当日免费额度耗尽后，当天不再反复
+//   熔断重试；置到下一个本地午夜，期间直接回落 DeepSeek 并明确告诉用户。
+let quotaExhaustedUntil = 0;
 
-function noteFailure(error) {
-  circuitOpenUntil = Date.now() + getCooldownMs();
+function getColdCooldownMs() {
+  var t = Number(process.env.CAT_CUSTOM_MODEL_COLD_COOLDOWN_MS || DEFAULT_COLD_COOLDOWN_MS);
+  return Number.isFinite(t) && t > 0 ? t : DEFAULT_COLD_COOLDOWN_MS;
+}
+
+function noteFailure(error, cooldownMs) {
+  var ms = Number(cooldownMs);
+  circuitOpenUntil = Date.now() + (Number.isFinite(ms) && ms > 0 ? ms : getCooldownMs());
   lastFailure = String((error && error.message) || error || '').slice(0, 200);
+}
+
+function isQuotaSignal(error) {
+  // ★ 2026-12-08（审计 02 M4）：额度耗尽只认 HTTP 429 或 HTTP 错误体里的
+  //   额度信号。SSE error 事件里的文字（如 mock 的 "quota exceeded"）不定，
+  //   且额度耗尽的真实返回形态需实测确认——不把一切含 quota 字样的失败都当
+  //   额度耗尽，否则一次普通 error 事件会把 7B 锁到次日午夜。
+  var status = error && error.status;
+  if (status === 429) return true;
+  var text = String((error && error.bodyText) || '');
+  return /zero[\s_-]?gpu|quota|额度|insufficient/i.test(text);
+}
+
+function isColdStartSignal(error) {
+  var status = error && error.status;
+  if (status === 502 || status === 503 || status === 504) return true;
+  var msg = String((error && error.message) || '');
+  return /超时|空回复|流提前结束|fetch failed|network|ECONNRESET|ETIMEDOUT/i.test(msg);
+}
+
+function noteQuotaExhausted(error) {
+  var now = new Date();
+  var midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  quotaExhaustedUntil = midnight.getTime();
+  lastFailure = String((error && error.message) || error || 'ZeroGPU 额度已用完').slice(0, 200);
+}
+
+function isCatCustomQuotaExhausted() {
+  return quotaExhaustedUntil > 0 && Date.now() < quotaExhaustedUntil;
 }
 
 function noteSuccess() {
   circuitOpenUntil = 0;
   lastFailure = '';
+  dirtyStreak = 0;
 }
 
+// ★ 2026-12-08（审计 02 M5）：调用成功后才判定的脏内容（提示词泄露、
+//   逐字重复、消毒后为空）也要计入熔断。连续 2 次脏内容即触发一次熔断，
+//   避免 Space 持续输出脏内容时每轮都先等完 7B 全程（最长 35 秒）再走 DeepSeek。
+let dirtyStreak = 0;
+function noteDirtyContent() {
+  dirtyStreak++;
+  if (dirtyStreak >= 2) {
+    dirtyStreak = 0;
+    noteFailure(new Error('custom model 连续输出脏内容（提示词泄露/重复/空回复）'));
+    return true;
+  }
+  return false;
+}
+function resetDirtyStreak() { dirtyStreak = 0; }
+
 function getCircuitState() {
-  return { open: Date.now() < circuitOpenUntil, until: circuitOpenUntil, last_error: lastFailure };
+  return { open: Date.now() < circuitOpenUntil, until: circuitOpenUntil, last_error: lastFailure, quota_exhausted: isCatCustomQuotaExhausted(), quota_exhausted_until: quotaExhaustedUntil };
 }
 
 function resetCircuit() {
   circuitOpenUntil = 0;
   lastFailure = '';
+  quotaExhaustedUntil = 0;
 }
 
 function getSpaceUrl() {
@@ -59,9 +121,9 @@ function isCatCustomModelEnabled() {
   return process.env.CAT_CUSTOM_MODEL_ENABLED === 'true';
 }
 
-// 开关打开 + 熔断未触发。熔断期间直接走 DeepSeek，避免 Space 挂掉时每条消息都等超时。
+// 开关打开 + 熔断未触发 + 当日额度未耗尽。熔断期间直接走 DeepSeek，避免 Space 挂掉时每条消息都等超时。
 function isCatCustomModelAvailable() {
-  return isCatCustomModelEnabled() && Date.now() >= circuitOpenUntil;
+  return isCatCustomModelEnabled() && Date.now() >= circuitOpenUntil && !isCatCustomQuotaExhausted();
 }
 
 // 给小模型单独组装上下文：不含工具说明、不含【当前时间】这类伪用户消息。
@@ -210,47 +272,100 @@ async function waitForCompleteEvent(resp) {
 async function callCatCustomModel(messages, opts) {
   var spaceUrl = getSpaceUrl();
   if (!spaceUrl) throw new Error('CAT_CUSTOM_MODEL_URL 未配置');
-  var timeoutMs = getTimeoutMs();
-  var ctrl = new AbortController();
-  var timer = setTimeout(function() { try { ctrl.abort(); } catch (_) {} }, timeoutMs);
-  var outerSignal = opts && opts.signal;
-  function onOuterAbort() { try { ctrl.abort(); } catch (_) {} }
-  if (outerSignal) {
-    if (outerSignal.aborted) {
-      clearTimeout(timer);
-      throw new Error('custom model 请求已取消');
-    }
-    outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  if (isCatCustomQuotaExhausted()) {
+    var quotaErr = new Error('custom model 今日免费额度已用完，明天恢复');
+    quotaErr.code = 'quota_exhausted';
+    throw quotaErr;
   }
-  try {
+  var timeoutMs = getTimeoutMs();
+  var outerSignal = opts && opts.signal;
+  if (outerSignal && outerSignal.aborted) throw new Error('custom model 请求已取消');
+  // ★ 每次尝试用全新的 AbortController + 定时器：已 abort 的 signal 不会
+  //   再触发事件，复用它会让重试的 fetch 永远挂起。
+  var currentCtrl = null;
+  function onOuterAbort() { try { if (currentCtrl) currentCtrl.abort(); } catch (_) {} }
+  if (outerSignal) outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  // 单次调用尝试：POST 拿 event_id，再 GET 等 SSE complete 事件。
+  async function doCall(signal) {
     var postResp = await fetch(spaceUrl + '/gradio_api/call/chat', {
       method: 'POST',
       headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
       body: JSON.stringify({ data: [JSON.stringify(messages)] }),
-      signal: ctrl.signal
+      signal: signal
     });
-    if (!postResp.ok) throw new Error('custom model HTTP ' + postResp.status);
+    if (!postResp.ok) {
+      var postBody = '';
+      try { postBody = String(await postResp.text()).slice(0, 500); } catch (_) {}
+      var postErr = new Error('custom model HTTP ' + postResp.status);
+      postErr.status = postResp.status;
+      postErr.bodyText = postBody;
+      throw postErr;
+    }
     var postData = await postResp.json();
     var eventId = postData && (postData.event_id || (postData.data && postData.data.event_id));
     if (!eventId) throw new Error('custom model 未返回 event_id');
     var getResp = await fetch(spaceUrl + '/gradio_api/call/chat/' + encodeURIComponent(String(eventId)), {
       method: 'GET',
       headers: Object.assign({ Accept: 'text/event-stream' }, authHeaders()),
-      signal: ctrl.signal
+      signal: signal
     });
-    if (!getResp.ok) throw new Error('custom model HTTP ' + getResp.status);
-    var reply = await waitForCompleteEvent(getResp);
-    noteSuccess();
-    return reply;
-  } catch (e) {
-    if (!(outerSignal && outerSignal.aborted)) noteFailure(e);
-    if (e && e.name === 'AbortError') {
-      if (outerSignal && outerSignal.aborted) throw new Error('custom model 请求已取消');
-      throw new Error('custom model 超时（' + timeoutMs + 'ms）');
+    if (!getResp.ok) {
+      var getBody = '';
+      try { getBody = String(await getResp.text()).slice(0, 500); } catch (_) {}
+      var getErr = new Error('custom model HTTP ' + getResp.status);
+      getErr.status = getResp.status;
+      getErr.bodyText = getBody;
+      throw getErr;
     }
-    throw e;
+    return waitForCompleteEvent(getResp);
+  }
+  async function attempt() {
+    var ctrl = new AbortController();
+    currentCtrl = ctrl;
+    var timer = setTimeout(function() { try { ctrl.abort(); } catch (_) {} }, timeoutMs);
+    try {
+      return await doCall(ctrl.signal);
+    } finally {
+      clearTimeout(timer);
+      currentCtrl = null;
+    }
+  }
+  // ★ 2026-12-08（审计 02 M3/M4）：按失败类型分级处理。
+  //   额度耗尽（429 / 额度相关错误体）→ 记到次日午夜，当天不再重试；
+  //   冷启动类（503/超时/空回复/流提前结束）→ 先等 5 秒唤醒重试一次，
+  //   再失败只给 30 秒短冷却；其他 5xx → 90 秒长冷却。
+  var retriedColdStart = false;
+  try {
+    for (;;) {
+      try {
+        var reply = await attempt();
+        noteSuccess();
+        return reply;
+      } catch (e) {
+        if (outerSignal && outerSignal.aborted) throw new Error('custom model 请求已取消');
+        if (e && e.name === 'AbortError') {
+          if (outerSignal && outerSignal.aborted) throw new Error('custom model 请求已取消');
+          e = new Error('custom model 超时（' + timeoutMs + 'ms）');
+        }
+        if (isQuotaSignal(e)) {
+          noteQuotaExhausted(e);
+          var qErr = new Error('custom model 今日免费额度已用完，明天恢复');
+          qErr.code = 'quota_exhausted';
+          qErr.status = e.status || 429;
+          throw qErr;
+        }
+        if (isColdStartSignal(e) && !retriedColdStart) {
+          retriedColdStart = true;
+          try { console.warn('[CAT-CUSTOM] 冷启动类失败，5 秒后唤醒重试一次：', e && e.message); } catch (_) {}
+          await new Promise(function(resolve) { setTimeout(resolve, COLD_START_RETRY_DELAY_MS); });
+          if (outerSignal && outerSignal.aborted) throw new Error('custom model 请求已取消');
+          continue;
+        }
+        noteFailure(e, isColdStartSignal(e) ? getColdCooldownMs() : getCooldownMs());
+        throw e;
+      }
+    }
   } finally {
-    clearTimeout(timer);
     if (outerSignal) {
       try { outerSignal.removeEventListener('abort', onOuterAbort); } catch (_) {}
     }
@@ -261,9 +376,12 @@ module.exports = {
   callCatCustomModel,
   isCatCustomModelEnabled,
   isCatCustomModelAvailable,
+  isCatCustomQuotaExhausted,
   getCircuitState,
   noteFailure,
   noteSuccess,
+  noteDirtyContent,
+  resetDirtyStreak,
   resetCircuit,
   buildCatCustomMessages,
   hasPromptLeak,

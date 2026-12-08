@@ -94,9 +94,14 @@ test('F08 early feed gives structured service feedback and only retryable failur
     [...timers.values()].find(timer=>timer.ms===300).fn();
     assert.match(feed.innerHTML,/受控服务提示 &lt;script&gt;/);
     assert.doesNotMatch(feed.innerHTML,/Clash|FlClash|127\.0\.0\.1:7890|Ctrl\+F5|<script>/);
+    // ★ 04 L-12：错误块是原生 <button>（不再是 div 扮按钮 + 手写 onkeydown），
+    //   键盘激活由原生语义覆盖；可重试时整块点击重载。
+    assert.match(feed.innerHTML,/<button[^>]*id="xtjEarlyFeedError"/);
+    assert.doesNotMatch(feed.innerHTML,/role="button"/);
     assert.equal(typeof node.onclick,retryable?'function':'undefined');
-    if(retryable){let prevented=false;node.onkeydown({key:'Enter',preventDefault:()=>prevented=true});assert.equal(prevented,true);assert.equal(reloads,1);}
-    else assert.match(feed.innerHTML,/role="status"/);
+    if(retryable){node.onclick();assert.equal(reloads,1);}
+    // 不可重试时不给重载入口（旧 div 用 role="status" 表达不可交互；新 button 无 onclick、无“点击重新加载”提示）。
+    else assert.doesNotMatch(feed.innerHTML,/点击重新加载/);
   }
 });
 

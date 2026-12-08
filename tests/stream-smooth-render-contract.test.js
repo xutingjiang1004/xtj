@@ -77,12 +77,14 @@ test('流式光标仍保持柔和呼吸（不得回退成硬闪）', () => {
    修复：对"只有开头围栏、没有结尾"的尾部残余同样按代码块渲染，
      闭合到来时只是内容增长，不发生形态突变。 */
 test('未闭合代码围栏必须按代码块渲染（不得让反引号裸奔）', () => {
-  // 必须存在针对未闭合围栏的第二条兜底 replace
-  assert.match(agentSrc, /```\(\\w\*\)\\n\(\[\\s\\S\]\*\)\$/,
+  // 必须存在针对未闭合围栏的第二条兜底 replace（仅流式进行中生效，见下条）
+  assert.match(agentSrc, /```\(\[\^\\n`]\*\)\\n\(\[\\s\\S\]\*\)\$/,
     '必须存在未闭合围栏的兜底匹配（到字符串末尾）');
   // 兜底渲染也必须走 escapeCode，避免代码内容被当 HTML 执行
   const idx = agentSrc.indexOf('function renderMarkdown');
-  const seg = agentSrc.slice(idx, idx + 1400);
+  // ★ M1：窗口从 1400 放到 2000 —— 围栏语言进 pre 的 data-lang 后，
+  //   已闭合路径变长，未闭合路径的 escapeCode 调用落在 1508 字符处。
+  const seg = agentSrc.slice(idx, idx + 2000);
   assert.match(seg, /function escapeCode\(/, '必须抽出 escapeCode 统一转义');
   const escCount = (seg.match(/escapeCode\(/g) || []).length;
   assert.ok(escCount >= 3, `已闭合与未闭合两条路径都必须转义（当前 ${escCount} 处调用）`);
@@ -106,22 +108,32 @@ test('未闭合围栏的渲染结果必须与已闭合同形态（无跳变）',
   `;
   const { chromium } = require('playwright');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] });
-  let mid, done;
+  let mid, done, final;
   try {
     const page = await browser.newPage();
     const result = await page.evaluate(code => {
       const rm = new Function(code + '; return renderMarkdown;')();
-      return { mid: rm('说明：\n\n```js\nconst a = 1;'), done: rm('说明：\n\n```js\nconst a = 1;\n```') };
+      return {
+        // 流式中途（streaming=true）仍按代码块渲染，不得裸奔
+        mid: rm('说明：\n\n```js\nconst a = 1;', true),
+        done: rm('说明：\n\n```js\nconst a = 1;\n```'),
+        // 终稿（不传 streaming）里孤立的 ``` 是正文标点，不得把后半段吞进代码块
+        final: rm('说明：\n\n```js\nconst a = 1;')
+      };
     }, helpers + src.slice(i, end));
-    mid = result.mid; done = result.done;
+    mid = result.mid; done = result.done; final = result.final;
   } finally { await browser.close(); }
 
-  assert.match(mid, /<pre><code>/, '流式中途就必须是代码块形态');
+  // ★ M1：pre 带 data-lang="js"（供代码块复制按钮取语言名），用可选属性匹配
+  const preCode = /<pre(\s[^>]*)?><code>/;
+  assert.match(mid, preCode, '流式中途就必须是代码块形态');
   assert.doesNotMatch(mid, /```/, '不得把裸反引号显示给用户');
-  assert.match(done, /<pre><code>/, '闭合后仍是代码块形态');
-  // 两者都含 <pre><code>，说明闭合瞬间只是"内容增长"而非"形态突变"
-  assert.ok(mid.includes('<pre><code>') && done.includes('<pre><code>'),
+  assert.match(done, preCode, '闭合后仍是代码块形态');
+  // 两者都含 <pre…><code>，说明闭合瞬间只是"内容增长"而非"形态突变"
+  assert.ok(preCode.test(mid) && preCode.test(done),
     '中途与闭合必须同形态，避免跳变');
+  assert.doesNotMatch(final, /<pre>/, '终稿里未闭合围栏不得吞成代码块');
+  assert.match(final, /```/, '终稿里孤立的 ``` 应按普通文本保留');
 });
 
 // The user requested removal of the gray glyph fade, while retaining buffered streaming.

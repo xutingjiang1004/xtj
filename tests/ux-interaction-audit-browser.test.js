@@ -79,7 +79,7 @@ test('"浏览 N" and "点赞 N" can be hit with a thumb: a larger touch area tha
   } finally { await f.close(); }
 });
 
-test('the chat box says when a paste is cut at 500 characters, and the inputs tell the mobile keyboard to show "发送"', { timeout: 60000 }, async t => {
+test('the chat box says when a paste is cut at 2000 characters, and the inputs tell the mobile keyboard to show "发送"', { timeout: 60000 }, async t => {
   const f = await postBrowserFixture({ counts: [1], publicPosts: true });
   t.after(() => f.close());
   const p = f.page;
@@ -88,13 +88,15 @@ test('the chat box says when a paste is cut at 500 characters, and the inputs te
   await p.route('**/api/dm/messages?**', route => route.fulfill({ json: { ok: true, data: [], has_more: false } }));
   await p.evaluate(() => openChat('bob')); await settle(p, 1500);
   const attrs = await p.evaluate(() => { const i = document.getElementById('dockChatInput'); return { enterkeyhint: i.getAttribute('enterkeyhint'), label: i.getAttribute('aria-label'), max: i.getAttribute('maxlength') }; });
-  assert.deepEqual(attrs, { enterkeyhint: 'send', label: '输入消息', max: '500' });
+  assert.deepEqual(attrs, { enterkeyhint: 'send', label: '输入消息', max: '2000' });
   const toasts = () => p.evaluate(() => [...document.querySelectorAll('#toastContainer .toast')].map(e => e.textContent.trim()));
   const paste = text => p.evaluate(value => { const el = document.getElementById('dockChatInput'); el.focus(); const dt = new DataTransfer(); dt.setData('text', value); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, text);
   await paste('短短的一句话'); await settle(p, 300);
   assert.deepEqual((await toasts()).filter(x => /最多/.test(x)), [], 'a normal paste says nothing');
   await paste('哈'.repeat(600)); await settle(p, 300);
-  assert.ok((await toasts()).some(x => /消息最多 500 字/.test(x)), 'a paste that does not fit is announced: ' + JSON.stringify(await toasts()));
+  assert.deepEqual((await toasts()).filter(x => /最多/.test(x)), [], 'a 600-character paste now fits the 2000 limit');
+  await paste('哈'.repeat(2100)); await settle(p, 300);
+  assert.ok((await toasts()).some(x => /消息最多 2000 字/.test(x)), 'a paste that does not fit is announced: ' + JSON.stringify(await toasts()));
   // the post comment input and the old image viewer's close button have names too
   const post = f.posts[0];
   await p.evaluate(() => { const t = document.querySelectorAll('.dock-tab')[0]; if (t) t.click(); }); await settle(p, 600);

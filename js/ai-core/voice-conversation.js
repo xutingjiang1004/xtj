@@ -24,7 +24,17 @@
       .replace(/>/g, ' 大于 ').replace(/</g, ' 小于 ').trim();
   }
   function create(options) {
-    var enabled = false, disposed = false, seq = 0, speechSeq = 0, recognition = null, recorder = null, media = null;
+    // ★ 2026-12-08（审计 02 M11）：语音对话开关持久化到 localStorage（与
+    //   “发送前确认”/音色同口径），面板重开时读回。此前 enabled 只是 create()
+    //   内的局部变量、初始 false，每次重开面板都要重新开。
+    var VOICE_ENABLED_KEY = 'xtj_ai_voice_enabled';
+    function readVoiceEnabled() {
+      try { return global.localStorage && global.localStorage.getItem(VOICE_ENABLED_KEY) === '1'; } catch (_) { return false; }
+    }
+    function writeVoiceEnabled(value) {
+      try { if (global.localStorage) global.localStorage.setItem(VOICE_ENABLED_KEY, value ? '1' : '0'); } catch (_) {}
+    }
+    var enabled = readVoiceEnabled(), disposed = false, seq = 0, speechSeq = 0, recognition = null, recorder = null, media = null;
     var decodeAbort = null, recordTimer = null, listening = false, speaking = false, utterance = null;
     // ★ 2026-11-14（DeepSeek 语音）：服务端朗读用的音频对象与中断句柄；
     //   永久不可用（未配置）走 ttsUnavailable，临时错误（5xx/429/网络）走短冷却。
@@ -314,7 +324,7 @@
       return true;
     }
     function setEnabled(value) {
-      enabled = !!value; cancelInput(); stopSpeech(); state();
+      enabled = !!value; writeVoiceEnabled(enabled); cancelInput(); stopSpeech(); state();
       if (enabled) { options.notify('语音对话已开启：完整识别后发送，回复朗读完会继续聆听'); void listen(); }
     }
     function suspend() { enabled = false; cancelInput(); stopSpeech(); }
@@ -334,7 +344,7 @@
     global.document.addEventListener('visibilitychange',visibility);
     global.addEventListener('pagehide',suspend);
     global.addEventListener('xtj:auth-changed',identityChanged);
-    return {listen:toggleListening,cancelInput:cancelInput,speak:speak,stopSpeech:stopSpeech,setEnabled:setEnabled,
+    return {listen:toggleListening,cancelInput:cancelInput,speak:speak,stopSpeech:stopSpeech,setEnabled:setEnabled,syncState:function() { state(); },
       reply:function(text) { if (enabled) speak(text,true); },
       isEnabled:function() { return enabled; }, isSpeaking:function() { return speaking || !!utterance || !!ttsAbort || !!ttsAudio; },
       dispose:function() { suspend(); disposed = true; global.document.removeEventListener('visibilitychange',visibility); global.removeEventListener('pagehide',suspend); global.removeEventListener('xtj:auth-changed',identityChanged); }};

@@ -52,9 +52,12 @@ test('发布成功后 v1 也失效（新帖不再被旧的第一页缓存挡住�
 });
 
 test('搜索/筛选切换不碰 v1（7 天离线兜底不受影响）', () => {
-  // 4492 附近：关键词变化时只清 v8 并重拉，不应顺带删掉离线可用的 v1。
-  const start = posts.indexOf('markFeedStateChanged();clearFeedCache();return loadFeed(true);');
+  // ★ 04 L-24：搜索时不再整段换骨架闪烁，列表已有帖子时只挂弱提示“搜索中…”；
+  //   仍只清 v8 并重拉，不应顺带删掉离线可用的 v1。
+  const start = posts.indexOf('markFeedStateChanged();clearFeedCache();');
   assert.ok(start > 0, '搜索切换分支已变动，人工复核');
-  assert.doesNotMatch(posts.slice(start, start + 120), /invalidateFeedCaches/,
+  const block = posts.slice(start, posts.indexOf('return loadFeed(true);', start));
+  assert.doesNotMatch(block, /invalidateFeedCaches/,
     '搜索切换不应调用 invalidateFeedCaches');
+  assert.match(block, /搜索中…/, '搜索时应挂弱提示“搜索中…”而非整段换骨架');
 });

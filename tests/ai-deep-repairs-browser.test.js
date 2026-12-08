@@ -19,18 +19,8 @@ async function delayFile(page, name) {
     };
   }, name);
 }
-test('errored native streams report one failure without an unhandled cleanup rejection', { timeout: 45000 }, async t => {
-  const f = await fixture(t), p = f.page;
-  const result = await p.evaluate(async () => {
-    const unhandled = [], events = [];
-    window.addEventListener('unhandledrejection', e => unhandled.push(String(e.reason)));
-    await XtjAiCore.Transport.readSSEStream(new Response(new ReadableStream({ start(c) { c.error(new TypeError('isolated stream read failure')); } })), e => events.push(e));
-    await new Promise(resolve => setTimeout(resolve, 0));
-    return { unhandled, types: events.map(e => e.type) };
-  });
-  assert.deepEqual(result, { unhandled: [], types: ['error'] });
-  assert.deepEqual(f.errors, []);
-});
+// ★ 跨组-1：transport.js 已删除（生产零引用），直接测 Transport.readSSEStream
+//   的用例随之删除；断流清理行为由 ai-agent.js 内联读取器 + 对应测试覆盖。
 test('a server error racing a connection failure restores the chat draft without an unhandled rejection', { timeout: 45000 }, async t => {
   const f = await fixture(t), p = f.page;
   await p.evaluate(() => { window.repairUnhandled = []; addEventListener('unhandledrejection', e => repairUnhandled.push(String(e.reason))); });
@@ -84,7 +74,9 @@ test('unsent text belongs to its conversation and a new conversation starts with
   assert.equal(await p.locator('#aiChatMsgInput').inputValue(), '');
   await p.evaluate(() => __xtjCloseAiChat());
   await p.evaluate(() => __xtjAiAgent.openConversation('POLISH01', 'normal'));
-  assert.equal(await p.locator('#aiChatMsgInput').inputValue(), '');
+  // ★ H3：关闭面板不再丢弃草稿——POLISH01 的草稿已按会话持久化，重开后应恢复它自己的草稿；
+  //   旧断言（''）钉住的是 H3 修复前的行为（面板关闭销毁闭包 Map、草稿丢失）。
+  assert.equal(await p.locator('#aiChatMsgInput').inputValue(), '第一段会话的真实草稿');
   assert.deepEqual(f.errors, []);
 });
 test('new conversations discard the previous request context usage immediately', { timeout: 45000 }, async t => {

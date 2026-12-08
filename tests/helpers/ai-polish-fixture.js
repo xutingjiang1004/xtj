@@ -42,7 +42,12 @@ async function aiPolishFixture(options = {}) {
   }, options);
   await f.page.evaluate(() => __xtjOpenAiChat());
   await f.page.waitForSelector('#aiChatMsgInput');
-  await f.page.waitForFunction(() => aiPolish.calls.some(x => x.path.endsWith('/chat/history')) && document.activeElement.id === 'aiChatMsgInput');
+  await f.page.waitForFunction(() => aiPolish.calls.some(x => x.path.endsWith('/chat/history')));
+  // ★ 01 L15（2026-12-08）：移动端打开面板不再自动聚焦（避免弹键盘遮住半屏消息），
+  //   旧的“等自动聚焦”会在 iOS fixture 上 30s 超时；测试环境显式聚焦，恢复旧的
+  //   “输入框已聚焦”前置状态，不依赖应用的自动聚焦行为。
+  await f.page.locator('#aiChatMsgInput').focus();
+  await f.page.waitForFunction(() => document.activeElement.id === 'aiChatMsgInput');
   return f;
   }catch(error){error.message+='\nAI fixture browser errors: '+JSON.stringify(f.errors);await f.close();throw error;}
 }

@@ -90,7 +90,8 @@ test('new chat during a streaming reply stops that reply and starts the new conv
   await p.waitForFunction(()=>aiPolish.calls.some(x=>x.path.endsWith('/chat/new')));
   await p.waitForFunction(()=>aiPolish.streams[0].cancelled===true||aiPolish.streams[0].signal?.aborted);
   await p.waitForFunction(()=>!document.querySelector('.ai-msg'));
-  assert.equal(await p.locator('#aiChatSendBtn').isDisabled(),false);assert.deepEqual(f.errors,[]);
+  // ★ 01 L14：新建会话后输入框为空，发送按钮按规则应为 disabled（旧行为是常驻可用）。
+  assert.equal(await p.locator('#aiChatSendBtn').isDisabled(),true);assert.deepEqual(f.errors,[]);
  }finally{await f.close();}
 });
 

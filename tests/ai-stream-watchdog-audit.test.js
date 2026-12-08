@@ -9,6 +9,11 @@
 // 也是 1800000ms），且 120s idle 会误杀长时间静默思考。改回 1800000ms
 // 绝对超时；idle 放宽为首包 120s、收到数据后 300s。心跳不刷新看门狗
 // 这一核心修复保留不变。
+// ★ 2026-12-08（审计 02 L1）：第三遍复查确认清单再次要求把聊天链路绝对超时
+//   收紧到 5 分钟（前端 sharedCtrl + 请求体 timeout_ms、服务端
+//   callDeepSeek TOTAL_TIMEOUT_MS），推翻点-2 的 30 分钟。深入研究页自身的
+//   dtFetchTimeoutTimer（10 分钟总预算）与 custom-chat 的 1800000 上限不动，
+//   仍为 1800000ms——长思考走深研链路，不走聊天链路。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -16,22 +21,23 @@ const path = require('node:path');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'ai-agent.js'), 'utf8');
 
-test('A-H1/点-2: 绝对超时为 1800s，与服务端 TOTAL_TIMEOUT_MS 对齐', () => {
-  assert.ok(/timeoutMs:\s*1800000/.test(src), 'sharedCtrl timeoutMs 应为 1800000');
-  assert.ok(/timeout_ms:\s*1800000/.test(src), '请求体 timeout_ms 应为 1800000');
+test('A-H1/审计 02 L1: 聊天链路绝对超时为 300s，深研页仍为 1800s', () => {
+  assert.ok(/timeoutMs:\s*300000/.test(src), 'sharedCtrl timeoutMs 应为 300000');
+  assert.ok(/timeout_ms:\s*300000/.test(src), '请求体 timeout_ms 应为 300000');
   const dtIdx = src.indexOf('dtFetchTimeoutTimer = setTimeout(');
   assert.ok(dtIdx >= 0, '应有 dtFetchTimeoutTimer');
   assert.ok(src.slice(dtIdx, dtIdx + 400).includes('}, 1800000);'), '深页绝对超时应为 1800000');
-  // 三处绝对超时都不许再是 300s（上一轮的回归值）
-  assert.ok(!/timeoutMs:\s*300000/.test(src), 'sharedCtrl timeoutMs 不得再是 300000');
-  assert.ok(!/timeout_ms:\s*300000/.test(src), '请求体 timeout_ms 不得再是 300000');
+  // 聊天链路两处绝对超时都不许再是 30 分钟（点-2 的旧值）
+  assert.ok(!/timeoutMs:\s*1800000/.test(src), 'sharedCtrl timeoutMs 不得再是 1800000');
+  assert.ok(!/timeout_ms:\s*1800000/.test(src), '请求体 timeout_ms 不得再是 1800000');
 });
 
-test('A-H1/点-2: 看门狗阈值（首包 120s、收到数据后 300s）', () => {
-  const m = src.match(/var idleThreshold = _receivedAny \? (\d+) : (\d+);/);
+test('A-H1/点-2: 看门狗阈值（首包 120s、收到数据后 300s、长思考档 1800s）', () => {
+  const m = src.match(/var idleThreshold = _receivedAny \? \(_longThinking \? (\d+) : (\d+)\) : (\d+);/);
   assert.ok(m, '应有 idleThreshold 定义');
-  assert.equal(m[1], '300000');
-  assert.equal(m[2], '120000');
+  assert.equal(m[1], '1800000', '长思考档 idle 应为 1800000（01 L3）');
+  assert.equal(m[2], '300000', '收到数据后 idle 应为 300000');
+  assert.equal(m[3], '120000', '首包前 idle 应为 120000');
 });
 
 test('A-H1: 只有非心跳的有意义事件才刷新 _lastDataTime', () => {

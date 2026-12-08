@@ -237,3 +237,44 @@ test('needsToolsForCatCustomModel 不误伤普通聊天与长句，只放行真�
   assert.equal(mod.needsToolsForCatCustomModel({ message: '你好', hasAttachments: true }), true);
   assert.equal(mod.needsToolsForCatCustomModel({ message: '你好', webSearchPref: true }), true);
 });
+
+// ★ 2026-12-08（审计 02 M4）：429 识别为额度耗尽，记到次日午夜，当天不再发请求。
+test('M4: POST 返回 429 → 额度耗尽，当天直接回落不再请求', async () => {
+  await withEnv(ENV, async () => {
+    mod.resetCircuit();
+    const m = mockFetch(gradioMock([], { postStatus: 429 }));
+    try {
+      await assert.rejects(mod.callCatCustomModel([{ role: 'user', content: 'hi' }]), (e) => e.code === 'quota_exhausted');
+      assert.equal(mod.isCatCustomQuotaExhausted(), true);
+      assert.equal(mod.isCatCustomModelAvailable(), false);
+      const callsBefore = m.calls.length;
+      await assert.rejects(mod.callCatCustomModel([{ role: 'user', content: 'hi' }]), (e) => e.code === 'quota_exhausted');
+      assert.equal(m.calls.length, callsBefore, '额度耗尽后不应再发请求');
+    } finally { m.restore(); mod.resetCircuit(); }
+  });
+});
+
+// ★ 2026-12-08（审计 02 M3）：冷启动类失败（503）唤醒重试一次，再失败只短冷却。
+test('M3: POST 返回 503 → 重试一次后抛错（共 2 次 POST）', async () => {
+  await withEnv(ENV, async () => {
+    mod.resetCircuit();
+    const m = mockFetch(gradioMock([], { postStatus: 503 }));
+    try {
+      await assert.rejects(mod.callCatCustomModel([{ role: 'user', content: 'hi' }]), /HTTP 503/);
+      assert.equal(m.calls.filter((c) => c.init.method === 'POST').length, 2, '冷启动失败应唤醒重试一次');
+      assert.equal(mod.getCircuitState().open, true, '重试失败后应进入短冷却');
+    } finally { m.restore(); mod.resetCircuit(); }
+  });
+});
+
+// ★ 2026-12-08（审计 02 M5）：脏内容连续 2 次触发熔断，单次不触发。
+test('M5: 脏内容连续 2 次触发熔断', async () => {
+  await withEnv({ CAT_CUSTOM_MODEL_ENABLED: 'true', CAT_CUSTOM_MODEL_COOLDOWN_MS: '5000' }, async () => {
+    mod.resetCircuit();
+    assert.equal(mod.noteDirtyContent(), false, '第 1 次脏内容不熔断');
+    assert.equal(mod.isCatCustomModelAvailable(), true);
+    assert.equal(mod.noteDirtyContent(), true, '第 2 次脏内容触发熔断');
+    assert.equal(mod.isCatCustomModelAvailable(), false);
+    mod.resetCircuit();
+  });
+});

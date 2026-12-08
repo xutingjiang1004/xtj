@@ -165,10 +165,15 @@ test('C-7 sanitize blocks form controls that could smuggle interaction', () => {
 test('C-7 patchInnerHTML fallbacks never write raw HTML', () => {
   assert.doesNotMatch(source, /catch\s*\(_\)\s*\{\s*targetEl\.innerHTML = html;/);
   assert.doesNotMatch(streamRenderer, /catch\s*\(_\)\s*\{\s*targetEl\.innerHTML = html;/);
-  for (const src of [source, streamRenderer]) {
-    assert.match(src, /Markdown\.sanitize|md\.sanitize|_san\b/);
-    assert.match(src, /targetEl\.textContent = targetEl\.textContent/);
-  }
+  assert.match(source, /Markdown\.sanitize|md\.sanitize|_san\b/);
+  assert.match(streamRenderer, /Markdown\.sanitize|md\.sanitize|_san\b/);
+  // ★ 02 L16（只覆盖 stream-renderer.js）：回退由 textContent 自赋值空操作
+  //   换成 warn + data-stream-render-error 标记；ai-agent.js 内联的另一份
+  //   patchInnerHTML 不在 L16 范围内，仍保留旧回退（线上仍是静默回退，见报告）。
+  assert.doesNotMatch(streamRenderer, /targetEl\.textContent = targetEl\.textContent/);
+  assert.match(streamRenderer, /data-stream-render-error/);
+  assert.match(streamRenderer, /console\.warn\('\[stream-renderer\] patchInnerHTML/);
+  assert.match(source, /targetEl\.textContent = targetEl\.textContent/);
 });
 
 // C-8: 日志收敛（观察项，只做一处最小收敛）—— sendOnce 的失败日志不再打

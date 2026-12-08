@@ -22,8 +22,12 @@
     if (typeof window.__xtjAbortAiChatOpen === 'function') {
       try { window.__xtjAbortAiChatOpen({ silent: true }); } catch (eAbort) {}
     }
+    // ★ 04 H-10：桌面点已激活 tab 不要恒传 skipReturn=true——此前恒传 true 会绕过
+    //   switchDockTab 的“已激活 tab 单击回顶/双击刷新”分支，走完整重激活（重拉+淡入闪烁）
+    //   且不回顶。改为传 false，与移动端一致；双击时 switchDockTab 已刷新，
+    //   dblclick 处理里会凭 __xtjDoubleTapRefresh 标记跳过 refreshTab，不会刷两次。
     if (typeof window.switchDockTab === 'function') {
-      window.switchDockTab(tab, true, { animate: true, source: 'desktop-sidebar' });
+      window.switchDockTab(tab, false, { animate: true, source: 'desktop-sidebar' });
       syncActiveTab();
     }
   }
@@ -243,7 +247,7 @@
             chatPromises.push(callRefreshSafely(function () { return window.updateUnreadBadge(); }));
           }
           if (typeof window.startDMPolling === 'function') {
-            chatPromises.push(callRefreshSafely(function () { return window.startDMPolling(300000, false); }));
+            chatPromises.push(callRefreshSafely(function () { return window.startDMPolling(120000, false); })); // ★ 04 H-01：列表轮询 300s→120s
           }
           if (typeof window.syncContacts === 'function') {
             chatPromises.push(callRefreshSafely(function () { return window.syncContacts(); }));
@@ -331,6 +335,10 @@
         event.preventDefault();
         var tab = tabButton.getAttribute('data-desktop-tab');
         if (tabButton.classList.contains('is-active')) {
+          // ★ 04 H-10：switchDockTab 的双击判断已在第二次 click 时触发过一次刷新，
+          //   这里再刷就是第三次往返。凭标记跳过（1500ms 内同 tab 已双击刷新过）。
+          var dt = window.__xtjDoubleTapRefresh;
+          if (dt && dt.tab === tab && Date.now() - dt.at < 1500) return;
           refreshTab(tab);
         }
         return;

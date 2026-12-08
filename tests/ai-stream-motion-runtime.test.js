@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
 const agent = fs.readFileSync('js/ai-agent.js', 'utf8');
-const transport = fs.readFileSync('js/ai-core/transport.js', 'utf8');
 function section(start, end) {
   const offset = agent.indexOf(start);
   assert.ok(offset >= 0);
@@ -33,7 +32,29 @@ async function fixture() {
   await page.addStyleTag({ content: fs.readFileSync('css/ai-agent.css', 'utf8') });
   await page.addScriptTag({ content: fs.readFileSync('js/ai-core/stream-renderer.js', 'utf8') });
   await page.evaluate(() => { window.XtjAiCore.Errors = {}; });
-  await page.addScriptTag({ content: transport });
+  // ★ 跨组-1：transport.js 已删除（生产零引用）—— 测试内联一个等价的
+  //   SSE 喂数器，只喂格式良好的 data: 行，不再依赖已删模块。
+  await page.evaluate(() => {
+    window.__xtjTestReadSSE = async function(response, onEvent) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          if (line.indexOf('data:') !== 0) continue;
+          let data = line.slice(5);
+          if (data.charAt(0) === ' ') data = data.slice(1);
+          if (!data) continue;
+          try { onEvent(JSON.parse(data)); } catch (_) {}
+        }
+      }
+    };
+  });
   await page.evaluate(({ stream, rail, tools }) => {
     window.S = { paused: false, activeRenderers: [] };
     window.AI_DEBUG = false;
@@ -69,7 +90,7 @@ for (const implementation of ['main', 'shared']) test(implementation + ': synthe
       const parts = ['先核对原始资料，', '再逐项比较时间，', '最后给出结论。'];
       const payload = parts.map(text => 'data: ' + JSON.stringify({ type: 'content', text }) + '\n\n').join('');
       const body = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode(payload)); controller.close(); } });
-      await XtjAiCore.Transport.readSSEStream(new Response(body), evt => {
+      await window.__xtjTestReadSSE(new Response(body), evt => {
         const receivedAt = performance.now(); arrivals.push(receivedAt); renderer.append(evt.text, receivedAt);
       });
       const callsDuringStream = markdownCalls;

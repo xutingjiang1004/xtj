@@ -86,19 +86,8 @@ test('Markdown.render 入口剥离 NUL/SOH 控制字符，不抛错', () => {
   assert.doesNotMatch(out, /[\u0000\u0001]/);
 });
 
-// ───────────────────────── transport / errors ─────────────────────────
-test('transport: 原生 DOMException 数字码不被当作业务错误码放行', () => {
-  const src = read('js/ai-core/transport.js');
-  assert.match(src, /typeof err\.code === 'string' && err\.code/,
-    '必须只对字符串型业务错误码放行，放行数字码会绕过 classifyError');
-});
-
-test('transport: SSE idle 超时派发 PROVIDER_TIMEOUT', () => {
-  const src = read('js/ai-core/transport.js');
-  assert.match(src, /idleTimeoutMs/);
-  assert.match(src, /Errors\.CODES\.PROVIDER_TIMEOUT/);
-  assert.match(src, /flushPendingEvent\(\)/, '断流前须刷新残帧');
-});
+// ★ 跨组-1：transport.js 已删除（生产零引用），测它源码的两个契约用例随之删除。
+//   errors 的契约用例保留在下面。
 
 test('errors: SyntaxError -> INTERNAL_ERROR，不误判登录失效', () => {
   const { core, sandbox } = loadAiCore('js/ai-core/errors.js');

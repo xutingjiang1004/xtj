@@ -15,8 +15,10 @@ for(const [width,height,theme,kind] of [[320,568,'light','drop'],[390,844,'dark'
  try{
   const before=await p.locator('.ai-chat-input-field').boundingBox();
   await ingress(p,kind,kind==='paste'?'#aiChatMsgInput':'#aiChatInputBar',files);
-  await p.waitForFunction(()=>document.getElementById('aiChatFilePreview').textContent.includes('2 个文件'),null,{timeout:2500});
-  assert.match(await p.locator('#aiChatFilePreview .ai-file-info').textContent(),/约 1KB/);
+  // ★ 2026-12-08（审计 02 M9）：预览改为逐文件 chip（每文件缩略图 + 文件名 +
+  //   单独 ×），不再是“首图 + 等 N 个文件”汇总行。
+  await p.waitForFunction(()=>document.querySelectorAll('#aiChatFilePreview .ai-file-chip').length===2,null,{timeout:2500});
+  assert.deepEqual(await p.locator('#aiChatFilePreview .ai-file-info').allTextContents(),['01-原图要求.txt (1KB)','02-预算.txt (1KB)']);
   await p.locator('#aiChatMsgInput').fill('核对两份资料');await frames(p);
   const layout=await p.evaluate(()=>{const rect=id=>document.getElementById(id).getBoundingClientRect().toJSON();return{field:document.querySelector('.ai-chat-input-field').getBoundingClientRect().toJSON(),preview:rect('aiChatFilePreview'),plus:rect('aiPlusBtn'),mic:rect('aiChatVoiceBtn'),send:rect('aiChatSendBtn')};});
   assert.ok(Math.abs(layout.field.width-before.width)<1,JSON.stringify(layout));
