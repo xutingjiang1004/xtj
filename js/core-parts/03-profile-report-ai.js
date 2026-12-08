@@ -57,13 +57,6 @@
                 if (!upcNameEl || !upcLoginEl || !msgBtn) return;
                 upcNameEl.textContent = userName;
                 upcLoginEl.textContent = '最近登录：加载中...';
-                // ★ 2026-12-08（审计 04 L-16）：切用户时先清空签名槽位，防上一个用户的签名
-                //   在新数据回来前残留。签名本体由服务端 /api/profile/posts/:userName 经
-                //   publicProfile 返回（profile.signature，已有字段、无需补接口/迁移），
-                //   openUserProfile 下方触发的 __xtjOpenAuthorPosts 取回后由 author-posts.js
-                //   的 render 填入 #authorPostsSignature（index.html 里的固定槽位）。
-                var upcSigEl = document.getElementById('authorPostsSignature');
-                if (upcSigEl) upcSigEl.textContent = '';
                 
                 var avatarEl = document.getElementById('upcAvatar');
                 if (!avatarEl) return;
@@ -689,15 +682,15 @@
                 // H-36: 登出只清除会话相关键，保留用户偏好与设备身份：
                 // xtj-theme（主题偏好，theme-toggle.js 实际使用连字符 key）、xtj_device_id（设备 ID，设备追踪）、
                 // xtj_pending_behavior（未上报的遥测队列）。
-                // ★ 修复：新增 xtj_report_reply_check（举报回复提醒）、
-                //   xtj_current_tab（最近停留 tab）等用户偏好键，避免登出静默重置用户设置。
-                //   ★ 04 L-13：xtj-notif 已从保留键里删除——该键从未被写入，是死键。
+                // ★ 修复：新增 xtj-notif（通知开关偏好）、xtj_report_reply_check（举报回复提醒）、
+                // xtj_current_tab（最近停留 tab）等用户偏好键，避免登出静默重置用户设置。
                 var xtjPreserveKeys = {
                     'xtj-theme': 1,
                     'xtj_theme': 1,
                     'xtj_device_id': 1,
                     'xtj_pending_refresh_request': 1,
                     'xtj_pending_behavior': 1,
+                    'xtj-notif': 1,
                     'xtj_report_reply_check': 1,
                     'xtj_current_tab': 1
                 };
@@ -910,13 +903,15 @@
                 if (!currentUser) {
                     return {
                         html: '<div class="profile-activity-empty">登录后，这里会显示你的点赞和评论记录。</div>',
-                        totalCount: 0
+                        totalCount: 0,
+                        hasMore: false
                     };
                 }
                 if (!items.length) {
                     return {
                         html: '<div class="profile-activity-empty">' + (isLikes ? '你还没有点赞任何帖子。' : '你还没有留下评论记录。') + '</div>',
-                        totalCount: 0
+                        totalCount: 0,
+                        hasMore: false
                     };
                 }
                 var visibleItems = typeof limit === 'number' ? items.slice(0, limit) : items.slice();
@@ -962,21 +957,23 @@
                 }).join('');
                 return {
                     html: html,
-                    // ★ 04 L-20：hasMore 已删除——此前恒为真（总数 > 1 即真），是死代码，无人读取。
-                    totalCount: exactCount || items.length || 0
+                    totalCount: exactCount || items.length || 0,
+                    hasMore: (exactCount || items.length || 0) > 1
                 };
             }
             
-// ★ 04 M-13/L-30：卡片内嵌列表与“查看更多”按钮是死 markup，已从 index.html 删除。
-//   这里只保留真正有用的部分：更新计数与卡片空态；无条件隐藏分支随死 markup 一并删除。
-//   列表内容走 modal 路径（renderProfileActivityModal / loadPersonalRecordPage）。
 function renderProfileActivityList(kind) {
                 var isLikes = kind === 'likes';
+                var listEl = document.getElementById(isLikes ? 'profileLikesList' : 'profileCommentsList');
                 var countEl = document.getElementById(isLikes ? 'profileLikesCount' : 'profileCommentsCount');
+                var moreBtn = document.getElementById(isLikes ? 'profileLikesMoreBtn' : 'profileCommentsMoreBtn');
                 var cardEl = document.getElementById(isLikes ? 'profileLikesCard' : 'profileCommentsCard');
-                if (!countEl) return;
+                if (!listEl || !countEl || !moreBtn) return;
                 var payload = buildProfileActivityListMarkup(kind, 0);
                 countEl.textContent = String(payload.totalCount || 0);
+                listEl.innerHTML = '';
+                listEl.style.display = 'none';
+                moreBtn.style.display = 'none';
                 if (cardEl) {
                     cardEl.classList.toggle('is-empty', !payload.totalCount);
                     cardEl.setAttribute('aria-label', (isLikes ? '点赞记录' : '评论记录') + '，共 ' + String(payload.totalCount || 0) + ' 条');
@@ -1298,9 +1295,7 @@ function renderProfileActivityList(kind) {
                     });
                     var totals = {
                         posts: postsCountRes.count || 0,
-                        // ★ 04 M-10：点赞总数改取服务端精确 count（与评论数同款），
-                        //   不再取 limit=160 的数组长度，否则超过 160 会被截断显示。
-                        likes: likesRes.count || likes.length,
+                        likes: likes.length,
                         comments: commentsRes.count || comments.length,
                         reports: reports.length
                     };
@@ -1335,14 +1330,13 @@ function renderProfileActivityList(kind) {
                     profileActivityState.loadedUser = username;
                     profileActivityState.lastLoadedAt = Date.now();
                     renderProfileActivity();
-                    return true;
                 } catch (e) {
                     if (!isCurrentRequest()) return;
                     console.error('loadProfileActivity error:', e);
-                    // ★ 04 M-13：卡片内嵌列表已删除，加载失败改用 toast 提示（不再往死节点写错误文案）。
-                    if (typeof showToast === 'function') showToast('点赞/评论记录加载失败，请稍后重试');
-                    // ★ 04 L-22：返回 false，让双击刷新能感知失败（其余调用方忽略返回值）。
-                    return false;
+                    var likesList = document.getElementById('profileLikesList');
+                    var commentsList = document.getElementById('profileCommentsList');
+                    if (likesList) likesList.innerHTML = '<div class="profile-activity-empty">点赞记录加载失败，请稍后重试。</div>';
+                    if (commentsList) commentsList.innerHTML = '<div class="profile-activity-empty">评论记录加载失败，请稍后重试。</div>';
                 } finally {
                     if (requestGeneration === profileActivityState.requestGeneration) {
                         profileActivityState.loading = false;
@@ -1650,33 +1644,14 @@ function renderProfileActivityList(kind) {
                 try {
                     if (isGlobal) {
                         window.__catAiPollStatus = {};
-                        clearAllCatAiPending();
                     } else if (commentIdStr) {
                         delete window.__catAiPollStatus[commentIdStr];
-                        clearCatAiPending(commentIdStr);
                     }
                 } catch(e) {}
                 // 6. 记录取消原因（全局清理时忽略）
                 if (!isGlobal && reason) {
                     console.log('[CAT_AI] task cancelled for comment', commentIdStr, 'reason:', reason);
                 }
-            }
-
-            // ★ 2026-12-08（审计 02 L10）：进行中的 @小猫任务持久化到 localStorage，
-            //   刷新/重进页面后由 restoreCatAiRetryableStatuses 恢复轮询。终态
-            //   （完成/失败/拦截/限流）时清除；取消任务时由 cancelCatAiTask 清除。
-            function saveCatAiPending(commentId, postId) {
-                try { localStorage.setItem('xtj_cat_ai_pending_' + String(commentId), JSON.stringify({ postId: String(postId || ''), ts: Date.now() })); } catch (e) {}
-            }
-            function clearCatAiPending(commentId) {
-                try { localStorage.removeItem('xtj_cat_ai_pending_' + String(commentId)); } catch (e) {}
-            }
-            function clearAllCatAiPending() {
-                try {
-                    var keys = [];
-                    for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('xtj_cat_ai_pending_') === 0) keys.push(k); }
-                    keys.forEach(function(k) { try { localStorage.removeItem(k); } catch (e) {} });
-                } catch (e) {}
             }
 
             function pollCatAiReply(commentId, postId, immediate) {
@@ -1698,9 +1673,6 @@ function renderProfileActivityList(kind) {
                 var accumulatedRunTime = 0;
                 var activeTickStart = Date.now();
                 var maxRunTime = 90000; // 前台累计活跃最多 90 秒
-                // ★ 2026-12-08（审计 02 L11）：90 秒后的低频兜底轮询——每 30 秒查
-                //   一次，最多再查 10 次（约 5 分钟），任务随后完成仍能自动贴出回复。
-                var fallbackRoundsLeft = 10;
                 var lastPollStart = 0;
                 var pausedAt = 0;
                 var notTriggeredCount = 0; // not_triggered 连续计数
@@ -1715,7 +1687,6 @@ function renderProfileActivityList(kind) {
                 var myCommentEpoch = window.__catAiCancelledByComment[commentIdStr];
                 // Phase 3-P0-5: 记录 postId 以供 visibilitychange 恢复轮询使用
                 window.__catAiPollStatus[commentIdStr] = { postId: String(postId) };
-                saveCatAiPending(commentIdStr, postId);
 
                 // 显示临时状态
                 showCatAiStatus(commentIdStr, '小猫正在回复中…');
@@ -1745,18 +1716,8 @@ function renderProfileActivityList(kind) {
                     activeTickStart = nowTs;
                     // 前台累计活跃到点必停，避免超长空转
                     if (accumulatedRunTime > maxRunTime) {
-                        // ★ 2026-12-08（审计 02 L11）：不停表，改低频兜底轮询——
-                        //   每 30 秒查一次、最多再查 10 次，任务随后完成自动贴出回复。
-                        //   兜底轮次用完才停表、留重试按钮。
-                        if (fallbackRoundsLeft > 0) {
-                            fallbackRoundsLeft--;
-                            showCatAiStatus(commentIdStr, '小猫仍在回复中，稍后自动出现');
-                            window.__catAiPollTimers[commentIdStr] = setTimeout(poll, 30000);
-                            return;
-                        }
                         showCatAiStatus(commentIdStr, '小猫暂时无法回复，点击重试', true);
                         retryBtnSetup(commentIdStr, postId);
-                        clearCatAiPending(commentIdStr);
                         delete window.__catAiPollTimers[commentIdStr];
                         delete window.__catAiPollControllers[commentIdStr];
                         return;
@@ -1781,7 +1742,6 @@ function renderProfileActivityList(kind) {
                                         clearTimeout(timeoutId); // F5：终态分支同步清掉 abort 定时器，避免冗余 abort
                                         console.error('[CatAI] invalid comment_id:', commentIdStr);
                                         showCatAiStatus(commentIdStr, '评论ID格式错误，请刷新页面重试', true);
-                                        clearCatAiPending(commentIdStr);
                                         delete window.__catAiPollTimers[commentIdStr];
                                         delete window.__catAiPollControllers[commentIdStr];
                                         return;
@@ -1798,10 +1758,6 @@ function renderProfileActivityList(kind) {
                                 (window.__catAiCancelledByComment[commentIdStr] || 0) !== myCommentEpoch) { return; }
                             clearTimeout(timeoutId);
                             retryCount = 0; // 成功请求后重置重试计数
-                            // ★ 2026-12-08（审计 02 L10）：终态不再是进行中，清除 pending 持久化。
-                            if (data.status === 'completed' || data.status === 'failed' || data.status === 'blocked' || data.status === 'rate_limited' || data.status === 'reply_deleted' || data.status === 'reply_missing' || data.status === 'repair_required') {
-                                clearCatAiPending(commentIdStr);
-                            }
                             if (data.status === 'completed') {
                                 // ★ 严格验证：必须包含完整字段，使用 String() 比较
                                 var aiComment = data.data;
@@ -1840,7 +1796,6 @@ function renderProfileActivityList(kind) {
                                 } else {
                                     showCatAiStatus(commentIdStr, '未能创建回复任务，点击重试', true);
                                     retryBtnSetup(commentIdStr, postId);
-                                    clearCatAiPending(commentIdStr);
                                     delete window.__catAiPollTimers[commentIdStr];
                                     delete window.__catAiPollControllers[commentIdStr];
                                 }
@@ -1902,7 +1857,6 @@ function renderProfileActivityList(kind) {
                             } else {
                                 showCatAiStatus(commentIdStr, '小猫暂时无法回复，点击重试', true);
                                 retryBtnSetup(commentIdStr, postId);
-                                clearCatAiPending(commentIdStr);
                                 delete window.__catAiPollTimers[commentIdStr];
                                 delete window.__catAiPollControllers[commentIdStr];
                             }
@@ -1933,13 +1887,6 @@ function renderProfileActivityList(kind) {
                     var payload = await resp.json().catch(function() { return {}; });
                     if (!resp.ok) {
                         var errMsg = payload.message || payload.error || '重试失败';
-                        // ★ 2026-12-08（审计 02 M12）：作者被限制时直接显示、不可重试——
-                        //   不再给重试按钮，否则被限制用户点重试又会建任务。
-                        if (payload.code === 'author_restricted') {
-                            showCatAiStatus(commentIdStr, '该账号已被限制，暂不可用小猫回复', true);
-                            try { localStorage.removeItem('xtj_cat_ai_retryable_' + commentIdStr); } catch (e) {}
-                            return;
-                        }
                         showCatAiStatus(commentIdStr, errMsg, true);
                         retryBtnSetup(commentIdStr, postId);
                         return;
@@ -2182,30 +2129,6 @@ function renderProfileActivityList(kind) {
                         retryBtnSetup(item.commentId, item.postId);
                     }
                 });
-                // ★ 2026-12-08（审计 02 L10）：恢复刷新前进行中的任务轮询——
-                //   扫描未完成的 pending 任务（1 小时内），评论在 DOM 里且没有
-                //   retryable 终态时，重新开始轮询并显示“小猫正在回复中…”。
-                try {
-                    var pendingKeys = [];
-                    for (var pi = 0; pi < localStorage.length; pi++) {
-                        var pkey = localStorage.key(pi);
-                        if (pkey && pkey.indexOf('xtj_cat_ai_pending_') === 0) pendingKeys.push(pkey);
-                    }
-                    pendingKeys.forEach(function(pkey) {
-                        var pid = pkey.substring('xtj_cat_ai_pending_'.length);
-                        var pentry = null;
-                        try { pentry = JSON.parse(localStorage.getItem(pkey) || '{}'); } catch (e) { pentry = null; }
-                        if (!pentry || !pentry.ts || (now - pentry.ts) > 60 * 60 * 1000) {
-                            try { localStorage.removeItem(pkey); } catch (e) {}
-                            return;
-                        }
-                        try { if (localStorage.getItem('xtj_cat_ai_retryable_' + pid)) return; } catch (e) {}
-                        if (window.__catAiPollTimers && window.__catAiPollTimers[pid]) return;
-                        var pEl = document.querySelector('.comment-item[data-comment-id="' + catAiCssValue(pid) + '"]');
-                        if (!pEl) return;
-                        try { pollCatAiReply(pid, pentry.postId || '', true); } catch (e) {}
-                    });
-                } catch (e) {}
             }
             window.__xtjRestoreCatAiRetryable = restoreCatAiRetryableStatuses;
 
@@ -2240,14 +2163,10 @@ function renderProfileActivityList(kind) {
                 var reportBtnWrapper = document.getElementById("report-btn-wrapper");
                 var profileName = document.getElementById("profileName");
                 var profileStatus = document.getElementById("profileStatus");
-                var myNameEl = document.getElementById("myName");
-                var myAvatarEl = document.getElementById("myAvatar");
                 var publishBox = document.getElementById("publishBox");
 
                 // 缺失关键元素时不崩溃：仅做必要的登录态兜底
-                // ★ 04 L-19：myName/myAvatar/profileName/profileStatus 原先无守卫，
-                //   元素缺失时 initUI 会 TypeError 崩溃；参照 annBtnWrapper 纳入同一守卫。
-                if (!unauthUI || !authUI || !annBtnWrapper || !myNameEl || !myAvatarEl || !profileName || !profileStatus) {
+                if (!unauthUI || !authUI || !annBtnWrapper) {
                     if (currentUser) {
                         queueDeferredStartupTasks();
                     } else {
@@ -2266,9 +2185,10 @@ function renderProfileActivityList(kind) {
                     annBtnWrapper.style.display = "block";
                     if (reportBtnWrapper) reportBtnWrapper.style.display = "block";
                     if (typeof window.bindHeaderActionButtons === 'function') window.bindHeaderActionButtons();
-                    myNameEl.textContent = currentUser;
-                    myAvatarEl.textContent = currentUser[0].toUpperCase();
-                    myAvatarEl.className = "avatar";
+                    document.getElementById("myName").textContent = currentUser;
+                    var avatar = document.getElementById("myAvatar");
+                    avatar.textContent = currentUser[0].toUpperCase();
+                    avatar.className = "avatar";
                     
                     // 更新我的页面显示
                     profileName.textContent = currentUser;
@@ -2299,8 +2219,10 @@ function renderProfileActivityList(kind) {
                     // 更新"我的"页面显示（未登录状态）
                     profileName.textContent = "未登录";
                     profileStatus.textContent = "点击登录";
-                    myNameEl.textContent = "";
-                    myAvatarEl.textContent = "?"; myAvatarEl.className = "avatar";
+                    var myNameEl = document.getElementById("myName");
+                    if (myNameEl) myNameEl.textContent = "";
+                    var myAvatarEl = document.getElementById("myAvatar");
+                    if (myAvatarEl) { myAvatarEl.textContent = "?"; myAvatarEl.className = "avatar"; }
                     
                     // 隐藏发布区域
                     if (publishBox) publishBox.style.display = "none";

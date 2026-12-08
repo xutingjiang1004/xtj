@@ -1631,13 +1631,6 @@
                     J.addEventListener("load", onOpenThumbLoad);
                     J.addEventListener("error", onOpenThumbError);
                     J.src = thumbSrc, J.style.opacity = "1";
-                    // ★ 04 M-02：缩略图分支也加 600ms 强制清除兜底（与缓存原图分支同款）：
-                    //   起始态清除此前只靠 re() 定时器，时序一错会冻在“小图+大圆角椭圆”。
-                    setTimeout(function() {
-                        if (!J || !J.isConnected || J._ppUrl !== S.imageUrl) return;
-                        if (J.style.transform || J.style.borderRadius) { J.style.transition = ""; J.style.transform = ""; J.style.transformOrigin = ""; J.style.borderRadius = ""; }
-                        if (_ && _.classList.contains("active") && !_.classList.contains("pp-transition-closing") && window.__xtjPhotoPreviewHotfixInstalled) { _.style.transition = ""; _.style.opacity = ""; }
-                    }, 600);
                     syncOriginalBtn();
                     if (J.complete && J.naturalWidth > 0) onOpenThumbLoad();
                     else $ = setTimeout(finishOpenLoad, 1200);

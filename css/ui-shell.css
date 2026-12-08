@@ -322,10 +322,24 @@
     max-width: none;
   }
 
-  /* ★ 04 L-31：桌面端 Dock“只露出 26px、hover 才展开”的 peek 规则已删除——
-     它在 ≥1024px 区间同时被下方 xtj-hotfix（transform/opacity !important）
-     与 desktop.css 的 Dock 隐藏规则覆盖，从未生效；<1024px 则不在该媒体查询内。
-     只保留 dt-label 的透明度（未被覆盖）。 */
+  .dock-bar {
+    left: 50%;
+    right: auto;
+    bottom: 18px;
+    transform: translate(-50%, calc(100% - 26px));
+    width: auto;
+    padding: 8px 10px 10px;
+    border-radius: 999px;
+    opacity: 0.22;
+    transition: transform var(--xtj-dur-base) var(--xtj-ease-standard), opacity var(--xtj-dur-fast) ease;
+  }
+
+  .dock-bar:hover,
+  .dock-bar:focus-within {
+    transform: translate(-50%, 0);
+    opacity: 0.92;
+  }
+
   .dock-bar .dock-tab .dt-label {
     opacity: 0.58;
   }
@@ -963,8 +977,7 @@
 
   @media (max-width: 430px) {
     #panelAi .photo-wall-container {
-      padding-left: calc(12px + env(safe-area-inset-left, 0px));
-      padding-right: calc(12px + env(safe-area-inset-right, 0px));
+      padding-inline: 12px;
     }
 
     #panelAi .photo-wall-controls {
@@ -1437,12 +1450,13 @@
   transition: none !important;
 }
 
-.dock-panel.active {
+.dock-panel.active,
+.dock-panel.is-entering {
   opacity: 1 !important;
   transform: translate3d(0, 0, 0) !important;
 }
 
-.dock-panel:not(.active) {
+.dock-panel:not(.active):not(.is-entering) {
   opacity: 0 !important;
   transform: translate3d(0, 4px, 0) !important;
 }
@@ -1450,6 +1464,18 @@
 .perf-balanced .dock-panel,
 .perf-lite .dock-panel {
   transition: none !important;
+}
+
+.dock-panel.is-leaving {
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, -4px, 0);
+  transition-duration: 150ms, 170ms;
+}
+
+.dock-panel.is-entering {
+  z-index: 2;
 }
 
 /* The messages heading and list share one continuous page surface. */
@@ -1477,7 +1503,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dock-panel,
-  .dock-panel.active {
+  .dock-panel.active,
+  .dock-panel.is-entering,
+  .dock-panel.is-leaving {
     transition: none !important;
     transform: none !important;
   }
@@ -2395,12 +2423,9 @@ html.xtj-wechat.xtj-ios-viewport .dock-bar {
    已全部删除，侧栏保持常驻显示。 */
 
 /* 2026-09-30: stable viewport and compact chat controls. Dock rules are unchanged. */
-/* ★ 04 M-21：恢复吸顶——此前强制 relative + top:auto，顶栏不再吸顶。
-   只改 position/top；transform/opacity/transition 的清零继续保留
-   （hide-on-scroll 已废弃，不恢复）。z-index 25 保持在内容之上、弹窗之下。 */
 #panelPosts .posts-nav.sticky-header,
 #panelPosts .posts-nav.sticky-header.hidden-header {
-  position: sticky !important; top: 0 !important; z-index: 25;
+  position: relative !important; top: auto !important; z-index: 25;
   transform: none !important; opacity: 1 !important;
   transition: none !important; margin-top: 0 !important;
 }
@@ -2408,6 +2433,7 @@ html.xtj-wechat.xtj-ios-viewport .dock-bar {
   #panelPosts.active { padding-top: max(10px, env(safe-area-inset-top, 0px)) !important; }
   #panelPosts.active .posts-nav { margin-bottom: 14px !important; }
   #panelPosts.active .wrap { padding-top: 0 !important; margin-top: 0 !important; }
+  html.xtj-ios-viewport #panelPosts .posts-nav.sticky-header { top: 0 !important; }
   #panelChat.active { display: flex !important; flex-direction: column; min-height: 0; overflow: hidden !important; }
   #panelChat #dockChatContainer { flex: 1; height: 100% !important; min-height: 0 !important; max-height: none !important; }
 }
@@ -2420,26 +2446,18 @@ html.xtj-wechat.xtj-ios-viewport .dock-bar {
 /* Prevent accidental double-tap zoom; photo viewer keeps its own image gestures. */
 button, a, input, textarea, select, .chat-list-item { touch-action: manipulation; }
 #panelChat #dockChatContainer .chat-input-wrap {
-  position: relative;
   padding: 0 12px !important; overflow: hidden; border-radius: 14px !important;
   background: #fff !important; border: 1px solid var(--chat-line) !important; box-shadow: none !important;
 }
 #panelChat #dockChatContainer #dockChatInput {
-  width: 100%; min-width: 0; margin: 0 !important; padding: 6px 0 !important;
+  width: 100%; min-width: 0; margin: 0 !important; padding: 0 !important;
   background: transparent !important; border: 0 !important; border-radius: 0 !important;
   box-shadow: none !important; outline: 0 !important; color: var(--chat-ink) !important;
-  font-size: 16px !important; line-height: 1.5 !important; -webkit-appearance: none; appearance: none;
-  resize: none !important; overflow-y: auto; max-height: 120px;
-}
-/* ★ 04 M-06：接近上限时显示字数计数（1500 字起）。 */
-#panelChat #dockChatContainer .chat-input-count {
-  position: absolute; right: 8px; bottom: 2px; z-index: 1;
-  font-size: 10px; line-height: 1; color: var(--chat-muted);
-  pointer-events: none; background: inherit;
+  font-size: 16px !important; -webkit-appearance: none; appearance: none;
 }
 [data-theme="dark"] #panelChat #dockChatContainer .chat-input-wrap { background: #161922 !important; }
 #panelChat #dockChatContainer .chat-input-wrap.is-recording { border-color: var(--chat-accent) !important; }
-#panelChat #dockChatContainer .chat-input-wrap.is-recording #dockChatInput { opacity: .5; }
+#panelChat #dockChatContainer .chat-input-wrap.is-recording input { opacity: .5; }
 #panelChat #dockChatContainer #chatVoiceButton.recording { color: #df6571; background: rgba(223,101,113,.1); animation: none; }
 #panelChat #dockChatContainer #dockChatSocialBtn { display: grid; place-items: center; width: 40px; padding: 0; position: relative; }
 #panelChat #dockChatSocialBtn .chat-social-badge { position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; background: #df6571; color: white; }
@@ -2517,10 +2535,8 @@ html[data-xtj-motion="off"] #panelChat .chat-voice-player.is-playing .chat-voice
 #panelChat #dockChatSocialSheet .chat-social-content { overflow-y: auto; min-height: 0; }
 
 /* Chat refinement: normal feed scroll, lunar control, calm panels and fully visible actions. */
-/* ★ 04 M-21：iOS/微信端同样恢复吸顶；top 取安全区（与 1510 行的竖屏规则同值），
-   顶栏吸住时不压住状态栏/刘海区。微信端仍走 2381 行的 top:0（特异性更高）。 */
 html.xtj-ios-viewport #panelPosts .posts-nav.sticky-header,
-html.xtj-wechat.xtj-ios-viewport #panelPosts .posts-nav.sticky-header { position: sticky !important; top: max(12px, env(safe-area-inset-top, 0px)) !important; }
+html.xtj-wechat.xtj-ios-viewport #panelPosts .posts-nav.sticky-header { position: relative !important; top: auto !important; }
 #panelPosts .posts-nav #themeToggle { width: 52px !important; height: 30px !important; min-width: 52px !important; min-height: 30px !important; padding: 3px !important; border-radius: 999px !important; justify-content: flex-start !important; flex: none; }
 .dm-action-overlay .dm-action-panel:not(.dm-forward-panel) { width: min(350px,calc(100vw - 24px)); padding: 10px; border-radius: 18px; }
 .dm-action-overlay .dm-action-panel .dm-action-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); width: 100%; max-width: none; gap: 8px 4px; overflow: visible; }
@@ -2543,15 +2559,12 @@ html[data-theme="dark"] #panelChat #dockChatContainer .chat-history-panel { back
 #panelChat #chatSearchTabs button { background: transparent; color: var(--chat-muted); font-size: 13.5px; padding: 8px 10px; border-radius: 9px; box-shadow: none; }
 #panelChat #chatSearchTabs button[aria-selected="true"] { background: var(--chat-surface); color: var(--chat-ink); box-shadow: 0 1px 4px rgba(0,0,0,.14); }
 #panelChat .chat-history-query { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; border: 1px solid var(--chat-line); border-radius: 12px; background: var(--chat-control); }
-#panelChat #chatHistoryQuery { flex: 1; min-width: 0; border: 0 !important; background: transparent !important; color: var(--chat-ink) !important; font-size: 16px; padding: 7px 4px; outline: none; box-shadow: none !important; }
+#panelChat #chatHistoryQuery { flex: 1; min-width: 0; border: 0 !important; background: transparent !important; color: var(--chat-ink) !important; font-size: 14.5px; padding: 7px 4px; outline: none; box-shadow: none !important; }
 #panelChat #chatHistoryForm .chat-history-query button { flex-shrink: 0; min-height: 36px !important; padding: 0 15px !important; border: 0 !important; border-radius: 9px !important; background: var(--chat-accent) !important; color: #fff !important; font-size: 13px; font-weight: 600; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
-/* ★ 04 L-26：聊天搜索的 × 清空按钮（纯文字圆钮，与提交按钮区分开）。 */
-#panelChat #chatHistoryForm .chat-history-query button#chatHistoryClear { min-height: 28px !important; min-width: 28px !important; padding: 0 7px !important; border-radius: 50% !important; background: transparent !important; color: var(--chat-muted) !important; font-size: 17px; line-height: 1; }
-#panelChat #chatHistoryForm .chat-history-query button#chatHistoryClear[hidden] { display: none; }
 #panelChat .chat-history-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
 #panelChat .chat-history-filters[hidden] { display: none; }
 #panelChat .chat-history-filters label { display: grid; gap: 5px; font-size: 11.5px; font-weight: 500; color: var(--chat-muted); }
-#panelChat .chat-history-filters input, #panelChat .chat-history-filters select { width: 100%; max-width: none; min-width: 0; min-height: 38px; padding: 0 10px; border: 1px solid var(--chat-line) !important; border-radius: 10px !important; background: var(--chat-control) !important; color: var(--chat-ink) !important; font-size: 16px; box-shadow: none !important; }
+#panelChat .chat-history-filters input, #panelChat .chat-history-filters select { width: 100%; max-width: none; min-width: 0; min-height: 38px; padding: 0 10px; border: 1px solid var(--chat-line) !important; border-radius: 10px !important; background: var(--chat-control) !important; color: var(--chat-ink) !important; font-size: 13px; box-shadow: none !important; }
 html[data-theme="dark"] #panelChat .chat-history-filters input, html[data-theme="dark"] #panelChat .chat-history-filters select { color-scheme: dark; background: #161922 !important; }
 #panelChat #chatHistoryStatus { margin: 2px 2px 0; font-size: 12px; color: var(--chat-muted); min-height: 18px; }
 #panelChat .chat-history-results { display: flex; flex-direction: column; gap: 8px; }
@@ -2631,7 +2644,7 @@ html[data-xtj-motion="off"]::view-transition-old(root), html[data-xtj-motion="of
 /* Personal records and settings have one consistent width and compact rhythm. */
 #panelProfile { --profile-surface: rgba(255,255,255,.75); --profile-line: rgba(80,135,132,.14); --profile-muted: #526970; }
 html[data-theme="dark"] #panelProfile { --profile-surface: #161d23; --profile-line: rgba(162,194,210,.12); --profile-muted: #94a6b3; }
-html #panelProfile .dock-profile-container { width: 100%; max-width: 720px; margin-inline: auto; padding: 20px 18px calc(var(--xtj-dock-reserve, 100px) + env(safe-area-inset-bottom)); box-sizing: border-box; }
+html #panelProfile .dock-profile-container { width: 100%; max-width: 720px; margin-inline: auto; padding: 20px 18px calc(var(--dock-reserve,100px) + env(safe-area-inset-bottom)); box-sizing: border-box; }
 html #panelProfile .profile-main-view { width: 100%; max-width: none; padding: 0; display: block !important; grid-template: none !important; }
 html #panelProfile .profile-header { padding: 0 2px 18px; border: 0; margin: 0; }
 html #panelProfile .profile-title { font-size: 23px; line-height: 1.3; }
@@ -2651,6 +2664,7 @@ html #panelProfile .profile-record-icon svg { width: 25px; height: 25px; }
 html #panelProfile .profile-activity-head { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 5px; padding: 0; flex: 1; min-width: 0; }
 html #panelProfile .profile-activity-head h4 { font-size: 13px; font-weight: 500; line-height: 1.3; margin: 0; white-space: nowrap; }
 html #panelProfile .profile-activity-count { display: block; width: auto; height: auto; min-width: 0; padding: 0; border: 0; background: none; border-radius: 0; font-size: 21px; font-weight: 650; line-height: 1; box-shadow: none; }
+html #panelProfile .profile-activity-card :is(.profile-activity-list,.profile-activity-more) { display: none; }
 html #panelProfile .profile-settings { width: 100%; margin: 0; border-radius: 20px; overflow: hidden; border: 1px solid var(--profile-line) !important; background: var(--profile-surface) !important; box-shadow: none !important; }
 html #panelProfile .profile-setting-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 61px; padding: 12px 16px; box-sizing: border-box; background: transparent; border: 0; border-bottom: 1px solid var(--profile-line); }
 html #panelProfile .profile-setting-item:last-child { border-bottom: 0; }
@@ -2854,12 +2868,7 @@ html[data-theme="dark"] #panelChat #dockChatSocialTabs .chat-social-slider { bac
   #panelPosts.active .posts-nav .user-pill .nav-account-profile { min-height: 28px; max-width: 66px; }
 }
 @media(max-width:374px) {
-  #panelPosts.active .posts-nav .posts-nav-icon-btn { width: 36px !important; min-width: 36px !important; inline-size: 36px; flex-basis: 36px; }
-  /* ★ 03-L17：工具格按钮另有 max-width: 32px 截断（ui-shell.css:2839），且工具格 max-width: 152px
-     只有 4×32px 的空间；顶栏左右 padding 收到 6px 腾出空间，格子放宽到 168px，按钮上限提到 36px。 */
-  #panelPosts.active .posts-nav { padding: 8px 6px !important; }
-  #panelPosts.active .posts-nav > .posts-nav-tools { max-width: 168px; }
-  #panelPosts.active .posts-nav .posts-nav-tools .posts-nav-icon-btn { max-width: 36px; max-inline-size: 36px; }
+  #panelPosts.active .posts-nav .posts-nav-icon-btn { width: 32px !important; min-width: 32px !important; inline-size: 32px; flex-basis: 32px; }
   #panelPosts.active .posts-nav .user-pill #myName { display: none; }
   #panelPosts.active .posts-nav .user-pill { padding: 4px 5px; gap: 3px; }
   #panelPosts.active .posts-nav #unauthUI { gap: 3px !important; }
@@ -3461,8 +3470,6 @@ html body #pwAlbumSort {
   appearance: none !important;
   border-radius: 999px !important;
 }
-/* ★ 04 L-09：排序下拉模块未就绪时禁用，给出视觉提示。 */
-html body #pwAlbumSort:disabled { opacity: .45; }
 
 /* Liquid Glass Confirm Dialogs, Prompt Dialogs & Toast Pills */
 html body #ppConfirmOverlay .pp-confirm-dialog,
@@ -3654,7 +3661,7 @@ html[data-theme="dark"] .xtj-prompt-dialog input, html[data-theme="dark"] .xtj-p
 .modal-overlay:not(.active) .xtj-loading-skeleton *::after { animation-play-state: paused !important; }
 
 /* ---- AI chat header: Dots + Muse Mint minimal floating header (left drawer, centered mascot + 小猫, right new chat) ---- */
-html body .ai-chat-header { display: flex !important; align-items: flex-start !important; justify-content: space-between !important; flex-wrap: nowrap !important; gap: 6px !important; padding: calc(env(safe-area-inset-top, 0px) + 10px) calc(14px + env(safe-area-inset-right, 0px)) 6px calc(14px + env(safe-area-inset-left, 0px)) !important; min-height: 96px; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
+html body .ai-chat-header { display: flex !important; align-items: flex-start !important; justify-content: space-between !important; flex-wrap: nowrap !important; gap: 6px !important; padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 6px !important; min-height: 96px; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
 html body .ai-chat-header .ai-chat-back,
 html body .ai-chat-header .ai-chat-more-btn { display: none !important; }
 /* ★ 2026-12-05 修复「横屏手机 / 矮窗口退不出小猫 AI」：
@@ -3802,7 +3809,7 @@ html body #panelProfile :is(.profile-mini-btn, #profileBlocksButton, #profileSet
 html body .photo-preview-overlay .pp-dots.pp-dots-count { padding: 4px 10px; border-radius: 10px; background: rgba(0, 0, 0, .42); color: rgba(255, 255, 255, .92); font-size: 13px; font-weight: 600; letter-spacing: .02em; font-variant-numeric: tabular-nums; line-height: 1.3; }
 
 /* ---- 深入研究 header: same bordered single row and icon buttons as the AI chat header ---- */
-html body #panelDeepThink .dt-header { display: flex !important; align-items: center !important; flex-wrap: nowrap !important; gap: 2px !important; padding: env(safe-area-inset-top, 0px) calc(6px + env(safe-area-inset-right, 0px)) 0 calc(6px + env(safe-area-inset-left, 0px)) !important; min-height: 52px; border: 1px solid rgba(23, 35, 30, .10) !important; border-radius: 18px !important; background: rgba(255, 255, 255, .78) !important; box-shadow: 0 1px 2px rgba(20, 60, 45, .06) !important; }
+html body #panelDeepThink .dt-header { display: flex !important; align-items: center !important; flex-wrap: nowrap !important; gap: 2px !important; padding: 0 6px !important; min-height: 52px; border: 1px solid rgba(23, 35, 30, .10) !important; border-radius: 18px !important; background: rgba(255, 255, 255, .78) !important; box-shadow: 0 1px 2px rgba(20, 60, 45, .06) !important; }
 html body #panelDeepThink .dt-header .dt-title { order: 1; flex: 1 1 0; min-width: 0; margin: 0 !important; text-align: left !important; font-size: 16px !important; font-weight: 650; color: #17231e !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html body #panelDeepThink .dt-header .dt-back { order: 0; }
 html body #panelDeepThink .dt-header .dt-actions { order: 2; display: flex; align-items: center; justify-content: flex-end; flex: 0 0 auto !important; gap: 2px; margin: 0 !important; }

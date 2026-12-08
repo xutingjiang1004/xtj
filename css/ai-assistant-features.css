@@ -452,38 +452,11 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   height: 26px !important;
 }
 
-/* ★ 03-M7：横屏/矮屏下顶栏 102px 会把消息区压到只剩约 120px；复用紧凑态顶栏（46px），Dock 预留同步收窄。 */
-@media (max-height: 600px) and (orientation: landscape) {
-  #panelAiChat #aiChatRoot > .ai-chat-header {
-    min-height: calc(env(safe-area-inset-top, 0px) + 46px) !important;
-    padding-top: calc(env(safe-area-inset-top, 0px) + 4px) !important;
-    padding-bottom: 4px !important;
-  }
-  #panelAiChat #aiChatRoot .ai-chat-header-title {
-    flex-direction: row !important;
-    gap: 6px !important;
-    top: calc(env(safe-area-inset-top, 0px) + 8px) !important;
-  }
-  #panelAiChat #aiChatRoot .ai-chat-header-cat,
-  #panelAiChat #aiChatRoot .ai-chat-header-cat svg {
-    width: 28px !important;
-    height: 26px !important;
-  }
-  /* 矮屏下 Dock 本身已压到约 54px，90px 预留同步收窄，给消息区让出空间。
-     ★ 2026-12-08（审计回归 03 M7）：键盘打开时 Dock 已隐藏（display:none），
-     这 60px 预留必须同步撤掉，否则输入栏被顶起 60px、下方留一段死空白；
-     !important 会压过 JS 的内联清零，所以直接用 html:not(.xtj-keyboard-open)
-     把整条规则限定在 Dock 可见时才生效。 */
-  html:not(.xtj-keyboard-open) #panelAiChat.ai-secondary-panel #aiChatRoot {
-    padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)) !important;
-  }
-}
-
 /* Messages stream & Dots welcome state */
 #panelAiChat #aiChatRoot > .ai-chat-messages {
   background: transparent !important;
-  padding-left: calc(14px + env(safe-area-inset-left, 0px));
-  padding-right: calc(14px + env(safe-area-inset-right, 0px));
+  padding-left: 14px;
+  padding-right: 14px;
   padding-top: calc(var(--ai-header-height, 84px) + 6px);
   /* ★ 2026-12-05：底部留白要盖住输入栏自己的上沿阴影（box-shadow: 0 -10px 16px
      var(--dm-bg)，约 26px），否则输入栏变高后最后一条消息落在这条不透明渐变里
@@ -554,14 +527,12 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 #panelAiChat .ai-msg.assistant .ai-msg-bubble > ul:last-child,
 #panelAiChat .ai-msg.assistant .ai-msg-bubble > ol:last-child,
 #panelAiChat .ai-msg.assistant .ai-msg-bubble > pre:last-child { margin-bottom: 0; }
-#panelAiChat .ai-msg.assistant .ai-msg-bubble.has-pre,
-#panelAiChat .ai-msg.assistant .ai-msg-bubble.has-table {
+#panelAiChat .ai-msg.assistant .ai-msg-bubble:has(pre),
+#panelAiChat .ai-msg.assistant .ai-msg-bubble:has(table) {
   max-width: min(94%, 720px) !important;
 }
 /* 2026-12-06：宽表在窄屏比气泡还宽时以前直接被裁掉 → 气泡自己横向滚动。 */
-/* ★ L13：:has() 改 class 选择器 —— has-table/has-pre 由渲染后
-   syncBubbleRichClasses(js/ai-agent.js) 打上，老 WebView 也能用。 */
-#panelAiChat .ai-msg.assistant .ai-msg-bubble.has-table {
+#panelAiChat .ai-msg.assistant .ai-msg-bubble:has(table) {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -759,7 +730,7 @@ html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-p
   background: var(--dm-bg) !important;
   border: 0 !important;
   box-shadow: 0 -10px 16px var(--dm-bg) !important;
-  padding: 8px calc(14px + env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)) !important;
+  padding: 8px 14px max(12px, env(safe-area-inset-bottom, 0px)) !important;
   gap: 6px;
 }
 #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill {
@@ -1727,10 +1698,7 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-quota-card.ai-dm-quot
 /* Mobile bottom navigation clearance, anti-zoom 16px inputs, and zero double-gap under composer */
 @media (max-width: 767.98px) {
   #panelAiChat #aiChatRoot > .ai-chat-input-bar {
-    /* ★ M9 + 03-L18：底部 padding 恢复 safe-area（旧写法 8px 把 :733 的
-       max(12px, env(safe-area-inset-bottom)) 吃掉，iPhone 上输入栏贴底）；
-       左右也补 safe-area。链上无其他处补 safe-area，这里是唯一的一处。 */
-    padding: 6px calc(14px + env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)) !important;
+    padding: 6px 14px 8px !important;
   }
   #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill .ai-chat-input,
   [data-theme="dark"] #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill .ai-chat-input,
@@ -1738,7 +1706,7 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-quota-card.ai-dm-quot
     font-size: 16px !important;
   }
   #panelAiChat .ai-conv-page-card.ai-dm-drawer {
-    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px) + var(--ai-drawer-keyboard, 0px)) !important;
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 

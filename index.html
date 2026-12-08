@@ -66,51 +66,51 @@
             }
         } catch (_) {}
     </script>
-    <link rel="stylesheet" href="css/style.min.css?v=fc39e7739b" />
+    <link rel="stylesheet" href="css/style.min.css?v=ee120b57b0" />
     <!-- 次要样式异步加载，避免阻塞首屏（style.min.css 已可达 300KB+） -->
     <!-- ★ 2026-09-22 响应式修复：下面两个 CSS 是「media="print" onload 切 all」的异步加载，
          浏览器要等 onload 后才知道它们是样式表 → 应用前后存在两阶段布局跳变（CLS）。
          这里加 preload 让浏览器解析到本行就立即高优先级抓取，缩短空窗期。
          注意：href 必须与下方异步 link 完全一致（含 ?v= 指纹），构建脚本会统一刷新。 -->
-    <link rel="preload" as="style" href="css/visual-refinements.min.css?v=78dc31a6e2" />
+    <link rel="preload" as="style" href="css/visual-refinements.min.css?v=3fd6a30cd9" />
     <link rel="preload" as="style" href="css/ui-enhance.min.css?v=4458010354" />
-    <link rel="stylesheet" href="css/visual-refinements.min.css?v=78dc31a6e2" media="print" onload="this.media='all'" />
-    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=78dc31a6e2" /><link rel="stylesheet" href="css/ai-agent.min.css?v=be43abf118" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=c1814a892c" /></noscript>
+    <link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" media="print" onload="this.media='all'" />
+    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=40f16ce6fc" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=b1cfbe19f3" /></noscript>
     <!-- ★ 2026-09-22 响应式修复（补完）：desktop.css 自身首条断点就是 @media (min-width: 768px)，
          只按宽度加载会让「横屏手机」（宽 ≥768、高 ≈390）也套上桌面两列栅格，与 ui-shell.css 侧
          已加的 min-height:480px 门禁不一致（会出现"桌面栅格 + 移动外壳"的混合布局）。
          故加载条件补上同一高度门禁，让横屏手机真正落回移动布局。 -->
     <link rel="stylesheet" media="(min-width: 768px) and (min-height: 480px)" href="css/desktop.min.css?v=a05e0a5a7c" />
     <link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/ui-shell.min.css?v=c1814a892c">
-    <link rel="stylesheet" href="css/post-feed.min.css?v=2dcf7371e4">
-    <link rel="stylesheet" href="css/profile-settings.min.css?v=3df741dab8">
+    <link rel="stylesheet" href="css/ui-shell.min.css?v=b1cfbe19f3">
+    <link rel="stylesheet" href="css/post-feed.min.css?v=5eb5d59066">
+    <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb">
     <link rel="stylesheet" href="css/author-posts.min.css?v=add9467b31">
-    <link rel="stylesheet" href="css/chat-groups.min.css?v=5bb3e3c206">
+    <link rel="stylesheet" href="css/chat-groups.min.css?v=51246628b1">
     <!-- 首屏关键脚本提前抓取：core.min.js 在文档中排在第 31 个 defer 脚本，
          浏览器受同源连接数限制，实测它的 TTFB 被前面的小文件挤到 1s 以上，
          DCL 因此推迟到 4s 量级。preload 只提前「下载」，不改变执行顺序
          （defer 仍按文档顺序执行），构建脚本会同步刷新 ?v= 指纹。 -->
     <link rel="preload" as="script" href="js/vendor/supabase.min.js?v=e8c548fa1b" />
-    <link rel="preload" as="script" href="js/core.min.js?v=861d9d54bc" />
+    <link rel="preload" as="script" href="js/core.min.js?v=a68063c5f9" />
     <!-- 修复(P0-01)：删除 ai-agent.js 未压缩版的强制 preload（1MB 阻塞首屏，
          且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载。 -->
     <!-- 照片墙与图片预览改为低优先级 prefetch，不再抢占首屏 style.min.css / core.min.js / /api/feed 的并发连接 -->
     <link rel="prefetch" as="script" href="js/photo-wall/data.min.js?v=83d42997ca" />
-    <link rel="prefetch" as="script" href="js/photo-wall/render.min.js?v=3026a6d3f2" />
+    <link rel="prefetch" as="script" href="js/photo-wall/render.min.js?v=f5746b789b" />
     <link rel="prefetch" as="script" href="js/photo-wall/photo-wall.min.js?v=412f91a2d2" />
-    <link rel="prefetch" as="script" href="js/photo-wall/preview.min.js?v=f83e7a32f2" />
-    <link rel="prefetch" as="script" href="js/photo-wall/preview-hotfix.min.js?v=bc6960e4c9" />
-    <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=be43abf118">
+    <link rel="prefetch" as="script" href="js/photo-wall/preview.min.js?v=281585b445" />
+    <link rel="prefetch" as="script" href="js/photo-wall/preview-hotfix.min.js?v=566498da86" />
+    <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=40f16ce6fc">
     <meta name="xtj-module-ai-reading-style" content="css/ai-reading.min.css?v=69f38f78de">
-    <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=17f19617a8">
-    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=25975e3144">
-    <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=00070a9aa6">
-    <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=f83e7a32f2">
-    <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=bc6960e4c9">
+    <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=e002ed373f">
+    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=19af078429">
+    <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=0776147c68">
+    <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=281585b445">
+    <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=566498da86">
     <meta name="xtj-module-photo-upload" content="js/photo-wall/upload-ui.min.js?v=acc45d0442">
     <meta name="xtj-module-photo-data" content="js/photo-wall/data.min.js?v=83d42997ca">
-    <meta name="xtj-module-photo-render" content="js/photo-wall/render.min.js?v=3026a6d3f2">
+    <meta name="xtj-module-photo-render" content="js/photo-wall/render.min.js?v=f5746b789b">
     <meta name="xtj-module-photo-main" content="js/photo-wall/photo-wall.min.js?v=412f91a2d2">
     <meta name="xtj-module-core-animations" content="js/core-animations.min.js?v=278c8d8eaf">
     <meta name="xtj-module-features" content="js/features.min.js?v=93266150b7">
@@ -341,7 +341,7 @@
                 </div>
                 <!-- 首屏并行拉帖：不依赖 core.js / supabase，避免大包未下载完时永久 skeleton -->
                 <script src="js/post-media.min.js?v=d0996b0ee6"></script>
-                <script src="js/early-feed.min.js?v=896ef079af"></script>
+                <script src="js/early-feed.min.js?v=e54cc2dad9"></script>
             </div>
         </div>
 
@@ -360,7 +360,7 @@
                     <div class="chat-history-head"><strong>聊天记录</strong><button type="button" id="chatHistoryClose" aria-label="关闭聊天记录">×</button></div>
                     <div id="chatSearchTabs" class="chat-search-tabs" role="tablist" aria-label="搜索类别"><button type="button" data-chat-search-mode="users" role="tab" aria-selected="true">找人</button><button type="button" data-chat-search-mode="messages" role="tab" aria-selected="false">聊天记录</button></div>
                     <form id="chatHistoryForm">
-                        <div class="chat-history-query"><input id="chatHistoryQuery" type="search" maxlength="120" placeholder="搜索文字、转写或文件名" aria-label="搜索关键词"><button type="button" id="chatHistoryClear" aria-label="清空搜索" hidden>×</button><button type="submit">搜索</button></div>
+                        <div class="chat-history-query"><input id="chatHistoryQuery" type="search" maxlength="120" placeholder="搜索文字、转写或文件名" aria-label="搜索关键词"><button type="submit">搜索</button></div>
                         <div class="chat-history-filters">
                             <select id="chatHistoryScope" aria-label="搜索范围"><option value="current">当前聊天</option><option value="global">全部聊天</option></select>
                             <select id="chatHistoryKind" aria-label="消息类型"><option value="all">全部消息</option><option value="media">全部媒体</option><option value="image">图片</option><option value="video">视频</option><option value="audio">语音</option><option value="file">文件</option><option value="link">链接</option></select>
@@ -400,7 +400,6 @@
                 </section>
                 <div id="dockChatListView" class="chat-view">
                     <div class="chat-list-tools"><span>会话</span>
-                        <label class="chat-list-filter"><input type="search" id="dockChatListFilter" placeholder="筛选会话" aria-label="筛选会话" autocomplete="off"><button type="button" id="dockChatListFilterClear" aria-label="清空筛选" hidden>×</button></label>
                     </div>
                     <div id="dockChatList" class="chat-list"></div>
                 </div>
@@ -425,7 +424,7 @@
                         <div class="chat-input-row">
                             <div class="chat-input-wrap">
                                 <div id="chatRecordingIndicator" class="chat-recording-indicator" hidden><span class="chat-recording-dot" aria-hidden="true"></span><span class="chat-recording-wave" aria-hidden="true"><i style="--record-delay:-0.0s"></i><i style="--record-delay:-0.07s"></i><i style="--record-delay:-0.14s"></i><i style="--record-delay:-0.21000000000000002s"></i><i style="--record-delay:-0.28s"></i><i style="--record-delay:-0.35000000000000003s"></i><i style="--record-delay:-0.42000000000000004s"></i><i style="--record-delay:-0.49000000000000005s"></i><i style="--record-delay:-0.56s"></i><i style="--record-delay:-0.6300000000000001s"></i><i style="--record-delay:-0.7000000000000001s"></i><i style="--record-delay:-0.77s"></i></span><span id="chatRecordingTimer">00:00</span></div>
-                                <textarea id="dockChatInput" rows="1" placeholder="输入消息 · 空白处长按录音" title="空白输入框长按录音，松开发送，上滑取消" maxlength="2000" aria-label="输入消息" enterkeyhint="send" autocomplete="off"></textarea><span id="dockChatInputCount" class="chat-input-count" hidden></span>
+                                <input id="dockChatInput" placeholder="输入消息 · 空白处长按录音" title="空白输入框长按录音，松开发送，上滑取消" maxlength="500" aria-label="输入消息" enterkeyhint="send" autocomplete="off" />
                             </div>
                             <!-- ★ 2026-09-26：原图开关改成「圆圈 + 圆点」的单选反馈（未选＝空心圆，已选＝圆里有个点）。
                                  默认「未选」＝照片压缩后发送；主动勾选才按原始画质发送
@@ -434,7 +433,6 @@
                                 <span class="cor-ring" aria-hidden="true"><span class="cor-dot"></span></span>
                                 <span class="cor-label">原图</span>
                             </button>
-                            <button type="button" class="chat-feature-button" id="dockChatEmojiBtn" data-xtj-emoji-btn aria-label="插入表情" title="插入表情">😊</button>
                             <button type="button" class="chat-feature-button" id="chatVoiceButton" aria-label="录制语音" title="录制语音"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11v1a6 6 0 0 0 12 0v-1M12 18v3m-3 0h6"/></svg></button>
                             <button type="button" class="chat-feature-button" id="chatVoiceCancel" hidden>取消</button>
                             <button class="chat-img-btn" id="dockChatImgBtn" title="发送附件" aria-label="发送附件"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l8-8m-3 11 6-6"/></svg></button>
@@ -466,7 +464,7 @@
                         <span class="pw-sync-label" id="pwSyncLabel">已同步</span>
                     </div>
                     <div class="photo-wall-controls">
-                        <select id="pwAlbumSort" class="photo-wall-select" aria-label="照片排序" disabled onchange="if(typeof switchPhotoWallView==='function'){switchPhotoWallView()}else{this.value=window.pwSortKey||'date_desc';if(window.showToast)showToast('照片墙加载中，请稍后');}">
+                        <select id="pwAlbumSort" class="photo-wall-select" aria-label="照片排序" onchange="switchPhotoWallView()">
                             <option value="date_desc">按日期 ↓</option>
                             <option value="date_asc">按日期 ↑</option>
                             <option value="name">按用户</option>
@@ -640,44 +638,51 @@
                     <section class="profile-activity-card profile-activity-card--summary" id="profilePostsCard" role="button" tabindex="0" onclick="toggleProfileActivity('posts')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleProfileActivity('posts');}">
                         <div class="profile-record-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9M14 3l7 7M14 3v7h7M7 14h10M7 18h6"/></svg></div>
                         <div class="profile-activity-head"><h4>我的动态</h4><span class="profile-activity-count" id="profilePostsCount">0</span></div>
-                                            </section>
+                        <div class="profile-activity-list" id="profilePostsList" hidden></div>
+                        <button type="button" class="profile-activity-more" id="profilePostsMoreBtn" hidden>查看更多</button>
+                    </section>
                     <section class="profile-activity-card profile-activity-card--summary" id="profileViewsCard" role="button" tabindex="0" onclick="toggleProfileActivity('views')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleProfileActivity('views');}">
                         <div class="profile-record-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v6h6M12 7v5l3 2"/></svg></div>
                         <div class="profile-activity-head"><h4>浏览记录</h4><span class="profile-activity-count" id="profileViewsCount">0</span></div>
-                                            </section>
+                        <div class="profile-activity-list" id="profileViewsList" hidden></div>
+                        <button type="button" class="profile-activity-more" id="profileViewsMoreBtn" hidden>查看更多</button>
+                    </section>
                     <section class="profile-activity-card profile-activity-card--summary" id="profileLikesCard" role="button" tabindex="0" onclick="toggleProfileActivity('likes')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleProfileActivity('likes');}">
                         <div class="profile-record-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg></div>
                         <div class="profile-activity-head"><h4>点赞记录</h4><span class="profile-activity-count" id="profileLikesCount">0</span></div>
-                                            </section>
+                        <div class="profile-activity-list" id="profileLikesList" hidden></div>
+                        <button type="button" class="profile-activity-more" id="profileLikesMoreBtn" hidden>查看更多</button>
+                    </section>
                     <section class="profile-activity-card profile-activity-card--summary" id="profileCommentsCard" role="button" tabindex="0" onclick="toggleProfileActivity('comments')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleProfileActivity('comments');}">
                         <div class="profile-record-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM7 8h10M7 12h7"/></svg></div>
                         <div class="profile-activity-head"><h4>评论记录</h4><span class="profile-activity-count" id="profileCommentsCount">0</span></div>
-                                            </section>
+                        <div class="profile-activity-list" id="profileCommentsList" hidden></div>
+                        <button type="button" class="profile-activity-more" id="profileCommentsMoreBtn" hidden>查看更多</button>
+                    </section>
                 </div>
                 <form id="profilePreferences" class="profile-preferences" data-sync-state="loading">
                     <section class="profile-settings-group" aria-labelledby="profilePrivacyTitle">
                         <h2 id="profilePrivacyTitle">隐私</h2>
                         <div class="profile-settings">
-                            <label class="profile-setting-item">允许他人查看个人动态页<span class="profile-switch"><input type="checkbox" name="timeline_visible" disabled><span class="profile-slider"></span></span></label>
-                            <label class="profile-setting-item">允许未登录访客查看<span class="profile-switch"><input type="checkbox" name="guests_allowed" disabled><span class="profile-slider"></span></span></label>
-                            <label class="profile-setting-item">对他人展示动态<select name="timeline_range" disabled><option value="all">全部</option><option value="3d">最近三天</option><option value="1m">最近一个月</option><option value="6m">最近半年</option></select></label>
-                            <label class="profile-setting-item">默认发布范围<select name="default_visibility" disabled><option value="public">公开</option><option value="private">仅自己可见</option></select></label>
-                            <label class="profile-setting-item">站内通知显示消息内容<span class="profile-switch"><input type="checkbox" name="notification_preview" disabled><span class="profile-slider"></span></span></label>
-                            <div class="profile-setting-item"><span>黑名单</span><button type="button" id="profileBlocksButton" class="profile-row-action" disabled>管理<span aria-hidden="true"> ›</span></button></div>
+                            <label class="profile-setting-item">允许他人查看个人动态页<span class="profile-switch"><input type="checkbox" name="timeline_visible"><span class="profile-slider"></span></span></label>
+                            <label class="profile-setting-item">允许未登录访客查看<span class="profile-switch"><input type="checkbox" name="guests_allowed"><span class="profile-slider"></span></span></label>
+                            <label class="profile-setting-item">对他人展示动态<select name="timeline_range"><option value="all">全部</option><option value="3d">最近三天</option><option value="1m">最近一个月</option><option value="6m">最近半年</option></select></label>
+                            <label class="profile-setting-item">默认发布范围<select name="default_visibility"><option value="public">公开</option><option value="private">仅自己可见</option></select></label>
+                            <label class="profile-setting-item">站内通知显示消息内容<span class="profile-switch"><input type="checkbox" name="notification_preview"><span class="profile-slider"></span></span></label>
+                            <div class="profile-setting-item"><span>黑名单</span><button type="button" id="profileBlocksButton" class="profile-row-action">管理<span aria-hidden="true"> ›</span></button></div>
                         </div>
                     </section>
                     <section class="profile-settings-group" aria-labelledby="profileGeneralTitle">
                         <h2 id="profileGeneralTitle">通用</h2>
                         <div class="profile-settings profile-general-settings">
-                            <button type="button" class="profile-setting-item profile-image-row" id="profileOwnCover" disabled data-image-kind="cover"><span>朋友圈封面</span><span class="profile-image-value"><img id="profileCoverThumbnail" alt="我的朋友圈封面" hidden><span data-image-label>设置</span><span aria-hidden="true">›</span></span></button>
-                            <button type="button" class="profile-setting-item profile-image-row" id="profileOwnBackground" disabled data-image-kind="background"><span>界面背景</span><span class="profile-image-value"><img id="profileBackgroundThumbnail" alt="我的界面背景" hidden><span data-image-label>设置</span><span aria-hidden="true">›</span></span></button>
-                            <label class="profile-setting-item profile-signature-field">个性签名<input type="text" name="signature" maxlength="120" disabled placeholder="未设置" autocomplete="off"></label>
-                            <label class="profile-setting-item">外观<select name="theme" aria-label="选择外观模式" disabled><option value="system">跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option></select></label>
-                            <label class="profile-setting-item">站内消息提醒<small class="profile-setting-hint">（关闭后同时停止系统推送）</small><span class="profile-switch"><input type="checkbox" id="profileNotifToggle" name="message_notifications" disabled><span class="profile-slider"></span></span></label>
+                            <button type="button" class="profile-setting-item profile-image-row" id="profileOwnCover" data-image-kind="cover"><span>朋友圈封面</span><span class="profile-image-value"><img id="profileCoverThumbnail" alt="我的朋友圈封面" hidden><span data-image-label>设置</span><span aria-hidden="true">›</span></span></button>
+                            <button type="button" class="profile-setting-item profile-image-row" id="profileOwnBackground" data-image-kind="background"><span>界面背景</span><span class="profile-image-value"><img id="profileBackgroundThumbnail" alt="我的界面背景" hidden><span data-image-label>设置</span><span aria-hidden="true">›</span></span></button>
+                            <label class="profile-setting-item profile-signature-field">个性签名<input type="text" name="signature" maxlength="120" placeholder="未设置" autocomplete="off"></label>
+                            <label class="profile-setting-item">站内消息提醒<span class="profile-switch"><input type="checkbox" id="profileNotifToggle" name="message_notifications"><span class="profile-slider"></span></span></label>
                             <div class="profile-setting-item"><span>关于</span><span class="profile-setting-value">xtj v0.96.0</span></div>
                         </div>
                     </section>
-                    <div class="profile-sync-feedback"><p class="profile-settings-status" id="profileSettingsStatus" role="status" aria-live="polite"></p><button type="button" id="profileSettingsRetry" hidden disabled>重试</button></div>
+                    <div class="profile-sync-feedback"><p class="profile-settings-status" id="profileSettingsStatus" role="status" aria-live="polite"></p><button type="button" id="profileSettingsRetry" hidden>重试</button></div>
                     <input type="file" id="profileImageUpload" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden>
                 </form>
                 <dialog id="profileImageMenu" class="profile-image-menu">
@@ -1096,11 +1101,6 @@
                     <span id="upcAvatarText">?</span>
                 </div>
                 <div class="upc-name" id="upcName">-</div>
-                <!-- ★ 2026-12-08（审计 04 L-16）：他人资料卡签名展示位。服务端 /api/profile/posts/:userName
-                     经 publicProfile 返回 signature（account_profile_settings.settings.signature，无需迁移）；
-                     内容由 js/author-posts.js 的 render 从 profile.signature 填入（无签名时为空），本节点仅作固定槽位，
-                     避免动态创建导致切换用户时旧签名残留或加载失败时无处展示。 -->
-                <div class="author-post-signature" id="authorPostsSignature"></div>
                 <div class="upc-login" id="upcLogin">最近登录：加载中...</div>
                 <button class="upc-msg-btn" id="upcMsgBtn" onclick="upcSendMessage()">发消息</button>
             </div>
@@ -1278,33 +1278,35 @@
     <script defer src="js/mobile-viewport.min.js?v=3b1b69fbaf"></script>
     <script defer src="js/media-session.min.js?v=b21c710268"></script>
     <script defer src="js/media-cache.min.js?v=8acfd77f0b"></script>
-    <script defer src="js/image-load-guard.min.js?v=850d127201"></script>
+    <script defer src="js/image-load-guard.min.js?v=0c6461e54e"></script>
     <script defer src="js/post-composer-media.min.js?v=ccb45ff6b8"></script>
     <script defer src="js/post-originals.min.js?v=b907d1a716"></script>
     <script defer src="js/post-publish-progress.min.js?v=54c0ab8abf"></script>
     <script defer src="js/post-publish-motion.min.js?v=bb4c31fe26"></script>
-    <script defer src="js/profile-settings.min.js?v=b99ef29660"></script>
+    <script defer src="js/profile-settings.min.js?v=ac2c97c626"></script>
     <script defer src="js/author-posts.min.js?v=331e6d3735"></script>
     <script defer src="js/ip-city-data.min.js?v=84becef210"></script>
     <script defer src="js/ip-location.min.js?v=ab51fe25f2"></script>
     <script defer src="js/core-utils.min.js?v=96ce83c1ec"></script>
     <script defer src="js/photo-wall/story.min.js?v=ddc57e9127"></script>
     <script defer src="js/voice-transcription.min.js?v=bcd5497d33"></script>
-    <script defer src="js/core.min.js?v=861d9d54bc"></script>
+    <script defer src="js/core.min.js?v=a68063c5f9"></script>
     <script defer src="js/ai-core/errors.min.js?v=6c29359562"></script>
     <script defer src="js/ai-core/request-controller.min.js?v=b064f8e5bf"></script>
-    <script defer src="js/ai-core/markdown-renderer.min.js?v=33cddc12ce"></script>
-    <script defer src="js/ai-core/stream-renderer.min.js?v=4cc03770bc"></script>
+    <script defer src="js/ai-core/transport.min.js?v=3b1144db43"></script>
+    <script defer src="js/ai-core/markdown-renderer.min.js?v=eb71803470"></script>
+    <script defer src="js/ai-core/scroll-controller.min.js?v=15858ae3ed"></script>
+    <script defer src="js/ai-core/stream-renderer.min.js?v=994ab2034d"></script>
     <script defer src="js/ai-core/telemetry.min.js?v=3a5ac455ac"></script>
     <script defer src="js/ai-core/reading-tools.min.js?v=2cf4018efb"></script>
     <script defer src="js/ai-core/assistant-features.min.js?v=817f88250f"></script>
-    <script defer src="js/ai-core/voice-conversation.min.js?v=c6e0ed7db0"></script>
+    <script defer src="js/ai-core/voice-conversation.min.js?v=245c6dac71"></script>
     <script defer src="js/login-device.min.js?v=0e908dc5b1"></script>
     <script defer src="js/theme-toggle.min.js?v=79a30b6ba8"></script>
-    <script defer src="js/desktop-shell.min.js?v=d5ee3f8450"></script>
-    <script defer src="js/ux-features.min.js?v=8d0d17bf84"></script>
-    <script defer src="js/chat-groups.min.js?v=1a155507e8"></script>
-    <script defer src="js/liquid-glass-engine.min.js?v=ce11be7825"></script>
+    <script defer src="js/desktop-shell.min.js?v=a90a38dee8"></script>
+    <script defer src="js/ux-features.min.js?v=d3f59be090"></script>
+    <script defer src="js/chat-groups.min.js?v=423c445137"></script>
+    <script defer src="js/liquid-glass-engine.min.js?v=630081598e"></script>
 
 <!-- 深入研究二级页面：直接放在 body 下，确保真全屏覆盖 -->
 <div class="dock-panel hidden" id="panelDeepThink">

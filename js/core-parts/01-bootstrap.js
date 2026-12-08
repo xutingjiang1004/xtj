@@ -2541,9 +2541,6 @@ function isAdmin() {
                 }
             }).catch(function(err) {
                 console.error('[XTJ] photo preview lazy load failed:', err);
-                // ★ 04 M-02：照片墙入口模块加载失败时此前静默无反应。给一次可见反馈，
-                //   再次点击可重试（懒加载桩仍在）。
-                if (typeof window.showToast === 'function') window.showToast('照片预览加载失败，请重试');
             });
         }
         if (typeof window.openPhotoPreview !== 'function') {
