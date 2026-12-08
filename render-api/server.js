@@ -6786,8 +6786,10 @@ function rateLimitPathKey(req) {
 //   事务里。同一用户用不同 client_request_id 并发 N 条流时，N 个请求都能先通过
 //   check，之后才各自扣费 → 上游成本与额度消耗放大 N 倍（单次 prompt 上限 45 万
 //   字符 ≈ 15 万 token，已超过免费用户 10 万/日的额度）。
-//   这里把每用户在途 AI 请求数限制在 AI_CHAT_MAX_CONCURRENT_PER_USER（默认 2），
+//   这里把每用户在途 AI 请求数限制在 AI_CHAT_MAX_CONCURRENT_PER_USER（默认 6），
 //   把放大倍数收敛成常数，同时不影响"边等边发"的正常体感。
+//   前端上限是 5（聊天轮次 activeTurns + 深研 _deepThinkActive 计 1，合计 ≤ 5），
+//   始终小于服务端 6，见 js/ai-agent.js 的 M4 联动计数。
 //   释放挂在 res 的 close/finish 上：SSE 正常结束或客户端断开都会触发，且只释放
 //   一次，避免异常路径漏放导致用户被永久 429。
 var AI_CHAT_MAX_CONCURRENT_PER_USER = Math.max(1, parseInt(process.env.AI_CHAT_MAX_CONCURRENT_PER_USER || '6', 10) || 6);
@@ -7218,11 +7220,22 @@ async function extractEmbeddedFiles(text, opts) {
             }
           }
         } else {
-          try {
-            extractedText = buffer.toString('utf-8').slice(0, 5000);
-            if (!extractedText.trim()) extractedText = '[文件: ' + fileName + ' (' + mimeType + '), 无法提取可读内容]';
-          } catch (e) {
-            extractedText = '[文件: ' + fileName + ' (' + mimeType + '), 无法解析内容]';
+          // ★ 2026-12-08（审计 02 L2）：未知二进制类型不再按 UTF-8 灌进 prompt。
+          //   .zip/.exe 等文件此前会把乱码文本拼进模型上下文，白白消耗 token
+          //   且无任何提示。魔数/NUL 探测：前 8KB 含 NUL 字节即判为二进制。
+          var _isBinaryMime = /^(application\/octet-stream|application\/zip|application\/x-(zip|rar|7z|tar|gzip|msdownload|executable|dosexec|ms-dos-executable)|application\/vnd\.ms-.*|application\/x-msdownload|application\/x-apple-diskimage|application\/x-iso9660-image)$/i.test(mimeType)
+            || /\.(zip|rar|7z|tar|gz|bz2|xz|exe|dll|bin|dat|dmg|iso|apk|msi)$/i.test(fileName);
+          var _hasNul = false;
+          try { for (var _bi = 0; _bi < Math.min(buffer.length, 8192); _bi++) { if (buffer[_bi] === 0) { _hasNul = true; break; } } } catch (_) {}
+          if (_isBinaryMime || _hasNul) {
+            extractedText = '[文件: ' + fileName + ' (' + mimeType + '), 该文件无法解析为文字，未计入对话]';
+          } else {
+            try {
+              extractedText = buffer.toString('utf-8').slice(0, 5000);
+              if (!extractedText.trim()) extractedText = '[文件: ' + fileName + ' (' + mimeType + '), 无法提取可读内容]';
+            } catch (e) {
+              extractedText = '[文件: ' + fileName + ' (' + mimeType + '), 无法解析内容]';
+            }
           }
         }
         if (extractedText.length > 10000) extractedText = extractedText.slice(0, 10000) + '\n\n[内容过长, 已截断]';
@@ -7283,6 +7296,9 @@ function unwrapAttachmentExtract(result) {
 
 // 多模态：从 attachments 中筛出可内联的图片 data URL（限 JPEG/PNG/GIF/WebP，
 // 与 DeepSeek 视觉模型支持格式一致）。仅收集完整 data URL，绝不传入任意文本。
+// ★ 2026-12-08（审计 02 M7）：vision 通道补上与 OCR/解析通道一致的单图
+//   10MB 上限——此前 >10MB 的图 OCR 会跳过、vision 却照传，是否被上游拒收
+//   全看 DeepSeek 侧。超限图直接不进 vision（前端压缩后极少触发）。
 function extractVisionImageUrls(attachments) {
   if (!Array.isArray(attachments)) return [];
   var urls = [];
@@ -7294,6 +7310,8 @@ function extractVisionImageUrls(attachments) {
     if (!/^image\/(jpeg|png|gif|webp)$/i.test(type)) continue;
     var dataUrl = item.data_url.trim();
     if (!/^data:[^,;\s]+;base64,[A-Za-z0-9+/=\s]+$/.test(dataUrl)) continue;
+    var _b64Len = dataUrl.length - (dataUrl.indexOf(',') + 1);
+    if (Math.floor(_b64Len * 3 / 4) > 10 * 1024 * 1024) continue;
     urls.push(dataUrl);
   }
   return urls;
@@ -8433,6 +8451,16 @@ app.post('/api/comments/ai-reply-retry', rateLimit(60000, 30), authenticateUser,
       return res.status(400).json({ ok: false, code: 'non_retryable', error: '该任务已被安全规则拦截或关联数据已被删除，不可重试', status: 'blocked', source_comment_id: commentId });
     }
 
+    // ★ 2026-12-08（审计 02 M12）：重试路径补与主路径相同的作者限制校验。
+    //   此前被限制用户点重试即可建任务、AI 照常回复，限制只挡住了第一次。
+    //   放在配额预占之前：被限制时不建任务、不扣配额。RPC 故障时 fail-open
+    //   （与主路径一致：不因 DB 抖动让重试整体停摆）。
+    var retryRestrRes = await supabase.rpc('get_user_restrictions', { p_user_name: sourceComment.user_name });
+    var retryRestr = (retryRestrRes && retryRestrRes.data) || {};
+    if (!retryRestrRes.error && (retryRestr.is_banned || retryRestr.is_blacklisted || retryRestr.is_muted)) {
+      return res.status(403).json({ ok: false, code: 'author_restricted', error: '该账号已被限制，暂不可用小猫回复', source_comment_id: commentId });
+    }
+
     // 9. failed, or completed without a verified reply, resets to pending.
     var completedWithoutReply = !!(existingJob && existingJob.status === 'completed' && !hasValidAiReply);
     if (existingJob && (existingJob.status === 'failed' || completedWithoutReply)) {
@@ -8565,9 +8593,13 @@ async function callDeepSeek(messages, options) {
   //   都已各自带 8~15s 的内部超时，外层 45s 形同虚设；
   //   收紧到 20s 后，一个卡死的工具不再把整轮多工具编排拖满 45s，
   //   而正常工具（P99 < 10s）仍留足一倍余量。
-  var TOTAL_TIMEOUT_MS = 1800000; // 30 min ceiling for long reasoning
-  var FIRST_TOKEN_TIMEOUT_MS = useThinking ? 1800000 : 45000;
-  var IDLE_TIMEOUT_MS = useThinking ? 1800000 : 45000;
+  // ★ 2026-12-08（审计 02 L1/L4）：总超时与思考态首 token/空闲超时由 30 分钟
+  //   收紧到 5 分钟。30 分钟只是过松的最后防线，上游卡死时 SSE 有心跳保活不断，
+  //   前端要等很久才报超时；单次 callDeepSeek 正常在 5 分钟内完成（深入研究
+  //   的单智能体/Planner/Worker/Synthesizer 各自另有更短的超时）。
+  var TOTAL_TIMEOUT_MS = 300000; // 5 min ceiling for long reasoning
+  var FIRST_TOKEN_TIMEOUT_MS = useThinking ? 300000 : 45000;
+  var IDLE_TIMEOUT_MS = useThinking ? 300000 : 45000;
   var SINGLE_TOOL_TIMEOUT_MS = 20000; // 20s per tool call
   var firstTokenReceived = false;
   var totalTimer = null;
@@ -11028,6 +11060,10 @@ async function runMultiAgentFlow(opts) {
   var config = opts.config;
   var flowModel = getPreferredDeepSeekModel(opts.model || DEEPSEEK_MODEL_REASONER);
   var ctx = opts.ctx;
+  // ★ 2026-12-08（审计 02 M2）：深入研究带图时，vision URLs 以前只落库、
+  //   从未传给任何智能体。透传进来，Synthesizer 在模型看得了图时直接收图。
+  var flowVisionUrls = Array.isArray(opts.vision_urls) ? opts.vision_urls.slice(0, 10) : [];
+  var flowVisionEligible = flowModel === DEEPSEEK_MODEL_VISION || flowModel === DEEPSEEK_MODEL_FLASH;
   var startTime = opts.startTime || Date.now();
   var cancelToken = opts.cancelToken || { cancelled: false };
   var deepThinkThinkingMode = (opts.thinking_mode) || (config && config.deep_think && config.deep_think.default_thinking_mode) || 'max';
@@ -11351,6 +11387,15 @@ async function runMultiAgentFlow(opts) {
 
   synthMessages.push({ role: 'user', content: '请基于以上各方向的分析结果，整合成最终答案发给用户。不要列来源和链接。' });
 
+  // ★ 2026-12-08（审计 02 M2）：带图且模型看得了图时，把图以 image_url
+  //   内容块交给 Synthesizer——终稿模型能直接看到图，而不只是 OCR 文字。
+  //   Pro/Reasoner 无视觉版时不传（上游会拒收），调用方已先行提示用户。
+  if (flowVisionUrls.length && flowVisionEligible) {
+    var _visionParts = [{ type: 'text', text: '用户上传的图片如下，请结合图片本身内容（图表、手写、截图细节）整合答案，不要只按文字描述猜测。' }];
+    flowVisionUrls.forEach(function(vurl) { _visionParts.push({ type: 'image_url', image_url: { url: vurl } }); });
+    synthMessages.push({ role: 'user', content: _visionParts });
+  }
+
   var synthContent = '';
   var synthUsage = null;
   var synthModel = normalizeDeepSeekUsageModel(flowModel, flowModel);
@@ -11468,6 +11513,9 @@ async function runDeepThinkAgent(opts) {
   var config = opts.config;
   var flowModel = getPreferredDeepSeekModel(opts.model || DEEPSEEK_MODEL_REASONER);
   var ctx = opts.ctx;
+  // ★ 2026-12-08（审计 02 M2）：单智能体链路同样接图（此前完全没有 vision）。
+  var agentVisionUrls = Array.isArray(opts.vision_urls) ? opts.vision_urls.slice(0, 10) : [];
+  var agentVisionEligible = flowModel === DEEPSEEK_MODEL_VISION || flowModel === DEEPSEEK_MODEL_FLASH;
   var startTime = opts.startTime || Date.now();
   var cancelToken = opts.cancelToken || { cancelled: false };
   // ★ R 改: 思考程度从 opts 读, fallback 到 config.deep_think.default_thinking_mode, 默认 max
@@ -11634,10 +11682,14 @@ async function runDeepThinkAgent(opts) {
       deepSeekOpts.tool_choice = 'auto';
       deepSeekOpts.tool_executor = buildToolExecutor(sseSend, 'AI 智能体', sources, searchQueries, searchCountAccum, userName, mainSearchCtx);
     }
+    var agentUserContent = message;
+    if (agentVisionUrls.length && agentVisionEligible) {
+      agentUserContent = [{ type: 'text', text: String(message || '') }].concat(agentVisionUrls.map(function(vurl) { return { type: 'image_url', image_url: { url: vurl } }; }));
+    }
     var agentPromise = callDeepSeek(
       [
         { role: 'system', content: DEEP_THINK_AGENT_PROMPT + (historyContext || '') },
-        { role: 'user', content: message }
+        { role: 'user', content: agentUserContent }
       ],
       deepSeekOpts
     );
@@ -15838,13 +15890,15 @@ app.get('/api/likes/user/:userName', authenticateUser, async (req, res) => {
       return res.status(403).json({ error: '无权查看他人点赞记录', code: 'forbidden' });
     }
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 160, 1), 500);
-    const { data, error } = await supabase.from('likes')
-      .select('id::text, post_id, user_name, actor_key, created_at')
+    // ★ 04 M-10：点赞总数此前取返回数组长度，limit=160 时超过 160 会被截断显示。
+    //   与 /api/comments/user 同款返回服务端精确 count，前端改取 count。
+    const { data, error, count } = await supabase.from('likes')
+      .select('id::text, post_id, user_name, actor_key, created_at', { count: 'exact' })
       .eq('user_name', targetUser)
       .order('created_at', { ascending: false })
       .limit(limit);
     if (error) return res.status(400).json({ error: sanitizeError(error) });
-    return res.json({ ok: true, data: data || [] });
+    return res.json({ ok: true, data: data || [], count: Number(count) || 0 });
   } catch (e) { console.error('[API] likes get:', e.message); return res.status(500).json({ error: '查询失败' }); }
 });
 
@@ -21386,6 +21440,37 @@ function guestAwareRateLimit(limiter) {
   };
 }
 
+// ★ M14：历史/会话列表/新建对话三个读接口此前完全没有限流，脚本可循环刷
+//   Supabase RPC。登录用户按账号限流（只用账号作 key，不用 IP —— 2026-12-06
+//   用户决定禁止对已登录账号叠加按 IP 的每分钟限流，避免 CGNAT 误拦）；
+//   游客按 IP 限流（与 /chat/delete、/research/history 同档 30/分钟）。
+//   上限放得宽（账号 120/分钟），正常使用（开面板、翻页、预热）远达不到，
+//   只拦脚本刷接口。429 带 Retry-After，前端按可重试处理。
+var _aiAuxAccountStore = new Map();
+var _aiAuxGuestLimiter = guestAwareRateLimit(rateLimit(60000, 30));
+function aiAuxRateLimit(req, res, next) {
+  if (req && req.userName) {
+    var _key = 'aux:' + req.userName;
+    var _now = Date.now();
+    var _rec = _aiAuxAccountStore.get(_key);
+    if (!_rec || _now > _rec.resetAt) {
+      _rec = { count: 0, resetAt: _now + 60000 };
+      _aiAuxAccountStore.set(_key, _rec);
+      if (_aiAuxAccountStore.size > 4096) {
+        _aiAuxAccountStore.forEach(function(v, k) { if (_now > v.resetAt) _aiAuxAccountStore.delete(k); });
+      }
+    }
+    if (_rec.count >= 120) {
+      var _retryAfter = Math.max(1, Math.ceil((_rec.resetAt - _now) / 1000));
+      res.setHeader('Retry-After', _retryAfter);
+      return res.status(429).json({ ok: false, code: 'RATE_LIMITED', retryable: true, error: '请求过于频繁，请稍后再试' });
+    }
+    _rec.count += 1;
+    return next();
+  }
+  return _aiAuxGuestLimiter(req, res, next);
+}
+
 // ★ 思考Max：切历史上下文，先按条数上限（256/2048）取最近，再从旧到新累计，
 //   总字符超过预算就自动丢弃更早的内容（“自动压缩”），保底保留最近一条。
 //   返回完整历史对象（保留 role/content/vision_urls 等字段，多模态连续追问不受影响）。
@@ -23273,6 +23358,11 @@ async function handleDeepThinkChat(req, res) {
     var requestedDeepModel = normalizeDeepSeekModelName(req.body && req.body.model);
     var selectedDeepModel = [DEEPSEEK_MODEL_FLASH, DEEPSEEK_MODEL_PRO, DEEPSEEK_MODEL_REASONER].indexOf(requestedDeepModel) >= 0
       ? requestedDeepModel : DEEPSEEK_MODEL_REASONER;
+    // ★ 2026-12-08（审计 02 M2）：带图进深入研究时，若当前模型是 V4 Pro
+    //   （无视觉版），图进不了任何智能体，只能按 OCR 文字分析——先明确告诉用户。
+    if (deepUserExtra.vision_urls.length && selectedDeepModel !== DEEPSEEK_MODEL_FLASH && selectedDeepModel !== DEEPSEEK_MODEL_VISION) {
+      sseSend({ type: 'deep_think_stage', stage: 'agent', message: '提示：本次研究带图，但当前模型看不了图，研究仅按图片里的文字进行，图表类图片可能不准；想让模型直接看图请切回 Flash' });
+    }
     if (aborted) { releaseDeepResearch(); return safeEnd(); }
 
     // ★ P 改: 提前计算思考程度 (后面 usage 和 done 事件也要用)
@@ -23352,7 +23442,7 @@ async function handleDeepThinkChat(req, res) {
           flowResult = await runMultiAgentFlow({
             res: res, userName: userName, message: message, convId: convId,
             config: config, ctx: ctx, startTime: startTime,
-            model: selectedDeepModel,
+            model: selectedDeepModel, vision_urls: deepUserExtra.vision_urls,
             cancelToken: cancelToken, thinking_mode: finalThinkingMode
           });
         } else {
@@ -23360,7 +23450,7 @@ async function handleDeepThinkChat(req, res) {
           var agentOpts = {
             res: res, userName: userName, message: message, convId: convId,
             config: config, ctx: ctx, startTime: startTime,
-            model: selectedDeepModel,
+            model: selectedDeepModel, vision_urls: deepUserExtra.vision_urls,
             cancelToken: cancelToken, thinking_mode: finalThinkingMode
           };
           if (finalThinkingMode === 'low') {
@@ -25287,6 +25377,10 @@ function cleanAiPrefs(input) {
   // research_model 形如 'pro' | 'flash' | 'custom:<uid>'
   var rm = String(input.research_model || '').trim().slice(0, 64);
   if (/^(pro|flash|custom:[A-Za-z0-9_-]{1,60})$/.test(rm)) out.research_model = rm;
+  // ★ 2026-12-08（审计 02 L5）：主聊天模型选择也进服务端同步（与 research_model
+  //   同口径），换设备/清缓存后不再回到默认模型。内置档 + 自定义模型 uid。
+  var cm = String(input.chat_model || '').trim().slice(0, 80);
+  if (/^(deepseek-flash|deepseek-v4-pro|xtj-cat-qwen2.5-vl-7b|custom:[A-Za-z0-9_-]{1,60})$/.test(cm)) out.chat_model = cm;
   // 学习模式的资料与学习对话编号（跨设备同步）
   var studyPrefs = require('./ai-study').cleanStudyPrefs(input.study);
   if (studyPrefs) out.study = studyPrefs;
@@ -26149,7 +26243,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     _customReply = await catCustomModel.callCatCustomModel(_customMessages, { signal: requestAbortCtrl.signal});
     } catch (eCustom) {
     res._aiCatFallbackFrom = catCustomModel.CAT_CUSTOM_MODEL_ID;
-    res._aiCatFallbackReason = 'upstream_error';
+    // ★ 2026-12-08（审计 02 M4）：额度耗尽单独透传原因，前端据此提示
+    //   “今日免费额度已用完，明天恢复”，而不是笼统的“超时或异常”。
+    res._aiCatFallbackReason = (eCustom && eCustom.code === 'quota_exhausted') ? 'quota_exhausted' : 'upstream_error';
     console.warn('[CAT-CUSTOM] 自定义模型失败，回落 DeepSeek：', eCustom && eCustom.message);
     }
     if (_customReply &&!aborted) {
@@ -26170,6 +26266,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       try { console.warn('[CAT-CUSTOM] 命中提示词泄露/重复回复，回落 DeepSeek'); } catch (_) {}
       res._aiCatFallbackFrom = catCustomModel.CAT_CUSTOM_MODEL_ID;
       res._aiCatFallbackReason = 'prompt_leak';
+      // ★ 2026-12-08（审计 02 M5）：脏内容连续出现 2 次即触发熔断，
+      //   不再每轮都等完 7B 全程再走 DeepSeek。
+      try { if (catCustomModel.noteDirtyContent()) console.warn('[CAT-CUSTOM] 连续脏内容，已触发熔断'); } catch (_) {}
       _customSanitized = '';
     }
     var _customFollowups = res._aiFollowupEnabled && _customSanitized.trim()
@@ -26209,6 +26308,10 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     _customQuotaAfter = await recordAiTurnUsageForContext(quotaCtx, null, {
     conversation_id: convId, model: catCustomModel.CAT_CUSTOM_MODEL_ID,
     source: 'chat_stream_custom', message: message, content: _customContent, reasoning: '',
+    // ★ 2026-12-08（审计 02 M6）：记账估算补上本轮实际进模型的历史与
+    //   系统提示词（_customMessages 就是现成口径），否则 7B 比 DeepSeek
+    //   系统性少扣（DeepSeek 用真实 usage，含全部上下文）。
+    context_text: _customMessages.map(function(m) { return String((m && m.content) || ''); }).join('\n'),
     search_count: 0, did_search: false
     });
     } catch (eCustomQuota) {
@@ -26247,6 +26350,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     if (!res._aiCatFallbackReason) {
       res._aiCatFallbackFrom = catCustomModel.CAT_CUSTOM_MODEL_ID;
       res._aiCatFallbackReason = 'upstream_error';
+      // ★ 2026-12-08（审计 02 M5）：消毒后为空同样是脏内容失败，计入熔断。
+      try { if (catCustomModel.noteDirtyContent()) console.warn('[CAT-CUSTOM] 连续脏内容（空回复），已触发熔断'); } catch (_) {}
     }
     }
     // 自定义模型失败/空回复：不 return，继续走下面的 DeepSeek 流程。
@@ -28132,7 +28237,7 @@ function runListAiConversationsRpc(params) {
   return promise;
 }
 
-app.get('/api/agent/chat/conversations', guestAiAuth, async (req, res) => {
+app.get('/api/agent/chat/conversations', guestAiAuth, aiAuxRateLimit, async (req, res) => {
   // ★ 2026-11-13 限时开放 15 天：窗口内游客无账号会话，直接返回空列表，跳过 list_ai_conversations RPC（不查库）；到期自动失效
   if (req.guestAi && guestAiPublicWindowOpen()) {
     return res.json({ ok: true, conversations: [], has_more: false, next_cursor: null });
@@ -29688,7 +29793,7 @@ app.post('/api/agent/chat/delete', guestAiAuth, guestAwareRateLimit(rateLimit(60
 });
 // POST /api/agent/chat/new - 开始新对话（生成新 conversation_id，不删除旧记录）
 // ★ 2026-11-13 限时开放 15 天：游客改用 guestAiAuth（窗口外自动回落登录鉴权），到期自动失效
-app.post('/api/agent/chat/new', guestAiAuth, async (req, res) => {
+app.post('/api/agent/chat/new', guestAiAuth, aiAuxRateLimit, async (req, res) => {
   try {
   return res.json({ ok: true, conversation_id: genConvId() });
   } catch (e) {
@@ -30369,7 +30474,7 @@ app.post('/api/agent/actions/:id/cancel', authenticateUser, async (req, res) => 
 //   - 不带 conversation_id：先查最近一条 AI 消息解析其 convId，再返回这个 conv 的消息
 //   - 带 before（ISO 时间）：分页加载比 before 更早的消息（滚动加载更多用）
 // ★ 2026-11-13 限时开放 15 天：游客改用 guestAiAuth（窗口外自动回落登录鉴权），到期自动失效
-app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
+app.get('/api/agent/chat/history', guestAiAuth, aiAuxRateLimit, async (req, res) => {
   // ★ 2026-11-13 限时开放 15 天：窗口内游客无账号聊天历史，直接返回空列表，跳过 list_ai_conversations / queryAiHistoryPage（不查库）；到期自动失效
   if (req.guestAi && guestAiPublicWindowOpen()) {
     return res.json({ ok: true, conversation_id: String(req.query && req.query.conversation_id || '').trim() || null, messages: [], has_more: false, oldest: null, oldest_id: null, next_cursor: null });
