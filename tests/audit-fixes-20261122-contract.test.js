@@ -86,8 +86,93 @@ test('Markdown.render 入口剥离 NUL/SOH 控制字符，不抛错', () => {
   assert.doesNotMatch(out, /[\u0000\u0001]/);
 });
 
-// ★ 跨组-1：transport.js 已删除（生产零引用），测它源码的两个契约用例随之删除。
+// ★ 跨组-1（等价恢复）：transport.js 已不在生产加载（index.html 未引用其脚本），
+//   测它源码的两个契约改指仍在生产链路上的等价位置：
+//   ① 数字码放行守卫现由 js/ai-core/errors.js 的 classify 承担（生产加载）；
+//   ② SSE 空闲超时 + 断流前刷新残帧现由 js/ai-agent.js 内联读取器的看门狗与 EOF
+//   冲刷承担；超时分类仍由 errors.classify 映射为 PROVIDER_TIMEOUT。
 //   errors 的契约用例保留在下面。
+
+test('errors: 原生 DOMException 数字码不被当作业务错误码放行', () => {
+  const src = read('js/ai-core/errors.js');
+  assert.match(src, /typeof err\.code === 'string'/,
+    '必须只对字符串型业务错误码放行，放行数字码会绕过 classifyError');
+  // 行为：DOMException 自带数字 code（如 NotFoundError 为 8），不得原样透传为业务码。
+  const domErr = new DOMException('The object can not be found here.', 'NotFoundError');
+  assert.equal(typeof domErr.code, 'number');
+  const E = loadAiCore('js/ai-core/errors.js').core.Errors;
+  const c = E.classify(domErr, {});
+  assert.equal(typeof c.code, 'string');
+  assert.notEqual(c.code, domErr.code);
+});
+
+test('inline reader: SSE idle 超时走 PROVIDER_TIMEOUT，断流前刷新残帧', () => {
+  const agent = read('js/ai-agent.js');
+  // 内联看门狗：每 5s 检查，超 idleThreshold 即 abort（等价于 transport 的 idleTimeoutMs）。
+  assert.match(agent, /var _idleCheckTimer = setInterval\(function\(\) \{/, '内联读取器须有空闲看门狗');
+  assert.match(agent, /var idleThreshold = _receivedAny \?/, '看门狗须按是否收到数据分档');
+  // EOF 冲刷残帧：流结束时把 decoder 余量并进 buffer 再拆行（等价于 flushPendingEvent）。
+  assert.match(agent, /buffer \+= decoder\.decode\(\);/, 'EOF 时须冲刷 decoder 余量');
+  assert.match(agent, /if \(buffer && buffer\.charAt\(buffer\.length - 1\) !== '\\n'\) buffer \+= '\\n';/, 'EOF 残帧须补行分隔再解析');
+  // 超时分类：TimeoutError / 504 映射为 PROVIDER_TIMEOUT（等价于 transport 的 idle 超时派发）。
+  const E = loadAiCore('js/ai-core/errors.js').core.Errors;
+  const timeoutErr = new Error('timeout');
+  timeoutErr.name = 'TimeoutError';
+  assert.equal(E.classify(timeoutErr, {}).code, 'PROVIDER_TIMEOUT');
+  assert.equal(E.classify(new Error('x'), { httpStatus: 504 }).code, 'PROVIDER_TIMEOUT');
+});
+
+// ───────────────────────── 02 L1/L4 服务端聊天超时 ─────────────────────────
+test('02 L1/L4: 默认 Flash 聊天流服务端上限 5 分钟，深研各阶段保持各自上限', () => {
+  const server = read('render-api/server.js');
+  // 聊天流（流式 /chat/stream 与非流式 /chat）显式传 total_timeout_ms: 300000。
+  const streamIdx = server.indexOf('var responsesOptions = {');
+  assert.ok(streamIdx >= 0, 'missing responsesOptions');
+  assert.ok(server.slice(streamIdx, streamIdx + 800).includes('total_timeout_ms: 300000'),
+    'stream responsesOptions 须收紧到 300000');
+  const chatIdx = server.indexOf('var deepSeekOptions = {');
+  assert.ok(chatIdx >= 0, 'missing deepSeekOptions');
+  assert.ok(server.slice(chatIdx, chatIdx + 800).includes('total_timeout_ms: 300000'),
+    '非流式 /chat deepSeekOptions 须收紧到 300000');
+  // 共用函数按调用方 total_timeout_ms 夹取（60000~1800000），300000 原样通过。
+  assert.match(server, /TOTAL_TIMEOUT_MS = Math\.min\(Math\.max\(Number\(options\.total_timeout_ms\), 60000\), 1800000\)/);
+  // 深研保持：搜索 420000/180000、合成 600000；共用函数默认 1800000 不动。
+  assert.match(server, /total_timeout_ms: deep \? 420000 : 180000/);
+  assert.match(server, /total_timeout_ms: 600000/);
+  assert.ok(server.includes('var TOTAL_TIMEOUT_MS = 1800000;'), 'callDeepSeekViaResponses 默认上限保持 1800000（深研依赖）');
+});
+
+// ───────────────────────── 04 M-22 相册视图 Dock 收缩 ─────────────────────────
+test('04 M-22: pwAlbumContainer 接入 Dock 收缩监听，与 photoWallContainer 同款处理', () => {
+  const feed = read('js/core-parts/05-feed-stats.js');
+  assert.match(feed, /var scrollerIds = \[[^\]]*'pwAlbumContainer'[^\]]*\]/,
+    'scrollerIds 须含 pwAlbumContainer');
+  // 只加 scrollerIds 不够：handleScrollerScroll 先过 isDockScrollerActive，未知 id 直接 return；
+  // 相册容器在照片墙内，走 ai 页签，与 photoWallContainer 同条件。
+  assert.match(feed, /id === 'panelAi' \|\| id === 'photoWallContainer' \|\| id === 'pwAlbumContainer'/);
+});
+
+// ───────────────────────── 04 L-16 他人资料卡签名 ─────────────────────────
+test('04 L-16: 资料卡有固定签名槽位，打开时先清空旧签名，服务端返回 signature', () => {
+  const html = read('index.html');
+  const modalIdx = html.indexOf('id="userProfileModal"');
+  assert.ok(modalIdx >= 0, 'missing userProfileModal');
+  const nameIdx = html.indexOf('id="upcName"', modalIdx);
+  const sigIdx = html.indexOf('id="authorPostsSignature"', modalIdx);
+  assert.ok(nameIdx >= 0 && sigIdx > nameIdx, '签名槽位须在 userProfileModal 内、upcName 之后');
+  // 打开资料卡先清空签名槽位，防上一个用户的签名在新数据回来前残留。
+  const profile = read('js/core-parts/03-profile-report-ai.js');
+  const openIdx = profile.indexOf('window.openUserProfile = async function(userName)');
+  assert.ok(openIdx >= 0, 'missing openUserProfile');
+  const openBody = profile.slice(openIdx, profile.indexOf('window.upcSendMessage', openIdx));
+  assert.match(openBody, /getElementById\('authorPostsSignature'\)/);
+  assert.match(openBody, /upcSigEl\.textContent = ''/);
+  // 服务端：/api/profile/posts/:userName 经 publicProfile 返回 signature（已有字段，无需迁移）。
+  const settings = read('render-api/profile-settings.js');
+  assert.match(settings, /signature: settings\.signature/);
+  const authorPosts = read('render-api/author-posts.js');
+  assert.match(authorPosts, /publicProfile\(settings\)/);
+});
 
 test('errors: SyntaxError -> INTERNAL_ERROR，不误判登录失效', () => {
   const { core, sandbox } = loadAiCore('js/ai-core/errors.js');

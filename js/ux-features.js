@@ -345,8 +345,8 @@
     overlay.innerHTML =
       '<div class="xtj-memory-dialog" id="xtjMemoryDialog" role="dialog" aria-modal="true" aria-labelledby="xtjMemoryTitle">' +
       '<div class="xtj-memory-head"><h3 id="xtjMemoryTitle">AI 记忆</h3><button type="button" class="xtj-memory-close" aria-label="关闭">×</button></div>' +
-      '<p class="xtj-memory-sub">小猫在和你聊天时记住的内容，只用来让回答更贴合你。你可以随时删除，或关闭记忆。</p>' +
-      '<div class="xtj-memory-switch"><span id="xtjMemoryToggleLabel">使用记忆</span><button type="button" class="xtj-memory-toggle" id="xtjMemoryToggle" role="switch" aria-checked="true" aria-labelledby="xtjMemoryToggleLabel"><span class="xtj-memory-thumb"></span></button></div>' +
+      '<p class="xtj-memory-sub">小猫在和你聊天时记住的内容，只用来让回答更贴合你。关闭后只停两件事：不再保存新记忆，聊天时也不引用记忆；已有的记忆仍可查看、添加和删除。</p>' +
+      '<div class="xtj-memory-switch"><span id="xtjMemoryToggleLabel">保存并使用记忆</span><button type="button" class="xtj-memory-toggle" id="xtjMemoryToggle" role="switch" aria-checked="true" aria-labelledby="xtjMemoryToggleLabel"><span class="xtj-memory-thumb"></span></button></div>' +
       '<div class="xtj-memory-count" aria-live="polite"></div>' +
       '<div class="xtj-memory-body"></div>' +
       '<div class="xtj-memory-add"><input type="text" maxlength="300" placeholder="添加一条记忆，如：我喜欢简短的回答" aria-label="添加记忆"><button type="button" class="is-primary">添加</button></div>' +
@@ -387,7 +387,7 @@
       }
       if (!state.items.length) {
         var empty = document.createElement('div'); empty.className = 'xtj-memory-empty';
-        empty.textContent = state.enabled ? '还没有记忆。在聊天里对小猫说「记住…」，它就会记在这里。' : '记忆已关闭，小猫不会使用也不会保存新的记忆。';
+        empty.textContent = state.enabled ? '还没有记忆。在聊天里对小猫说「记住…」，它就会记在这里。' : '记忆已关闭：小猫不再保存新记忆，聊天时也不引用记忆；仍可手动添加，开启后恢复。';
         body.appendChild(empty); return;
       }
       var list = document.createElement('ul'); list.className = 'xtj-memory-list';
@@ -464,7 +464,7 @@
         if (!same() || !aiMemoryDialog) return;
         if (!result.ok) { state.enabled = !next; render(); toast(result.data.error || '设置未保存，请重试', 'error'); return; }
         render();
-        toast(next ? '已开启记忆' : '已关闭记忆，小猫不会再使用或保存记忆', 'success');
+        toast(next ? '已开启记忆' : '已关闭记忆：不再保存新记忆，聊天时也不引用记忆；已有记忆仍可查看和管理', 'success');
       }).catch(function () { toggleBusy = false; state.enabled = !next; render(); toast('网络异常，设置未保存', 'error'); });
     });
     addBtn.addEventListener('click', add);

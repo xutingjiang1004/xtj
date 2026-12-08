@@ -2082,7 +2082,7 @@
                 if (!el) return false;
                 var id = el.id || '';
                 if (id === 'panelPosts') return currentDockTab === 'posts';
-                if (id === 'panelAi' || id === 'photoWallContainer') return currentDockTab === 'ai';
+                if (id === 'panelAi' || id === 'photoWallContainer' || id === 'pwAlbumContainer') return currentDockTab === 'ai';
                 if (id === 'panelProfile') return currentDockTab === 'profile';
                 if (id === 'panelChat' || id === 'dockChatListView' || id === 'dockChatList') {
                     return currentDockTab === 'chat' && canDockCollapseOnActiveView();
@@ -2094,7 +2094,9 @@
                 var dockBar = document.getElementById('dockBar');
                 if (!dockBar || dockBar.__xtjScrollCollapseInstalled) return;
                 dockBar.__xtjScrollCollapseInstalled = true;
-                var scrollerIds = ['panelPosts', 'panelAi', 'photoWallContainer', 'panelChat', 'dockChatListView', 'dockChatList', 'panelProfile'];
+                // ★ 2026-12-08（审计 04 M-22）：相册视图的滚动容器 pwAlbumContainer 与
+                //   photoWallContainer 同款处理，接入 Dock 收缩监听（另见 isDockScrollerActive）。
+                var scrollerIds = ['panelPosts', 'panelAi', 'photoWallContainer', 'pwAlbumContainer', 'panelChat', 'dockChatListView', 'dockChatList', 'panelProfile'];
                 function handleScrollerScroll(event) {
                     var target = event && event.currentTarget;
                     if (!target) return;

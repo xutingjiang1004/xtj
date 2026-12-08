@@ -167,13 +167,16 @@ test('C-7 patchInnerHTML fallbacks never write raw HTML', () => {
   assert.doesNotMatch(streamRenderer, /catch\s*\(_\)\s*\{\s*targetEl\.innerHTML = html;/);
   assert.match(source, /Markdown\.sanitize|md\.sanitize|_san\b/);
   assert.match(streamRenderer, /Markdown\.sanitize|md\.sanitize|_san\b/);
-  // ★ 02 L16（只覆盖 stream-renderer.js）：回退由 textContent 自赋值空操作
-  //   换成 warn + data-stream-render-error 标记；ai-agent.js 内联的另一份
-  //   patchInnerHTML 不在 L16 范围内，仍保留旧回退（线上仍是静默回退，见报告）。
+  // ★ 02 L16：回退由 textContent 自赋值空操作换成 warn + data-stream-render-error
+  //   标记；ai-agent.js 内联的 patchInnerHTML 与 stream-renderer.js 同口径修掉，
+  //   不再保留静默空操作回退（旧断言“仍含空操作”已随修复作废）。
   assert.doesNotMatch(streamRenderer, /targetEl\.textContent = targetEl\.textContent/);
   assert.match(streamRenderer, /data-stream-render-error/);
   assert.match(streamRenderer, /console\.warn\('\[stream-renderer\] patchInnerHTML/);
-  assert.match(source, /targetEl\.textContent = targetEl\.textContent/);
+  assert.doesNotMatch(source, /targetEl\.textContent = targetEl\.textContent/);
+  const agentPatch = fnBody(source, 'function patchInnerHTML(targetEl, html, ink, stable) {');
+  assert.match(agentPatch, /data-stream-render-error/, 'ai-agent.js 回退须打 data-stream-render-error 标记');
+  assert.match(agentPatch, /console\.warn/, 'ai-agent.js 回退须 warn 而不是静默');
 });
 
 // C-8: 日志收敛（观察项，只做一处最小收敛）—— sendOnce 的失败日志不再打

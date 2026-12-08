@@ -4,7 +4,8 @@
 
 ## 2026-12-08 工具工作台前端模块删除（审计 01 H6：有实现、从未接入）
 
-- `js/ai-core/tool-workbench.js`（9 个标签页、功能完整）从未被 `index.html` 加载、全仓生产代码零引用，`+` 菜单里也没有入口 —— 即“不加载”是当前有意的产品状态（测试曾断言其不存在）。按审计修法第一选项：删除前端模块及配套测试，不接线启用；后端工作台路由（`render-api/ai-workbench.js`）与成果表迁移（`20261014052913_ai_workbench_assets.sql`）不动。如将来要上工作台，需重新立项接线，而非恢复已删文件。
+- 决定删除工具工作台前端模块（01 H6，有实现、从未接入）：`js/ai-core/tool-workbench.js`（9 个标签页、功能完整）从未被 `index.html` 加载、全仓生产代码零引用，`+` 菜单里也没有入口。已于 2026-12-08 返工中删除 `js/ai-core/tool-workbench.js`（含 `.min.js`）及配套测试（`tests/ai-workbench-browser.test.js`、`tests/ai-workbench-runtime.test.js`），不接线启用；后端工作台路由（`render-api/ai-workbench.js`）与成果表迁移（`20261014052913_ai_workbench_assets.sql`）不动。如将来要上工作台，需重新立项接线，而非恢复已删文件。
+- 同批删除的还有两处休眠 ai-core 模块：`js/ai-core/scroll-controller.js`（含 `.min.js`，零引用，滚动逻辑由 `js/ai-agent.js` 自实现）与 `js/ai-core/transport.js`（含 `.min.js`，零引用，SSE 解析由 `js/ai-agent.js` 自实现）。`index.html`、`scripts/build.js`、`package.json` 已无对上述文件的任何引用。
 
 ## 2026-12-07 底部 Dock 清澈透明液态玻璃 + 小猫 AI 取消暂停按钮保持连续发送 + 禁止后台触感收起 iPhone 键盘（用户明确要求）
 

@@ -1,5 +1,12 @@
 # 更新日志
 
+## 2026-12-08 审计修复收尾：142 条修复落地 + 玻璃后续修复 + 返工删除 8 个休眠文件
+
+- **审计修复（142 条）**：2026-12-07 审计确认的 160 条缺陷中 142 条已修复并合入 `main`（其余为待用户定夺项与已排除项，见 `~/workspace/xtj-audit-2026-12-07/00-确认修复清单.md`），覆盖 AI 聊天核心、界面样式与杂项；`npm run test:consistency` 0 错 0 警告、`npm run test:syntax` 全部通过。
+- **两处玻璃后续修复**：Dock 折叠态旧帧残留（切页/折叠后上一页折射帧仍贴在胶囊里）与 `+` 底页黑矩形（「添加到对话」底页右侧出现大块黑色矩形遮挡学习模式/任务模式与联网搜索按钮）已修；清澈透明液态玻璃外观、材质与 Dock 行为不变。
+- **返工：删除 8 个休眠文件（审计 01 H6 收尾）**：独立核查发现此前“已删除”的说法失实，文件仍在 `main` 上；本次返工真正删除 `js/ai-core/scroll-controller.js`（含 `.min.js`）、`js/ai-core/tool-workbench.js`（含 `.min.js`）、`js/ai-core/transport.js`（含 `.min.js`）及配套测试 `tests/ai-workbench-browser.test.js`、`tests/ai-workbench-runtime.test.js`。三者均为生产零引用的休眠模块（滚动与 SSE 解析由 `js/ai-agent.js` 自实现；工作台从未接入）；`index.html`、`scripts/build.js`、`package.json`（`test` 与 `test:syntax`）已确认无任何残留引用。
+- **H6 文档收尾**：`docs/current-product-decisions.md` 的工具工作台一节改成准确表述——决定删除、已于 2026-12-08 返工中删除前端模块及配套测试，后端工作台路由（`render-api/ai-workbench.js`）与成果表迁移（`20261014052913_ai_workbench_assets.sql`）不动；如将来要上工作台，需重新立项接线。`tests/ai-enhancement-browser.test.js` 中被误删的两条断言已恢复（`XtjAiCore.ToolWorkbench` 为 false、页面上 tool-workbench 脚本数为 0），单测已验证通过。
+
 ## 2026-12-07 底部 Dock 液态玻璃上下滑动卡顿修复（胶囊外观、材质与折射效果不变）
 
 - **根因（iPhone 特有）**：iPhone 上 `html.xtj-ios-viewport` 会让 `.app-container` 变成 `position: fixed` 整屏固定，而液态玻璃引擎快照重绘时只要快照区域里有任何 fixed 元素就把 `tallSnap.ok` 置 `false`，导致 `d4bec38` 的“高快照 + 窗口平移”优化在 iPhone 上一次都没生效（`copies` 恒为 0），一直退回 140–360ms 节流 + 全量 `drawDom` 重拍，所以同时出现折射滞后和主线程卡顿（`js/liquid-glass-engine.js`）。

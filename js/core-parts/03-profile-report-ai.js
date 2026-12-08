@@ -57,6 +57,13 @@
                 if (!upcNameEl || !upcLoginEl || !msgBtn) return;
                 upcNameEl.textContent = userName;
                 upcLoginEl.textContent = '最近登录：加载中...';
+                // ★ 2026-12-08（审计 04 L-16）：切用户时先清空签名槽位，防上一个用户的签名
+                //   在新数据回来前残留。签名本体由服务端 /api/profile/posts/:userName 经
+                //   publicProfile 返回（profile.signature，已有字段、无需补接口/迁移），
+                //   openUserProfile 下方触发的 __xtjOpenAuthorPosts 取回后由 author-posts.js
+                //   的 render 填入 #authorPostsSignature（index.html 里的固定槽位）。
+                var upcSigEl = document.getElementById('authorPostsSignature');
+                if (upcSigEl) upcSigEl.textContent = '';
                 
                 var avatarEl = document.getElementById('upcAvatar');
                 if (!avatarEl) return;

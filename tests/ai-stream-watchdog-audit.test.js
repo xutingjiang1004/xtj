@@ -32,12 +32,13 @@ test('A-H1/审计 02 L1: 聊天链路绝对超时为 300s，深研页仍为 1800
   assert.ok(!/timeout_ms:\s*1800000/.test(src), '请求体 timeout_ms 不得再是 1800000');
 });
 
-test('A-H1/点-2: 看门狗阈值（首包 120s、收到数据后 300s、长思考档 1800s）', () => {
-  const m = src.match(/var idleThreshold = _receivedAny \? \(_longThinking \? (\d+) : (\d+)\) : (\d+);/);
+test('A-H1/01 L3 返工: 看门狗阈值（首包 120s、收到数据后普通 300s、深研 1800s）', () => {
+  const m = src.match(/var idleThreshold = _receivedAny \? \(_deepStream \? (\d+) : (\d+)\) : (\d+);/);
   assert.ok(m, '应有 idleThreshold 定义');
-  assert.equal(m[1], '1800000', '长思考档 idle 应为 1800000（01 L3）');
-  assert.equal(m[2], '300000', '收到数据后 idle 应为 300000');
+  assert.equal(m[1], '1800000', '深研档 idle 应为 1800000（01 L3）');
+  assert.equal(m[2], '300000', '收到数据后普通聊天 idle 应为 300000');
   assert.equal(m[3], '120000', '首包前 idle 应为 120000');
+  assert.ok(!src.includes('_longThinking'), '思考档（high/max）不再单独放宽：_longThinking 应已移除');
 });
 
 test('A-H1: 只有非心跳的有意义事件才刷新 _lastDataTime', () => {

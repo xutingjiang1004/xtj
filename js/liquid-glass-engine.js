@@ -5284,6 +5284,12 @@ function getGlassRuntime() {
     return hwWebgl2Verdict;
   }
 
+  // ★ 2026-12-08（审计 03 L8 返工）：探针结论缓存在 hwWebgl2Verdict，一旦为
+  //   false，之后每次 scan() 都会被 safeGetEngine()/safeGetRuntime() 直接挡掉，
+  //   重试永远推翻不了误判。只清缓存、不改探针条件（严格探针本身不动），供 AI
+  //   面板延迟重试时先重置再重探。玻璃材质（frost/blurCenter 等）与本函数无关。
+  function resetWebgl2Probe() { hwWebgl2Verdict = null; }
+
   function safeGetEngine() {
     if (!hasHardwareWebGL2()) return null;
     return getGlassEngine();
@@ -6685,6 +6691,7 @@ function getGlassRuntime() {
     attachLens: attachLens,
     attachSwitch: attachSwitch,
     attachSurface: attachSurface,
+    resetWebgl2Probe: resetWebgl2Probe,
     scan: scanAndAttach
   };
 

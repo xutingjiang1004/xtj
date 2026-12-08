@@ -92,7 +92,7 @@
          DCL 因此推迟到 4s 量级。preload 只提前「下载」，不改变执行顺序
          （defer 仍按文档顺序执行），构建脚本会同步刷新 ?v= 指纹。 -->
     <link rel="preload" as="script" href="js/vendor/supabase.min.js?v=e8c548fa1b" />
-    <link rel="preload" as="script" href="js/core.min.js?v=dd4bd453b7" />
+    <link rel="preload" as="script" href="js/core.min.js?v=861d9d54bc" />
     <!-- 修复(P0-01)：删除 ai-agent.js 未压缩版的强制 preload（1MB 阻塞首屏，
          且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载。 -->
     <!-- 照片墙与图片预览改为低优先级 prefetch，不再抢占首屏 style.min.css / core.min.js / /api/feed 的并发连接 -->
@@ -104,7 +104,7 @@
     <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=be43abf118">
     <meta name="xtj-module-ai-reading-style" content="css/ai-reading.min.css?v=69f38f78de">
     <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=17f19617a8">
-    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=fa21c0f3f9">
+    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=25975e3144">
     <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=00070a9aa6">
     <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=f83e7a32f2">
     <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=bc6960e4c9">
@@ -1096,6 +1096,11 @@
                     <span id="upcAvatarText">?</span>
                 </div>
                 <div class="upc-name" id="upcName">-</div>
+                <!-- ★ 2026-12-08（审计 04 L-16）：他人资料卡签名展示位。服务端 /api/profile/posts/:userName
+                     经 publicProfile 返回 signature（account_profile_settings.settings.signature，无需迁移）；
+                     内容由 js/author-posts.js 的 render 从 profile.signature 填入（无签名时为空），本节点仅作固定槽位，
+                     避免动态创建导致切换用户时旧签名残留或加载失败时无处展示。 -->
+                <div class="author-post-signature" id="authorPostsSignature"></div>
                 <div class="upc-login" id="upcLogin">最近登录：加载中...</div>
                 <button class="upc-msg-btn" id="upcMsgBtn" onclick="upcSendMessage()">发消息</button>
             </div>
@@ -1285,7 +1290,7 @@
     <script defer src="js/core-utils.min.js?v=96ce83c1ec"></script>
     <script defer src="js/photo-wall/story.min.js?v=ddc57e9127"></script>
     <script defer src="js/voice-transcription.min.js?v=bcd5497d33"></script>
-    <script defer src="js/core.min.js?v=dd4bd453b7"></script>
+    <script defer src="js/core.min.js?v=861d9d54bc"></script>
     <script defer src="js/ai-core/errors.min.js?v=6c29359562"></script>
     <script defer src="js/ai-core/request-controller.min.js?v=b064f8e5bf"></script>
     <script defer src="js/ai-core/markdown-renderer.min.js?v=33cddc12ce"></script>
@@ -1297,9 +1302,9 @@
     <script defer src="js/login-device.min.js?v=0e908dc5b1"></script>
     <script defer src="js/theme-toggle.min.js?v=79a30b6ba8"></script>
     <script defer src="js/desktop-shell.min.js?v=d5ee3f8450"></script>
-    <script defer src="js/ux-features.min.js?v=8392800737"></script>
+    <script defer src="js/ux-features.min.js?v=8d0d17bf84"></script>
     <script defer src="js/chat-groups.min.js?v=1a155507e8"></script>
-    <script defer src="js/liquid-glass-engine.min.js?v=820f15c18c"></script>
+    <script defer src="js/liquid-glass-engine.min.js?v=ce11be7825"></script>
 
 <!-- 深入研究二级页面：直接放在 body 下，确保真全屏覆盖 -->
 <div class="dock-panel hidden" id="panelDeepThink">

@@ -32,12 +32,13 @@ test('审计 02 L1: 服务端 TOTAL_TIMEOUT_MS 为 300000ms，deep-stream 上限
     'deep-stream 的 timeout_ms 默认/上限应为 1800000');
 });
 
-test('点-2/L3: idle 看门狗常规档比绝对超时严格、长思考档与上限对齐，且心跳不刷新', () => {
-  const m = agentSrc.match(/var idleThreshold = _receivedAny \? \(_longThinking \? (\d+) : (\d+)\) : (\d+);/);
+test('01 L3 返工: idle 看门狗常规档比绝对超时严格、深研档与上限对齐，且心跳不刷新', () => {
+  const m = agentSrc.match(/var idleThreshold = _receivedAny \? \(_deepStream \? (\d+) : (\d+)\) : (\d+);/);
   assert.ok(m, '应有 idleThreshold 定义');
-  assert.equal(m[1], '1800000', '长思考档 idle 应与深研绝对上限 1800000 对齐（01 L3）');
-  assert.equal(m[2], '300000', '收到数据后 idle 应为 300000');
+  assert.equal(m[1], '1800000', '深研档 idle 应与深研绝对上限 1800000 对齐（01 L3）');
+  assert.equal(m[2], '300000', '收到数据后普通聊天 idle 应为 300000');
   assert.equal(m[3], '120000', '首包前 idle 应为 120000');
+  assert.ok(!agentSrc.includes('_longThinking'), '思考档（high/max）不再单独放宽：_longThinking 应已移除');
   assert.ok(Number(m[2]) < 1800000 && Number(m[3]) < 1800000, '常规 idle 阈值必须小于绝对超时');
   assert.ok(/if \(evt\.type !== 'heartbeat'\) \{\s*_lastDataTime = Date\.now\(\);/.test(agentSrc),
     '心跳事件不得刷新 _lastDataTime');

@@ -19,8 +19,29 @@ async function delayFile(page, name) {
     };
   }, name);
 }
-// ★ 跨组-1：transport.js 已删除（生产零引用），直接测 Transport.readSSEStream
-//   的用例随之删除；断流清理行为由 ai-agent.js 内联读取器 + 对应测试覆盖。
+// ★ 跨组-1（等价恢复）：transport.js 已不在生产加载（index.html 未引用），直接测
+//   Transport.readSSEStream 的旧用例不再指向生产代码；改为在生产内联读取器上覆盖
+//   同一行为——原生流中途 error 时只报一次失败、草稿恢复、无未处理 rejection。
+test('errored native streams report one failure without an unhandled cleanup rejection', { timeout: 45000 }, async t => {
+  const f = await fixture(t), p = f.page;
+  await p.evaluate(() => {
+    window.repairUnhandled = [];
+    addEventListener('unhandledrejection', e => repairUnhandled.push(String(e.reason)));
+    window.repairToasts = [];
+    const origToast = window.showToast;
+    window.showToast = (...args) => { window.repairToasts.push(String(args[0])); return origToast ? origToast(...args) : undefined; };
+  });
+  await p.locator('#aiChatMsgInput').fill('断流后只应报一次错的提问');
+  await p.locator('#aiChatSendBtn').click();
+  await p.waitForFunction(() => aiPolish.streams.length === 1);
+  // 不先发服务端 error 事件：只让原生流本身 error，复现已删的 Transport 用例的输入。
+  await p.evaluate(() => { aiPolish.streams[0].controller.error(new TypeError('isolated stream read failure')); });
+  await p.waitForFunction(() => document.querySelector('#aiChatPauseBtn').style.display === 'none');
+  assert.equal(await p.locator('#aiChatMsgInput').inputValue(), '断流后只应报一次错的提问');
+  assert.deepEqual(await p.evaluate(() => repairUnhandled), []);
+  assert.equal(await p.evaluate(() => window.repairToasts.length), 1, '断流只应报一次失败，实得 ' + await p.evaluate(() => window.repairToasts.join(' | ')));
+  assert.deepEqual(f.errors, []);
+});
 test('a server error racing a connection failure restores the chat draft without an unhandled rejection', { timeout: 45000 }, async t => {
   const f = await fixture(t), p = f.page;
   await p.evaluate(() => { window.repairUnhandled = []; addEventListener('unhandledrejection', e => repairUnhandled.push(String(e.reason))); });

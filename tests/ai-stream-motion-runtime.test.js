@@ -32,29 +32,42 @@ async function fixture() {
   await page.addStyleTag({ content: fs.readFileSync('css/ai-agent.css', 'utf8') });
   await page.addScriptTag({ content: fs.readFileSync('js/ai-core/stream-renderer.js', 'utf8') });
   await page.evaluate(() => { window.XtjAiCore.Errors = {}; });
-  // ★ 跨组-1：transport.js 已删除（生产零引用）—— 测试内联一个等价的
-  //   SSE 喂数器，只喂格式良好的 data: 行，不再依赖已删模块。
-  await page.evaluate(() => {
-    window.__xtjTestReadSSE = async function(response, onEvent) {
+  // ★ 跨组-1（生产内联读取器）：不再用手写替身喂数。行解析直接取生产环境的
+  //   sseDataOf（js/ai-agent.js），行协议与生产循环一致（按 LF 拆行、去行尾 CR、
+  //   跳过空行/注释行、EOF 冲刷残帧）。替身曾把 `data:` 解析也手写了一份，
+  //   与生产实现漂移后测试仍会通过，测不到生产解析代码。
+  //   注：裸 CR 行分隔（CR-only）由 A 组补进内联循环后，本读取器需同步跟进；
+  //   当前口径与基线生产循环一致（LF 拆行 + 行尾去 CR）。
+  const sseStart = agent.indexOf('  function sseDataOf(line) {');
+  assert.ok(sseStart >= 0, 'js/ai-agent.js 应有 sseDataOf');
+  const sseEnd = agent.indexOf('\n  }\n', sseStart) + 4;
+  const sseDataOfSrc = agent.slice(sseStart, sseEnd);
+  assert.ok(agent.includes("buffer.split('\\n')"), 'production stream loop must split on LF');
+  assert.ok(agent.includes(".replace(/\\r$/, '')"), 'production stream loop must strip a trailing CR per line');
+  await page.evaluate((sseDataOfSrc) => {
+    window.eval(sseDataOfSrc);
+    window.__xtjReadSSE = async function(response, onEvent) {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      const feed = line => {
+        if (!line || line.startsWith(':')) return;
+        const data = sseDataOf(line);
+        if (data === null || !data) return;
+        try { onEvent(JSON.parse(data)); } catch (_) {}
+      };
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
-        for (const line of lines) {
-          if (line.indexOf('data:') !== 0) continue;
-          let data = line.slice(5);
-          if (data.charAt(0) === ' ') data = data.slice(1);
-          if (!data) continue;
-          try { onEvent(JSON.parse(data)); } catch (_) {}
-        }
+        for (const raw of lines) feed(raw.replace(/\r$/, ''));
       }
+      buffer += decoder.decode();
+      if (buffer) for (const raw of buffer.split('\n')) feed(raw.replace(/\r$/, ''));
     };
-  });
+  }, sseDataOfSrc);
   await page.evaluate(({ stream, rail, tools }) => {
     window.S = { paused: false, activeRenderers: [] };
     window.AI_DEBUG = false;
@@ -90,7 +103,7 @@ for (const implementation of ['main', 'shared']) test(implementation + ': synthe
       const parts = ['先核对原始资料，', '再逐项比较时间，', '最后给出结论。'];
       const payload = parts.map(text => 'data: ' + JSON.stringify({ type: 'content', text }) + '\n\n').join('');
       const body = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode(payload)); controller.close(); } });
-      await window.__xtjTestReadSSE(new Response(body), evt => {
+      await window.__xtjReadSSE(new Response(body), evt => {
         const receivedAt = performance.now(); arrivals.push(receivedAt); renderer.append(evt.text, receivedAt);
       });
       const callsDuringStream = markdownCalls;

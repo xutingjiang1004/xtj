@@ -19,15 +19,17 @@ const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'ai-agent.js'), 'utf8');
 
 test('A-L2: 看门狗注释 120s/300s 与代码一致（点-2 已改为首包 120s、收到后 300s）', () => {
-  assert.ok(src.includes('var idleThreshold = _receivedAny ? (_longThinking ? 1800000 : 300000) : 120000;'),
-    '代码应为未收到数据 120s、收到后 300s、长思考档 1800s（01 L3）');
-  const codeIdx = src.indexOf('var idleThreshold = _receivedAny ? (_longThinking ? 1800000 : 300000) : 120000;');
+  assert.ok(src.includes('var idleThreshold = _receivedAny ? (_deepStream ? 1800000 : 300000) : 120000;'),
+    '代码应为未收到数据 120s、收到后 300s、深研档 1800s（01 L3，2026-12-08 返工：思考档不再单独放宽）');
+  const codeIdx = src.indexOf('var idleThreshold = _receivedAny ? (_deepStream ? 1800000 : 300000) : 120000;');
   // 注释块从 H-25 起约 1000 字：700 字窗口在审计加 L3 分档注释后已盖不住 120s/300s 的说明。
   const comment = src.slice(codeIdx - 1100, codeIdx);
   assert.ok(comment.includes('120s') && comment.includes('300s'),
     '看门狗注释应写明首包前 120s、收到数据后 300s');
   assert.ok(comment.includes('1800'),
-    '长思考档放宽到 1800s 应在注释里写明（01 L3）');
+    '深研档放宽到 1800s 应在注释里写明（01 L3）');
+  assert.ok(!src.includes('_longThinking'),
+    '思考档（_longThinking）不再单独放宽（01 L3，2026-12-08 返工）');
 });
 
 test('A-L2: 300s 注释与 timeoutMs: 300000 一致（审计 02 L1 收紧到 5 分钟，对齐服务端）', () => {

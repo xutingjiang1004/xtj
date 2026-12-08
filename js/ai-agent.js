@@ -267,10 +267,20 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var now = customModelIdentity();
     return !!owner && owner.scope === now.scope && owner.epoch === now.epoch;
   }
+  // ★ 2026-12-08（审计 01 M11 / 02 M11 返工）：内部停语音只停当前、不写持久化。
+  //   setEnabled(false) 会把 xtj_ai_voice_enabled 写成 '0'，用户开着的语音偏好
+  //   会被一次切会话/新对话/删对话/进深研/弹框永久覆盖。内部路径只停麦克风与
+  //   朗读（cancelInput + stopSpeech，均以 state() 同步开关显示），enabled 与
+  //   持久化值都不动；只有用户主动点语音开关才走 setEnabled() 写盘。
+  function suspendVoiceConversation() {
+    if (!S._voiceConversation) return;
+    try { S._voiceConversation.cancelInput(); } catch (_) {}
+    try { S._voiceConversation.stopSpeech(); } catch (_) {}
+  }
   // These dialogs live outside the chat root. Closing the page or changing
   // identity must dispose their fields and callbacks just as it does the root.
   function bindAiModalIdentity(modal, onDispose) {
-    if (S._voiceConversation) S._voiceConversation.setEnabled(false);
+    suspendVoiceConversation();
     var identity = customModelIdentity();
     var lifecycle = S.lifecycleId;
     var origin = document.activeElement;
@@ -1976,7 +1986,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       .replace(/&#x27;/g, "'");
   }
 
-  // ★ L1：SSE 行解析与 ai-core/transport.js 同口径 —— `data:` 后空格可选，
+  // ★ L1：SSE 行解析与本文件内联读流循环同口径 —— `data:` 后空格可选，
   //   无空格的 `data:{...}` 同样解析，不再静默丢弃；非 data 行返回 null。
   function sseDataOf(line) {
     if (!line || line.indexOf('data:') !== 0) return null;
@@ -6588,10 +6598,21 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
     } catch (_) {
       // C-7：回退不再直接写原始 innerHTML。优先再过一次 sanitize 后写；
-      // 取不到 sanitizer 时只保留已有内容（textContent 自赋值不注入新 HTML）。
+      // ★ 2026-12-08（审计 02 L16 返工）：与 js/ai-core/stream-renderer.js:352-368
+      //   同款 —— sanitize 也失败/取不到 sanitizer 时，保留已有内容并记一条 warn、
+      //   给目标元素打 data-stream-render-error 标记（此前是 textContent 自赋值的
+      //   空操作，异常后残留旧的未完成内容且无任何提示）。绝不把未消毒的 html 写进去。
       var _san = window.XtjAiCore && window.XtjAiCore.Markdown && window.XtjAiCore.Markdown.sanitize;
-      if (typeof _san === 'function') { try { targetEl.innerHTML = _san(html); } catch (eSan) { targetEl.textContent = targetEl.textContent; } }
-      else targetEl.textContent = targetEl.textContent;
+      if (typeof _san === 'function') {
+        try { targetEl.innerHTML = _san(html); }
+        catch (eSan) {
+          try { console.warn('[ai-agent] patchInnerHTML 回退失败，保留旧内容'); } catch (_) {}
+          try { targetEl.setAttribute('data-stream-render-error', '1'); } catch (_) {}
+        }
+      } else {
+        try { console.warn('[ai-agent] patchInnerHTML 异常且无 sanitizer，保留旧内容'); } catch (_) {}
+        try { targetEl.setAttribute('data-stream-render-error', '1'); } catch (_) {}
+      }
       targetEl.__xtjStable = null;
     }
     targetEl.__xtjStreamHtml = html;
@@ -7288,6 +7309,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var maxKb = Math.round(window.innerHeight * 0.6);
       if (keyboardHeight > maxKb) keyboardHeight = maxKb;
       root.classList.toggle('ai-keyboard-open', keyboardHeight > 0);
+      // ★ 2026-12-08（审计 03 M7 返工）：Android 键盘打开时也挂 xtj-keyboard-open。
+      //   60px Dock 预留规则（ai-assistant-features.css）限定在
+      //   html:not(.xtj-keyboard-open)，iOS 由 shell 挂这个类、Android 此前从不挂，
+      //   横屏+键盘时 60px 预留仍生效、输入栏被顶起。只在触屏移动端挂：桌面端
+      //   visualViewport 收缩（如缩放）不是键盘，不动。iOS 分支在上方已 return，
+      //   不受影响。
+      if (_isTouchMobile) document.documentElement.classList.toggle('xtj-keyboard-open', keyboardHeight > 0);
 
       if (_isTouchMobile) {
         // 移动端：输入框 position:fixed 浮在键盘上方，容器不缩放
@@ -7331,6 +7359,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         messagesEl.style.paddingBottom = '';
       }
       root.classList.remove('ai-keyboard-open');
+      // ★ 2026-12-08（审计 03 M7 返工）：与 applyViewport 配对，键盘收起时摘掉
+      //   Android 挂上的 xtj-keyboard-open。本函数只在非 iOS 路径调用（见 onBlur）。
+      document.documentElement.classList.remove('xtj-keyboard-open');
       root.style.setProperty('--ai-keyboard-offset', '0px');
       root.style.setProperty('--ai-viewport-height', '100%');
       if (!researchViewport) updateInputMetrics();
@@ -7405,6 +7436,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       window.removeEventListener('xtj:visual-viewport-change', viewportHandler);
       input.removeEventListener('blur', onBlur);
       input.removeEventListener('focus', onFocus);
+      // ★ 2026-12-08（审计 03 M7 返工）：面板关闭时键盘还开着，绑定已 dispose、
+      //   applyViewport 不会再跑，残留的类会让 Dock 在其它 tab 也保持隐藏。
+      //   只清非 iOS 的（iOS 的类由 shell 管理）。
+      if (!document.documentElement.classList.contains('xtj-ios-viewport')) document.documentElement.classList.remove('xtj-keyboard-open');
       inputBar.style.position = '';
       inputBar.style.bottom = '';
       inputBar.style.left = '';
@@ -10677,7 +10712,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   }
 
   async function openDeepThinkPage() {
-    if (S._voiceConversation) S._voiceConversation.setEnabled(false);
+    suspendVoiceConversation();
     ensureAiAccountState();
     // ★ 2026-11-13 限时开放 15 天：先拉取游客开关，避免直接点深入研究时 S.guestAi 尚未初始化。
     if (!window.currentUser) await ensureGuestAiMode();
@@ -14757,24 +14792,27 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       // H-25: 普通对话 idle 看门狗 — 无数据视为超时，中止等待并清理，
       // 避免服务端/provider 挂起时界面永久停在"处理中"。
       // B 修复 + 第二轮（点-2）：收到首个数据块前用 120s（防连接假死；
-      // 服务端思考态首包可达 1800s，上一轮的 45s 太紧）；一旦收到任何
+      // 服务端思考态首包可能较慢，上一轮的 45s 太紧）；一旦收到任何
       // 事件（含 reasoning/content），说明连接存活、AI 正在工作，放宽到
       // 300s，容忍慢模型在思考/工具编排阶段的长时间静默，避免误判"AI中断"。
-      // ★ L3：再按思考档位分档 —— 长思考档（high/max 或 thinkMax）的慢模型
-      //   可能 300 秒以上无任何非心跳事件，前端此前会先掐断并报超时，而服务端
-      //   TOTAL_TIMEOUT_MS 是 1800 秒。长思考档放宽到 1800 秒与服务端对齐，
-      //   低档位保持 300 秒；心跳仍不刷新看门狗（上游卡住时心跳仍会到达）。
+      // ★ L3（2026-12-08 返工，与服务端口径对齐）：服务端聊天链路绝对上限
+      //   TOTAL_TIMEOUT_MS 已改为 300000（5 分钟），1800000 只留给深研/
+      //   深流路径。看门狗分档：未收到任何事件 120000；收到后普通聊天
+      //   300000；本轮进入深研/深流（收到 multi_agent 事件）才放宽到
+      //   1800000。思考档位（high/max/thinkMax）不再单独放宽 —— 极致思考
+      //   不再强制走深流（见上文），慢思考仍受 300s 聊天上限约束。
+      //   心跳仍不刷新看门狗（上游卡住时心跳仍会到达）。
       var _lastDataTime = Date.now();
       var timedOut = false;
       var _receivedAny = false;
+      var _deepStream = false;
       var _idleCheckTimer = setInterval(function() {
         if (timedOut || !S.active) return;
         // ★ A-H1 修复：心跳事件不刷新 _lastDataTime（见下方解析处，只有
         //   有意义的事件才刷新）。服务端每 1.5s 发一次心跳，旧逻辑每次
         //   chunk 到达都刷新，看门狗在上游卡住时永不触发。这里只判断
-        //   连接真的没数据，绝对上限由 1800s 控制器负责。
-        var _longThinking = _sendThinkingMode === 'high' || _sendThinkingMode === 'max' || sendSettings.thinkMax === true;
-        var idleThreshold = _receivedAny ? (_longThinking ? 1800000 : 300000) : 120000;
+        //   连接真的没数据，绝对上限由 300s 控制器负责（深研轮次 1800s）。
+        var idleThreshold = _receivedAny ? (_deepStream ? 1800000 : 300000) : 120000;
         if (Date.now() - _lastDataTime > idleThreshold) {
           timedOut = true;
           if (controller && controller.abort) { try { controller.abort(); } catch (e) {} }
@@ -14804,8 +14842,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }
         
         buffer += decoder.decode(readResult.value, { stream: true });
-        var lines = buffer.split('\n');
+        // ★ 2026-12-08（审计 01 L1 返工）：CR-only 行分隔 —— transport.js 原来按
+        //   /\r\n|\r|\n/ 拆行，内联循环只认 \n，CR-only 流会整段粘成一行、JSON.parse
+        //   失败被静默丢弃。行尾的 \r 先留到下一 chunk（可能与下一 chunk 开头的 \n
+        //   组成 \r\n），其余按三者拆行；与 js/ai-core/transport.js:239-248 同款。
+        var _sseTrailingCR = /\r$/.test(buffer);
+        if (_sseTrailingCR) buffer = buffer.slice(0, -1);
+        var lines = buffer.split(/\r\n|\r|\n/);
         buffer = lines.pop() || '';
+        if (_sseTrailingCR) buffer += '\r';
         if (buffer.length > 4 * 1024 * 1024) {
           console.warn('[AI] SSE buffer overflow, aborting stream, length=' + buffer.length);
           sseTruncated = true;
@@ -14851,6 +14896,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           }
           
           if (evt.type === 'multi_agent') {
+            // ★ 2026-12-08（审计 01 L3 返工）：本轮进入多智能体深研/深流，
+            //   看门狗放宽到 1800000（与服务端深研上限对齐）；普通聊天轮次
+            //   收到事件后仍是 300000。
+            _deepStream = true;
             var maStatus = assistantNode.querySelector('.ai-search-status');
             if (evt.action === 'searching') {
               var qs = evt.queries || [];
@@ -17051,7 +17100,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         S.conversations = (S.conversations || []).filter(function(c) { return c.conversation_id !== cid; });
         // 如果删除的是当前对话，重置
         if (cid === S.conversationId) {
-          if (S._voiceConversation) S._voiceConversation.setEnabled(false);
+          suspendVoiceConversation();
           if (S._aiChatFilesCleanup) S._aiChatFilesCleanup();
           abortCurrentRequest('chat'); S.historyRequestId += 1; S._currentReqId = null;
           // ★ 修复（P1 历史永久 loading）：自增 historyRequestId 会让在途 loadHistory 的
@@ -17102,7 +17151,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
   async function switchConversation(cid) {
     if (!cid) return;
-    if (S._voiceConversation) S._voiceConversation.setEnabled(false);
+    suspendVoiceConversation();
     // ★ 2026-09-24（课题③）：从历史二级页选中会话后，立即收起浮层回到聊天区，
     //   并给出"正在打开"反馈，避免用户以为点击无效。
     var _histBtn = document.querySelector('.ai-chat-hist-btn');
@@ -18145,7 +18194,7 @@ function showChatMessages() {
           invalidateConversationListCache();
           if (S._forgetAiComposerDraft) S._forgetAiComposerDraft(deleteCid);
           clearAiConversationHistoryCache(deleteCid, 'normal');
-          if (S._voiceConversation) S._voiceConversation.setEnabled(false);
+          suspendVoiceConversation();
           if (S._aiChatFilesCleanup) S._aiChatFilesCleanup();
           abortCurrentRequest('chat'); S.historyRequestId += 1; S._currentReqId = null;
           S.loading = false; S.loadingMore = false; S._pendingLocalMsgs = [];
@@ -18175,7 +18224,7 @@ function showChatMessages() {
     });
     newBtn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 19.5l1-4L16 5a2.1 2.1 0 0 1 3 3L8.5 18.5z"/><path d="M14 7l3 3"/></svg>';
     newBtn.addEventListener('click', async function(ev) {
-      if (S._voiceConversation) S._voiceConversation.setEnabled(false);
+      suspendVoiceConversation();
       ev.stopPropagation();
       var studyKeep = takeStudyIntent();
       // 回复进行中点「新对话」：像 ChatGPT / Claude 一样先停掉这条回复（已写出的部分保留在旧对话里），再新建。
@@ -18533,7 +18582,7 @@ function showChatMessages() {
         '</span>'
       );
     }
-    // Dots + Muse 上滑面板：顶部固定标题栏 + 核心添加与模式（4 项）+ 「模型与搜索」（模型/思考/联网紧贴滑轨）+ 「更多工具」+ 底部紧凑额度卡
+    // Dots + Muse 上滑面板：顶部固定标题栏 + 核心添加与模式（3 项）+ 「模型与搜索」（模型/思考/联网紧贴滑轨）+ 「更多工具」+ 底部紧凑额度卡
     panelShell.innerHTML =
       '<div class="ai-dm-sheet-head">' +
         '<div class="ai-dm-grab" aria-hidden="true"></div>' +
@@ -18557,11 +18606,6 @@ function showChatMessages() {
                 '<span class="ai-panel-row-icon ai-panel-row-icon--study" aria-hidden="true">' + AI_STUDY_ICON + '</span>' +
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">学习模式</span><span class="ai-panel-row-sub">拍照答疑、语法讲解、作文批改</span></span>' +
                 rowEnd('', '<i class="ai-dm-sw" id="aiStudySwitch" aria-hidden="true"></i>') +
-              '</button>' +
-              '<button type="button" class="ai-panel-row" id="aiTaskModeToggle" data-action="task-mode" aria-pressed="true">' +
-                '<span class="ai-panel-row-icon ai-panel-row-icon--task" aria-hidden="true">' + ICO.task + '</span>' +
-                '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">任务模式</span><span class="ai-panel-row-sub">复杂的事拆成步骤去做</span></span>' +
-                rowEnd('', '<i class="ai-dm-sw on" id="aiTaskModeSwitch" aria-hidden="true"></i>') +
               '</button>' +
             '</div>' +
           '</div>' +
@@ -19454,8 +19498,6 @@ function showChatMessages() {
       plusBtn.classList.add('active');
       plusWrap.classList.add('is-open');
       plusBtn.setAttribute('aria-expanded', 'true');
-      var taskSw = panelShell.querySelector('#aiTaskModeSwitch');
-      if (taskSw) taskSw.classList.toggle('on', S.workMode !== false);
       var studySw = panelShell.querySelector('#aiStudySwitch');
       if (studySw) studySw.classList.toggle('on', studyActive());
       closeTimer = setTimeout(function() {
@@ -20418,15 +20460,9 @@ function showChatMessages() {
         setTimeout(function() { setStudyMode(!studyActive()); }, 40);
         return;
       }
-      if (action === 'task-mode') {
-        S.workMode = S.workMode === false ? true : false;
-        var tSw = panelShell.querySelector('#aiTaskModeSwitch');
-        if (tSw) tSw.classList.toggle('on', S.workMode !== false);
-        t.setAttribute('aria-pressed', S.workMode !== false ? 'true' : 'false');
-        if (window.XTJHaptics) window.XTJHaptics.play('selection');
-        notify(S.workMode !== false ? '已开启任务模式，复杂任务将自动拆解步骤' : '已关闭任务模式');
-        return;
-      }
+      // ★ 2026-12-08（审计 02 M10，用户定选 A）：任务模式始终开启是刻意设计，
+      //   开关行与切换/toast 已删（S.workMode = true 强制保留，见 renderAiRoot）。
+      //   不要再加回可关的切换。
       if (action === 'autonomous-mode') {
         S.autonomousMode = S.autonomousMode === false ? true : false;
         try { scopedStorageSet('xtj_ai_autonomous', S.autonomousMode ? '1' : '0'); } catch (_) {}
@@ -21138,6 +21174,7 @@ function showChatMessages() {
   //   只动 AI 面板回退逻辑（绝不动 Dock 液态玻璃与引擎文件）：面板打开后延迟复查一次，若 AI 玻璃面仍未就绪，
   //   调引擎已有的 scan() 再扫一次（已挂接的面会直接跳过，Dock 不受影响）；仍未就绪只记一条诊断日志，不打扰用户。
   var _aiGlassRetryTimer = null;
+  var _aiGlassFallbackHintShown = false;
   function scheduleAiGlassRetry() {
     if (_aiGlassRetryTimer) return;
     _aiGlassRetryTimer = setTimeout(function() {
@@ -21154,11 +21191,25 @@ function showChatMessages() {
           if (!host.hasAttribute('data-glass-ready') && host.getClientRects().length > 0) pending.push(host);
         });
         if (!pending.length) return;
+        // ★ 2026-12-08（审计 03 L8 返工）：重试前先清掉探针缓存再重探 ——
+        //   探针结论缓存在引擎 hwWebgl2Verdict，一旦为 false，scan() 会被
+        //   safeGetEngine() 直接挡掉，重试永远推翻不了误判。只清缓存，不改
+        //   探针条件、不动任何玻璃材质。
+        try { if (window.XTJLiquidGlass && typeof window.XTJLiquidGlass.resetWebgl2Probe === 'function') window.XTJLiquidGlass.resetWebgl2Probe(); } catch (eGlassReset) {}
         if (window.XTJLiquidGlass && typeof window.XTJLiquidGlass.scan === 'function') window.XTJLiquidGlass.scan();
         setTimeout(function() {
           try {
             var still = pending.filter(function(host) { return host.isConnected && !host.hasAttribute('data-glass-ready'); });
-            if (still.length) console.warn('[ai-glass] WebGL glass not ready, CSS fallback in use for ' + still.length + ' AI surface(s)');
+            if (still.length) {
+              console.warn('[ai-glass] WebGL glass not ready, CSS fallback in use for ' + still.length + ' AI surface(s)');
+              // ★ 2026-12-08（审计 03 L8 返工）：探针失败不再只记日志 —— 玻璃区
+              //   已静默回退到 CSS 轻量样式，界面上给一句轻提示（每页只提示一次，
+              //   不打扰正常使用）。不碰 Dock 玻璃。
+              if (!_aiGlassFallbackHintShown) {
+                _aiGlassFallbackHintShown = true;
+                notify('当前设备暂不支持液态玻璃，已切换为轻量样式');
+              }
+            }
           } catch (eGlassLog) {}
         }, 1500);
       } catch (eGlassRetry) {}
