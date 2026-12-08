@@ -1003,14 +1003,7 @@
                         // 小猫后跟非汉字字符，导致 @小猫帮我看看 不匹配（"帮"是汉字）。
                         // 改为负向断言 (?![猫])：仅排除 小猫咪，@小猫帮我看看 可匹配。
                         if (content && insertedComment && (/[@＠]小猫(?![猫咪])/.test(content) || (reply && reply.parentIsAi))) {
-                            // ★ 2026-12-08（审计 02 M12）：服务端 cat_ai 字段说明作者被限制
-                            //   时，直接显示、不可重试——不启动轮询（轮询只会走到
-                            //   not_triggered 耗尽，再给重试按钮绕过限制）。
-                            if (result && result.cat_ai && result.cat_ai.skipped === 'author_restricted') {
-                                if (typeof showCatAiStatus === 'function') showCatAiStatus(insertedComment.id, '该账号已被限制，暂不可用小猫回复', true);
-                            } else {
-                                pollCatAiReply(insertedComment.id, targetPostId);
-                            }
+                            pollCatAiReply(insertedComment.id, targetPostId);
                         }
                     } catch (e) {
                         if (!postActionIdentityCurrent(identity)) return;
@@ -5036,25 +5029,13 @@
                 var errEl = document.getElementById('feedLoadMoreError');
                 if (errEl && errEl.parentNode) errEl.parentNode.removeChild(errEl);
                 var feed = document.getElementById("feed");
+                if (feed) {
+                    feed.innerHTML = (window.xtjFeedLoadingHtml && window.xtjFeedLoadingHtml('正在加载帖子')) || getXtjLoadingHtml('内容加载中..', '', 'feed');
+                }
                 if (previousKeyword || getPostSearchState().keyword) {
                     feedAllPosts=[];feedAllComments=[];feedAllLikes=[];feedLoadedPages=[];feedNextOffset=0;feedNextCursor=null;feedEndReached=false;
                     _resetCommentExpandState();
-                    markFeedStateChanged();clearFeedCache();
-                    // ★ 04 L-24：搜索时不再整段换骨架闪烁。列表已有帖子时保留旧列表，
-                    //   只在顶部挂一个弱提示“搜索中…”（loadFeed 成功重绘 / 搜索失败换
-                    //   重试按钮时都会把它带走）；列表为空时才画骨架。
-                    if (feed && feed.querySelector('.post')) {
-                        if (!feed.querySelector('.xtj-feed-searching')) {
-                            var searching = document.createElement('div');
-                            searching.className = 'xtj-feed-searching';
-                            searching.setAttribute('role', 'status');
-                            searching.textContent = '搜索中…';
-                            feed.insertBefore(searching, feed.firstChild);
-                        }
-                    } else if (feed) {
-                        feed.innerHTML = (window.xtjFeedLoadingHtml && window.xtjFeedLoadingHtml('正在加载帖子')) || getXtjLoadingHtml('内容加载中..', '', 'feed');
-                    }
-                    return loadFeed(true);
+                    markFeedStateChanged();clearFeedCache();return loadFeed(true);
                 }
                 renderFeed({ posts: feedAllPosts, comments: feedAllComments, likes: feedAllLikes });
             };
@@ -5094,21 +5075,9 @@
                     feedNextOffset = 0; feedNextCursor = null; feedEndReached = false;
                     _resetCommentExpandState();
                     markFeedStateChanged(); clearFeedCache();
-                    // ★ 04 L-25：清除筛选后给结果条数反馈。条数只有重查落定后才知道，
-                    //   因此等 loadFeed 完成再 toast 真实条数（失败时只报已清除）。
-                    var cleared = loadFeed(true);
-                    if (cleared && typeof cleared.then === 'function') {
-                        cleared.then(function() {
-                            if (typeof window.showToast === 'function') window.showToast('已清除筛选，共 ' + feedAllPosts.length + ' 条');
-                        }, function() {
-                            if (typeof window.showToast === 'function') window.showToast('已清除筛选');
-                        });
-                    }
-                    return cleared;
+                    return loadFeed(true);
                 }
                 renderFeed({ posts: feedAllPosts, comments: feedAllComments, likes: feedAllLikes });
-                // ★ 04 L-25：同步渲染路径直接 toast 条数。
-                if (typeof window.showToast === 'function') window.showToast('已清除筛选，共 ' + feedAllPosts.length + ' 条');
             };
 
             function bindPostFilterEvents() {
@@ -5129,15 +5098,14 @@
                     if (!el) return;
                     var eventName = el.type === "checkbox" || el.tagName === "SELECT" || el.type === "date" ? "change" : "input";
                     if (eventName === "input") {
-                        // ★ 修复：搜索输入防抖 300ms → 500ms，避免每次击键全量重建 feed DOM
-                        //   （04 L-24：配合 applyPostFilters 的弱提示，连续输入不再闪骨架）
+                        // ★ 修复：搜索输入防抖 300ms，避免每次击键全量重建 feed DOM
                         var debounceTimer = null;
                         el.addEventListener(eventName, function() {
                             if (debounceTimer) clearTimeout(debounceTimer);
                             debounceTimer = setTimeout(function() {
                                 debounceTimer = null;
                                 window.applyPostFilters();
-                            }, 500);
+                            }, 300);
                         });
                     } else {
                         el.addEventListener(eventName, function() {
@@ -5165,22 +5133,9 @@
                 var margin = 12, wide = vw >= 700, width = wide ? Math.min(420, vw - margin * 2) : vw - margin * 2;
                 var left = wide ? Math.max(margin, Math.min(vw - width - margin, r.right - width)) : margin;
                 var top = Math.round(r.bottom + 10);
-                // ★ 2026-12-08（审计回归 04 M-21）：面板是 position: fixed，但
-                //   #panelPosts.active 常驻 translate3d(0,0,0)，fixed 改为相对该
-                //   容器定位、跟随内容滚动；容器滚过后 style.top 会被 scrollTop 顶出
-                //   视口（实测 top:67px、scrollTop:833 → 视口 -766px）。检测到最近
-                //   的定位祖先确实带 transform/filter/perspective 时，把它的 scrollTop
-                //   加回 style.top，让面板按视口定位；减效模式（transform:none）下
-                //   fixed 仍相对视口，不加，避免反向顶出。maxHeight 仍按视口内的 top 算。
-                var scrolled = 0, anc = panel.parentElement;
-                while (anc) {
-                    var acs = window.getComputedStyle ? getComputedStyle(anc) : null;
-                    if (acs && ((acs.transform && acs.transform !== 'none') || (acs.filter && acs.filter !== 'none') || (acs.perspective && acs.perspective !== 'none'))) { scrolled = anc.scrollTop || 0; break; }
-                    anc = anc.parentElement;
-                }
                 // Keep clear of the bottom navigation strip (a fixed reserve; this panel never reads or touches that strip).
                 var limit = vh - 104;
-                panel.style.left = Math.round(left) + 'px'; panel.style.top = (top + scrolled) + 'px'; panel.style.width = Math.round(width) + 'px';
+                panel.style.left = Math.round(left) + 'px'; panel.style.top = top + 'px'; panel.style.width = Math.round(width) + 'px';
                 panel.style.maxHeight = Math.max(220, Math.round(limit - top)) + 'px';
             }
             var postFilterOutside = null, postFilterScroll = null, postFilterScrollFrame = 0;
@@ -5193,7 +5148,6 @@
                     postFilterScroll = null;
                 }
                 window.removeEventListener('resize', placePostFilterPanel);
-                if (window.visualViewport) window.visualViewport.removeEventListener('resize', placePostFilterPanel);
                 postFilterScrollFrame = 0;
                 if (btn) { btn.classList.remove("active"); btn.setAttribute("aria-expanded", "false"); }
                 if (!panel || panel.style.display === 'none') return;
@@ -5250,12 +5204,6 @@
                 document.addEventListener('pointerdown', postFilterOutside, true);
                 document.addEventListener('keydown', postFilterOutside, true);
                 window.addEventListener('resize', placePostFilterPanel);
-                // ★ 04 L-28：键盘弹出时 visualViewport 高度变化只发 resize 事件（window
-                //   resize 不发），旧实现只监听了 scroll，maxHeight 不重算、面板底部会被
-                //   键盘盖住。补一个 visualViewport resize 监听，只重算位置与 maxHeight，
-                //   不走带“按钮出界就收起”逻辑的 scroll 处理（键盘顶起页面时按钮常在可视区外，
-                //   用 scroll 处理会在用户刚点进搜索框时把面板收掉）。
-                if (window.visualViewport) window.visualViewport.addEventListener('resize', placePostFilterPanel, { passive: true });
                 postFilterScroll = function() {
                     if (postFilterScrollFrame) return;
                     postFilterScrollFrame = (window.requestAnimationFrame || setTimeout)(function() {
@@ -5271,11 +5219,7 @@
                 };
                 window.addEventListener('scroll', postFilterScroll, { passive: true, capture: true });
                 if (window.visualViewport) window.visualViewport.addEventListener('scroll', postFilterScroll, { passive: true });
-                // ★ 04 L-34：鼠标在桌面端（细指针）点开也聚焦搜索框，可直接打字；
-                //   触屏不聚焦，避免一打开就弹键盘盖住面板。键盘触发（detail === 0）沿用旧行为。
-                var finePointer = false;
-                try { finePointer = !!(window.matchMedia && window.matchMedia('(pointer:fine)').matches); } catch (_) {}
-                if ((event && event.detail === 0) || finePointer) {
+                if (event && event.detail === 0) {
                     var search = document.getElementById('postSearchInput');
                     if (search) search.focus({ preventScroll: true });
                 }

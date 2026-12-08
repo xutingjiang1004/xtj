@@ -1796,12 +1796,6 @@
         .chat-msg.failed {
             box-shadow: 0 0 0 1.5px rgba(220, 38, 38, 0.6) inset;
         }
-        /* ★ 04 L-01：失败气泡旁的可点重试按钮（群聊 .grp-fail 同款红 !，放气泡左侧）。 */
-        .chat-msg-row .msg-retry-btn {
-            flex-shrink: 0; align-self: center; width: 20px; height: 20px; padding: 0;
-            border: 0; border-radius: 50%; background: #dc2626; color: #fff;
-            font-weight: 800; font-size: 13px; line-height: 20px; cursor: pointer;
-        }
         .chat-msg .msg-fail-mark {
             display: block; margin-top: 4px; text-align: right;
             font-size: 11px; font-weight: 700;
@@ -2193,11 +2187,6 @@
             flex: 1; color: var(--text-muted); font-size: 14px; gap: 8px; padding: 40px;
         }
         .chat-empty .ce-icon { font-size: 52px; opacity: 0.2; }
-        /* ★ 04 M-15：180/500 条窗口满时，列表底部提示可能还有会话未加载。 */
-        .chat-list-truncated-hint {
-            padding: 12px 16px 20px; text-align: center;
-            color: var(--text-muted); font-size: 12.5px; line-height: 1.6;
-        }
         .chat-status-dot {
             width: 8px; height: 8px; border-radius: 50%;
             display: inline-block; vertical-align: middle;
@@ -3354,7 +3343,7 @@
         /* 横屏手机/平板优化 */
         @media (max-height: 600px) and (orientation: landscape) {
             .dock-bar { gap: 8px; padding: 4px 12px 6px; }
-            .dock-tab { min-height: 44px; padding: 6px 8px; font-size: 8px; }
+            .dock-tab { padding: 2px 8px; font-size: 8px; }
             .dock-tab .dt-icon { font-size: 18px; }
             .dock-tab .dt-label { font-size: 8px; }
             .dock-panel { padding-top: 12px; padding-bottom: 60px; }
@@ -5579,9 +5568,7 @@
             border: 1px solid rgba(255,255,255,0.2) !important;
         }
         [data-theme="dark"] .profile-detail-modal {
-            /* ★ 04 L-17：深色模式背景 0.18 过透，复杂背景下文字难读；提至 0.45
-               （与浅色模式 0.45 对称），保留上方 backdrop-filter 的磨砂质感。 */
-            background: rgba(20,20,35,0.45) !important;
+            background: rgba(20,20,35,0.18) !important;
             border-color: rgba(255,255,255,0.06) !important;
         }
         .profile-detail-header {
@@ -5916,7 +5903,7 @@
             display: flex;
             flex-direction: column;
             min-height: 100%;
-            padding: 12px calc(16px + env(safe-area-inset-right, 0px)) calc(26px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
+            padding: 12px 16px calc(26px + env(safe-area-inset-bottom, 0px));
             position: relative;
         }
         .photo-wall-header {
@@ -6639,10 +6626,6 @@
             animation: ppPulse 1.5s ease-in-out infinite;
             pointer-events: none;
         }
-        /* ★ 04 L-08：旧版 60px 脉冲灰圆已由小绿芽加载指示代替（见 .pp-image-loading），
-           此处直接在基础样式里隐藏，不再依赖热修复装好后才加的 html.xtj-photo-preview-ready
-           类——热修复未装/未装好的窗口里灰圆也会露出来。 */
-        #photoPreviewOverlay .pp-slide-slot::before { content: none !important; animation: none !important; }
         @keyframes ppPulse {
             0%, 100% { opacity: 0.3; transform: scale(0.8); }
             50% { opacity: 0.6; transform: scale(1.2); }
@@ -14098,7 +14081,7 @@ h1 {
   left: 0 !important;
   right: 0 !important;
   bottom: 0 !important;
-  padding: 10px calc(12px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)) !important;
+  padding: 10px 12px calc(14px + env(safe-area-inset-bottom, 0px)) !important;
   gap: 3px !important;
   border-radius: 0 !important;
   background: transparent !important;
@@ -16974,12 +16957,6 @@ html.perf-lite .ai-chat-bubble {
 #panelChat .chat-message-reactions button.mine { background: rgba(170,220,185,.55); border-color: rgba(50,120,80,.4); }
 #panelChat .chat-reaction-picker { position: absolute; z-index: 90; bottom: 90px; right: 12px; display: flex; flex-wrap: wrap; gap: 5px; max-width: calc(100% - 24px); padding: 9px; border: 1px solid rgba(50,120,80,.15); border-radius: 14px; background: var(--bg-card,#fff); box-shadow: 0 5px 25px rgba(30,70,50,.14); animation: chatFeatureEnter .16s ease; }
 #panelChat .chat-reaction-picker button { width: 40px; height: 38px; border: 0; border-radius: 9px; color: inherit; background: rgba(50,120,80,.07); cursor: pointer; }
-/* ★ 04 L-04：表情选择器（私聊/群聊共用，见 __xtjToggleEmojiPicker；fixed 定位，贴在输入框按钮上方）。 */
-.xtj-emoji-picker { position: fixed; z-index: 200; display: flex; flex-wrap: wrap; gap: 5px; max-width: min(320px, calc(100vw - 16px)); padding: 9px; border: 1px solid rgba(50,120,80,.15); border-radius: 14px; background: var(--bg-card,#fff); box-shadow: 0 5px 25px rgba(30,70,50,.14); animation: chatFeatureEnter .16s ease; }
-.xtj-emoji-picker button { width: 38px; height: 38px; border: 0; border-radius: 9px; color: inherit; background: rgba(50,120,80,.07); font-size: 20px; cursor: pointer; }
-.xtj-emoji-picker button.xtj-emoji-close { width: auto; padding: 0 12px; font-size: 13px; }
-#dockChatEmojiBtn { font-size: 18px; padding: 4px 9px; line-height: 1.2; }
-[data-theme="dark"] .xtj-emoji-picker { background: #161922; border-color: rgba(255,255,255,.09); }
 #panelChat .chat-search-focus { outline: 2px solid rgba(62,150,100,.6); outline-offset: 3px; border-radius: 12px; }
 [data-theme="dark"] #panelChat .chat-history-panel { background: #0b0b10; }
 [data-theme="dark"] #panelChat .chat-history-result, [data-theme="dark"] #panelChat .chat-feature-button, [data-theme="dark"] #panelChat .chat-history-panel input, [data-theme="dark"] #panelChat .chat-history-panel select, [data-theme="dark"] #panelChat .chat-history-query button, [data-theme="dark"] #panelChat #chatHistoryMore, [data-theme="dark"] #panelChat .chat-message-reactions button { background: #161922; color: #eef1f7; border-color: rgba(255,255,255,.09); }
@@ -17022,12 +16999,6 @@ html.perf-lite .ai-chat-bubble {
 #panelChat #dockChatContainer #dockChatList { flex: 1; min-height: 0; overflow-y: auto; }
 #panelChat #dockChatContainer .chat-list-tools { display: flex; align-items: center; gap: 7px; padding: 12px 16px 6px; flex-shrink: 0; }
 #panelChat #dockChatContainer .chat-list-tools > span { flex: 1; color: var(--chat-muted); font-size: 12px; }
-/* ★ 04 M-05：聊天列表即时筛选框（只过滤已加载列表，不发请求）。 */
-#panelChat #dockChatContainer .chat-list-filter { display: flex; align-items: center; gap: 4px; min-width: 0; }
-#panelChat #dockChatContainer .chat-list-filter input { width: min(150px, 42vw); min-width: 0; min-height: 30px; padding: 5px 8px; border: 1px solid transparent; border-radius: 9px; background: var(--chat-control); color: var(--chat-ink); font-size: 12px; }
-#panelChat #dockChatContainer .chat-list-filter input::placeholder { color: var(--chat-muted); }
-#panelChat #dockChatContainer .chat-list-filter input:focus { outline: none; border-color: var(--chat-muted); }
-#panelChat #dockChatContainer .chat-list-filter button { min-height: 30px; padding: 4px 9px; }
 #panelChat #dockChatContainer .chat-list-tools button { min-height: 34px; border: 0; border-radius: 10px; padding: 6px 10px; background: var(--chat-control); color: var(--chat-ink); box-shadow: none; font-size: 12px; }
 #panelChat #dockChatContainer .chat-header button:active { transform: scale(.94); background: var(--chat-control); }
 #panelChat #dockChatConversationBtn[aria-expanded="true"] { background: var(--chat-control); }
