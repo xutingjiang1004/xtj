@@ -248,7 +248,7 @@
 
   // ── Lightweight Markdown → HTML ────────────────────────────────────────
   // Supports: headings, lists, code blocks, inline code, tables, links, blockquotes, bold/italic
-  function renderMarkdown(text, streaming) {
+  function renderMarkdown(text) {
     if (!text) return '';
     // 入口即清除 NUL/SOH：阻断 \x00INLINE 自引用占位符注入与 \x01javascript: 控制字符绕过
     var s = String(text).replace(/[\x00\x01]/g, '');
@@ -257,20 +257,15 @@
     var codeBlocks = [];
     function fencedCodeToPlaceholder(_, lang, code) {
       var idx = codeBlocks.length;
-      var langName = String(lang || '').trim();
       var escaped = _escapeHtml(code.replace(/\n$/, ''));
-      codeBlocks.push('<pre><code class="language-' + _escapeHtml(langName) + '">' + escaped + '</code></pre>');
+      codeBlocks.push('<pre><code class="language-' + _escapeHtml(lang || '') + '">' + escaped + '</code></pre>');
       return '\x00CODE' + idx + '\x00';
     }
-    // 围栏语言允许 + - # 等字符（如 c++ / objective-c / c#），与旧版渲染器一致。
-    s = s.replace(/```([^\n`]*)\n?([\s\S]*?)```/g, fencedCodeToPlaceholder);
+    s = s.replace(/```(\w*)\n?([\s\S]*?)```/g, fencedCodeToPlaceholder);
     // 流式场景：围栏未闭合（仍在输出中的代码块）同样转义后放入 codeBlocks，
     // 避免"正在输出的代码块"内容原样注入 HTML；要求 ``` 后紧跟换行，
-    // 防止正文中孤立 ``` 吞掉后续整段（子代理修复）。
-    // ★ 只在流式进行中生效：终稿里孤立的 ``` 是正文标点，按普通文本处理。
-    if (streaming) {
-      s = s.replace(/```([^\n`]*)\n([\s\S]*)$/g, fencedCodeToPlaceholder);
-    }
+    // 防止正文中孤立 ``` 吞掉后续整段（子代理修复）
+    s = s.replace(/```(\w*)\n([\s\S]*)$/g, fencedCodeToPlaceholder);
       var inlineStore = [];
     function stashInline(html) { var idx = inlineStore.length; inlineStore.push(html); return '\x00INLINE' + idx + '\x00'; }
     
@@ -289,9 +284,9 @@
       if (/^(\/(?![\/\\])|\.\/|\.\.\/|#|\?)/.test(u)) return { ok: true, url: u };
       return { ok: false, url: '#' };
     }
-    // 6. Images: ![alt](url)；链接 URL 允许一层嵌套括号（如维基百科 …_(foo)）。
-    s = s.replace(/!\[([^\]]*)\]\(([^()]+(?:\([^()]*\)[^()]*)*)\)/g, function (_, alt, url) { var h = safeHref(url, true); if (!h.ok) return _escapeHtml(alt || '图片'); return stashInline('<img class="ai-md-img" src="' + _escapeHtml(h.url) + '" alt="' + _escapeHtml(alt).replace(/"/g, '&quot;') + '" loading="lazy" />'); });
-    s = s.replace(/\[([^\]]+)\]\(([^()]+(?:\([^()]*\)[^()]*)*)\)/g, function (_, text, url) { var h = safeHref(url, false); if (!h.ok) return stashInline('<span title="' + _escapeHtml(h.url) + '">' + _escapeHtml(text) + '</span>'); return stashInline('<a href="' + _escapeHtml(h.url) + '" target="_blank" rel="noopener noreferrer">' + _escapeHtml(text) + '</a>'); });
+    // 6. Images: ![alt](url)
+    s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, function (_, alt, url) { var h = safeHref(url, true); if (!h.ok) return _escapeHtml(alt || '图片'); return stashInline('<img class="ai-md-img" src="' + _escapeHtml(h.url) + '" alt="' + _escapeHtml(alt).replace(/"/g, '&quot;') + '" loading="lazy" />'); });
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, function (_, text, url) { var h = safeHref(url, false); if (!h.ok) return stashInline('<span title="' + _escapeHtml(h.url) + '">' + _escapeHtml(text) + '</span>'); return stashInline('<a href="' + _escapeHtml(h.url) + '" target="_blank" rel="noopener noreferrer">' + _escapeHtml(text) + '</a>'); });
     
     // 3. Bold: **text** / __text__；Italic: *text* / _text_；Bold+Italic: ***text*** / ___text___
     // ★ 修复（AI 回复出现字面量 </strong>）：加粗/斜体先替换成占位符、最后统一还原，

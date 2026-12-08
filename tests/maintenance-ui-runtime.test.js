@@ -41,13 +41,11 @@ function imageQueueRepro() {
   assert.equal(imgs.filter(img => img.src).length, SLOTS);
   // All network requests remain pending while a new group scrolls into view.
   // 真实的 IntersectionObserver 条目总带 boundingClientRect；这里是「刚滚出视口、仍在 1200px 以内」的位置，
-  // 请求不会被立即回收，只靠 10 秒期限放槽位（4 秒先出弱提示，见 04 M-01）。
+  // 请求不会被立即回收，只靠 30 秒期限放槽位。
   intersection(first.map(target => ({ target, isIntersecting: false, boundingClientRect: { top: 900, bottom: 1000 } })).concat({ target: last, isIntersecting: true, boundingClientRect: { top: 0, bottom: 100 } }));
   assert.equal(last.src, '');
-  // ★ 04 M-01：每张离屏图现挂两个定时器（4s 弱提示 + 10s 熔断），故 6 张共 12 个。
-  assert.equal(timers.size, SLOTS * 2, 'off-screen requests keep their deadlines');
-  // 定时器按 [慢提示, 熔断, 慢提示, 熔断, …] 的顺序入队，下标 1 是第一张图的 10s 熔断。
-  [...timers.values()][1]();
+  assert.equal(timers.size, SLOTS, 'off-screen requests keep their deadlines');
+  [...timers.values()][0]();
   assert.ok(last.src, 'deadline releases a slot for the newly visible original');
 
 }

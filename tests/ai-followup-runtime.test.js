@@ -36,11 +36,6 @@ function researchClient(response, extra = {}) {
     clearTimeout(timer) { timer.active = false; },
     aiFeatureFetch: async () => response, fetch: async () => response, ...extra };
   c.aiFeatureFetch=(...args)=>c.fetch(...args);
-  // ★ 02 L1（2026-12-08）：runTavilyResearch 改用 js/ai-agent.js 内联的 sseDataOf
-  //   解析 SSE 行；VM 切片需把真实函数注入上下文（取生产源码，不手抄副本）。
-  const sseStart = frontend.indexOf('  function sseDataOf(line) {');
-  const sseEnd = frontend.indexOf('\n  }\n', sseStart) + 4;
-  vm.runInNewContext(frontend.slice(sseStart, sseEnd), c);
   return { run: extract(frontend, 'function runTavilyResearch(', '// Tavily 深入研究完整流程:', 'runTavilyResearch', c), c, S, identity, timers };
 }
 function stream(events) { return new Response(events.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join(''), { headers: { 'Content-Type': 'text/event-stream' } }); }
@@ -165,9 +160,6 @@ test('the fallback research agent uses its selected model and flushes all genuin
   const events = [], calls = [];
   const agent = extract(server,'async function runDeepThinkAgent(', 'async function runDeepThinkWorker(', 'runDeepThinkAgent', {
     AbortController, setTimeout, clearTimeout, DEEP_THINK_CONFIG:{MAX_DURATION_MS:10000}, DEEPSEEK_MODEL_REASONER:'deepseek-v4-pro',
-    // ★ 02 L1（2026-12-08）：runDeepThinkAgent 内新增 vision 判断；生产 server.js:319
-    //   DEEPSEEK_MODEL_VISION = DEEPSEEK_MODEL_FLASH = 'deepseek-flash'。
-    DEEPSEEK_MODEL_VISION:'deepseek-flash',
     getPreferredDeepSeekModel:m=>m, normalizeDeepSeekUsageModel:m=>m, buildHistoryContext:()=>'',buildAiCorePrompt:()=> 'safe prompt',
     console:{log(){},warn(){},error(){}}, endSse:require('../render-api/sse-write').endSse,writeSse:(_res,event)=>events.push(event),
     callDeepSeek:async(_messages,options)=>{calls.push(options);options.onThinkingChunk('FIRST REAL THOUGHT');options.onThinkingChunk('LAST REAL THOUGHT');return{content:'answer',model:options.model};}
@@ -213,9 +205,6 @@ test('multi-agent research forwards the same selected model to its planner, all 
   const calls = [], workers = [];
   const run = extract(server, 'async function runMultiAgentFlow(', '// ===================== R:', 'runMultiAgentFlow', {
     deepSeekPricing:require('../render-api/deepseek-pricing'),AbortController, setTimeout, clearTimeout, DEEPSEEK_MODEL_REASONER: 'deepseek-v4-pro',
-    // ★ 02 L1（2026-12-08）：runMultiAgentFlow 内新增 vision 判断；生产 server.js:319
-    //   DEEPSEEK_MODEL_VISION = DEEPSEEK_MODEL_FLASH = 'deepseek-flash'。
-    DEEPSEEK_MODEL_VISION: 'deepseek-flash',
     DEEP_THINK_CONFIG: { MAX_DURATION_MS: 10000, MAX_WORKERS: 3, MIN_WORKERS: 1, WORKER_MAX_TOOL_ROUNDS: 1, FORCE_SPLIT_MIN_LENGTH: 24, PLANNER_TIMEOUT_MS: 1000, SYNTHESIZER_TIMEOUT_MS: 1000 },
     DEEP_THINK_PLANNER_PROMPT: '{maxWorkers}', DEEP_THINK_SYNTHESIZER_PROMPT: 'synthesize',
     getPreferredDeepSeekModel: value => value, normalizeDeepSeekUsageModel: value => value, buildHistoryContext: () => '', buildAiCorePrompt: () => 'safe prompt',

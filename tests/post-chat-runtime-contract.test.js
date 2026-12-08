@@ -65,8 +65,7 @@ test('opening a chat does not immediately duplicate the detail request through p
   const openChat = between(core, 'window.openChat = function(userName)', 'async function loadDockChatList(userRetry)');
   assert.match(openChat, /startDMPolling\(60000, true\)/);
   assert.doesNotMatch(openChat, /isUserMuted\(\)[\s\S]{0,80}return;/);
-  // ★ 04 DM：openChat 触发的轮询间隔 300000→120000（消息延迟最多 2 分钟）。
-  assert.match(core, /startDMPolling\(120000, !!\(options && options\.source === 'openChat'\)\)/);
+  assert.match(core, /startDMPolling\(300000, !!\(options && options\.source === 'openChat'\)\)/);
   const polling = between(core, 'function startDMPolling(interval, skipImmediate)', 'function stopDMPolling()');
   assert.match(polling, /Math\.max\(30000, Number\(interval\) \|\| 30000\)/);
   assert.doesNotMatch(polling, /Math\.min\(interval/);

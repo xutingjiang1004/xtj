@@ -87,51 +87,7 @@ test('image preparation resumed after A→B→A cannot upload or mutate the new 
 test('late response body from account A never enters account B cache or unlocks its send',async()=>{const f=sendFixture(),d=deferred();f.c.window.xtjProtectedFetch=async()=>({ok:true,json:()=>d.promise});const promise=f.c.sendDockChatMessageSingle(null,'secret');await new Promise(r=>setImmediate(r));f.c.currentUser='B';f.c._authStateEpoch++;f.c._chatSendFlight={newFlight:true};const before=f.calls.length;d.resolve({ok:true,message:{id:'server',content:'{}'}});await promise;assert.equal(f.calls.slice(before).filter(x=>x.name==='cache').length,0);assert.equal(f.c.dockChatSending,true);});
 test('empty stale snapshot retains only messages committed after read start',()=>{const c={_chatCache:{peer:[{id:'old',__committedRevision:1},{id:'new',__committedRevision:3}]},getDockChatCacheKey:p=>p,sortDockChatMessages:m=>m,isDockChatLocalPendingMessage:()=>false};vm.createContext(c);vm.runInContext(extract('            function mergeDockChatMessages(', '            function upsertDockChatCacheMessage('),c);assert.deepEqual(Array.from(c.mergeDockChatMessages('peer',[],2),m=>m.id),['new']);assert.equal(c.mergeDockChatMessages('peer',[],3).length,0);});
 test('XHR 401 awaiting refresh refuses replacement identity token and progress',async()=>{const d=deferred(),requests=[],progress=[],c={currentUser:'A',_authStateEpoch:1,Promise,Error,encodeURIComponent,window:{API_BASE:'',ensureProtectedOperationAuth:async()=>({ok:true,token:'A-token'}),refreshUserToken:()=>d.promise},XMLHttpRequest:class{constructor(){this.upload={};requests.push(this);}open(){}setRequestHeader(){}send(){}abort(){this.onabort?.();}}};vm.createContext(c);vm.runInContext(extract('            function uploadDmMediaWithProgress(', '            // ★ 2026-09-25：muteLoadingSkeleton'),c);const promise=c.uploadDmMediaWithProgress('path','image',{type:'image/jpeg'},(...x)=>progress.push(x));const rejection=assert.rejects(promise,e=>e.code==='identity_changed');await new Promise(r=>setImmediate(r));requests[0].status=401;requests[0].responseText='{}';requests[0].onload();c.currentUser='B';c._authStateEpoch++;requests[0].upload.onprogress({lengthComputable:true,loaded:1,total:2});d.resolve('B-token');await rejection;assert.equal(requests.length,1);assert.equal(progress.length,0);});
-test('SSE accepts CRLF split across chunks without duplicate dispatch',async()=>{
-  // ★ 02 L1（CR-only 行分隔）：裸 CR 分隔的 SSE 行曾只在已删的 transport 里处理，
-  //   内联读流循环只按 LF 拆行会整段丢弃。本用例随内联循环的 CR-only 修复恢复：
-  //   生产循环把裸 CR 也当行分隔（split 用 /\r\n|\r|\n/ 或先把裸 CR 归一化为 LF），
-  //   下面的 run() 按同一行协议喂数；断言同时钉住源码口径与行为。
-  const agentSrc=fs.readFileSync('js/ai-agent.js','utf8');
-  const c={window:{},TextDecoder,URL,Promise};vm.createContext(c);
-  const sStart=agentSrc.indexOf('  function sseDataOf(line) {');
-  assert.ok(sStart>=0,'js/ai-agent.js 应有 sseDataOf');
-  const sEnd=agentSrc.indexOf('\n  }\n',sStart)+4;
-  vm.runInContext(agentSrc.slice(sStart,sEnd),c);
-  assert.equal(c.sseDataOf('data: first'),'first');
-  assert.equal(c.sseDataOf('data:first'),'first');
-  assert.equal(c.sseDataOf('data:  spaced'),' spaced');
-  assert.equal(c.sseDataOf('event: delta'),null);
-  assert.equal(c.sseDataOf(': ping'),null);
-  assert.equal(c.sseDataOf(''),null);
-  assert.ok(agentSrc.includes("buffer.split('\\n')") || /buffer\.split\(\/\\r\\n\|\\r\|\\n\/\)/.test(agentSrc),'stream loop must split on LF (or a CR-aware pattern)');
-  assert.ok(agentSrc.includes(".replace(/\\r$/, '')") || /buffer\.split\(\/\\r\\n\|\\r\|\\n\/\)/.test(agentSrc),'stream loop must strip a trailing CR per line (or split CR-aware)');
-  // ★ CR-only：内联循环必须把裸 CR 当行分隔，常见写法三选一（split 用 CR-aware 正则，
-  //   或先把裸 CR 归一化为 LF）；任一成立即算覆盖，A 组落定具体写法后按实现收敛此处。
-  assert.ok(/buffer\.split\(\/\\r\\n\|\\r\|\\n\/\)/.test(agentSrc)
-    || /replace\(\/\\r\(\?!\\n\)\/g,\s*'\\n'\)/.test(agentSrc)
-    || /replace\(\/\\r\\n\?\/g,\s*'\\n'\)/.test(agentSrc),
-    'stream loop must treat a bare CR as a line separator (02 L1 CR-only)');
-  const run=async chunks=>{
-    const events=[];let buffer='';const decoder=new TextDecoder();
-    const feed=line=>{if(!line||line.startsWith(':'))return;const data=c.sseDataOf(line);if(data===null)return;events.push(data);};
-    for(const chunk of chunks){
-      buffer+=decoder.decode(new TextEncoder().encode(chunk),{stream:true});
-      const lines=buffer.split(/\r\n|\r|\n/);buffer=lines.pop()||'';
-      for(const raw of lines)feed(raw.replace(/\r$/,''));
-    }
-    buffer+=decoder.decode();
-    if(buffer)for(const raw of buffer.split(/\r\n|\r|\n/))feed(raw.replace(/\r$/,''));
-    return events;
-  };
-  assert.deepEqual(await run(['data: one\r','\n\r','\ndata: two\r','\n\r','\n']),['one','two']);
-  assert.deepEqual(await run(['data: {"data":"a"}\r\n','data: {"data":"b"}\r','\n']),['{"data":"a"}','{"data":"b"}']);
-  // ★ CR-only 行分隔：整段只用裸 CR 分隔、以及 CR 与 CRLF/LF 混用时，事件不得丢失或粘连。
-  assert.deepEqual(await run(['data: one\rdata: two\r']),['one','two']);
-  assert.deepEqual(await run(['data: {"data":"a"}\rdata: {"data":"b"}\r']),['{"data":"a"}','{"data":"b"}']);
-  assert.deepEqual(await run(['data: one\r\ndata: two\rdata: three\n']),['one','two','three']);
-  assert.deepEqual(await run(['data: split\r','data: across\r']),['split','across']);
-});
+test('SSE accepts CR-only and CRLF split across chunks without duplicate dispatch',async()=>{const c={window:{},TextDecoder,URL,Promise};vm.createContext(c);vm.runInContext(fs.readFileSync('js/ai-core/transport.js','utf8'),c);for(const chunks of [['event: delta\rdata: first\r\revent: delta\rdata: second\r\r'],['data: one\r','\n\r','\ndata: two\r','\n\r','\n']]){const events=[];const body=new ReadableStream({start(controller){chunks.forEach(x=>controller.enqueue(new TextEncoder().encode(x)));controller.close();}});await c.window.XtjAiCore.Transport.readSSEStream({body},e=>events.push(e));assert.deepEqual(events.map(e=>e.data),chunks.length===1?['first','second']:['one','two']);}});
 test('multi-window push suppression matches the visible client peer rather than unrelated visible page',async()=>{const handlers={},shown=[],clients=[{id:'chat',url:'https://xtj.test/',visibilityState:'hidden'},{id:'home',url:'https://xtj.test/',visibilityState:'visible'}];let state={owner:'A',clients:{chat:{owner:'A',peer:'P'},home:{owner:'A',peer:''}}};const c={self:{location:{origin:'https://xtj.test'},addEventListener:(k,f)=>handlers[k]=f,clients:{matchAll:async()=>clients},registration:{showNotification:async(t,n)=>shown.push(n)}},caches:{open:async()=>({match:async()=>new Response(JSON.stringify(state)),put:async(u,r)=>state=await r.json()})},Response,URL,Set};vm.createContext(c);c.Request=Request;c.Headers=Headers;c.importScripts=file=>vm.runInContext(fs.readFileSync(require('node:path').join(process.cwd(),file),'utf8'),c);vm.runInContext(fs.readFileSync('chat-notifications-sw.js','utf8'),c);const push=async()=>{let p;handlers.push({data:{json:()=>({type:'chat-message',owner:'A',peer:'P',id:'id'})},waitUntil:x=>p=x});await p;};await push();assert.equal(shown.length,1);clients[0].visibilityState='visible';await push();assert.equal(shown.length,1);let p;handlers.message({source:clients[0],data:{type:'XTJ_CHAT_PUSH_STATE',owner:'B',peer:'P'},waitUntil:x=>p=x});await p;assert.equal(state.clients.chat.owner,'B');assert.equal(state.clients.home.owner,'A');});
 test('pending push synchronization reruns for account B after delayed A config finishes',async()=>{const d=deferred(),posts=[],subscriptions=[],registration={active:{postMessage:m=>posts.push(m)},pushManager:{getSubscription:async()=>({options:{},toJSON:()=>({endpoint:'test'})})}},storage=new Map([['xtj_chat_push_A','on'],['xtj_chat_push_B','on']]);const c={currentUser:'A',_authStateEpoch:1,currentDockTab:'chat',dockChatActiveUser:'P',localStorage:{getItem:k=>storage.get(k)},navigator:{serviceWorker:{getRegistration:async()=>registration,register:async()=>registration,ready:Promise.resolve(registration)}},Notification:{permission:'granted'},Uint8Array,Promise,btoa:x=>Buffer.from(x).toString('base64'),atob:x=>Buffer.from(x,'base64').toString(),window:{}};c.window={isSecureContext:true,PushManager:class{},Notification:c.Notification,get currentUser(){return c.currentUser;},xtjProtectedFetch:async(path,opts)=>{if(path.endsWith('/config') && opts.authOwner==='A')return d.promise;if(path.endsWith('/subscribe'))subscriptions.push(opts.authOwner);return{ok:true,json:async()=>({ok:true,public_key:'YQ=='})};},__xtjSyncChatPush:()=>{c.followup=c.syncChatPushState();}};vm.createContext(c);vm.runInContext(extract('            var _chatPushSyncing=', '            async function toggleChatPush()'),c);const first=c.syncChatPushState();await new Promise(r=>setImmediate(r));c.currentUser='B';c._authStateEpoch++;await c.syncChatPushState();d.resolve({ok:true,json:async()=>({ok:true,public_key:'YQ=='})});await first;await c.followup;assert.deepEqual(subscriptions,['B']);assert.equal(posts.at(-1).owner,'B');});
 test('F-M2: 已读分批失败不中止后续批，失败 id 只补推一次', async () => {

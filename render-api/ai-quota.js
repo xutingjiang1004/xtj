@@ -75,14 +75,10 @@ function computeBillableTokens(usage, opts) {
   }
 
   // Fallback only when provider omitted usage entirely (should be rare).
-  // ★ 2026-12-08（审计 02 M6）：调用方可经 opts.context_text 传入本轮实际进
-  //   模型的历史 + 系统提示词（如 buildCatCustomMessages 组装好的消息体），
-  //   否则只按“本次提问 + 本次回复”估算会系统性少扣（7B 走 Gradio 无 usage）。
   var msg = String(opts.message || '');
   var content = String(opts.content || '');
   var reasoningText = String(opts.reasoning || '');
-  var contextText = String(opts.context_text || '');
-  var combined = contextText + msg + content + reasoningText;
+  var combined = msg + content + reasoningText;
   var len = combined.length;
   var cjk = (combined.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
   var est = Math.ceil(cjk * 0.85 + (len - cjk) / 4);

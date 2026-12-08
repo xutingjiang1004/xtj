@@ -276,10 +276,8 @@
 
 /* The header belongs to the feed, including before the shell finishes loading. */
 .posts-nav.sticky-header {
-  /* ★ 04 M-21：恢复吸顶——此前被改成 relative，手机端下滑顶栏跟着滚走。
-     下方 ui-shell 的 !important 规则才是最终生效值，这里只表意。 */
-  position: sticky;
-  top: 0;
+  position: relative;
+  top: auto;
   z-index: 100;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);

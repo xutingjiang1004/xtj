@@ -309,9 +309,10 @@ test('iPhone Safari ios-switch mode triggers trusted ticks in Cat AI (+ panel, s
   await p.waitForFunction(() => document.getElementById('aiPlusPanelShell').classList.contains('open'));
   assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
 
-  // Task mode switch removed (user choice A: always-on by design) -> element must not exist; panel stays open.
+  // Toggle task mode switch inside + panel -> ticks AND panel must NOT close from synthetic switch click.
   await clearTicks();
-  assert.equal(await p.locator('[data-action="task-mode"]').count(), 0, 'task-mode switch removed: always-on by design');
+  await p.locator('[data-action="task-mode"]').click();
+  assert.deepEqual(await ticks(), [{ type: 'click', trusted: true }]);
   assert.equal(await p.evaluate(() => document.getElementById('aiPlusPanelShell').classList.contains('open')), true, '+ panel stays open when toggling internal switches');
 
   // Switch model -> ticks for new model, stays silent for already-selected model.

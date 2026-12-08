@@ -218,45 +218,20 @@
 
   function showError(error) {
     var el = feedEl();
-    if (!el) return;
+    if (!el || el.querySelector('.post')) return;
     var retryable = !error || error.retryable !== false;
     var msg = error && error.publicMessage || (error && error.name === 'AbortError' ? '帖子加载超时，请重新加载' : '帖子暂时加载失败，请稍后重试');
-    if (el.querySelector('.post')) {
-      // ★ 04 H-04：兜底帖子已画出时 core 加载失败，之前直接 return，图片区
-      //   永久留空灰格、无错误、无重试。改为置顶一条错误提示，并在每张兜底
-      //   帖子的图片占位后挂可点击重试入口；core 恢复后重建卡片的逻辑不变。
-      if (!el.querySelector('#xtjEarlyFeedMediaError')) {
-        var bar = document.createElement('button');
-        bar.type = 'button';
-        bar.id = 'xtjEarlyFeedMediaError';
-        bar.className = 'xtj-early-feed-error-bar';
-        bar.textContent = msg + '（图片未能加载，点击重新加载）';
-        bar.addEventListener('click', function () { window.location.reload(); });
-        el.insertBefore(bar, el.firstChild);
-      }
-      Array.prototype.forEach.call(el.querySelectorAll('.post[data-early="1"]'), function (post) {
-        var grid = post.querySelector('.post-media-grid');
-        if (!grid || post.querySelector('.xtj-media-retry')) return;
-        grid.classList.add('xtj-media-failed');
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'xtj-media-retry';
-        btn.textContent = '图片加载失败，点击重试';
-        btn.addEventListener('click', function () { window.location.reload(); });
-        post.appendChild(btn);
-      });
-      return;
-    }
-    // ★ 04 L-12：错误块此前是 div 扮按钮（role=button + tabindex + 手写键盘处理），
-    //   改为原生 <button>，保留点击整块重载的行为。
     el.innerHTML =
-      '<button type="button" class="loading" id="xtjEarlyFeedError" style="display:block;width:100%;background:none;border:none;cursor:pointer;font:inherit;color:#ff3b60;padding:24px;text-align:center;line-height:1.6;">' +
-      esc(msg) + (retryable ? '<br><small style="opacity:.75;color:inherit">点击重新加载</small>' : '') + '</button>';
+      '<div class="loading" id="xtjEarlyFeedError" role="' + (retryable ? 'button' : 'status') + '"' + (retryable ? ' tabindex="0"' : '') + ' style="color:#ff3b60;padding:24px;text-align:center;line-height:1.6;">' +
+      esc(msg) + (retryable ? '<br><small style="opacity:.75;color:inherit">点击重新加载</small>' : '') + '</div>';
     var node = document.getElementById('xtjEarlyFeedError');
     if (retryable && node && !node.__bound) {
       node.__bound = true;
       node.onclick = function () {
         window.location.reload();
+      };
+      node.onkeydown = function (event) {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); node.onclick(); }
       };
     }
   }

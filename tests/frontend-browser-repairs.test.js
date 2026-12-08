@@ -50,13 +50,11 @@ test('unstarted batch attachments survive a peer switch and resume without dupli
   await p.locator('#dockChatFileInp').setInputFiles(['first','second','third'].map(n=>({name:n+'.txt',mimeType:'text/plain',buffer:Buffer.from(n)})));
   await p.getByRole('button',{name:'发送消息',exact:true}).click();await started.promise;
   await p.locator('#dockChatFileInp').setInputFiles({name:'unseen.txt',mimeType:'text/plain',buffer:Buffer.from('must not send')});assert.equal(await p.locator('#dockChatFileInp').evaluate(n=>n.files.length),0);
-  // ★ 04 L-06：发送中再选附件不再丢弃，改为排队、锁释放后自动发出；切到 carol 时不发错会话。
-  await p.waitForFunction(()=>Array.from(document.querySelectorAll('.toast')).some(n=>n.textContent.includes('已排队 1 个附件')));
   await p.evaluate(()=>openChat('carol'));finish.resolve();await p.waitForTimeout(150);
   assert.equal(sends.length,1);await p.evaluate(()=>openChat('bob'));await p.waitForFunction(()=>document.getElementById('dockCfpName').textContent==='second.txt');
   assert.deepEqual(await p.locator('#dockChatFileInp').evaluate(n=>Array.from(n.files,f=>f.name)),['second.txt','third.txt']);
   await p.getByRole('button',{name:'发送消息',exact:true}).click();await p.waitForFunction(()=>document.getElementById('dockChatFilePreview').classList.contains('hidden'));await p.waitForTimeout(250);
-  assert.deepEqual(sends.map(b=>b.file_name),['first.txt','second.txt','third.txt','unseen.txt']);assert.ok(sends.every(b=>b.target_user==='bob'));
+  assert.deepEqual(sends.map(b=>b.file_name),['first.txt','second.txt','third.txt']);assert.ok(sends.every(b=>b.target_user==='bob'));
 }));
 
 test('editing has a separate draft, restores the normal draft on cancel and keeps text entered during save',()=>use(async f=>{

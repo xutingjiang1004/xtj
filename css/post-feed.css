@@ -100,18 +100,6 @@
 #postDetailBody .post-media-cell img[data-post-src]:not([src]) {
   visibility: hidden;
 }
-/* ★ 04 H-04：early-feed 兜底帖子在 core 失败时的失败态——灰格加虚线边框表
-   示图片未加载成功，下方挂可点击重试按钮（.xtj-media-retry），置顶错误条见
-   .xtj-early-feed-error-bar。 */
-#panelPosts #feed .post-media-grid.xtj-media-failed .post-media-cell {
-  border: 1px dashed rgba(255, 59, 96, .45) !important;
-}
-#panelPosts #feed .xtj-media-retry,
-#panelPosts #feed .xtj-early-feed-error-bar {
-  display: block; width: 100%; background: none; border: none; cursor: pointer;
-  font: inherit; color: #ff3b60; padding: 10px 12px; text-align: center; line-height: 1.6;
-}
-#panelPosts #feed .xtj-media-retry { font-size: 13px; text-decoration: underline; }
 /* 2026-12-07 P2-2：解码完成后由 JS 跑 180ms 淡入；未解码前先不显形，取代硬闪。
    减动效时 JS 直接摘掉属性，图片立刻可见。 */
 #panelPosts #feed .post-media-cell img[data-xtj-reveal="pending"],
@@ -424,7 +412,3 @@ html body #postFilterPanel .post-filter-user-block { box-shadow: none; }
 #panelPosts .publish-box #postInp:focus, #panelPosts .publish-box #postInp:focus-visible { outline: none !important; }
 #panelPosts .publish-box:focus-within { border-color: rgba(66, 155, 122, .55); box-shadow: 0 0 0 3px rgba(66, 155, 122, .12); }
 html[data-theme="dark"] #panelPosts .publish-box:focus-within { border-color: rgba(127, 216, 182, .5); box-shadow: 0 0 0 3px rgba(127, 216, 182, .12); }
-
-/* ★ 04 L-24：搜索时的弱加载提示（保留旧列表，只在顶部挂一行小字）。 */
-.xtj-feed-searching { padding: 10px 0 4px; text-align: center; font-size: 13px; color: #8a9a94; }
-html[data-theme="dark"] .xtj-feed-searching { color: #7e938c; }

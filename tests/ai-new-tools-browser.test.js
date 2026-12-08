@@ -38,7 +38,7 @@ for(const width of [390,320])test('compact keyboard keeps voice, send and contex
  const draft='正在编辑的新草稿。\n第二行草稿。\n第三行草稿。\n第四行草稿。\n第五行草稿。';
  await p.locator('#aiChatMsgInput').fill(draft);
  await p.locator('#aiChatFileInp').setInputFiles(Array.from({length:10},(_,i)=>({name:'资料'+i+'.txt',mimeType:'text/plain',buffer:Buffer.from('完整原文'+i)})));
- await p.waitForFunction(()=>document.querySelectorAll('#aiChatFilePreview .ai-file-chip').length===10);
+ await p.waitForFunction(()=>document.querySelector('#aiChatFilePreview .ai-file-info')?.textContent.includes('10 个文件'));
  await p.locator('#aiChatMsgInput').focus();await p.evaluate(()=>{Object.assign(testKeyboardViewport,{height:280,offsetTop:86});testKeyboardViewport.dispatchEvent(new Event('resize'));testKeyboardViewport.dispatchEvent(new Event('scroll'));});
  await p.waitForFunction(()=>document.documentElement.style.getPropertyValue('--xtj-visual-top')==='86px');
  await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));

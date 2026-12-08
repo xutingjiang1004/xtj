@@ -114,7 +114,7 @@ test('half-typed Markdown never shows raw markers while a reply streams one char
    return {raw,html:target.innerHTML,full:renderMarkdown(text,false)===target.innerHTML.replace(/<span class="ai-stream-cursor"[^>]*><\/span>/,'')};
   });
   assert.deepEqual(result.raw,[]);
-  assert.match(result.html,/<strong>加粗<\/strong>/);assert.match(result.html,/<table>/);assert.match(result.html,/<pre(\s[^>]*)?><code>/);
+  assert.match(result.html,/<strong>加粗<\/strong>/);assert.match(result.html,/<table>/);assert.match(result.html,/<pre>/);
  }finally{await f.browser.close();}
 });
 

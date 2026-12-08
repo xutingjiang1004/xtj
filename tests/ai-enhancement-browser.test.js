@@ -87,7 +87,6 @@ test('normal chat keeps tool invocation with the model and exposes no manual wor
   await p.locator('#aiChatMsgInput').fill('计算 2+2');await p.locator('.ai-plus-btn').click();
   await p.getByRole('button',{name:'双模型对比',exact:true}).waitFor();
   assert.equal(await p.getByRole('button',{name:'工具工作台',exact:true}).count(),0);
-  // ★ H6：工具工作台前端模块已删除（从未接入），断言其未加载/不存在。
   assert.equal(await p.evaluate(()=>!!(window.XtjAiCore&&XtjAiCore.ToolWorkbench)),false);
   assert.equal(await p.locator('script[src*="tool-workbench"],link[href*="ai-workbench"],meta[name="xtj-module-ai-workbench-style"]').count(),0);
   await p.keyboard.press('Escape');assert.equal(await p.locator('#aiChatMsgInput').inputValue(),'计算 2+2');

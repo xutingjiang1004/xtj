@@ -156,18 +156,12 @@
     return node && node.nodeType === 3 ? node : null;
   }
   var BLOCK_REVEAL_TAGS = { P: 1, LI: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, BLOCKQUOTE: 1, PRE: 1, TABLE: 1, HR: 1 };
-  // ★ 2026-12-08（审计 02 L16）：快速流式时多块并行 260ms 入场动画，低端机
-  //   会闪烁/掉帧。节流：距上一次入场动画不足 400ms 时跳过本次动画。
-  var _lastStreamBlockAnimateAt = 0;
   function animateStreamBlock(el) {
     if (!el || el.nodeType !== 1 || !BLOCK_REVEAL_TAGS[el.tagName]) return;
     if (typeof el.animate !== 'function') return;
     try {
       if (document.hidden || document.documentElement.getAttribute('data-xtj-motion') === 'off' || document.documentElement.getAttribute('data-xtj-motion') === 'weak') return;
       if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      var _nowAnimate = Date.now();
-      if (_nowAnimate - _lastStreamBlockAnimateAt < 400) return;
-      _lastStreamBlockAnimateAt = _nowAnimate;
       el.animate(
         [
           { opacity: 0, transform: 'translate3d(0, 6px, 0)' },
@@ -349,20 +343,10 @@
       children(targetEl, holder, 0);
     } catch (_) {
       // C-7：回退不再直接写原始 innerHTML。优先再过一次 sanitize 后写；
-      // ★ 2026-12-08（审计 02 L16）：sanitize 也失败时保留已有内容并打一条
-      //   可见标记（此前是 textContent 自赋值的空操作，异常后残留旧的未完成
-      //   内容且无任何提示）。绝不把未消毒的 html 写进去。
+      // 取不到 sanitizer 时只保留已有内容（textContent 自赋值不注入新 HTML）。
       var _md = getMarkdown();
-      if (_md && typeof _md.sanitize === 'function') {
-        try { targetEl.innerHTML = _md.sanitize(html); }
-        catch (eSan) {
-          try { console.warn('[stream-renderer] patchInnerHTML 回退失败，保留旧内容'); } catch (_) {}
-          try { targetEl.setAttribute('data-stream-render-error', '1'); } catch (_) {}
-        }
-      } else {
-        try { console.warn('[stream-renderer] patchInnerHTML 异常且无 sanitizer，保留旧内容'); } catch (_) {}
-        try { targetEl.setAttribute('data-stream-render-error', '1'); } catch (_) {}
-      }
+      if (_md && typeof _md.sanitize === 'function') { try { targetEl.innerHTML = _md.sanitize(html); } catch (eSan) { targetEl.textContent = targetEl.textContent; } }
+      else targetEl.textContent = targetEl.textContent;
     }
     targetEl.__xtjStreamHtml = html;
   }
@@ -773,21 +757,11 @@
         // 不统一走 Markdown.render，避免纯文本流在结束时突变为 HTML 渲染
         // 导致 XSS 面扩大与样式跳变
         if (options.plainStream) {
-          // ★ 2026-12-08（审计 02 L16）：就地复用已有文本节点，不先清空再
-          //   整体重写——此前先 textContent='' 再写回会引起滚动跳动/光标闪烁。
-          //   拆 span 后可能留多个文本节点：只在多于一个时合并，单个节点直接改值。
+          // 拆掉 span 后可能留下多个文本节点：整段重写成单个节点，避免终稿重复。
+          plainTextNode = null;
+          try { targetEl.textContent = ''; } catch (eClear) {}
           var pNode = ensurePlainTextNode();
-          try {
-            if (targetEl.childNodes.length > 1) {
-              var _merged = '';
-              Array.prototype.forEach.call(targetEl.childNodes, function(n) { if (n.nodeType === 3) _merged += n.data; });
-              pNode.data = _merged || rendered;
-              Array.prototype.slice.call(targetEl.childNodes).forEach(function(n) { if (n !== pNode && n.nodeType === 3) n.remove(); });
-              if (pNode.data !== rendered) pNode.data = rendered;
-            } else {
-              pNode.data = rendered;
-            }
-          } catch (e3) { try { pNode.textContent = rendered; } catch (_) {} }
+          try { pNode.data = rendered; } catch (e3) { pNode.textContent = rendered; }
         } else {
           patchInnerHTML(targetEl, renderRich(rendered));
         }

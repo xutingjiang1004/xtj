@@ -198,11 +198,7 @@
       if (typeof window.showToast === 'function') window.showToast('照片数据加载中，请稍后重试');
       return;
     }
-    if (typeof window.openPhotoPreview !== 'function') {
-      // ★ 04 M-02：预览模块未就绪时此前静默 return。给一次可见反馈，再次点击可重试。
-      if (typeof window.showToast === 'function') window.showToast('照片预览加载中，请稍后重试');
-      return;
-    }
+    if (typeof window.openPhotoPreview !== 'function') return;
     if (nextIndex < 0) nextIndex = 0;
     if (nextIndex >= list.length) nextIndex = list.length - 1;
     window.openPhotoPreview(nextIndex, { photos: list.map(function(photo){var recent=recentPhotos.get(String(photo.id));return recent?Object.assign({},photo,{thumbUrl:recent.url}):photo;}) });
@@ -1176,9 +1172,6 @@
     if(window.setPhotoWallSort)window.setPhotoWallSort(window.pwSortKey);
     else renderPhotoWallWithoutReload();
   };
-  // ★ 04 L-09：照片墙模块就绪后才启用排序下拉——此前 select 自带 disabled，
-  //   点选不会抛错也不会空转；内联 onchange 另有 typeof 守卫做兜底。
-  (function(){ var sortSel = document.getElementById('pwAlbumSort'); if (sortSel) sortSel.disabled = false; })();
   window.bindPhotoWallScroll = function(){
     var header = document.querySelector('.photo-wall-header');
     if (header) header.classList.remove('pw-header-hidden');

@@ -19,27 +19,16 @@ async function delayFile(page, name) {
     };
   }, name);
 }
-// ★ 跨组-1（等价恢复）：transport.js 已不在生产加载（index.html 未引用），直接测
-//   Transport.readSSEStream 的旧用例不再指向生产代码；改为在生产内联读取器上覆盖
-//   同一行为——原生流中途 error 时只报一次失败、草稿恢复、无未处理 rejection。
 test('errored native streams report one failure without an unhandled cleanup rejection', { timeout: 45000 }, async t => {
   const f = await fixture(t), p = f.page;
-  await p.evaluate(() => {
-    window.repairUnhandled = [];
-    addEventListener('unhandledrejection', e => repairUnhandled.push(String(e.reason)));
-    window.repairToasts = [];
-    const origToast = window.showToast;
-    window.showToast = (...args) => { window.repairToasts.push(String(args[0])); return origToast ? origToast(...args) : undefined; };
+  const result = await p.evaluate(async () => {
+    const unhandled = [], events = [];
+    window.addEventListener('unhandledrejection', e => unhandled.push(String(e.reason)));
+    await XtjAiCore.Transport.readSSEStream(new Response(new ReadableStream({ start(c) { c.error(new TypeError('isolated stream read failure')); } })), e => events.push(e));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return { unhandled, types: events.map(e => e.type) };
   });
-  await p.locator('#aiChatMsgInput').fill('断流后只应报一次错的提问');
-  await p.locator('#aiChatSendBtn').click();
-  await p.waitForFunction(() => aiPolish.streams.length === 1);
-  // 不先发服务端 error 事件：只让原生流本身 error，复现已删的 Transport 用例的输入。
-  await p.evaluate(() => { aiPolish.streams[0].controller.error(new TypeError('isolated stream read failure')); });
-  await p.waitForFunction(() => document.querySelector('#aiChatPauseBtn').style.display === 'none');
-  assert.equal(await p.locator('#aiChatMsgInput').inputValue(), '断流后只应报一次错的提问');
-  assert.deepEqual(await p.evaluate(() => repairUnhandled), []);
-  assert.equal(await p.evaluate(() => window.repairToasts.length), 1, '断流只应报一次失败，实得 ' + await p.evaluate(() => window.repairToasts.join(' | ')));
+  assert.deepEqual(result, { unhandled: [], types: ['error'] });
   assert.deepEqual(f.errors, []);
 });
 test('a server error racing a connection failure restores the chat draft without an unhandled rejection', { timeout: 45000 }, async t => {
@@ -95,9 +84,7 @@ test('unsent text belongs to its conversation and a new conversation starts with
   assert.equal(await p.locator('#aiChatMsgInput').inputValue(), '');
   await p.evaluate(() => __xtjCloseAiChat());
   await p.evaluate(() => __xtjAiAgent.openConversation('POLISH01', 'normal'));
-  // ★ H3：关闭面板不再丢弃草稿——POLISH01 的草稿已按会话持久化，重开后应恢复它自己的草稿；
-  //   旧断言（''）钉住的是 H3 修复前的行为（面板关闭销毁闭包 Map、草稿丢失）。
-  assert.equal(await p.locator('#aiChatMsgInput').inputValue(), '第一段会话的真实草稿');
+  assert.equal(await p.locator('#aiChatMsgInput').inputValue(), '');
   assert.deepEqual(f.errors, []);
 });
 test('new conversations discard the previous request context usage immediately', { timeout: 45000 }, async t => {

@@ -34,8 +34,7 @@ test('F-M8: 气泡仍按原顺序建，切走会话时后面的图不再建气�
 
 test('F-M8: 单张失败仍只标记自己，不阻塞其他图；类型/大小校验不变', () => {
   const send = fnBody('  async function sendImages(files) {', '  async function deliverImage(conv, msg, file, replyId) {');
-  // ★ 04 M-17：HEIC 现已放行，类型提示文案随之改成 PNG/JPG/GIF/WebP/HEIC。
-  assert.match(send, /目前群聊只支持发送 PNG\/JPG\/GIF\/WebP\/HEIC 图片/, '类型校验不得丢');
+  assert.match(send, /目前群聊只支持发送 PNG\/JPG\/GIF\/WebP 图片/, '类型校验不得丢');
   assert.match(send, /图片太大了/, '40MB 校验不得丢');
   const deliver = fnBody('  async function deliverImage(conv, msg, file, replyId) {', '  function retryLocal(conv, id) {');
   assert.match(deliver, /catch \(error\) \{ failLocal\(conv, msg, error/, '单张失败仍走 failLocal 标记，不抛到队列里');

@@ -69,11 +69,6 @@ html #panelProfile .profile-settings {
   font-size: 14px;
   line-height: 1.5;
 }
-/* ★ 04 H-08：站内消息提醒开关的补充说明（关闭后同时停止系统推送）。 */
-#panelProfile .profile-setting-item .profile-setting-hint {
-  color: var(--profile-muted);
-  font-size: 12px;
-}
 html #panelProfile .profile-image-row {
   justify-content: space-between;
   width: 100%;
@@ -224,11 +219,8 @@ html[data-theme="dark"].profile-custom-background .app-container {
 }
 @media (max-width: 767px) {
   html #panelProfile .dock-profile-container {
-    /* ★ 04 L-15：--dock-reserve 从未被赋值，是死变量，手机端 padding 恒为 100px 回退值。
-       改为已赋值的 --xtj-dock-reserve（Dock 实测高度 + 20px，见 06-chat-and-nav.js；
-       未赋值时回退 100px，与修前一致）。桌面端仍走上方 80px 规则。 */
     padding: 20px 18px
-      calc(var(--xtj-dock-reserve, 100px) + env(safe-area-inset-bottom)) !important;
+      calc(var(--dock-reserve, 100px) + env(safe-area-inset-bottom)) !important;
   }
 }
 

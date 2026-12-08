@@ -43,9 +43,6 @@
       .forEach(function (control) {
         // Device cache and preloading preferences do not depend on server settings.
         if (control.id === "xtjClearCacheBtn" || control.id === "xtjMediaSaveDataBtn" || control.id === "xtjHapticsBtn") return;
-        // ★ 04 M-14：导出数据 / AI 记忆未登录时也常驻可点——各自已有登录引导
-        //   （导出弹登录框、AI 记忆 toast 提示登录），不要随整表禁用而点之无反应。
-        if (control.id === "xtjExportDataBtn" || control.id === "xtjAiMemoryBtn") return;
         control.disabled = !value;
       });
     byId("profileSettingsRetry").disabled = false;
@@ -94,9 +91,6 @@
             preview: settings.notification_preview !== false,
           }
         : null;
-    // ★ 04 H-08：站内消息提醒同时控制系统推送——偏好一变就同步一次推送状态，
-    //   关提醒时退订系统推送、开提醒时恢复订阅（见 06-chat-and-nav.js syncChatPushState）。
-    try { if (typeof window.__xtjSyncChatPush === 'function') window.__xtjSyncChatPush(); } catch (_) {}
     document
       .querySelectorAll("#notificationContainer .notification-bubble")
       .forEach(function (bubble) {
@@ -136,13 +130,6 @@
           input.value = hasOption ? wanted : input.options[0] ? input.options[0].value : "";
         } else input.value = settings[input.name] || "";
       });
-    // ★ 04 M-11：外观下拉显示实时生效的主题模式（本地显式选择优先于服务端旧值，
-    //   例如手机切深色后服务端仍是旧值时，下拉不应显示错误的“跟随系统”）。
-    var themeSelect = byId("profilePreferences").querySelector("[name=theme]");
-    if (themeSelect) {
-      var liveMode = document.documentElement.getAttribute("data-theme-mode") || "system";
-      if (liveMode === "dark" || liveMode === "light" || liveMode === "system") themeSelect.value = liveMode;
-    }
   }
   async function load() {
     if (current(state) && state.ready) saveSignature();
@@ -156,32 +143,6 @@
     )
       return;
     clearTimeout(signatureTimer);
-    // ★ 04 M-12：切回/窗口获得焦点时不再每次整表禁用并重新拉取——60 秒内新鲜的
-    //   设置直接复用；过期才后台刷新，刷新期间表单保持可用（旧值继续显示），
-    //   失败也不丢弃已加载值。
-    if (current(state) && state.ready && state.loadedAt && Date.now() - state.loadedAt < 60000) return;
-    if (current(state) && state.ready) {
-      // 后台刷新：复用现有 state，不重置 ready、不禁用表单。
-      try {
-        var refreshResponse = await window.xtjProtectedFetch("/api/profile/settings", {
-          authOwner: state.owner,
-          authEpoch: state.epoch,
-          timeoutMs: 12000,
-        });
-        var refreshData = await refreshResponse.json();
-        if (!current(state) || number !== sequence) return;
-        if (!refreshResponse.ok || !refreshData.ok || !refreshData.settings)
-          throw Error(refreshData.error || "设置暂时无法读取");
-        state.settings = refreshData.settings;
-        state.loadedAt = Date.now();
-        render(state);
-        note("synced");
-      } catch (error) {
-        if (current(state) && number === sequence)
-          note("error", error.message || "读取失败，请重试");
-      }
-      return;
-    }
     byId("profileImageMenu").close();
     if (!id.owner) {
       state = null;
@@ -217,7 +178,6 @@
         throw Error(data.error || "设置暂时无法读取");
       s.settings = data.settings;
       s.ready = true;
-      s.loadedAt = Date.now();
       render(s);
       available(true);
       note("synced");
@@ -337,12 +297,7 @@
       if (!input.name) return;
       if (input.type === "checkbox" && window.XTJHaptics) window.XTJHaptics.play("selection");
       if (input.name === "signature") saveSignature();
-      else if (input.name === "theme") {
-        // ★ 04 M-11/L-27：外观切换立即生效；服务端同步走 data-theme-mode 的
-        //   MutationObserver（与帖子页主题按钮、桌面下拉同款路径），这里不再直接
-        //   queue，避免同一改动发两次 PATCH。
-        if (window.XTJThemeController) window.XTJThemeController.setMode(input.value);
-      } else
+      else
         queue({
           [input.name]: input.type === "checkbox" ? input.checked : input.value,
         });

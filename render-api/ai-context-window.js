@@ -46,7 +46,7 @@ function messageKey(message) {
 function validMemory(value, conversationId) {
   if (!value || value.v !== 1 || value.conversation_id !== conversationId || !conversationId ||
       typeof value.summary !== 'string' || !value.summary.trim() || value.summary.length > 8000 ||
-      !Array.isArray(value.covered_ids) || value.covered_ids.length > 4096 ||
+      !Array.isArray(value.covered_ids) || value.covered_ids.length > 1024 ||
       value.covered_ids.some(id => typeof id !== 'string' || id.length > 240) ||
       !Number.isSafeInteger(value.covered_count) || value.covered_count < 0 || value.covered_count > 100000) return null;
   const memory = {v:1,conversation_id:conversationId,summary:value.summary,covered_ids:value.covered_ids.slice(),
@@ -129,7 +129,7 @@ function prepareContext(options) {
       const sourceTokens = compressed.reduce((sum,row)=>sum+estimates.get(row),0) + (previousMemory ? estimateMessages([memoryMessage(previousMemory)]).tokens : 0);
       const summaryChars = Math.min(availableSummaryChars,Math.max(80,Math.floor(sourceTokens*.5/0.85)-120));
       memory = {v:1,conversation_id:options.conversationId,summary:summarize(previousMemory?previousMemory.summary:'', compressed, summaryChars,snippets),
-        covered_ids:[...covered, ...compressed.map(messageKey)].slice(-4096),
+        covered_ids:[...covered, ...compressed.map(messageKey)].slice(-1024),
         covered_count:(previousMemory?.covered_count||0)+compressed.length,
         revision:(previousMemory?.revision||0)+1};
     } while (kept.length && total(kept, memory) + reserved > capacity * .82);
@@ -142,7 +142,7 @@ function prepareContext(options) {
     compressed.push(kept.shift());
     const maxChars = Math.max(300, Math.min(8000, Math.floor((capacity - fixedEstimate.tokens - tools - reserved) * .18 / 0.85)));
     memory = {v:1,conversation_id:options.conversationId,summary:summarize(previousMemory?.summary||'',compressed,maxChars,snippets),
-      covered_ids:[...covered, ...compressed.map(messageKey)].slice(-4096),covered_count:(previousMemory?.covered_count||0)+compressed.length,revision:(previousMemory?.revision||0)+1};
+      covered_ids:[...covered, ...compressed.map(messageKey)].slice(-1024),covered_count:(previousMemory?.covered_count||0)+compressed.length,revision:(previousMemory?.revision||0)+1};
     used = total(kept,memory);
   }
   if(used+reserved>capacity&&memory&&memory.summary&&fixedEstimate.tokens+tools+reserved<capacity){

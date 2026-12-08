@@ -52,20 +52,12 @@
       return url.href;
     } catch (_) { return value; }
   };
-  function stop(state) { clearTimeout(state.timer); state.timer = 0; clearTimeout(state.slowTimer); state.slowTimer = 0; }
+  function stop(state) { clearTimeout(state.timer); state.timer = 0; }
   function arm(img, state) {
     stop(state);
     if ((!state.visible && !state.loading) || !img.isConnected || !img.getAttribute('src') || (img.complete && img.naturalWidth > 0)) return;
     var source = img.getAttribute('src');
     if (state.source !== source) { state.source = source; state.startedAt = Date.now(); }
-    // ★ 04 M-01：stall 熔断 30s→10s。卡住时用户最长 30 秒才看到“图片加载失败·重试”。
-    //   4s 先出弱提示（xtj:image-slow，预览侧把“加载中”改成“加载较慢，请稍候…”），
-    //   10s 超时再中止请求并出错误 UI + 重试。
-    state.slowTimer = setTimeout(function () {
-      state.slowTimer = 0;
-      if (!img.isConnected || source !== img.getAttribute('src') || (img.complete && img.naturalWidth > 0)) return;
-      if (img.id === 'photoPreviewImage') img.dispatchEvent(new Event('xtj:image-slow'));
-    }, Math.max(0, 4000 - (Date.now() - state.startedAt)));
     state.timer = setTimeout(function () {
       state.timer = 0;
       if (!img.isConnected || source !== img.getAttribute('src') || (img.complete && img.naturalWidth > 0)) return;
@@ -76,7 +68,7 @@
       if (img.id === 'photoPreviewImage') img.dispatchEvent(new Event('xtj:image-timeout'));
       else if (window.markPostImageFailed) window.markPostImageFailed(img);
       pump();
-    }, Math.max(0, 10000 - (Date.now() - state.startedAt)));
+    }, Math.max(0, 30000 - (Date.now() - state.startedAt)));
   }
   var observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
