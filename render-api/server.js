@@ -23910,6 +23910,10 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
         use_responses_api: true,
         model: validatedModel,
         thinking_mode: thinkingMode,
+        // ★ 2026-12-08（审计 02 L1/L4）：与 /chat/stream 的 responsesOptions 同口径——
+        //   非流式 /chat（手机端也走这里）同样收紧到 5 分钟；深研各阶段保持各自的
+        //   total_timeout_ms（180000/420000/600000），不随聊天收紧。
+        total_timeout_ms: 300000,
         // ★ 2026-12-02：首轮新对话由官方免费生成会话标题，随响应返回。
         title_enabled: req.body && req.body.title_enabled === true,
         // ★ 非流式 /chat 路径同样支持工作模式：工作模式挂完整工具集 + 抬高轮数上限，
@@ -26482,6 +26486,11 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
         use_responses_api: true,
         model: validatedModel,
         thinking_mode: thinkingMode,
+        // ★ 2026-12-08（审计 02 L1/L4）：callDeepSeekViaResponses 由聊天与深研共用，
+        //   默认总超时 30 分钟不能直接改常量；聊天流这里显式收紧到 5 分钟，深研各阶段
+        //   仍用各自的 total_timeout_ms（180000/420000/600000）。总定时器先到先触发，
+        //   思考态首 token/空闲仍为 30 分钟档也不影响：5 分钟总上限先到即中断。
+        total_timeout_ms: 300000,
         tools: responsesTools,
         tool_choice: 'auto',
         // ★ 2026-11-14 / 2026-12-02：搜索开关打开且走 Responses 路径时启用 DeepSeek 原生 web 工具，
