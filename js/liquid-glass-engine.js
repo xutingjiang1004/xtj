@@ -5431,6 +5431,8 @@ function getGlassRuntime() {
     var restRefreshTimer = 0;
     var scrollPausing = false;
     var scrollResumeTimer = 0;
+    var lastFoldChangeAt = 0;
+    var lastFoldState = false;
 
     var canvas = document.createElement('canvas');
     canvas.className = 'xtj-lg-lens-canvas';
@@ -5509,13 +5511,20 @@ function getGlassRuntime() {
         scrollPausing = false;
         tallSnap.stale = true;
         paintStamp = '';
+        return true;
       }
+      return false;
     }
     function resumeDockAfterScroll() {
       scrollResumeTimer = 0;
       if (!scrollPausing) return;
       if (root.classList.contains('is-scroll-expanding')) {
         scrollResumeTimer = setTimeout(resumeDockAfterScroll, 120);
+        return;
+      }
+      var foldWait = 460 - (performance.now() - lastFoldChangeAt);
+      if (lastFoldChangeAt && foldWait > 16) {
+        scrollResumeTimer = setTimeout(resumeDockAfterScroll, Math.min(460, Math.ceil(foldWait)));
         return;
       }
       scrollPausing = false;
@@ -5581,9 +5590,11 @@ function getGlassRuntime() {
     }
     function stop() {
       active = false;
+      scrollPausing = false;
       press.x = press.v = 0;
       wasTraveling = false;
       if (restRefreshTimer) { clearTimeout(restRefreshTimer); restRefreshTimer = 0; }
+      if (scrollResumeTimer) { clearTimeout(scrollResumeTimer); scrollResumeTimer = 0; }
       if (target) place(target);
       root.removeAttribute('data-glass-moving');
       root.removeAttribute('data-glass-traveling');
@@ -5939,8 +5950,11 @@ function getGlassRuntime() {
       var btn = ev.target && ev.target.closest && ev.target.closest(optionsSelector);
       if (!btn || !root.contains(btn) || btn.disabled) return;
       if (releaseTimer) { clearTimeout(releaseTimer); releaseTimer = 0; }
-      cancelScrollPause();
-      if (!target) target = measure();
+      var resumedFromScroll = cancelScrollPause();
+      if (resumedFromScroll || !target) {
+        var freshTarget = measure();
+        if (freshTarget) { target = freshTarget; if (resumedFromScroll) place(target); }
+      }
       if (!target) return;
       pressed = true;
       start();
@@ -5963,9 +5977,19 @@ function getGlassRuntime() {
     window.addEventListener('blur', onRelease, { signal: sig, passive: true });
 
     var mo = new MutationObserver(function() {
+      if (isDock) {
+        var nowFold = isCollapsed();
+        if (nowFold !== lastFoldState) {
+          lastFoldState = nowFold;
+          lastFoldChangeAt = performance.now();
+        }
+      }
       if (root.classList.contains('is-dragging')) {
-        cancelScrollPause();
-        if (!target) target = measure();
+        var resumedDrag = cancelScrollPause();
+        if (resumedDrag || !target) {
+          var dragTarget = measure();
+          if (dragTarget) { target = dragTarget; if (resumedDrag) place(target); }
+        }
         start();
         engine.wake();
         return;
@@ -6077,7 +6101,7 @@ function getGlassRuntime() {
         lastScrollAt = now;
         lastScrollPos = pos;
         if (tallSnap.scrollEl && el !== tallSnap.scrollEl) tallSnap.stale = true;
-        if (pressed || dragging) { invalidateDockSnapshot(); return; }
+        if (pressed || dragging || wasTraveling) { invalidateDockSnapshot(); return; }
         // 垂直滚动时暂停 WebGL 重拍，切到浏览器合成层原生透明 CSS backdrop-filter 玻璃（120Hz 零掉帧）；
         // 滚动停稳 160ms 后再拍一次轻量 Dock 区域快照，无缝淡回 WebGL 实时液态玻璃折射。
         pauseDockForScroll();
