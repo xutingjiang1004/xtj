@@ -39,3 +39,29 @@ test('3. native CSS switch fallback still intact (no black block styling)', () =
   assert.match(css, /#panelAiChat \.ai-dm-sw\s*\{[\s\S]*?border-radius:\s*99px/, 'native switch track must exist as fallback');
   assert.match(css, /#panelAiChat \.ai-dm-sw::after\s*\{[\s\S]*?background:\s*#ffffff/, 'native switch knob must exist as fallback');
 });
+
+// ★ 2026-12-09 补充：用户「我的」设置页同样发现黑块（隐私/通用 5 个开关）。
+//   修复扩展为 attachSwitch 入口统一守卫 + 三类开关源头加 data-glass-skip。
+const htmlSrc = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const groupsSrc = fs.readFileSync(path.join(root, 'js', 'chat-groups.js'), 'utf8');
+
+test('4. attachSwitch has a central data-glass-skip guard (self or ancestor)', () => {
+  const fnIdx = engineSrc.indexOf('function attachSwitch(trackEl, opts)');
+  assert.ok(fnIdx > -1, 'attachSwitch must exist');
+  const fnHead = engineSrc.slice(fnIdx, fnIdx + 700);
+  assert.match(fnHead, /hasAttribute\('data-glass-skip'\)/, 'central guard checks the element itself');
+  assert.match(fnHead, /closest\('\[data-glass-skip\]'\)/, 'central guard checks ancestors');
+});
+
+test('5. profile settings sliders carry data-glass-skip', () => {
+  const sliders = htmlSrc.match(/<span class="profile-slider"[^>]*>/g) || [];
+  assert.ok(sliders.length >= 4, 'expected >=4 profile sliders, got ' + sliders.length);
+  for (const s of sliders) {
+    assert.match(s, /data-glass-skip/, 'every profile slider must be skipped: ' + s);
+  }
+});
+
+test('6. post filter panel and group switches carry data-glass-skip', () => {
+  assert.match(htmlSrc, /id="postFilterPanel"[^>]*data-glass-skip/, 'post filter panel must be skipped');
+  assert.match(groupsSrc, /class="grp-info-row is-switch" data-glass-skip/, 'group switch rows must be skipped');
+});

@@ -6068,7 +6068,15 @@ function getGlassRuntime() {
   var attachedSwitches = new WeakMap();
 
   function attachSwitch(trackEl, opts) {
-    if (!trackEl || attachedSwitches.has(trackEl)) return attachedSwitches.get(trackEl) || null;
+    if (!trackEl) return null;
+    // ★ 2026-12-09：带 data-glass-skip 的元素（自身或祖先）跳过 WebGL 玻璃开关特效，
+    //   回退到原生 CSS 开关。部分 iOS/WebGL2 设备会把方块 canvas 渲染成整块纯黑，
+    //   盖住设置项文字。集中在此守卫，覆盖所有挂载点（面板/设置页/筛选/群设置）。
+    var skipHost = (trackEl.hasAttribute && trackEl.hasAttribute('data-glass-skip'))
+      ? trackEl
+      : (trackEl.closest ? trackEl.closest('[data-glass-skip]') : null);
+    if (skipHost) return null;
+    if (attachedSwitches.has(trackEl)) return attachedSwitches.get(trackEl) || null;
     var rt = safeGetRuntime();
     if (!rt) return null;
 

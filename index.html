@@ -284,7 +284,7 @@
                     </div>
                 </div>
 
-                <div class="post-filter-panel" id="postFilterPanel" style="display:none;" role="search" aria-label="搜索与筛选帖子">
+                <div class="post-filter-panel" id="postFilterPanel" data-glass-skip style="display:none;" role="search" aria-label="搜索与筛选帖子">
                         <div class="pfp-head"><strong class="pfp-title">搜索与筛选</strong><span id="postFilterSummary" class="pfp-summary" role="status"></span><button type="button" onclick="clearPostFilters()" id="filterClearBtn" class="pfp-clear">清除</button></div>
                         <label class="pfp-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="postSearchInput" class="post-search-input" type="search" placeholder="搜索帖子、用户、评论" autocomplete="off" enterkeyhint="search" /></label>
                         <div class="pfp-row"><span class="pfp-label">可见范围</span>
@@ -664,11 +664,11 @@
                     <section class="profile-settings-group" aria-labelledby="profilePrivacyTitle">
                         <h2 id="profilePrivacyTitle">隐私</h2>
                         <div class="profile-settings">
-                            <label class="profile-setting-item">允许他人查看个人动态页<span class="profile-switch"><input type="checkbox" name="timeline_visible"><span class="profile-slider"></span></span></label>
-                            <label class="profile-setting-item">允许未登录访客查看<span class="profile-switch"><input type="checkbox" name="guests_allowed"><span class="profile-slider"></span></span></label>
+                            <label class="profile-setting-item">允许他人查看个人动态页<span class="profile-switch"><input type="checkbox" name="timeline_visible"><span class="profile-slider" data-glass-skip></span></span></label>
+                            <label class="profile-setting-item">允许未登录访客查看<span class="profile-switch"><input type="checkbox" name="guests_allowed"><span class="profile-slider" data-glass-skip></span></span></label>
                             <label class="profile-setting-item">对他人展示动态<select name="timeline_range"><option value="all">全部</option><option value="3d">最近三天</option><option value="1m">最近一个月</option><option value="6m">最近半年</option></select></label>
                             <label class="profile-setting-item">默认发布范围<select name="default_visibility"><option value="public">公开</option><option value="private">仅自己可见</option></select></label>
-                            <label class="profile-setting-item">站内通知显示消息内容<span class="profile-switch"><input type="checkbox" name="notification_preview"><span class="profile-slider"></span></span></label>
+                            <label class="profile-setting-item">站内通知显示消息内容<span class="profile-switch"><input type="checkbox" name="notification_preview"><span class="profile-slider" data-glass-skip></span></span></label>
                             <div class="profile-setting-item"><span>黑名单</span><button type="button" id="profileBlocksButton" class="profile-row-action">管理<span aria-hidden="true"> ›</span></button></div>
                         </div>
                     </section>
@@ -678,7 +678,7 @@
                             <button type="button" class="profile-setting-item profile-image-row" id="profileOwnCover" data-image-kind="cover"><span>朋友圈封面</span><span class="profile-image-value"><img id="profileCoverThumbnail" alt="我的朋友圈封面" hidden><span data-image-label>设置</span><span aria-hidden="true">›</span></span></button>
                             <button type="button" class="profile-setting-item profile-image-row" id="profileOwnBackground" data-image-kind="background"><span>界面背景</span><span class="profile-image-value"><img id="profileBackgroundThumbnail" alt="我的界面背景" hidden><span data-image-label>设置</span><span aria-hidden="true">›</span></span></button>
                             <label class="profile-setting-item profile-signature-field">个性签名<input type="text" name="signature" maxlength="120" placeholder="未设置" autocomplete="off"></label>
-                            <label class="profile-setting-item">站内消息提醒<span class="profile-switch"><input type="checkbox" id="profileNotifToggle" name="message_notifications"><span class="profile-slider"></span></span></label>
+                            <label class="profile-setting-item">站内消息提醒<span class="profile-switch"><input type="checkbox" id="profileNotifToggle" name="message_notifications"><span class="profile-slider" data-glass-skip></span></span></label>
                             <div class="profile-setting-item"><span>关于</span><span class="profile-setting-value">xtj v0.96.0</span></div>
                         </div>
                     </section>
@@ -1305,8 +1305,8 @@
     <script defer src="js/theme-toggle.min.js?v=79a30b6ba8"></script>
     <script defer src="js/desktop-shell.min.js?v=a90a38dee8"></script>
     <script defer src="js/ux-features.min.js?v=d3f59be090"></script>
-    <script defer src="js/chat-groups.min.js?v=423c445137"></script>
-    <script defer src="js/liquid-glass-engine.min.js?v=0d1302b8e7"></script>
+    <script defer src="js/chat-groups.min.js?v=b57ba79afb"></script>
+    <script defer src="js/liquid-glass-engine.min.js?v=5d8fca3f3b"></script>
 
 <!-- 深入研究二级页面：直接放在 body 下，确保真全屏覆盖 -->
 <div class="dock-panel hidden" id="panelDeepThink">

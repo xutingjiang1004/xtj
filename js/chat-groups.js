@@ -1489,7 +1489,7 @@
     return '<button type="button" class="grp-info-row" data-info="' + action + '"><span>' + esc(label) + '</span><span class="grp-info-value">' + (value || '') + '</span>' + (extra === 'no-arrow' ? '' : '<i class="grp-arrow" aria-hidden="true"></i>') + '</button>';
   }
   function switchRow(action, label, checked, hint) {
-    return '<label class="grp-info-row is-switch"><span>' + esc(label) + (hint ? '<small>' + esc(hint) + '</small>' : '') + '</span><input type="checkbox" role="switch" data-switch="' + action + '"' + (checked ? ' checked' : '') + '><i class="grp-switch" aria-hidden="true"></i></label>';
+    return '<label class="grp-info-row is-switch" data-glass-skip><span>' + esc(label) + (hint ? '<small>' + esc(hint) + '</small>' : '') + '</span><input type="checkbox" role="switch" data-switch="' + action + '"' + (checked ? ' checked' : '') + '><i class="grp-switch" aria-hidden="true"></i></label>';
   }
 
   function renderInfo() {
