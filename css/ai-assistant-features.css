@@ -893,10 +893,10 @@ html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-p
 }
 #panelAiChat .ai-dm-composer-pill.has-input .ai-dm-act-slot > #aiChatVoiceBtn:not(.listening),
 #panelAiChat .ai-dm-composer-pill.is-sending .ai-dm-act-slot > #aiChatVoiceBtn:not(.listening) {
-  opacity: 0;
-  transform: scale(.78);
-  pointer-events: none;
-  z-index: 1;
+  opacity: 0 !important;
+  transform: scale(.78) !important;
+  pointer-events: none !important;
+  z-index: 1 !important;
 }
 #panelAiChat .ai-dm-composer-pill.is-sending .ai-dm-act-slot > #aiChatSendBtn {
   opacity: .56;

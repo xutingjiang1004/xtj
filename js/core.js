@@ -9885,7 +9885,7 @@ function renderProfileActivityList(kind) {
                 if (window.__xtjPostToolsFocusFirst !== false) {
                     var firstToolItem = menu.querySelector('[role="menuitem"]');
                     if (firstToolItem && typeof firstToolItem.focus === 'function') {
-                        try { firstToolItem.focus(); } catch (_) {}
+                        try { firstToolItem.focus({ preventScroll: true }); } catch (_) {}
                     }
                 }
                 window.__xtjPostToolsFocusFirst = true;

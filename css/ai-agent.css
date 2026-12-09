@@ -9098,6 +9098,8 @@ html[data-theme="dark"] .ai-msg.assistant .ai-msg-bubble {
 @media (max-width: 640px) {
   .ai-msg.assistant .ai-msg-bubble table {
     display: block !important;
+    width: fit-content !important;
+    max-width: 100% !important;
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
   }
