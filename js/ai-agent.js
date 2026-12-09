@@ -19635,6 +19635,12 @@ function showChatMessages() {
           '</div>' +
         '</div>';
       document.body.appendChild(modal);
+      // ★ 2026-12-09 修复「自动化弹窗点任何按钮都无响应、像整页卡死」：
+      //   焦点管理器（core-parts/07-final-overrides.js 的 visible()）对带
+      //   data-xtj-ai-modal 的弹窗，以 is-ready 类判定"是否可见"；不可见就给整个
+      //   modal 设 inert=true，导致内部所有按钮点不了且反复被 MutationObserver 刷新，
+      //   表现为"整个页面卡死"。其它同类弹窗都在 appendChild 后加 is-ready，此处漏了。
+      requestAnimationFrame(function() { try { modal.classList.add('is-ready'); } catch (eR) {} });
       var modalOwner = bindAiModalIdentity(modal);
 
       var listBox = modal.querySelector('#aiAutoList');
