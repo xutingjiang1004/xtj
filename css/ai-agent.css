@@ -4354,7 +4354,8 @@ html[data-xtj-motion=weak] .ai-search-status .ai-search-status-label::before {
 [data-theme="dark"] .ai-msg-bubble code {
   background: rgba(255,255,255,0.06);
 }
-.ai-msg-bubble pre code {
+.ai-msg-bubble pre code,
+[data-theme="dark"] .ai-msg-bubble pre code {
   background: none;
   padding: 0;
   border-radius: 0;
@@ -8465,6 +8466,13 @@ html.xtj-ios-viewport.xtj-keyboard-open .ai-chat-input-bar { padding-bottom:8px!
 .ai-think-answer > :first-child { margin-top: 0; }
 .ai-msg.assistant .ai-msg-bubble > :last-child,
 .ai-think-answer > :last-child { margin-bottom: 0; }
+/* 流式输出时让末尾段落与紧随其后的 .ai-stream-cursor 同行展示，消除多出的一行空行与结束时气泡高度回跳 */
+.ai-msg.assistant .ai-msg-bubble > p:has(+ .ai-stream-cursor) {
+  display: inline;
+}
+.ai-msg.assistant .ai-msg-bubble > :is(p,ul,ol,pre,table,h1,h2,h3,h4,h5,h6,blockquote):has(+ p + .ai-stream-cursor) {
+  margin-bottom: .7em;
+}
 .ai-msg.assistant .ai-msg-bubble li,
 .ai-think-answer li { margin-block: .2em; }
 .ai-msg.assistant .ai-msg-bubble pre,

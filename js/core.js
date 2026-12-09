@@ -530,9 +530,24 @@ const ADMIN_NAME = "xxz";
                 }
                 try { sessionStorage.removeItem('xtj_user'); } catch(e) {}
                 try { if (typeof window.clearAiHistoryCacheForUser === 'function') window.clearAiHistoryCacheForUser(); } catch(eCache) {}
-                // ★ 清理 AI 聊天缓存
+                // ★ 清理 AI 聊天缓存与启动预热态（即使 ai-agent 尚未加载也能彻底清干净）
+                try { window.__xtjAiBootPrefetch = null; } catch(_) {}
                 try { window.safeStorage.remove('xtj_ai_history'); } catch(e) {}
                 try { sessionStorage.removeItem('xtj_ai_history'); } catch(e) {}
+                if (!preserveShared) {
+                    try {
+                        for (var _hi = localStorage.length - 1; _hi >= 0; _hi--) {
+                            var _hk = localStorage.key(_hi);
+                            if (_hk && _hk.indexOf('xtj_ai_history:') === 0) localStorage.removeItem(_hk);
+                        }
+                    } catch(_) {}
+                }
+                try {
+                    for (var _si = sessionStorage.length - 1; _si >= 0; _si--) {
+                        var _sk = sessionStorage.key(_si);
+                        if (_sk && _sk.indexOf('xtj_ai_history:') === 0) sessionStorage.removeItem(_sk);
+                    }
+                } catch(_) {}
                 // ★ 清理个人资料缓存
                 if (!preserveShared) { try { window.safeStorage.remove('xtj_profile_cache'); } catch(e) {} }
                 try { sessionStorage.removeItem('xtj_profile_cache'); } catch(e) {}
@@ -2357,7 +2372,7 @@ function isAdmin() {
                         errorState.config = true;
                         throw new Error('ai_module_not_ready');
                     };
-                    if (!currentUser) {
+                    if (!currentUser || (typeof getUserToken === 'function' && getUserToken())) {
                         return proceedToOpen();
                     }
                     if (loadingEl) loadingEl.textContent = '正在恢复登录状态...';
@@ -2439,13 +2454,83 @@ function isAdmin() {
             errorEl.innerHTML = msgs.join('');
         }
 
-        // 空闲时预加载 AI 模块（不阻塞消息列表首屏渲染）
+        // 空闲时预加载 AI 模块 + 提前静默预拉取配置/最近聊天记录/会话列表，点击小猫 AI 时直接秒开
         var _aiPreloadScheduled = false;
+        function isSlowOrSaveDataNetwork() {
+            try {
+                var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+                if (conn && (conn.saveData === true || /^(slow-)?2g$|^3g$/i.test(String(conn.effectiveType || '')))) return true;
+            } catch (_) {}
+            return false;
+        }
+        function prefetchAiDataOnBoot() {
+            if (isSlowOrSaveDataNetwork()) return;
+            try {
+                var user = currentUser || window.currentUser || '';
+                if (!user || typeof user !== 'string') return;
+                var token = typeof getUserToken === 'function' ? getUserToken() : '';
+                if (!token) return;
+                var epoch = typeof window.__xtjGetAuthEpoch === 'function' ? window.__xtjGetAuthEpoch() : 0;
+                var prev = window.__xtjAiBootPrefetch;
+                if (prev && prev.user === user && prev.epoch === epoch && (Date.now() - prev.createdAt) < 40000) return;
+                var apiOrigin = (window.XTJ_CONFIG && window.XTJ_CONFIG.apiBase) ? String(window.XTJ_CONFIG.apiBase).replace(/\/$/, '') : '';
+                var aiBase = apiOrigin + '/api/agent';
+                var savedCid = '';
+                try {
+                    var rawCid = localStorage.getItem('xtj_ai_last_conversation_id:' + encodeURIComponent(user)) || '';
+                    if (/^[A-Z0-9\-]{6,}$/i.test(rawCid)) savedCid = rawCid;
+                } catch (_) {}
+                var reqHeaders = { 'Accept': 'application/json', 'Authorization': 'Bearer ' + token };
+                var fetchFn = window.fetch;
+                if (typeof fetchFn !== 'function') return;
+                var makeJsonGet = function(path, validate) {
+                    return fetchFn(aiBase + path, { method: 'GET', credentials: 'include', headers: reqHeaders }).then(function(res) {
+                        if (!res || !res.ok) return null;
+                        return res.json().then(function(data) {
+                            if (!validate(data)) return null;
+                            return { ok: true, status: res.status, data: data };
+                        }).catch(function() { return null; });
+                    }).catch(function() { return null; });
+                };
+                var pf = {
+                    user: user,
+                    epoch: epoch,
+                    convId: savedCid,
+                    fetchRef: fetchFn,
+                    createdAt: Date.now(),
+                    configData: null,
+                    historyData: null,
+                    conversationsData: null,
+                    configConsumed: false,
+                    historyConsumed: false,
+                    conversationsConsumed: false,
+                    config: null,
+                    history: null,
+                    conversations: null
+                };
+                var histQs = '?limit=10&mode=normal' + (savedCid ? '&conversation_id=' + encodeURIComponent(savedCid) : '');
+                pf.config = makeJsonGet('/config', function(d) { return !!(d && d.ok && d.config && typeof d.config === 'object'); }).then(function(r) {
+                    if (r && window.__xtjAiBootPrefetch === pf) pf.configData = r.data.config;
+                    return r;
+                });
+                pf.history = makeJsonGet('/chat/history' + histQs, function(d) { return !!(d && d.ok && Array.isArray(d.messages)); }).then(function(r) {
+                    if (r && window.__xtjAiBootPrefetch === pf) pf.historyData = r.data;
+                    return r;
+                });
+                pf.conversations = makeJsonGet('/chat/conversations?limit=50&mode=normal', function(d) { return !!(d && d.ok && Array.isArray(d.conversations)); }).then(function(r) {
+                    if (r && window.__xtjAiBootPrefetch === pf) pf.conversationsData = r.data;
+                    return r;
+                });
+                window.__xtjAiBootPrefetch = pf;
+            } catch (_) {}
+        }
+        window.__xtjPrefetchAiDataOnBoot = prefetchAiDataOnBoot;
         function scheduleAiPreload() {
             if (_aiPreloadScheduled) return;
             _aiPreloadScheduled = true;
             var preloadFn = function() {
                 try {
+                    prefetchAiDataOnBoot();
                     ensureAiAgentLoaded().then(function() {
                         console.log('[XTJ] AI module preloaded');
                     }).catch(function(err) {
@@ -2453,26 +2538,19 @@ function isAdmin() {
                     });
                 } catch(e) {}
             };
-            // ★ 性能修复：原实现在 DOMContentLoaded 阶段就 requestIdleCallback(timeout:2000)，
-            //   2 秒超时会在页面还没闲下来时强行下载 ai-agent.min.js(352KB) +
-            //   ai-agent.min.css(173KB)，与首屏 feed/图片抢带宽和主线程 —— 弱机上正好把
-            //   首屏拖慢。改为：
-            //   ① 等 window.load（首屏资源基本就绪）再闲时预取；
-            //   ② 超时放宽到 8s，真正闲下来才下；
-            //   ③ 省流模式或 2g/3g 网络直接不预取，用户真要开 AI 时按需加载（有骨架屏兜底）。
-            var startWhenIdle = function() {
-                try {
-                    var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-                    if (conn && (conn.saveData === true || /^(slow-)?2g$|^3g$/i.test(String(conn.effectiveType || '')))) return;
-                } catch (eConn) {}
+            var startEarly = function() {
+                if (isSlowOrSaveDataNetwork()) return;
+                // 先在首屏挂载后 ~350ms 静默发起轻量的 AI 数据预拉取（不阻塞帖子渲染）
+                setTimeout(prefetchAiDataOnBoot, 350);
+                // 随后在 900ms–1800ms 空闲窗口提前拉下 ai-agent 模块（旧版在 Safari 上要等 window.load + 8000ms）
                 if (typeof requestIdleCallback === 'function') {
-                    requestIdleCallback(preloadFn, { timeout: 8000 });
+                    requestIdleCallback(preloadFn, { timeout: 1800 });
                 } else {
-                    setTimeout(preloadFn, 8000);
+                    setTimeout(preloadFn, 900);
                 }
             };
-            if (document.readyState === 'complete') startWhenIdle();
-            else window.addEventListener('load', startWhenIdle, { once: true });
+            if (document.readyState === 'interactive' || document.readyState === 'complete') startEarly();
+            else document.addEventListener('DOMContentLoaded', startEarly, { once: true });
         }
         // 在消息页面加载后触发预加载
         window.__xtjScheduleAiPreload = scheduleAiPreload;

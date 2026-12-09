@@ -3016,12 +3016,31 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         partial: true,
         cached_at: Date.now()
       };
-      sessionStorage.setItem(key, JSON.stringify(cacheObj));
+      var cacheJson = JSON.stringify(cacheObj);
+      sessionStorage.setItem(key, cacheJson);
       // The first open after a reload has not resolved a conversation id yet.
       // Keep a per-user latest alias so it can paint immediately while the server refreshes it.
-      if (cid) {
-        var latestKey = getAiHistoryCacheKey(null, mode);
-        if (latestKey && latestKey !== key) sessionStorage.setItem(latestKey, JSON.stringify(cacheObj));
+      var latestKey = cid ? getAiHistoryCacheKey(null, mode) : null;
+      if (latestKey && latestKey !== key) sessionStorage.setItem(latestKey, cacheJson);
+      // 同步持久化一份到 localStorage（仅 normal 模式且按用户限 3 条键），
+      // 这样下次新开标签页 / 重开 iPhone Safari PWA 时不必再从空白转圈等网络。
+      if (mode === 'normal' && cacheJson.length <= 180000) {
+        try {
+          localStorage.setItem(key, cacheJson);
+          if (latestKey && latestKey !== key) localStorage.setItem(latestKey, cacheJson);
+          var uk = getAiHistoryCacheUserKey();
+          if (uk) {
+            var pfx = 'xtj_ai_history:' + uk + ':normal:';
+            var kept = [];
+            for (var li = 0; li < localStorage.length; li++) {
+              var lk = localStorage.key(li);
+              if (lk && lk.indexOf(pfx) === 0 && lk !== key && lk !== latestKey) kept.push(lk);
+            }
+            if (kept.length > 1) {
+              kept.slice(0, kept.length - 1).forEach(function(oldKey) { try { localStorage.removeItem(oldKey); } catch (_) {} });
+            }
+          }
+        } catch (_) {}
       }
     } catch (e) {}
   }
@@ -3032,6 +3051,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (!key) return null;
     try {
       var str = sessionStorage.getItem(key);
+      if (!str && mode === 'normal') {
+        try { str = localStorage.getItem(key); } catch (_) {}
+      }
       // Read legacy normal-chat entries once for backwards compatibility, but
       // never write them again; deep/research mode can no longer collide with
       // normal history in the new key space.
@@ -3056,16 +3078,24 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   function clearAiConversationHistoryCache(cid, mode) {
     try {
       var key = getAiHistoryCacheKey(cid, mode || 'normal');
-      if (key) sessionStorage.removeItem(key);
+      if (key) {
+        sessionStorage.removeItem(key);
+        try { localStorage.removeItem(key); } catch (_) {}
+      }
       if (!mode || mode === 'normal') sessionStorage.removeItem(getLegacyAiHistoryCacheKey(cid));
       var latestKey = getAiHistoryCacheKey(null, mode || 'normal');
       var latest = JSON.parse(sessionStorage.getItem(latestKey) || 'null');
       if (!cid || (latest && latest.conversation_id === cid)) sessionStorage.removeItem(latestKey);
+      try {
+        var lsLatest = JSON.parse(localStorage.getItem(latestKey) || 'null');
+        if (!cid || (lsLatest && lsLatest.conversation_id === cid)) localStorage.removeItem(latestKey);
+      } catch (_) {}
     } catch (_) {}
   }
 
   function clearAiHistoryCacheForUser() {
     var uk = getAiHistoryCacheUserKey();
+    try { window.__xtjAiBootPrefetch = null; } catch (_) {}
     try {
       var keysToRemove = [];
       for (var i = 0; i < sessionStorage.length; i++) {
@@ -3074,14 +3104,43 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (uk && key.indexOf('xtj_ai_history:' + uk + ':') === 0) {
           keysToRemove.push(key);
         } else if (key.indexOf('xtj_ai_history:') === 0) {
-          // If no specific user, or clearing general AI history cache
           keysToRemove.push(key);
         }
       }
       keysToRemove.forEach(function(k) { sessionStorage.removeItem(k); });
     } catch (e) {}
+    try {
+      var lsKeysToRemove = [];
+      for (var j = 0; j < localStorage.length; j++) {
+        var lkey = localStorage.key(j);
+        if (!lkey) continue;
+        if (uk && lkey.indexOf('xtj_ai_history:' + uk + ':') === 0) {
+          lsKeysToRemove.push(lkey);
+        } else if (lkey.indexOf('xtj_ai_history:') === 0) {
+          lsKeysToRemove.push(lkey);
+        }
+      }
+      lsKeysToRemove.forEach(function(k) { localStorage.removeItem(k); });
+    } catch (e2) {}
   }
   window.clearAiHistoryCacheForUser = clearAiHistoryCacheForUser;
+
+  function matchBootPrefetch(kind, expectedCid) {
+    try {
+      var pf = window.__xtjAiBootPrefetch;
+      if (!pf) return null;
+      var un = readUserName();
+      if (!un || pf.user !== un) return null;
+      if (pf.epoch !== readAiAuthEpoch()) return null;
+      if (pf.fetchRef !== window.fetch) return null;
+      if (Date.now() - (pf.createdAt || 0) > 45000) return null;
+      if (kind === 'history') {
+        if (expectedCid && pf.convId && pf.convId !== expectedCid) return null;
+        if (!expectedCid && pf.convId) return null;
+      }
+      return pf;
+    } catch (_) { return null; }
+  }
 
   // ★ activeRenderers 按通道隔离：普通聊天与深页流式渲染共用同一个
   // S.activeRenderers，深页取消/完成时只能清理 deep 通道的渲染器，
@@ -3899,7 +3958,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     if (S._configInflight && S._configInflightOwner === cfgOwner) return S._configInflight;
     var inflight = (async function() {
       try {
-        var r = await apiRequest('GET', '/config', null, { background:true });
+        var r = null;
+        var pfCfg = matchBootPrefetch('config');
+        if (pfCfg && pfCfg.config && !pfCfg.configConsumed) {
+          pfCfg.configConsumed = true;
+          try { r = await pfCfg.config; } catch (_) { r = null; }
+        }
+        if (!r || !r.ok || !r.data || !r.data.config) {
+          r = await apiRequest('GET', '/config', null, { background:true });
+        }
         if (!customModelIdentityCurrent(cfgOwner)) return S.config || fallbackConfig;
         if (r.ok && r.data && r.data.config) {
           S.config = r.data.config;
@@ -15939,7 +16006,18 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       qs += '&mode=normal';
       // 历史接口偶发慢/弱网：Render 冷启动 + 后端串行两次 Supabase RPC，10s 常不够。
       // 2026-12-01：放宽首次超时并做 2 次静默重试，减少「一直转圈 → 加载失败」误报。
-      var r = await apiRequest('GET', '/chat/history' + qs, null, { timeoutMs: 16000, abortController: loadController });
+      // 2026-12-09：若首屏启动预拉取已就绪或在途，直接复用，避免点开小猫 AI 时重复冷请求。
+      var r = null;
+      if (!before) {
+        var pfHist = matchBootPrefetch('history', S.conversationId);
+        if (pfHist && pfHist.history && !pfHist.historyConsumed) {
+          pfHist.historyConsumed = true;
+          try { r = await pfHist.history; } catch (_) { r = null; }
+        }
+      }
+      if (!r || !r.ok || !r.data) {
+        r = await apiRequest('GET', '/chat/history' + qs, null, { timeoutMs: 16000, abortController: loadController });
+      }
       if ((!r.ok || !r.data) && !before && r && r.error_code !== 'aborted') {
         var canRetry = r.retryable !== false && (r.status === 0 || r.error_code === 'timeout' || r.error_code === 'network_error' || (r.status >= 500));
         if (canRetry && requestId === S.historyRequestId) {
@@ -16252,7 +16330,17 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     try {
       var path = '/chat/conversations?limit=50&mode=normal';
       if (append && S.conversationCursor) path += '&before=' + encodeURIComponent(S.conversationCursor);
-      var r = await apiRequest('GET', path, null, { timeoutMs: 15000 });
+      var r = null;
+      if (!append) {
+        var pfConv = matchBootPrefetch('conversations');
+        if (pfConv && pfConv.conversations && !pfConv.conversationsConsumed) {
+          pfConv.conversationsConsumed = true;
+          try { r = await pfConv.conversations; } catch (_) { r = null; }
+        }
+      }
+      if (!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) {
+        r = await apiRequest('GET', path, null, { timeoutMs: 15000 });
+      }
       if (!current()) return false;
       if (!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) throw new Error('历史会话加载失败');
       var prior = append ? S.conversations || [] : [];
@@ -20438,7 +20526,10 @@ function showChatMessages() {
       r.messagesEl.innerHTML = '';
       var openingCache = null;
       try { openingCache = getAiHistoryCache(S.conversationId); } catch (eOpenCache) {}
-      if (!S.sending && openingCache && Array.isArray(openingCache.messages) && openingCache.messages.length) paintCachedHistory(r.messagesEl, openingCache.messages);
+      var bootPf = matchBootPrefetch('history', S.conversationId);
+      var bootMsgs = bootPf && bootPf.historyData && Array.isArray(bootPf.historyData.messages) && bootPf.historyData.messages.length ? bootPf.historyData.messages : null;
+      if (!S.sending && bootMsgs) paintCachedHistory(r.messagesEl, bootMsgs);
+      else if (!S.sending && openingCache && Array.isArray(openingCache.messages) && openingCache.messages.length) paintCachedHistory(r.messagesEl, openingCache.messages);
       else r.messagesEl.appendChild(buildHistoryLoadingState());
     }
 
