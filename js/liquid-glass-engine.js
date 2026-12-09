@@ -5429,6 +5429,8 @@ function getGlassRuntime() {
     // the lens is held on screen instead of falling back to the flat CSS pill.
     var holdRestLens = isDock;
     var restRefreshTimer = 0;
+    var scrollPausing = false;
+    var scrollResumeTimer = 0;
 
     var canvas = document.createElement('canvas');
     canvas.className = 'xtj-lg-lens-canvas';
@@ -5436,7 +5438,7 @@ function getGlassRuntime() {
     // Strictly BEHIND tab buttons & icons (z-index: 0 for Dock behind nav buttons z-index:1;
     // z-index: 1 for inner rails behind buttons z-index:2) so icons, labels & button animations
     // are NEVER covered by the lens canvas!
-    canvas.style.cssText = 'position:absolute;pointer-events:none;opacity:0;z-index:' + (isDock ? '0' : '1') + ';';
+    canvas.style.cssText = 'position:absolute;pointer-events:none;opacity:0;z-index:' + (isDock ? '0' : '1') + ';' + (isDock ? 'transition:opacity 90ms ease;' : '');
     root.insertBefore(canvas, root.firstChild);
     var ctx = canvas.getContext('2d');
     if (!ctx) { canvas.remove(); return null; }
@@ -5471,11 +5473,11 @@ function getGlassRuntime() {
       if (!t || t === document || t === document.documentElement || t === document.body) return window;
       return t;
     };
-    // 快照上下留多少余量：按最近的滚动速度给，快甩多留，慢滚少留。
+    // 垂直滚动期间交由原生 CSS backdrop-filter 合成层跟手渲染，停滚后只拍 Dock 自身小区域（无须 900px 巨幅快照）。
     var tallMargin = function() {
       var m = Number(window.__XTJ_GLASS_MARGIN);
       if (m >= 0) return m;
-      return scrollSpeed > 2400 ? 900 : scrollSpeed > 1200 ? 640 : scrollSpeed > 500 ? 460 : 320;
+      return 0;
     };
     var tallCovers = function(dl, dt, dw, dh, delta) {
       if (!tallSnap.ok || tallSnap.stale || !tallSnap.canvas || !tallSnap.cssH) return false;
@@ -5496,10 +5498,57 @@ function getGlassRuntime() {
     }
     function invalidateDockSnapshot() {
       paintStamp = '';
-      if (active) {
+      if (active && !scrollPausing) {
         view.dirty = true;
         engine.wake();
       }
+    }
+    function cancelScrollPause() {
+      if (scrollResumeTimer) { clearTimeout(scrollResumeTimer); scrollResumeTimer = 0; }
+      if (scrollPausing) {
+        scrollPausing = false;
+        tallSnap.stale = true;
+        paintStamp = '';
+      }
+    }
+    function resumeDockAfterScroll() {
+      scrollResumeTimer = 0;
+      if (!scrollPausing) return;
+      if (root.classList.contains('is-scroll-expanding')) {
+        scrollResumeTimer = setTimeout(resumeDockAfterScroll, 120);
+        return;
+      }
+      scrollPausing = false;
+      if (!view.visible || MOTION_OFF_CHECK()) return;
+      var fold = readFoldGoal();
+      var next = fold || measure();
+      if (!next) {
+        if (active) stop();
+        return;
+      }
+      if (fold) measure();
+      target = next;
+      place(next);
+      tallSnap.stale = true;
+      paintStamp = '';
+      active = true;
+      view.dirty = true;
+      engine.wake();
+    }
+    function pauseDockForScroll() {
+      if (!isDock || pressed || dragging) return;
+      if (!scrollPausing) {
+        scrollPausing = true;
+        if (restRefreshTimer) { clearTimeout(restRefreshTimer); restRefreshTimer = 0; }
+        if (dockRefreshRaf) { cancelAnimationFrame(dockRefreshRaf); dockRefreshRaf = 0; }
+        canvas.style.opacity = '0';
+        root.removeAttribute('data-glass-moving');
+        root.removeAttribute('data-glass-traveling');
+        tallSnap.stale = true;
+        paintStamp = '';
+      }
+      if (scrollResumeTimer) clearTimeout(scrollResumeTimer);
+      scrollResumeTimer = setTimeout(resumeDockAfterScroll, 160);
     }
 
     var mx = { x: 0, v: 0 };
@@ -5618,6 +5667,7 @@ function getGlassRuntime() {
       dirty: false,
       visible: true,
       step: function(dt, still) {
+        if (scrollPausing) return false;
         if (!active || !target) {
           if (active) stop();
           return false;
@@ -5656,7 +5706,7 @@ function getGlassRuntime() {
         return moving;
       },
       lens: function() {
-        if (!active || !target) return null;
+        if (scrollPausing || !active || !target) return null;
         var p = clamp(press.x, -0.12, 1.15);
         var pc = clamp(press.x);
         // The resting Dock capsule keeps the same optics as the pressed/travelling one:
@@ -5789,7 +5839,9 @@ function getGlassRuntime() {
         };
       },
       drawn: function() {
-        if (!active || root.hasAttribute('data-glass-moving')) return;
+        if (!active || scrollPausing) return;
+        if (canvas.style.opacity !== '1') canvas.style.opacity = '1';
+        if (root.hasAttribute('data-glass-moving')) return;
         root.setAttribute('data-glass-moving', '1');
         root.setAttribute('data-glass-traveling', '1');
       },
@@ -5807,6 +5859,7 @@ function getGlassRuntime() {
     var restRefresher = holdRestLens ? function() {
       if (!active) return;
       tallSnap.stale = true;
+      if (scrollPausing) return;
       paintStamp = '';
       view.dirty = true;
       engine.wake();
@@ -5814,6 +5867,7 @@ function getGlassRuntime() {
     if (restRefresher) dockRestRefreshers.add(restRefresher);
 
     function sync(slide) {
+      if (isDock && scrollPausing && !pressed && !dragging) return;
       var fold = readFoldGoal();
       if (fold) {
         // 折叠/展开中：胶囊就是折叠后的那颗，位置以 rail 写在指示器上的为准。
@@ -5885,6 +5939,7 @@ function getGlassRuntime() {
       var btn = ev.target && ev.target.closest && ev.target.closest(optionsSelector);
       if (!btn || !root.contains(btn) || btn.disabled) return;
       if (releaseTimer) { clearTimeout(releaseTimer); releaseTimer = 0; }
+      cancelScrollPause();
       if (!target) target = measure();
       if (!target) return;
       pressed = true;
@@ -5909,6 +5964,7 @@ function getGlassRuntime() {
 
     var mo = new MutationObserver(function() {
       if (root.classList.contains('is-dragging')) {
+        cancelScrollPause();
         if (!target) target = measure();
         start();
         engine.wake();
@@ -6003,13 +6059,14 @@ function getGlassRuntime() {
           attributeOldValue: true
         });
       }
-      dockPanelMo = new MutationObserver(function() { tallSnap.stale = true; invalidateDockSnapshot(); watchDockContent(); });
+      dockPanelMo = new MutationObserver(function() { cancelScrollPause(); tallSnap.stale = true; invalidateDockSnapshot(); watchDockContent(); });
       document.querySelectorAll('.dock-panel, #panelAiChat').forEach(function(p) {
         dockPanelMo.observe(p, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
       });
       var onDockScroll = function(e) {
-        if (!active) return;
+        if (!active && !scrollPausing) return;
         var el = scrollerOf(e);
+        if (el && el.nodeType === 1 && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')) return;
         lastScrollEl = el;
         var pos = scrollTopOf(el);
         var now = performance.now();
@@ -6021,13 +6078,9 @@ function getGlassRuntime() {
         lastScrollPos = pos;
         if (tallSnap.scrollEl && el !== tallSnap.scrollEl) tallSnap.stale = true;
         if (pressed || dragging) { invalidateDockSnapshot(); return; }
-        // 快照还盖得住这次滚动：立刻重绘（只是一次 drawImage，不走 DOM），折射跟手且不掉帧。
-        var win = tallSnap.win;
-        if (win && tallSnap.scrollEl === el && tallCovers(win.dl, win.dt, win.dw, win.dh, pos - tallSnap.scrollAt)) {
-          invalidateDockSnapshot();
-          return;
-        }
-        scheduleRestRefresh(restRefreshDelay());
+        // 垂直滚动时暂停 WebGL 重拍，切到浏览器合成层原生透明 CSS backdrop-filter 玻璃（120Hz 零掉帧）；
+        // 滚动停稳 160ms 后再拍一次轻量 Dock 区域快照，无缝淡回 WebGL 实时液态玻璃折射。
+        pauseDockForScroll();
       };
       document.addEventListener('scroll', onDockScroll, { capture: true, passive: true, signal: sig });
       window.addEventListener('scroll', onDockScroll, { signal: sig, passive: true });
@@ -6040,6 +6093,7 @@ function getGlassRuntime() {
         if (releaseTimer) clearTimeout(releaseTimer);
         if (dockRefreshRaf) cancelAnimationFrame(dockRefreshRaf);
         if (restRefreshTimer) { clearTimeout(restRefreshTimer); restRefreshTimer = 0; }
+        if (scrollResumeTimer) { clearTimeout(scrollResumeTimer); scrollResumeTimer = 0; }
         if (dockPendingTimer) { clearTimeout(dockPendingTimer); dockPendingTimer = 0; }
         ac.abort();
         mo.disconnect();
