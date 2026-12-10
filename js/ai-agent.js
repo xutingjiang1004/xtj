@@ -20095,7 +20095,11 @@ function showChatMessages() {
     addFeatureEntry('双模型对比',function(){var features=assistantFeatures();if(!features)return;if(S.sending){notify('当前回复完成或停止后，可以开始双模型对比');return;}var models=[{id:'deepseek-flash',label:'DeepSeek-V4.1-Flash-1017'},{id:'deepseek-v4-pro',label:'V4 Pro'}];loadCustomModels().forEach(function(config){if((config.key_configured||config.server_managed)&&config.model)models.push({id:'custom:'+config.uid,label:config.label||config.model,config:Object.assign({},config)});});var latestUser=S.messages.slice().reverse().find(function(m){return m.role==='user';});if(S._modelCompare)S._modelCompare.dispose();S._modelCompare=features.openCompare({models:models,thinkingMode:S.thinkingMode,question:input.value.trim() || latestUser&&latestUser.content || '',current:featureCurrent,notify:notify,renderMarkdown:renderMarkdown,context:function(){return buildAiConversationHistory(CONTEXT_LIMIT_NORMAL,MSG_MAX_CHARS_NORMAL,null,null);},run:runModelComparison});});
     var capacity=el('div',{class:'ai-context-capacity',id:'aiContextCapacity'}),capacityWidget=null,lastContextBudget=null,capacityModel='',capacityConversation='';
     function contextMemory(){for(var i=S.messages.length-1;i>=0;i--){var memory=S.messages[i]&&S.messages[i].context_memory;if(memory&&memory.v===1&&memory.conversation_id===S.conversationId&&typeof memory.summary==='string'&&memory.summary.trim()&&memory.summary.length<=8000)return memory;}return null;}
-    function contextWindowTokens(){if(S.thinkMax===true)return 131072;var value=Number(scopedStorageGet('xtj_ai_context_window_'+S.selectedModel));return [32768,65536,131072].indexOf(value)>=0?value:65536;}
+    // ★ 2026-12-10 修复「用户改工作窗口不生效」：thinkMax 现为永久强制开启，旧逻辑一进来就
+    //   `if(thinkMax)return 131072`，导致用户在上下文面板选的窗口值被完全忽略（UI 让选却没用，
+    //   迟到的 metadata 还会把显示改回 131072）。改为：用户显式选择优先；只有没有显式选择时
+    //   才按 thinkMax 给默认值（131072），否则 65536。这样默认行为不变，用户的调整真正生效。
+    function contextWindowTokens(){var value=Number(scopedStorageGet('xtj_ai_context_window_'+S.selectedModel));if([32768,65536,131072].indexOf(value)>=0)return value;return S.thinkMax===true?131072:65536;}
     function updateCapacity(value){
       var features=assistantFeatures();if(!features)return;
       if(capacityModel!==S.selectedModel||capacityConversation!==S.conversationId){lastContextBudget=null;capacityModel=S.selectedModel;capacityConversation=S.conversationId;if(capacityWidget)capacityWidget.reset();}

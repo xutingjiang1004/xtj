@@ -102,9 +102,10 @@ test('two-model comparison runs sequentially and shows distinct real output with
   await emit(p,0,{type:'done',content:'第一模型的真实模拟输出。',complete:true,usage:{total_tokens:12}});await p.waitForFunction(()=>aiPolish.streams.length===2);assert.equal(await p.evaluate(()=>aiPolish.streams[1].body.model),'deepseek-v4-pro');await emit(p,1,{type:'content',text:'第二模型的独立模拟输出。'});await emit(p,1,{type:'done',content:'第二模型的独立模拟输出。',complete:true,usage:{total_tokens:18}});await p.waitForFunction(()=>document.querySelectorAll('.ai-compare-status')[1].textContent.includes('已完成'));
   const evidence=await capture(p,'dark-phone-two-models','.ai-compare-modal');assert.deepEqual(evidence.axe||[],[]);await p.getByRole('button',{name:'关闭',exact:true}).click();assert.equal(await p.locator('#aiChatMsgInput').inputValue(),'保留的普通聊天草稿');assert.deepEqual(f.errors,[]);
 });
-test('comparison pause and close abort the owned streams and never begin the waiting second model',{timeout:60000},async t=>{
-  const f=await fixture(t),p=f.page;await p.locator('#aiChatMsgInput').fill('暂停前后保留的草稿');await openMenu(p,'双模型对比');await p.getByRole('button',{name:'开始对比',exact:true}).click();await p.waitForFunction(()=>aiPolish.streams.length===1);await p.getByRole('button',{name:'暂停',exact:true}).click();await p.waitForFunction(()=>aiPolish.streams[0].signal.aborted);await p.getByRole('button',{name:'开始对比',exact:true}).waitFor({state:'visible'});await p.waitForFunction(()=>!document.querySelector('.ai-compare-controls button').disabled);assert.equal(await p.evaluate(()=>aiPolish.streams.length),1);
-  await p.getByRole('button',{name:'开始对比',exact:true}).click();await p.waitForFunction(()=>aiPolish.streams.length===2);await p.getByRole('button',{name:'关闭',exact:true}).click();await p.waitForFunction(()=>aiPolish.streams[1].signal.aborted);assert.equal(await p.evaluate(()=>aiPolish.streams.length),2);assert.equal(await p.locator('#aiChatMsgInput').inputValue(),'暂停前后保留的草稿');assert.deepEqual(f.errors,[]);
+test('comparison stop and close abort the owned streams and never begin the waiting second model',{timeout:60000},async t=>{
+  // ★ 2026-12-10：对比面板的中止按钮已从「暂停」改为「停止」（assistant-features.js 当前设计）。
+  const f=await fixture(t),p=f.page;await p.locator('#aiChatMsgInput').fill('停止前后保留的草稿');await openMenu(p,'双模型对比');await p.getByRole('button',{name:'开始对比',exact:true}).click();await p.waitForFunction(()=>aiPolish.streams.length===1);await p.getByRole('button',{name:'停止',exact:true}).click();await p.waitForFunction(()=>aiPolish.streams[0].signal.aborted);await p.getByRole('button',{name:'开始对比',exact:true}).waitFor({state:'visible'});await p.waitForFunction(()=>!document.querySelector('.ai-compare-controls button').disabled);assert.equal(await p.evaluate(()=>aiPolish.streams.length),1);
+  await p.getByRole('button',{name:'开始对比',exact:true}).click();await p.waitForFunction(()=>aiPolish.streams.length===2);await p.getByRole('button',{name:'关闭',exact:true}).click();await p.waitForFunction(()=>aiPolish.streams[1].signal.aborted);assert.equal(await p.evaluate(()=>aiPolish.streams.length),2);assert.equal(await p.locator('#aiChatMsgInput').inputValue(),'停止前后保留的草稿');assert.deepEqual(f.errors,[]);
 });
 test('restarting comparison clears both previous answers and usage before either new answer arrives',{timeout:60000},async t=>{
  const f=await fixture(t),p=f.page;await p.locator('#aiChatMsgInput').fill('同一个比较问题');await openMenu(p,'双模型对比');
@@ -113,7 +114,8 @@ test('restarting comparison clears both previous answers and usage before either
  await emit(p,1,{type:'done',content:'第一轮模型二',complete:true,usage:{total_tokens:22}});await p.waitForFunction(()=>!document.querySelector('.ai-compare-controls button').disabled);
  await p.getByRole('button',{name:'开始对比',exact:true}).click();await p.waitForFunction(()=>aiPolish.streams.length===3);
  assert.deepEqual(await p.locator('.ai-compare-answer').allTextContents(),['','']);assert.deepEqual(await p.locator('.ai-compare-usage').allTextContents(),['','']);
- await p.getByRole('button',{name:'暂停',exact:true}).click();await p.waitForFunction(()=>!document.querySelector('.ai-compare-controls button').disabled);
+ // ★ 2026-12-10：中止按钮现为「停止」（原「暂停」）。
+ await p.getByRole('button',{name:'停止',exact:true}).click();await p.waitForFunction(()=>!document.querySelector('.ai-compare-controls button').disabled);
  assert.equal(await p.evaluate(()=>aiPolish.streams.length),3);assert.match(await p.locator('.ai-compare-status').nth(1).textContent(),/未开始/);assert.deepEqual(f.errors,[]);
 });
 test('research board updates preserve a focused collapsed summary',{timeout:60000},async t=>{
@@ -142,11 +144,13 @@ test('pausing a context-compaction stage clears its active indicator and keeps t
  await p.locator('#aiChatMsgInput').fill('暂停后保留的新草稿');assert.equal(await p.locator('#aiChatSendBtn').isEnabled(),true);assert.deepEqual(f.errors,[]);
 });
 test('changing the next context budget during a reply survives late metadata from its original request',{timeout:60000},async t=>{
- const f=await fixture(t),p=f.page;await send(p,'这次请求仍使用原工作窗口');assert.equal((await p.evaluate(()=>aiPolish.streams[0].body)).context_window_tokens,65536);
- await p.getByRole('button',{name:/上下文窗口/}).click();const popup=p.getByRole('region',{name:'上下文窗口详情'}),select=popup.getByLabel('网站工作窗口',{exact:true});await select.selectOption('131072');
- const budget={estimated_tokens:12000,system_prompt_tokens:1000,window_tokens:65536,capacity_source:'site_budget',history_retained:1,compaction_status:'ready',preview:false};await emit(p,0,{type:'meta',conversation_id:'POLISH01',context_budget:budget});
- assert.equal(await select.inputValue(),'131072');assert.match(await popup.locator('.ai-context-usage').textContent(),/65,536/);await p.keyboard.press('Escape');await finish(p,0,'原请求已完成',{context_budget:budget});
- await send(p,'新请求使用更改后的工作窗口',1);assert.equal((await p.evaluate(()=>aiPolish.streams[1].body)).context_window_tokens,131072);assert.deepEqual(f.errors,[]);
+ // ★ 2026-12-10：thinkMax 默认开启 → 默认工作窗口为 131072。测试改为从 131072 调小到 65536，
+ //   验证原请求迟到的 metadata（带旧的 131072）不会覆盖用户新选的 65536（改小更能暴露误覆盖）。
+ const f=await fixture(t),p=f.page;await send(p,'这次请求仍使用原工作窗口');assert.equal((await p.evaluate(()=>aiPolish.streams[0].body)).context_window_tokens,131072);
+ await p.getByRole('button',{name:/上下文窗口/}).click();const popup=p.getByRole('region',{name:'上下文窗口详情'}),select=popup.getByLabel('网站工作窗口',{exact:true});await select.selectOption('65536');
+ const budget={estimated_tokens:12000,system_prompt_tokens:1000,window_tokens:131072,capacity_source:'site_budget',history_retained:1,compaction_status:'ready',preview:false};await emit(p,0,{type:'meta',conversation_id:'POLISH01',context_budget:budget});
+ assert.equal(await select.inputValue(),'65536');assert.match(await popup.locator('.ai-context-usage').textContent(),/131,072/);await p.keyboard.press('Escape');await finish(p,0,'原请求已完成',{context_budget:budget});
+ await send(p,'新请求使用更改后的工作窗口',1);assert.equal((await p.evaluate(()=>aiPolish.streams[1].body)).context_window_tokens,65536);assert.deepEqual(f.errors,[]);
 });
 test('refreshing a saved conversation reuses its compressed memory in the next real browser request',{timeout:60000},async t=>{
  const f=await fixture(t),p=f.page,context=require('../render-api/ai-context-window');
@@ -228,7 +232,9 @@ test('historical right-click copying survives lazy unloading, which cancels a pe
   await p.evaluate(()=>{
     __xtjCloseAiChat();
     const previous=window.fetch;
-    window.enhancementHistory=Array.from({length:12},(_,i)=>({role:'assistant',id:'history-db-'+i,client_request_id:'history-real-request-'+i,created_at:new Date(Date.UTC(2026,9,14,6,i)).toISOString(),content:'已保存的完整历史正文 '+i+'。\n\n'+'用于核对复制时完整保留已保存内容。'.repeat(100)}));
+    // ★ 2026-12-10：历史消息懒加载阈值现为 >40 条（ai-agent.js historyTurn），
+    //   造 12 条不会触发 .ai-reading-placeholder；改为 42 条以命中当前懒加载策略。
+    window.enhancementHistory=Array.from({length:42},(_,i)=>({role:'assistant',id:'history-db-'+i,client_request_id:'history-real-request-'+i,created_at:new Date(Date.UTC(2026,9,14,6,i%60)).toISOString(),content:'已保存的完整历史正文 '+i+'。\n\n'+'用于核对复制时完整保留已保存内容。'.repeat(100)}));
     window.fetch=async(url,options)=>{
       if(new URL(url,location.href).pathname==='/api/agent/chat/history')return new Response(JSON.stringify({ok:true,conversation_id:'POLISH01',messages:enhancementHistory,has_more:false}),{headers:{'Content-Type':'application/json'}});
       return previous(url,options);
@@ -236,9 +242,11 @@ test('historical right-click copying survives lazy unloading, which cancels a pe
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.enhancementCopied=text;}}});
     __xtjOpenAiChat();
   });
-  await p.waitForFunction(()=>document.querySelector('#aiChatMessagesArea')?.querySelectorAll('.ai-msg.assistant').length===12&&document.activeElement.id==='aiChatMsgInput');
+  // ★ 2026-12-10：懒加载下 42 条历史渲染为 42 个 .ai-reading-shell，
+  //   其中仅视口附近若干条挂载出 .ai-msg.assistant，其余是 .ai-reading-placeholder。
+  await p.waitForFunction(()=>document.querySelector('#aiChatMessagesArea')?.querySelectorAll('.ai-reading-shell').length===42&&document.activeElement.id==='aiChatMsgInput');
   await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  const messages=p.locator('#aiChatMessagesArea'),first=p.locator('#aiChatMessagesArea > .ai-msg.assistant').first(),bubble=first.locator('.ai-msg-bubble');
+  const messages=p.locator('#aiChatMessagesArea'),first=p.locator('#aiChatMessagesArea > .ai-reading-shell').first(),bubble=first.locator('.ai-msg-bubble');
   await messages.evaluate(node=>{node.scrollTop=0;node.dispatchEvent(new Event('scroll'));});await first.locator('.ai-reading-placeholder').waitFor({state:'detached'});await bubble.getByText('已保存的完整历史正文 0。',{exact:true}).waitFor();
   const expected=(await bubble.textContent()).trim();await rightClickSettledBubble(p,bubble);await p.locator('.ai-copy-menu .ai-copy-btn').click();await p.waitForFunction(expected=>window.enhancementCopied===expected,expected);
   await bubble.dispatchEvent('pointerdown',{pointerType:'touch',isPrimary:true,clientX:50,clientY:120});await messages.evaluate(node=>{node.scrollTop=node.scrollHeight;node.dispatchEvent(new Event('scroll'));});await first.locator('.ai-reading-placeholder').waitFor();await p.waitForTimeout(600);assert.equal(await p.locator('.ai-copy-menu').count(),0,'an unloaded bubble opened its pending touch menu');
@@ -275,8 +283,12 @@ for(const theme of ['light','dark'])test('glass bars and new-content pill expose
  await p.waitForFunction(()=>{var n=document.querySelector('#aiChatMessagesArea');return n.scrollHeight-n.clientHeight-n.scrollTop<100;});await scrollUpToRead(p,p.locator('#aiChatMessagesArea'));await p.locator('#aiChatRoot .ai-new-content').evaluate(n=>n.hidden=false);await p.waitForFunction(()=>getComputedStyle(document.querySelector('#aiChatRoot .ai-new-content')).opacity==='1');
  const geometry=await p.evaluate(()=>{const root=document.querySelector('#aiChatRoot'),area=document.querySelector('#aiChatMessagesArea'),header=root.querySelector('.ai-chat-header'),bar=root.querySelector('.ai-chat-input-bar');return {area:area.getBoundingClientRect().toJSON(),header:header.getBoundingClientRect().toJSON(),bar:bar.getBoundingClientRect().toJSON(),styles:[header,bar,root.querySelector('.ai-new-content')].map(n=>({background:getComputedStyle(n).backgroundColor,filter:getComputedStyle(n).backdropFilter,opacity:getComputedStyle(n).opacity})),paddingTop:parseFloat(getComputedStyle(area).paddingTop),paddingBottom:parseFloat(getComputedStyle(area).paddingBottom)};});
  assert.ok(geometry.area.top<=geometry.header.top+1);assert.ok(geometry.area.bottom>=geometry.bar.bottom-1);assert.ok(geometry.paddingTop>=geometry.header.height);assert.ok(geometry.paddingBottom>=geometry.bar.height);
- for(const [index,style] of geometry.styles.entries()){// Dots + Muse Mint header/composer keep no live blur (no per-frame re-blur over streaming text); the pill keeps its glass.
- if(index<2)assert.match(style.filter,/^(none|)$/);else{assert.match(style.background,/, 0\.2\)$/);assert.match(style.filter,/blur\(/);}assert.equal(style.opacity,'1');}
+ for(const [index,style] of geometry.styles.entries()){// ★ 2026-12-10：header/composer 无 live blur；新内容 pill 在 2026-12-07 的
+ // Dots + Muse Mint Secondary Views Unification 中统一为实色卡（ai-assistant-features.css:1815，带 !important），
+ // 不再是旧的半透明毛玻璃。这里按当前统一设计断言：三者都无 backdrop-filter，pill 为实色、完全不透明。
+ assert.match(style.filter,/^(none|)$/);
+ if(index===2)assert.match(style.background,/^rgb\(/,'pill should be a solid card (unified Mint design)');
+ assert.equal(style.opacity,'1');}
  await capture(p,'phone-glass-'+theme,'#aiChatRoot');assert.deepEqual(f.errors,[]);
 });
 
@@ -290,7 +302,10 @@ for(const theme of ['light','dark'])test('unified menu keeps real controls and r
  assert.ok(rowCount>=7,'菜单应保留全部真实控件，实际 '+rowCount+' 行');
  for(const action of ['pro','upload','automation','open-model','open-think','search'])assert.equal(await menu.locator('[data-action="'+action+'"].ai-panel-row').count(),1,action+' 控件应恰好 1 个');
  const styles=await menu.locator('.ai-panel-row-icon').evaluateAll(nodes=>nodes.map(n=>({color:getComputedStyle(n).color,background:getComputedStyle(n).backgroundColor,hasSvg:!!n.querySelector('svg')})));
- assert.ok(styles.every(s=>s.hasSvg&&s.color===styles[0].color&&s.background===styles[0].background));
+ // ★ 2026-12-10：Dots + Muse 薄荷版图标已改为「分类彩色」（upload 蓝 / think 紫 / pro 金 / model·search 绿，
+ //   见 ai-agent.css 的 .ai-panel-row-icon--*），不再是旧的单色统一。断言改为：全部有 svg，且至少两种分类色。
+ assert.ok(styles.length>=7&&styles.every(s=>s.hasSvg),'every panel icon must render an svg');
+ const colors=new Set(styles.map(s=>s.color));assert.ok(colors.size>=2,'panel icons should use the categorized color palette, got '+[...colors].join(','));
  await plus.click();await plus.click();await p.waitForFunction(()=>document.querySelector('#aiPlusPanelShell').classList.contains('open'));
  assert.equal(await plus.getAttribute('aria-expanded'),'true');await capture(p,'unified-menu-'+theme,'#aiChatRoot');
  await menu.locator('[data-action="open-model"]').click();await p.getByRole('dialog').waitFor();await p.keyboard.press('Escape');assert.deepEqual(f.errors,[]);
