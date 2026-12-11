@@ -1,4 +1,11 @@
 'use strict';
+// ★ Render 上浏览器二进制必须放在可写且 build/run 一致的路径。
+//   Playwright 在 require 时读取该环境变量，因此必须在任何 require('playwright') 之前设置。
+try {
+  if (!process.env.PLAYWRIGHT_BROWSERS_PATH && /\/opt\/render\//.test(process.cwd() || '')) {
+    process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/render/project/.pw-browsers';
+  }
+} catch (_) {}
 /**
  * v2ob 分享链接解析（2026-12-11）
  *
