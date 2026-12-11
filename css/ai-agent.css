@@ -9555,3 +9555,30 @@ html[data-xtj-motion="weak"] .ai-settled > :not(.ai-ink) { animation: none; }
 }
 html[data-xtj-motion="off"] #panelAiChat .ai-process-sheet,
 html.xtj-reduce-motion #panelAiChat .ai-process-sheet { transition: none; }
+
+/* ★ 2026-12-11：分享链接解析出来的图片卡片（复用现有薄荷色系，不碰 Dock/动画） */
+#panelAiChat .ai-media-card {
+  margin: 6px 0 2px; border: 1px solid var(--dm-line, rgba(78,168,142,.22));
+  border-radius: 14px; background: var(--dm-card, rgba(246,252,250,.9));
+  overflow: hidden; max-width: 100%;
+}
+#panelAiChat .ai-media-card-head { padding: 10px 12px 8px; }
+#panelAiChat .ai-media-card-title { font-size: 14px; font-weight: 650; color: var(--dm-ink, #1c2b28); line-height: 1.4; word-break: break-word; }
+#panelAiChat .ai-media-card-meta { margin-top: 3px; font-size: 12px; color: var(--dm-muted, rgba(70,110,98,.7)); }
+#panelAiChat .ai-media-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 8px 8px; }
+#panelAiChat .ai-media-thumb {
+  position: relative; display: block; padding: 0; border: 0; border-radius: 8px; overflow: hidden;
+  aspect-ratio: 1 / 1; background: rgba(78,168,142,.08); cursor: zoom-in;
+}
+#panelAiChat .ai-media-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#panelAiChat .ai-media-card-actions { padding: 0 12px 8px; }
+#panelAiChat .ai-media-open-btn {
+  display: inline-block; padding: 7px 12px; border-radius: 9px; text-decoration: none;
+  background: var(--dm-acc, #2f9d73); color: #fff; font-size: 12.5px; font-weight: 600;
+}
+#panelAiChat .ai-media-card-foot { padding: 8px 12px; border-top: 1px solid var(--dm-line, rgba(78,168,142,.14)); }
+#panelAiChat .ai-media-src { font-size: 12px; color: var(--dm-acc, #2f9d73); text-decoration: none; }
+#panelAiChat .ai-media-status { margin: 6px 0; font-size: 12.5px; color: var(--dm-muted, rgba(70,110,98,.7)); }
+#panelAiChat .ai-media-status.is-error { color: #c0392b; }
+[data-theme="dark"] #panelAiChat .ai-media-card { background: #16211f; }
+[data-theme="dark"] #panelAiChat .ai-media-card-title { color: #dceae6; }

@@ -12535,6 +12535,111 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     });
   }
 
+  // ★ 2026-12-11：分享链接 → 图片卡片（仅登录用户）。
+  //   用户从各平台复制的分享链接整条粘贴进来时，不走大模型（省额度、结果确定），
+  //   直接调后端 /api/agent/media-parse（v2ob 解析）取回图片/视频直链，渲染成卡片。
+  var SHARE_LINK_HOSTS = /(^|\.)(douyin\.com|iesdouyin\.com|xiaohongshu\.com|xhslink\.com|kuaishou\.com|chenzhongtech\.com|bilibili\.com|b23\.tv|ixigua\.com|pipix\.com|toutiao\.com)$/i;
+  function extractShareLink(text) {
+    var raw = String(text == null ? '' : text).trim();
+    // 只认「整条消息就是一个链接」的情况，避免误伤正文里顺带提到的链接。
+    if (!/^https?:\/\//i.test(raw)) return null;
+    try {
+      var u = new URL(raw);
+      if (!SHARE_LINK_HOSTS.test(u.hostname)) return null;
+      return raw;
+    } catch (e) { return null; }
+  }
+  function safeImgUrl(u) {
+    return (typeof u === 'string' && /^https:\/\//i.test(u)) ? u : '';
+  }
+  function buildMediaCard(data, link) {
+    var card = el('div', { class: 'ai-media-card' });
+    var head = el('div', { class: 'ai-media-card-head' });
+    var title = el('div', { class: 'ai-media-card-title' });
+    title.textContent = String(data.title || '已提取的内容').slice(0, 120);
+    head.appendChild(title);
+    var meta = el('div', { class: 'ai-media-card-meta' });
+    var imgs = (data.images || []).map(safeImgUrl).filter(Boolean);
+    meta.textContent = imgs.length ? ('提取到 ' + imgs.length + ' 张图片') : (data.url ? '提取到视频' : '解析完成');
+    head.appendChild(meta);
+    card.appendChild(head);
+
+    if (imgs.length) {
+      var grid = el('div', { class: 'ai-media-grid' });
+      imgs.slice(0, 30).forEach(function(src) {
+        var cell = el('button', { type: 'button', class: 'ai-media-thumb', title: '点击放大' });
+        var img = document.createElement('img');
+        img.src = src; img.alt = '提取的图片'; img.loading = 'lazy';
+        cell.appendChild(img);
+        cell.addEventListener('click', function() {
+          try {
+            if (window.XTJPhotoPreview && typeof window.XTJPhotoPreview.open === 'function') window.XTJPhotoPreview.open(imgs, imgs.indexOf(src));
+            else window.open(src, '_blank', 'noopener');
+          } catch (_) { window.open(src, '_blank', 'noopener'); }
+        });
+        grid.appendChild(cell);
+      });
+      card.appendChild(grid);
+    }
+    if (data.url) {
+      var vidRow = el('div', { class: 'ai-media-card-actions' });
+      var openBtn = el('a', { class: 'ai-media-open-btn', href: data.url, target: '_blank', rel: 'noopener' });
+      openBtn.textContent = '打开视频 / 下载';
+      vidRow.appendChild(openBtn);
+      card.appendChild(vidRow);
+    }
+    var foot = el('div', { class: 'ai-media-card-foot' });
+    var srcLink = el('a', { class: 'ai-media-src', href: link, target: '_blank', rel: 'noopener' });
+    srcLink.textContent = '查看原帖';
+    foot.appendChild(srcLink);
+    card.appendChild(foot);
+    return card;
+  }
+  async function handleShareLinkSend(link, input, messagesEl) {
+    var nowIso = new Date().toISOString();
+    var userMsg = { role: 'user', content: link, created_at: nowIso, client_request_id: 'share_' + Date.now(), _pendingSync: true };
+    S.messages.push(userMsg);
+    S._pendingLocalMsgs = (Array.isArray(S._pendingLocalMsgs) ? S._pendingLocalMsgs : []).filter(function(m) { return m && S.messages.indexOf(m) >= 0; });
+    S._pendingLocalMsgs.push(userMsg);
+    if (S._pendingLocalMsgs.length > 40) S._pendingLocalMsgs = S._pendingLocalMsgs.slice(-40);
+    try { setAiHistoryCache(S.conversationId, S.messages); } catch (e0) {}
+    var userNode = appendMessage(messagesEl, userMsg);
+    S.autoScrollPinned = true;
+    scrollToBottom(messagesEl, true);
+    try { input.value = ''; input.style.height = 'auto'; updateInputMetrics(); } catch (e1) {}
+    if (window.XTJHaptics) window.XTJHaptics.play('impact');
+
+    var assistantMsg = { role: 'assistant', content: '', created_at: new Date().toISOString(), client_request_id: 'share_reply_' + Date.now(), _pendingSync: true };
+    var assistantNode = appendMessage(messagesEl, assistantMsg);
+    var bubble = assistantNode && assistantNode.querySelector('.ai-msg-bubble');
+    if (bubble) { bubble.style.display = 'none'; }
+    var status = el('div', { class: 'ai-media-status' });
+    status.textContent = '正在提取图片…';
+    if (assistantNode) { assistantNode.appendChild(status); S.messages.push(assistantMsg); scrollToBottom(messagesEl, true); }
+    try {
+      var result = await apiRequest('POST', '/media-parse', { url: link }, { timeoutMs: 60000 });
+      var data = result && result.ok && result.data && result.data.data;
+      if (status && status.parentNode) status.parentNode.removeChild(status);
+      if (data) {
+        if (assistantNode) assistantNode.appendChild(buildMediaCard(data, link));
+        assistantMsg.content = '';
+      } else {
+        var err = el('div', { class: 'ai-media-status is-error' });
+        err.textContent = (result && (result.error || (result.data && result.data.error))) || '提取失败，请稍后重试';
+        if (assistantNode) assistantNode.appendChild(err);
+      }
+    } catch (e) {
+      if (status && status.parentNode) status.parentNode.removeChild(status);
+      var err2 = el('div', { class: 'ai-media-status is-error' });
+      err2.textContent = '提取失败：' + String(e && e.message || e).slice(0, 80);
+      if (assistantNode) assistantNode.appendChild(err2);
+    } finally {
+      if (assistantNode) assistantNode.classList.remove('generating');
+      syncActiveTurnsUiState();
+      scrollToBottom(messagesEl, true);
+    }
+  }
+
   async function handleSendMessage(input, sendBtn, messagesEl, fileData, onAccepted, options) {
     // ★ A-M2：继续生成是内部续写请求，模板句不是真实用户轮次——文本走
     //   options.continuationText，不读/不写输入框，失败回填也不写模板句。
@@ -12564,6 +12669,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     // Empty/invalid drafts must never interrupt a reply. A distinct valid send
     // replaces the active turn synchronously, including its auth/preflight phase.
     if (!text && !fileList.some(function(f) { return f && f.dataUrl; })) return;
+    // ★ 2026-12-11：整条消息是分享链接 + 已登录 + 无附件 → 走图片提取专用流程（不动大模型）。
+    if (!isContinuation && !fileList.length && readUserName()) {
+      var shareLink = extractShareLink(text);
+      if (shareLink) { S._sendPreflight = false; return await handleShareLinkSend(shareLink, input, messagesEl); }
+    }
     // ★ D-M6：断网前置判断。离线时 fetch 会立即抛 TypeError 才提示，且访客
     //   预检（/guest-mode）也会先白跑一次；入口先判 navigator.onLine，
     //   断网直接提示、不发请求。失败后的离线指示逻辑（S.serviceStatus）不动。

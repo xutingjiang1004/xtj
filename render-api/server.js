@@ -21692,6 +21692,45 @@ app.get('/api/agent/profile', authenticateUser, async (req, res) => {
     return res.status(500).json({ error: '服务器内部错误' });
   }});
 
+// ★ 2026-12-11：分享链接 → 图片/视频直链解析（用 v2ob，仅登录用户）
+//   解析走无头浏览器（v2ob 接口一次性签名+会话绑定，服务端无法直接调），较慢且吃资源，
+//   因此做按用户频率限制 + 进程内短缓存，避免滥用与重复开浏览器。
+var v2obParser = null;
+try { v2obParser = require('./v2ob-parser'); } catch (e) { console.warn('[v2ob] module load failed:', e.message); }
+var v2obCache = new Map(), V2OB_CACHE_TTL = 10 * 60 * 1000, V2OB_CACHE_MAX = 200;
+function v2obCacheGet(key) {
+  var hit = v2obCache.get(key);
+  if (hit && Date.now() - hit.t < V2OB_CACHE_TTL) return hit.data;
+  if (hit) v2obCache.delete(key);
+  return null;
+}
+function v2obCacheSet(key, data) {
+  if (v2obCache.size >= V2OB_CACHE_MAX) { var first = v2obCache.keys().next().value; v2obCache.delete(first); }
+  v2obCache.set(key, { t: Date.now(), data: data });
+}
+app.post('/api/agent/media-parse', authenticateUser, rateLimit(60000, 12), async (req, res) => {
+  try {
+    if (!v2obParser) return res.status(503).json({ ok: false, error: '解析服务暂不可用' });
+    var link = String((req.body && (req.body.url || req.body.link)) || '').trim();
+    if (!/^https?:\/\//i.test(link)) return res.status(400).json({ ok: false, error: '请提供完整的 http(s) 链接' });
+    // 只允许常见内容平台域名，防 SSRF（解析由 v2ob 完成，我们只做入口约束）。
+    var u;
+    try { u = new URL(link); } catch (_) { return res.status(400).json({ ok: false, error: '链接格式无效' }); }
+    var allowed = /(^|\.)(douyin\.com|iesdouyin\.com|xiaohongshu\.com|xhslink\.com|kuaishou\.com|chenzhongtech\.com|bilibili\.com|b23\.tv|ixigua\.com|pipix\.com|toutiao\.com|v2ob\.com)$/i;
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return res.status(400).json({ ok: false, error: '仅支持 http(s) 链接' });
+    if (!allowed.test(u.hostname)) return res.status(400).json({ ok: false, error: '暂不支持该平台的链接' });
+    var cached = v2obCacheGet(link);
+    if (cached) return res.json({ ok: true, data: cached, cached: true });
+    var result = await v2obParser.parseShareLink(link);
+    if (!result || !result.ok) return res.status(502).json({ ok: false, error: (result && result.error) || '解析失败' });
+    v2obCacheSet(link, result.data);
+    return res.json({ ok: true, data: result.data });
+  } catch (e) {
+    console.error('[media-parse]', e && e.message);
+    return res.status(500).json({ ok: false, error: '解析服务内部错误' });
+  }
+});
+
 // GET /api/agent/quota — 今日 token / 搜索额度 + Pro 状态（前端 1–2 分钟轮询）
 app.get('/api/agent/quota', guestAiAuth, async (req, res) => {
   try {

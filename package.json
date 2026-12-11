@@ -55,6 +55,8 @@
     "papaparse": "^5.7.0",
     "pdf-parse": "^2.4.5",
     "pdfkit": "0.20.2",
+    "playwright": "1.63.0",
+    "playwright-core": "1.63.0",
     "proxy-addr": "2.0.8",
     "sharp": "0.35.5",
     "web-push": "3.6.7",
@@ -65,8 +67,6 @@
     "csso": "5.0.5",
     "miniflare": "4.20260730.0",
     "pg": "8.23.1",
-    "playwright": "1.63.0",
-    "playwright-core": "1.63.0",
     "supertest": "^7.2.2",
     "terser": "^5.48.0"
   },
