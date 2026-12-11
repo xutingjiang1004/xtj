@@ -32,13 +32,25 @@ function getChromium() {
   if (!chromiumPromise) {
     chromiumPromise = (async () => {
       const pw = require('playwright');
-      const launchOpts = { headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] };
-      // 优先系统 chromium（本地/部分镜像），否则用 playwright 下载的。
+      const fs = require('fs');
+      const baseArgs = ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'];
+      // 依次尝试：系统 chromium → @sparticuz/chromium（Render 自带二进制）→ playwright 自带。
+      // Render 上 playwright 的浏览器二进制常常没装成功（headless-shell 缺失），
+      // 因此优先用随 npm 包分发的 @sparticuz/chromium，避免运行时下载。
+      const candidates = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'];
+      for (const p of candidates) {
+        if (fs.existsSync(p)) return await pw.chromium.launch({ headless: true, executablePath: p, args: baseArgs });
+      }
       try {
-        const fs = require('fs');
-        if (fs.existsSync('/usr/bin/chromium')) launchOpts.executablePath = '/usr/bin/chromium';
+        const sparticuz = require('@sparticuz/chromium');
+        const exe = await sparticuz.executablePath();
+        if (exe && fs.existsSync(exe)) {
+          // @sparticuz 自带针对 serverless 优化的参数集，直接用它的（避免与我们基础参数冲突）。
+          return await pw.chromium.launch({ headless: true, executablePath: exe, args: sparticuz.args || baseArgs });
+        }
       } catch (_) {}
-      return await pw.chromium.launch(launchOpts);
+      // 最后退回 playwright 自带（本地开发装过 playwright install 时可用）
+      return await pw.chromium.launch({ headless: true, args: baseArgs });
     })().catch(err => { chromiumPromise = null; throw err; });
   }
   return chromiumPromise;

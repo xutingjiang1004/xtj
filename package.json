@@ -39,6 +39,7 @@
     "node": ">=22.0.0"
   },
   "dependencies": {
+    "@sparticuz/chromium": "158.0.1",
     "@supabase/supabase-js": "2.106.2",
     "cors": "^2.8.5",
     "dayjs": "^1.11.23",
