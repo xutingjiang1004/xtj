@@ -46,10 +46,11 @@ test('4. image card renders thumbs with preview and source link', () => {
   assert.match(cssSrc, /#panelAiChat \.ai-media-grid/);
 });
 
-test('5. serverless chromium is a runtime dep (no runtime browser download needed)', () => {
+test('5. chromium provisioning is wired for Render build', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.ok(pkg.dependencies && pkg.dependencies.playwright, 'playwright must be a runtime dependency for Render');
-  assert.ok(pkg.dependencies && pkg.dependencies['@sparticuz/chromium'], 'serverless chromium binary must ship via npm');
+  const yaml = fs.readFileSync(path.join(root, 'render.yaml'), 'utf8');
+  assert.match(yaml, /playwright\/cli\.js install chromium/, 'build must install chromium binary');
   const parser = fs.readFileSync(path.join(root, 'render-api', 'v2ob-parser.js'), 'utf8');
-  assert.match(parser, /@sparticuz\/chromium/, 'parser must use the bundled chromium fallback');
+  assert.match(parser, /\/usr\/bin\/chromium/, 'parser must prefer a system chromium when present');
 });
