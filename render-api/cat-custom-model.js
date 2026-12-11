@@ -4,6 +4,9 @@
 // 再 GET /gradio_api/call/chat/<event_id> 等 SSE 的 complete 事件。
 // 任何失败（HTTP 错误、error 事件、空回复、超时、流提前结束）都抛错，
 // 由调用方回落到 callDeepSeekAI。这里不重试：失败就回落，别在 Space 冷启动时反复烧额度。
+// ★ 2026-12-11：失败时顺手唤醒 Space（见 wakeSpace）。免费 Space 久不用会休眠，
+//   休眠时调它 404/超时，只能回落；唤醒请求让 HF 开始启动容器，1–2 分钟后下一条消息就能走 7B，
+//   用户不用再手动去 HF 点重启。
 
 // 后端模型名（done 事件 / 落库 / 记账里用的名字，和 Space 的模型仓库对应）。
 const CAT_CUSTOM_MODEL_ID = 'xtj-cat-qwen2.5-vl-7b';
@@ -132,6 +135,27 @@ function authHeaders() {
   return token ? { Authorization: 'Bearer ' + token } : {};
 }
 
+// ★ 2026-12-11：Space 休眠自动唤醒。免费 Space 长时间没人用会自动休眠，
+//   休眠时调它会 404/超时，后端只能回落 DeepSeek，用户得手动去 HF 点重启。
+//   失败时顺手发一个带鉴权的 GET 到 Space 根地址（不等待、不阻塞回落），
+//   HF 收到请求就会开始启动容器，1–2 分钟后 Space 醒来，下一条消息就能走 7B。
+//   熔断器（90 秒）天然限流：失败后 90 秒内不会再调模型，也就不会重复唤醒。
+//   不占 GPU 额度：只 GET 根地址拿 Gradio 页面，不调 chat，不跑推理。
+function wakeSpace() {
+  var url = getSpaceUrl();
+  if (!url) return;
+  try {
+    var wakeCtrl = new AbortController();
+    var wakeTimer = setTimeout(function() { try { wakeCtrl.abort(); } catch (_) {} }, 10000);
+    if (typeof wakeTimer.unref === 'function') wakeTimer.unref();
+    fetch(url, {
+      method: 'GET',
+      headers: authHeaders(),
+      signal: wakeCtrl.signal
+    }).catch(function() {}).finally(function() { clearTimeout(wakeTimer); });
+  } catch (_) {}
+}
+
 function extractReply(data) {
   // Gradio complete 事件的 data 有三种形态，都取第一个输出：
   //   ["reply"] / { data: ["reply"] } / { output: { data: ["reply"] } }
@@ -243,7 +267,11 @@ async function callCatCustomModel(messages, opts) {
     noteSuccess();
     return reply;
   } catch (e) {
-    if (!(outerSignal && outerSignal.aborted)) noteFailure(e);
+    if (!(outerSignal && outerSignal.aborted)) {
+      noteFailure(e);
+      // Space 可能休眠了：顺手唤醒它（不等待、不阻塞回落），下一条消息就能走 7B。
+      wakeSpace();
+    }
     if (e && e.name === 'AbortError') {
       if (outerSignal && outerSignal.aborted) throw new Error('custom model 请求已取消');
       throw new Error('custom model 超时（' + timeoutMs + 'ms）');
@@ -259,6 +287,7 @@ async function callCatCustomModel(messages, opts) {
 
 module.exports = {
   callCatCustomModel,
+  wakeSpace,
   isCatCustomModelEnabled,
   isCatCustomModelAvailable,
   getCircuitState,

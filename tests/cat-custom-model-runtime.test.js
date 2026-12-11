@@ -117,6 +117,21 @@ test('POST 返回 500：抛错（调用方回落 DeepSeek）', async () => {
   });
 });
 
+test('失败时顺手唤醒 Space：POST 500 后会向 Space 根地址发一个带鉴权的 GET', async () => {
+  await withEnv(ENV, async () => {
+    mod.resetCircuit();
+    const m = mockFetch(gradioMock([], { postStatus: 500 }));
+    try {
+      await assert.rejects(mod.callCatCustomModel([{ role: 'user', content: 'hi' }]), /HTTP 500/);
+      // wakeSpace 是 fire-and-forget，等一个 tick 让它发出去。
+      await new Promise(function(r) { setImmediate(r); });
+      var wake = m.calls.filter(function(c) { return c.url === BASE && c.init.method === 'GET'; });
+      assert.equal(wake.length, 1);
+      assert.equal(wake[0].init.headers.Authorization, 'Bearer tok-1');
+    } finally { m.restore(); }
+  });
+});
+
 test('error 事件：抛错', async () => {
   await withEnv(ENV, async () => {
     const m = mockFetch(gradioMock(['event: error\ndata: "quota exceeded"\n\n']));
