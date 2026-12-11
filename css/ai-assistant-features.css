@@ -2275,3 +2275,106 @@ html[data-xtj-motion="off"] #aiSelectPopup .ai-thinking-rail .ai-thinking-indica
 html[data-xtj-motion="off"] #panelAiChat #aiPlusPanelShell .ai-network-rail .ai-network-indicator,
 html[data-xtj-motion="off"] #panelAiChat .ai-dm-sw,
 html[data-xtj-motion="off"] #panelAiChat .ai-dm-sw::after { transition: none !important; }
+
+/* 2026-12-11 小猫 AI 手势与细节收口 -------------------------------------------------- */
+
+/* 1) 「↓ 回到底部」液态玻璃小圆钮：上翻 >300px 平滑浮现，回复输出期间让位给「有新内容 ↓」 */
+#panelAiChat .ai-jump-bottom {
+  position: absolute;
+  right: 16px;
+  bottom: var(--ai-new-content-bottom, calc(var(--ai-input-height, 76px) + 35px));
+  z-index: 54;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .62);
+  background: rgba(255, 255, 255, .42);
+  color: var(--dm-ink, #1c2321);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  backdrop-filter: blur(14px) saturate(170%);
+  box-shadow: 0 8px 22px rgba(15, 23, 20, .14), inset 0 1px 1px rgba(255, 255, 255, .7);
+  cursor: pointer;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: opacity 200ms ease, transform 260ms cubic-bezier(.22, 1.1, .36, 1), visibility 0s;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+#panelAiChat .ai-jump-bottom[hidden] {
+  display: grid;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, 8px, 0) scale(.82);
+  transition: opacity 160ms ease, transform 160ms ease, visibility 0s linear 160ms;
+}
+#panelAiChat .ai-jump-bottom:active { transform: scale(.92); transition-duration: 90ms; }
+#panelAiChat .ai-jump-bottom svg { display: block; pointer-events: none; }
+html[data-theme="dark"] #panelAiChat .ai-jump-bottom {
+  background: rgba(30, 38, 35, .5);
+  border-color: rgba(255, 255, 255, .22);
+  color: #edf2f0;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .42), inset 0 1px 1px rgba(255, 255, 255, .14);
+}
+@media (prefers-reduced-transparency: reduce) {
+  #panelAiChat .ai-jump-bottom { background: var(--dm-card, #fff); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  html[data-theme="dark"] #panelAiChat .ai-jump-bottom { background: #161c1a; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #panelAiChat .ai-jump-bottom, #panelAiChat .ai-jump-bottom[hidden] { transition: none; }
+}
+html[data-xtj-motion="off"] #panelAiChat .ai-jump-bottom,
+html[data-xtj-motion="off"] #panelAiChat .ai-jump-bottom[hidden],
+html.xtj-reduce-motion #panelAiChat .ai-jump-bottom,
+html.xtj-reduce-motion #panelAiChat .ai-jump-bottom[hidden] { transition: none; }
+
+/* 2) + 面板顶部抓手区跟手下拉：拖动期间关闭过渡，禁止浏览器接管纵向手势 */
+#panelAiChat #aiPlusPanelShell .ai-dm-sheet-head { touch-action: none; cursor: grab; }
+#panelAiChat #aiPlusPanelShell.is-dragging {
+  transition: none !important;
+  will-change: transform, opacity;
+  cursor: grabbing;
+}
+#panelAiChat #aiPlusPanelShell.is-dragging .ai-dm-sheet-head { cursor: grabbing; }
+#panelAiChat .ai-dm-scrim.is-dragging-scrim { transition: none; }
+
+/* 3) 左侧历史抽屉：会话行三个操作按钮统一为同尺寸圆角图标按钮 */
+#panelAiChat .ai-dm-drawer .ai-conv-meta { gap: 2px; }
+#panelAiChat .ai-dm-drawer .ai-conv-meta button {
+  display: inline-grid !important;
+  place-items: center;
+  width: 26px !important;
+  min-width: 26px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 !important;
+  border-radius: 9px !important;
+  box-shadow: none !important;
+  font-size: 14px !important;
+  line-height: 1 !important;
+}
+#panelAiChat .ai-dm-drawer .ai-conv-meta button svg { display: block; pointer-events: none; }
+#panelAiChat .ai-dm-drawer .ai-conv-title { padding-right: 94px; }
+
+/* 4) 空对话欢迎区：新开对话/切到空会话时的轻柔淡入（气泡仍保留自身的弹出） */
+#panelAiChat .ai-chat-empty.ai-chat-empty--dots,
+#panelAiChat .ai-chat-empty.ai-chat-empty--notice { animation: aiDmWelcomeFade 320ms cubic-bezier(.22, 1, .36, 1) both; }
+#panelAiChat .ai-chat-empty--dots .ai-dm-welcome-bubble { animation: aiDmPop .26s cubic-bezier(.22, 1, .36, 1) 70ms both; }
+@keyframes aiDmWelcomeFade {
+  0% { opacity: 0; transform: translate3d(0, 6px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #panelAiChat .ai-chat-empty.ai-chat-empty--dots,
+  #panelAiChat .ai-chat-empty.ai-chat-empty--notice,
+  #panelAiChat .ai-chat-empty--dots .ai-dm-welcome-bubble { animation: none; }
+}
+html[data-xtj-motion="off"] #panelAiChat .ai-chat-empty.ai-chat-empty--dots,
+html[data-xtj-motion="off"] #panelAiChat .ai-chat-empty.ai-chat-empty--notice,
+html[data-xtj-motion="off"] #panelAiChat .ai-chat-empty--dots .ai-dm-welcome-bubble,
+html.xtj-reduce-motion #panelAiChat .ai-chat-empty.ai-chat-empty--dots,
+html.xtj-reduce-motion #panelAiChat .ai-chat-empty.ai-chat-empty--notice,
+html.xtj-reduce-motion #panelAiChat .ai-chat-empty--dots .ai-dm-welcome-bubble { animation: none; }
