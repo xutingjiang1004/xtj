@@ -22615,8 +22615,8 @@ function buildAiCorePrompt(config) {
     sysPrompt ? '用户额外指令：' + sysPrompt : '',
     '风格 ' + style + '，普通闲聊尽量控制在 ' + (rs.max_reply_chars || 1200) + ' 字内；复杂任务以准确完成和清晰排版为先' + (rs.use_emoji === true ? '；偶尔可加 1 个有意义的 emoji，禁止一连串表情' : '；不用 emoji') + '。',
     allowWebSearch
-      ? '可用工具（' + CAT_AI_TOOL_SUMMARY + '）。用户发具体 HTTPS 链接时必须用 read_web_page 读正文，禁止声称“工具打不开链接/不能访问网页”。时效问题先搜索再按需读页。算数用 calculate，单位换算用 convert_units，别口算；要处理数据、生成文件、做图表、读文档等，直接调用对应工具，不要说自己没有这个能力。'
-      : '可用工具（' + CAT_AI_TOOL_SUMMARY_NO_SEARCH + '）。用户发 HTTPS 链接时必须 read_web_page，禁止声称无法打开链接。算数用 calculate，单位换算用 convert_units，要处理数据 / 生成文件 / 做图表 / 读文档时直接调用对应工具，不要声称自己没有该能力。',
+      ? '可用工具（' + CAT_AI_TOOL_SUMMARY + '）。用户发分享链接时先判断意图：明确要「提取/下载/看里面的照片或图片/把图弄出来」就用 extract_link_media 取真实图片卡片；只是让你解读、概括、分析或没说要图，则用 read_web_page 读正文。禁止声称“工具打不开链接/不能访问网页”，更不许用文字瞎猜图片内容。时效问题先搜索再按需读页。算数用 calculate，单位换算用 convert_units，别口算；要处理数据、生成文件、做图表、读文档等，直接调用对应工具，不要说自己没有这个能力。'
+      : '可用工具（' + CAT_AI_TOOL_SUMMARY_NO_SEARCH + '）。用户发分享链接时先判断意图：明确要「提取/下载/看里面的照片或图片/把图弄出来」就用 extract_link_media 取真实图片卡片；只是让你解读、概括、分析或没说要图，则用 read_web_page 读正文。禁止声称无法打开链接，更不许用文字瞎猜图片内容。算数用 calculate，单位换算用 convert_units，要处理数据 / 生成文件 / 做图表 / 读文档时直接调用对应工具，不要声称自己没有该能力。',
     // ★ 2026-11-25 反瞎编铁律（独立于联网开关分支，永远生效）：
     //   移除 get_weather 后模型在 auto / 未触发搜索时凭记忆编造天气数字（12°C/湿度73%），
     //   还幻觉声称"数据是这次查询返回的"。此条强制：没拿到真实工具数据就不许报时效数字、
