@@ -164,4 +164,16 @@ function parseShareLink(link) {
   return job;
 }
 
-module.exports = { parseShareLink, normalizeData };
+/**
+ * 预热浏览器：后台把 @sparticuz/chromium 的 73MB 二进制解压到 /tmp 并启动实例。
+ * 服务启动后异步调用，让用户的首次解析不必等冷启动（实测冷启动 ~90s，热实例 ~6s）。
+ * 失败不影响服务，真正解析时会再按 getChromium 的正常路径重试。
+ */
+function warmup() {
+  return getChromium().then(function() { return true; }).catch(function(e) {
+    console.warn('[v2ob] warmup failed (will retry on demand):', e && e.message);
+    return false;
+  });
+}
+
+module.exports = { parseShareLink, normalizeData, warmup };

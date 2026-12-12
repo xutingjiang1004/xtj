@@ -31615,6 +31615,14 @@ _httpServer = app.listen(port, () => {
   }).catch(function(err) {
     console.warn('[AI-CONFIG] /models probe failed:', err && err.message ? err.message : err);
   });
+  // ★ 2026-12-12：后台预热无头浏览器（解压 chromium 73MB + 启动实例），
+  //   避免用户首次「提取链接照片」时等冷启动 (~90s) 触发工具超时。失败不影响服务。
+  if (v2obParser && typeof v2obParser.warmup === 'function') {
+    var warmupTimer = setTimeout(function() {
+      void v2obParser.warmup().then(function(ok) { console.log('[v2ob] browser warmup:', ok ? 'ready' : 'deferred'); });
+    }, 1500);
+    if (warmupTimer && typeof warmupTimer.unref === 'function') warmupTimer.unref();
+  }
   setInterval(function() {
     refreshDeepSeekModelCatalog(false).catch(function(err) {
       console.warn('[AI-CONFIG] /models refresh failed:', err && err.message ? err.message : err);
