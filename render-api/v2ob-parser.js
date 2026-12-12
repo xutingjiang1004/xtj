@@ -42,7 +42,14 @@ function getChromium() {
         if (fs.existsSync(p)) return await pw.chromium.launch({ headless: true, executablePath: p, args: baseArgs });
       }
       try {
-        const sparticuz = require('@sparticuz/chromium');
+        const spMod = require('@sparticuz/chromium');
+        // ★ 158.x 起包导出改为 ESM 风格：Chromium 类挂在 .default 上，顶层只有
+        //   { __esModule, default, inflate, setupLambdaEnvironment }，直接调用
+        //   spMod.executablePath() 会 TypeError（旧版是顶层方法）。这里同时兼容新旧两种结构。
+        const sparticuz = (spMod && typeof spMod.executablePath === 'function') ? spMod : (spMod && spMod.default);
+        if (!sparticuz || typeof sparticuz.executablePath !== 'function') {
+          throw new Error('@sparticuz/chromium 导出结构不兼容：找不到 executablePath()');
+        }
         // executablePath() 会把包内的 chromium 解压到 /tmp 并返回路径；不要预先 existsSync 判断。
         const exe = await sparticuz.executablePath();
         if (exe) {
