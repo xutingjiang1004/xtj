@@ -1976,6 +1976,8 @@ async function executeToolCall(toolCall, context) {
   else if (guardName === 'verify_claims') guardLimit = 60000;
   else if (guardName === 'self_check') guardLimit = 40000;
   else if (guardName === 'parallel_subtasks') guardLimit = 75000;
+  // extract_link_media 走无头浏览器解析（冷启动需解压 chromium，最多两次重试），给足 100s。
+  else if (guardName === 'extract_link_media') guardLimit = 100000;
   else if (/^(read_document|read_zip|search_document|read_document_section|generate_pdf|make_chart|make_file|image_process)$/.test(guardName)) guardLimit = 60000;
   else if (guardName === 'run_code') guardLimit = 75000;
   if (typeof setTimeout !== 'function' || typeof clearTimeout !== 'function') return executeToolCallInner(toolCall, context);
@@ -5376,6 +5378,8 @@ const aiAgentTools = require('./ai-agent-tools').createAgentTools({
   getMyAiSpending: function(userName, days) { return aiSiteEcosystem.getMyAiSpending(userName, days); },
   inspectSiteContent: function(args, ctx) { return aiSiteEcosystem.inspectSiteContent(args, ctx); },
   getMySiteOverview: function(args, ctx) { return aiSiteEcosystem.getMySiteOverview(args, ctx); },
+  // ★ 2026-12-12：extract_link_media 工具的执行后端（无头浏览器解析分享链接取图片直链）。
+  parseShareLink: function(url) { return (typeof v2obParser !== 'undefined' && v2obParser) ? v2obParser.parseShareLink(url) : Promise.resolve({ ok: false, error: '解析服务暂不可用' }); },
   executeToolCall: function(toolCall, context) { return executeToolCall(toolCall, context); },
   runSubtask: function(task, context) { return runAiSubtask(task, context); },
   runCritic: function(input, context) { return runAiCritic(input, context); },

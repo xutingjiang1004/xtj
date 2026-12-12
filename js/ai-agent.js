@@ -4152,7 +4152,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     stackexchange_search: '搜索问答', hn_search: '搜索 Hacker News', wikidata_facts: '查询维基数据', dictionary: '查词典',
     rss_read: '读取订阅', news_gdelt: '搜索新闻', wayback: '查看网页快照',
     my_activity_summary: '汇总我的动态', photo_timeline: '浏览照片时间线', my_ai_quota: '查询 AI 额度', inspect_site_content: '查看站内内容', my_site_overview: '获取站内总览', site_navigate: '准备跳转', deep_research: '建议深入研究',
-    parallel_subtasks: '并行处理子任务', verify_claims: '核对事实', self_check: '自查回答', workspace_files: '使用笔记空间', render_card: '生成卡片', render_artifact: '生成交互画布'
+    parallel_subtasks: '并行处理子任务', verify_claims: '核对事实', self_check: '自查回答', workspace_files: '使用笔记空间', render_card: '生成卡片', render_artifact: '生成交互画布', extract_link_media: '提取链接里的照片'
   };
   function inProcessRail(node) {
     return !!(node && node.closest && node.closest('.ai-process-rail'));
@@ -4207,7 +4207,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     stackexchange_search: '问答检索', hn_search: 'Hacker News', wikidata_facts: '维基数据', dictionary: '词典',
     rss_read: '订阅内容', news_gdelt: '新闻检索', wayback: '网页快照',
     my_activity_summary: '我的动态', photo_timeline: '照片时间线', my_ai_quota: 'AI 额度', inspect_site_content: '站内内容', my_site_overview: '站内总览', site_navigate: '跳转按钮', deep_research: '研究建议',
-    parallel_subtasks: '并行子任务', verify_claims: '事实核对', self_check: '回答自查', workspace_files: '笔记空间', render_card: '卡片', render_artifact: '交互画布'
+    parallel_subtasks: '并行子任务', verify_claims: '事实核对', self_check: '回答自查', workspace_files: '笔记空间', render_card: '卡片', render_artifact: '交互画布', extract_link_media: '链接照片'
   };
   // 检索类工具：命中则走"已搜索 N 个网页"句式（用户点名要的形态）
   var TOOL_SEARCH_KINDS = {
@@ -11803,6 +11803,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         });
         shell.appendChild(rcSt);
       }
+    } else if (type === 'link_media') {
+      // ★ 2026-12-12：AI 判断用户想提图后调用 extract_link_media 返回的图片卡片。
+      //   复用 buildMediaCard 的图片网格（放大预览 + 查看原帖），不再重复造轮子。
+      var mediaNode = buildMediaCard(data, data.source_url || '');
+      if (mediaNode) { mediaNode.classList.add('ai-tool-card-media'); shell.appendChild(mediaNode); }
     } else if (type === 'task_plan') {
       // ★ 2026-12-03 任务模式实时看板：支持步骤状态、进度条与同 plan_id 原地刷新
       var tpKey = String(data.plan_id || 'default').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'default';
@@ -12678,11 +12683,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     // Empty/invalid drafts must never interrupt a reply. A distinct valid send
     // replaces the active turn synchronously, including its auth/preflight phase.
     if (!text && !fileList.some(function(f) { return f && f.dataUrl; })) return;
-    // ★ 2026-12-11：整条消息是分享链接 + 已登录 + 无附件 → 走图片提取专用流程（不动大模型）。
-    if (!isContinuation && !fileList.length && readUserName()) {
-      var shareLink = extractShareLink(text);
-      if (shareLink) { S._sendPreflight = false; return await handleShareLinkSend(shareLink, input, messagesEl); }
-    }
+    // ★ 2026-12-12：分享链接不再由前端无脑拦截提图。带链接的消息一律进入大模型对话，
+    //   由小猫 AI 根据用户措辞自行判断意图：想「提取/下载/看里面的照片」才调用
+    //   extract_link_media 工具出图；只是给链接让解读/分析则正常读内容。
+    //   （原 extractShareLink/handleShareLinkSend 保留但不再从发送入口触发，避免误伤。）
     // ★ D-M6：断网前置判断。离线时 fetch 会立即抛 TypeError 才提示，且访客
     //   预检（/guest-mode）也会先白跑一次；入口先判 navigator.onLine，
     //   断网直接提示、不发请求。失败后的离线指示逻辑（S.serviceStatus）不动。

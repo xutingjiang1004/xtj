@@ -101,18 +101,37 @@ async function parseOnce(link) {
         if (j && j.code === 200 && j.data) captured = normalizeData(j.data);
       } catch (_) {}
     });
-    await page.goto(V2OB_HOME, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
-    // 等页面安全验证（Cloudflare Turnstile managed）脚本就绪后再提交，否则按钮点击可能被吞。
-    await sleep(2500);
-    const input = page.locator('input[placeholder*="粘贴"]').first();
-    await input.waitFor({ state: 'visible', timeout: NAV_TIMEOUT });
-    await input.fill(link);
-    const btn = page.getByRole('button', { name: '获取下载链接' }).first();
-    await btn.waitFor({ state: 'visible', timeout: 10000 });
-    await btn.click();
-    // 等响应被截获（最多 PARSE_TIMEOUT）
-    const deadline = Date.now() + PARSE_TIMEOUT;
-    while (!captured && Date.now() < deadline) await sleep(300);
+    // ★ 2026-12-12：v2ob 的「获取下载链接」按钮在 Cloudflare Turnstile 验证期间虽已 visible，
+    //   但 Playwright 的 actionability 检查（stable/enabled/receives-events）会一直卡住，
+    //   直到 click 默认 30s 超时——实测有一次因此耗时 149s 才失败，前端被 Safari 掐断成 Load failed。
+    //   对策：force 跳过 actionability 直接派发点击 + DOM click 兜底 + 失败快速 reload 重试一次。
+    for (let attempt = 1; attempt <= 2 && !captured; attempt++) {
+      try {
+        if (attempt === 1) await page.goto(V2OB_HOME, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
+        else await page.reload({ waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
+        // 等页面安全验证脚本就绪后再提交。
+        await sleep(2500);
+        const input = page.locator('input[placeholder*="粘贴"]').first();
+        await input.waitFor({ state: 'visible', timeout: NAV_TIMEOUT });
+        await input.fill(link);
+        const btn = page.getByRole('button', { name: '获取下载链接' }).first();
+        await btn.waitFor({ state: 'visible', timeout: 10000 });
+        try { await btn.click({ force: true, timeout: 12000 }); }
+        catch (_) {
+          // DOM 层直接触发 click，绕过遮挡层导致的 actionability 卡死。
+          await page.evaluate(() => {
+            const list = Array.from(document.querySelectorAll('button, [role="button"]'));
+            const hit = list.find(x => /获取下载链接/.test((x.textContent || '') + (x.getAttribute('aria-label') || '')));
+            if (hit) hit.click();
+          }).catch(() => {});
+        }
+        // 等响应被截获（单次最多 20s，比原来 30s 更快进入重试）。
+        const deadline = Date.now() + 20000;
+        while (!captured && Date.now() < deadline) await sleep(300);
+      } catch (e) {
+        console.warn('[v2ob] parse attempt ' + attempt + ':', e && e.message);
+      }
+    }
     return captured;
   } finally {
     try { await page.close(); } catch (_) {}

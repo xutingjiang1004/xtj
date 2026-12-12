@@ -32,22 +32,20 @@ test('2. backend route is login-only, rate-limited, platform allowlisted', () =>
   assert.match(serverSrc, /暂不支持该平台的链接/);
 });
 
-test('3. frontend intercepts share links (incl. share口令 with title/suffix) for logged-in users', () => {
-  assert.match(agentSrc, /function extractShareLink\(text\)/);
-  assert.match(agentSrc, /if \(!isContinuation && !fileList\.length && readUserName\(\)\)/);
-  assert.match(agentSrc, /var shareLink = extractShareLink\(text\)/);
-  assert.match(agentSrc, /handleShareLinkSend\(shareLink, input, messagesEl\)/);
-  // ★ 2026-12-12：小红书分享口令「标题 + 链接 + 跳转【小红书】…」须能从全文提取链接，
-  //   不再要求整条消息就是纯链接。源与 min 都要支持。
-  assert.match(agentSrc, /raw\.match\(\/https\?:\\\/\\\/\[\^\\s\\u4e00-\\u9fa5/, 'source must extract URL from full text');
-  const agentMin = fs.readFileSync(path.join(root, 'js', 'ai-agent.min.js'), 'utf8');
-  assert.match(agentMin, /\.match\(\/https\?:\\\/\\\/\[\^\\s\\u4e00-\\u9fa5/, 'min must mirror share口令 extraction');
+test('3. AI decides intent: link extraction is a model tool, not a frontend hard-intercept', () => {
+  // ★ 2026-12-12：架构改为「让小猫 AI 自己分析用户意愿」——只有当模型判断用户想提图时才
+  //   调用 extract_link_media 工具；前端不再见到链接就无脑拦截提图。
+  assert.ok(!/走图片提取专用流程/.test(agentSrc), '发送入口不得再无脑拦截分享链接');
+  const toolsSrc = fs.readFileSync(path.join(root, 'render-api', 'ai-agent-tools.js'), 'utf8');
+  assert.match(toolsSrc, /extract_link_media/, 'backend must expose extract_link_media tool');
+  assert.match(toolsSrc, /仅当用户明确想/, 'tool description must gate intent to explicit photo requests');
+  const serverSrc2 = fs.readFileSync(path.join(root, 'render-api', 'server.js'), 'utf8');
+  assert.match(serverSrc2, /parseShareLink: function\(url\)/, 'server must inject parser into the tool');
+  assert.match(agentSrc, /type === 'link_media'/, 'client must render the link_media card');
+  assert.match(agentSrc, /extract_link_media: '提取链接里的照片'/, 'client must label the tool');
 });
 
-test('6. media-parse timeout allows Render cold start; 查看数据 hidden without is-row-toggle', () => {
-  assert.match(agentSrc, /\/media-parse'.*timeoutMs: 150000/, 'frontend must wait long enough for cold-start chromium inflate');
-  const agentMin = fs.readFileSync(path.join(root, 'js', 'ai-agent.min.js'), 'utf8');
-  assert.match(agentMin, /timeoutMs:15e4/, 'min must mirror 150s timeout');
+test('6. 查看数据 hidden without is-row-toggle', () => {
   assert.match(cssSrc, /\.ai-tool-data-details\.is-silent > summary \{ display: none !important; \}/,
     '查看数据 must hide even when details has no is-row-toggle');
   const cssMin = fs.readFileSync(path.join(root, 'css', 'ai-agent.min.css'), 'utf8');

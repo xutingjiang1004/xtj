@@ -6,7 +6,7 @@
 // run with fakes and the server decides quotas, billing and models.
 const crypto = require('node:crypto');
 
-const TOOL_NAMES = ['my_activity_summary', 'photo_timeline', 'my_ai_quota', 'inspect_site_content', 'my_site_overview', 'site_navigate', 'deep_research', 'parallel_subtasks', 'verify_claims', 'self_check', 'workspace_files', 'render_card', 'render_artifact'];
+const TOOL_NAMES = ['my_activity_summary', 'photo_timeline', 'my_ai_quota', 'inspect_site_content', 'my_site_overview', 'site_navigate', 'deep_research', 'parallel_subtasks', 'verify_claims', 'self_check', 'workspace_files', 'render_card', 'render_artifact', 'extract_link_media'];
 // Tools that only make sense in the user's own chat: research workers and subtasks never get them.
 const META_TOOL_NAMES = ['deep_research', 'parallel_subtasks', 'self_check', 'workspace_files', 'site_navigate', 'render_card', 'render_artifact', 'memory_update', 'save_memory', 'list_memories', 'forget_memory', 'ask_user', 'my_ai_quota', 'my_site_overview'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -66,7 +66,10 @@ const TOOL_DEFS = [
     code: str('完整可运行源码（HTML/CSS/JS 须内联自包含，不依赖外链 CDN；最多 120000 字符）'),
     description: str('一句话说明作品亮点或交互用法，可空'),
     height: int('预览区高度（像素，220 到 720，默认 420）', 220, 720)
-  }, ['title', 'kind', 'code'])
+  }, ['title', 'kind', 'code']),
+  tool('extract_link_media', '提取分享链接里的原始照片/视频，以图片卡片展示（小红书/抖音/快手/B站等）。★ 仅当用户明确想「提取/下载/看看里面啥照片/把图弄出来」等要图意图时才调用；若只是给链接让你解读、概括、分析或没说要图，改用网页读取工具或直接回答，不要用本工具。', {
+    url: str('用户给的分享链接（完整 http(s) URL），必须是用户消息里实际出现的链接，不要自己编造')
+  }, ['url'])
 ];
 
 function clip(value, max) {
@@ -216,6 +219,31 @@ function createAgentTools(deps) {
       content: lines.join('\n'),
       cards: [makeCard('rich_card', '我的小猫 AI 额度与用量', { variant: 'stats', items: statsItems })]
     };
+  }
+
+  // ★ 2026-12-12：按用户意愿提取分享链接里的图片。是否调用由大模型根据措辞自行判断
+  // （工具描述已写明「仅明确要图时才用」），这里只负责执行取数并返回图片卡片。
+  async function extract_link_media(args, ctx) {
+    if (typeof d.parseShareLink !== 'function') return fail('extract_link_media', '当前环境不支持解析分享链接');
+    const url = clip(String(args && args.url || ''), 2000);
+    if (!/^https?:\/\//i.test(url)) return fail('extract_link_media', '请提供完整的 http(s) 分享链接');
+    try {
+      const result = await d.parseShareLink(url);
+      if (!result || !result.ok) return fail('extract_link_media', (result && result.error) || '解析失败，链接可能已失效或平台不支持');
+      const data = result.data || {};
+      const imgs = Array.isArray(data.images) ? data.images : [];
+      const content = imgs.length
+        ? ('已从链接提取到 ' + imgs.length + ' 张图片。下方卡片就是原始图片，请直接引用它回答，不要凭文字猜图或编造画面内容。' + (data.title ? ('标题：' + clip(data.title, 120)) : ''))
+        : (data.url ? '已提取到视频直链，见下方卡片。' : '链接里没有可提取的图片或视频。');
+      return {
+        tool_name: 'extract_link_media',
+        content: content,
+        cards: [makeCard('link_media', data.title ? clip(data.title, 80) : '提取的图片', {
+          title: data.title || '', images: imgs, url: data.url || null, cover: data.cover || null,
+          author: data.author || null, time: data.time || null, source_url: url
+        })]
+      };
+    } catch (error) { return fail('extract_link_media', '提取失败：' + clip(error && error.message, 100)); }
   }
 
   async function inspect_site_content(args, ctx) {
@@ -485,7 +513,7 @@ function createAgentTools(deps) {
     };
   }
 
-  const handlers = { my_activity_summary, photo_timeline, my_ai_quota, inspect_site_content, my_site_overview, site_navigate, deep_research, parallel_subtasks, verify_claims, self_check, workspace_files, render_card, render_artifact };
+  const handlers = { my_activity_summary, photo_timeline, my_ai_quota, inspect_site_content, my_site_overview, site_navigate, deep_research, parallel_subtasks, verify_claims, self_check, workspace_files, render_card, render_artifact, extract_link_media };
   return {
     has: name => Object.prototype.hasOwnProperty.call(handlers, name),
     async execute(name, args, context) {
