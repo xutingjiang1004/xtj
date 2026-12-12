@@ -1976,8 +1976,9 @@ async function executeToolCall(toolCall, context) {
   else if (guardName === 'verify_claims') guardLimit = 60000;
   else if (guardName === 'self_check') guardLimit = 40000;
   else if (guardName === 'parallel_subtasks') guardLimit = 75000;
-  // extract_link_media 走无头浏览器解析（冷启动需解压 chromium，最多两次重试），给足 100s。
-  else if (guardName === 'extract_link_media') guardLimit = 100000;
+  // extract_link_media 走无头浏览器解析（冷启动解压 chromium 约 90s，两次重试上限 ~150s）。
+  // 对话整体非 deep 超时 180s，这里留 30s 给模型汇总，故设 150s。
+  else if (guardName === 'extract_link_media') guardLimit = 150000;
   else if (/^(read_document|read_zip|search_document|read_document_section|generate_pdf|make_chart|make_file|image_process)$/.test(guardName)) guardLimit = 60000;
   else if (guardName === 'run_code') guardLimit = 75000;
   if (typeof setTimeout !== 'function' || typeof clearTimeout !== 'function') return executeToolCallInner(toolCall, context);
