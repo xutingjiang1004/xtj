@@ -5379,8 +5379,18 @@ const aiAgentTools = require('./ai-agent-tools').createAgentTools({
   getMyAiSpending: function(userName, days) { return aiSiteEcosystem.getMyAiSpending(userName, days); },
   inspectSiteContent: function(args, ctx) { return aiSiteEcosystem.inspectSiteContent(args, ctx); },
   getMySiteOverview: function(args, ctx) { return aiSiteEcosystem.getMySiteOverview(args, ctx); },
-  // ★ 2026-12-12：extract_link_media 工具的执行后端（无头浏览器解析分享链接取图片直链）。
-  parseShareLink: function(url) { return (typeof v2obParser !== 'undefined' && v2obParser) ? v2obParser.parseShareLink(url) : Promise.resolve({ ok: false, error: '解析服务暂不可用' }); },
+  // ★ 2026-12-12：extract_link_media 工具的执行后端。必须与 /media-parse 端点共用进程内缓存：
+  //   v2ob 解析不稳定，同一链接重复解析经常超时；端点解析成功后缓存 10 分钟，
+  //   工具调用命中缓存即可秒回，避免 AI 重试时反复走浏览器导致连环超时。
+  parseShareLink: function(url) {
+    if (typeof v2obParser === 'undefined' || !v2obParser) return Promise.resolve({ ok: false, error: '解析服务暂不可用' });
+    var hit = v2obCacheGet(url);
+    if (hit) return Promise.resolve({ ok: true, data: hit });
+    return v2obParser.parseShareLink(url).then(function(result) {
+      if (result && result.ok && result.data) v2obCacheSet(url, result.data);
+      return result;
+    });
+  },
   executeToolCall: function(toolCall, context) { return executeToolCall(toolCall, context); },
   runSubtask: function(task, context) { return runAiSubtask(task, context); },
   runCritic: function(input, context) { return runAiCritic(input, context); },
