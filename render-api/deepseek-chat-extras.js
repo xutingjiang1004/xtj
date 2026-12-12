@@ -99,14 +99,26 @@ function extractSafetyTokens(usage) {
 function buildLatestReminder(opts) {
   opts = opts || {};
   const shanghaiNow = new Date(Date.now() + 8 * 3600000);
-  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const defaultDate = shanghaiNow.toISOString().slice(0, 10);
-  const defaultWeekday = WEEKDAYS[shanghaiNow.getUTCDay()] || 'Monday';
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : defaultDate;
-  const weekday = String(opts.weekday || '').trim().slice(0, 20) || defaultWeekday;
+  const WEEKDAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const WEEKDAYS_CN = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : shanghaiNow.toISOString().slice(0, 10);
   const location = String(opts.location || '').replace(/,/g, '，').slice(0, 60);
   const platform = opts.platform === 'App' ? 'App' : 'Web';
   const language = String(opts.language || '中文').slice(0, 20);
+  // ★ 2026-12-12：DeepSeek 2026-12 起严格校验 latest_reminder —— weekday 必须与 language 一致：
+  //   language=中文 却写英文 'Saturday' 会被拒（400: weekday 'Saturday' does not match ... expected '星期六'）。
+  //   按语言选择对应星期名，且显式 weekday 也跟随语言（传入英文时中文场景转中文）。
+  const isChinese = /中文|zh|chinese/i.test(language);
+  const idx = shanghaiNow.getUTCDay();
+  let weekday = String(opts.weekday || '').trim().slice(0, 20);
+  if (weekday) {
+    // 显式传入时：判断是不是英文星期，按语言归一化。
+    const enIdx = WEEKDAYS_EN.indexOf(weekday);
+    if (enIdx >= 0 && isChinese) weekday = WEEKDAYS_CN[enIdx];
+    else if (!isChinese && /^星期/.test(weekday) && WEEKDAYS_CN.indexOf(weekday) >= 0) weekday = WEEKDAYS_EN[WEEKDAYS_CN.indexOf(weekday)];
+  } else {
+    weekday = isChinese ? (WEEKDAYS_CN[idx] || '星期一') : (WEEKDAYS_EN[idx] || 'Monday');
+  }
   return { role: 'latest_reminder', content: `${date},${weekday},${location},${platform},${language}` };
 }
 

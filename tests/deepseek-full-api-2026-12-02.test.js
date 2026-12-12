@@ -127,9 +127,14 @@ test('11. safety_tokens 解析与 latest_reminder 格式', () => {
   assert.equal(extras.extractSafetyTokens({ output_tokens_details: { safety_tokens: 42 } }), 42);
   assert.equal(extras.extractSafetyTokens({ completion_tokens_details: { safety_tokens: 7 } }), 7);
   assert.equal(extras.extractSafetyTokens({}), 0);
+  // ★ 2026-12-12：weekday 必须与 language 一致，否则 DeepSeek 400（中文场景用中文星期）。
   const r = extras.buildLatestReminder({ date: '2026-12-02', weekday: 'Wednesday', location: '', platform: 'Web', language: '中文' });
   assert.equal(r.role, 'latest_reminder');
-  assert.equal(r.content, '2026-12-02,Wednesday,,Web,中文');
+  assert.equal(r.content, '2026-12-02,星期三,,Web,中文');
+  // 默认（不传 weekday）中文场景也必须是中文星期，不能是英文 Saturday。
+  assert.match(extras.buildLatestReminder({ language: '中文', platform: 'Web' }).content, /,星期[日一二三四五六],,Web,中文$/);
+  // 英文语言保持英文星期。
+  assert.match(extras.buildLatestReminder({ language: 'English', platform: 'Web' }).content, /,(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday),,Web,English$/);
 });
 
 test('12. server.js 首轮 title_enabled + safety 常规开启 + 回调下发', () => {
