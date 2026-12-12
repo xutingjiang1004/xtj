@@ -32,11 +32,28 @@ test('2. backend route is login-only, rate-limited, platform allowlisted', () =>
   assert.match(serverSrc, /暂不支持该平台的链接/);
 });
 
-test('3. frontend only intercepts a whole-message share link for logged-in users', () => {
+test('3. frontend intercepts share links (incl. share口令 with title/suffix) for logged-in users', () => {
   assert.match(agentSrc, /function extractShareLink\(text\)/);
   assert.match(agentSrc, /if \(!isContinuation && !fileList\.length && readUserName\(\)\)/);
   assert.match(agentSrc, /var shareLink = extractShareLink\(text\)/);
   assert.match(agentSrc, /handleShareLinkSend\(shareLink, input, messagesEl\)/);
+  // ★ 2026-12-12：小红书分享口令「标题 + 链接 + 跳转【小红书】…」须能从全文提取链接，
+  //   不再要求整条消息就是纯链接。源与 min 都要支持。
+  assert.match(agentSrc, /raw\.match\(\/https\?:\\\/\\\/\[\^\\s\\u4e00-\\u9fa5/, 'source must extract URL from full text');
+  const agentMin = fs.readFileSync(path.join(root, 'js', 'ai-agent.min.js'), 'utf8');
+  assert.match(agentMin, /\.match\(\/https\?:\\\/\\\/\[\^\\s\\u4e00-\\u9fa5/, 'min must mirror share口令 extraction');
+});
+
+test('6. media-parse timeout allows Render cold start; 查看数据 hidden without is-row-toggle', () => {
+  assert.match(agentSrc, /\/media-parse'.*timeoutMs: 150000/, 'frontend must wait long enough for cold-start chromium inflate');
+  const agentMin = fs.readFileSync(path.join(root, 'js', 'ai-agent.min.js'), 'utf8');
+  assert.match(agentMin, /timeoutMs:15e4/, 'min must mirror 150s timeout');
+  assert.match(cssSrc, /\.ai-tool-data-details\.is-silent > summary \{ display: none !important; \}/,
+    '查看数据 must hide even when details has no is-row-toggle');
+  const cssMin = fs.readFileSync(path.join(root, 'css', 'ai-agent.min.css'), 'utf8');
+  // build 会合并相邻同声明选择器，顺序可能是「独立, is-row-toggle」或相反，两者都接受。
+  assert.ok(/\.ai-tool-data-details\.is-silent>summary/.test(cssMin),
+    'min css must mirror standalone is-silent hide rule');
 });
 
 test('4. image card renders thumbs with preview and source link', () => {

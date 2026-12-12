@@ -12544,12 +12544,16 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   var SHARE_LINK_HOSTS = /(^|\.)(douyin\.com|iesdouyin\.com|xiaohongshu\.com|xhslink\.com|kuaishou\.com|chenzhongtech\.com|bilibili\.com|b23\.tv|ixigua\.com|pipix\.com|toutiao\.com)$/i;
   function extractShareLink(text) {
     var raw = String(text == null ? '' : text).trim();
-    // 只认「整条消息就是一个链接」的情况，避免误伤正文里顺带提到的链接。
-    if (!/^https?:\/\//i.test(raw)) return null;
+    // 各平台复制的分享口令常见格式：「标题 + 链接 + 跳转【XX】看看…」，
+    // 链接并不在开头。从全文提取第一个分享平台 URL，而不是要求整条消息是纯链接。
+    // 排除空白、中文与常见括号引号，避免把「…看看!」等尾巴并进 URL。
+    var m = raw.match(/https?:\/\/[^\s\u4e00-\u9fa5<>"'）)】]+/i);
+    if (!m) return null;
+    var link = m[0].replace(/[.,;!?，。；！？]+$/, '');
     try {
-      var u = new URL(raw);
+      var u = new URL(link);
       if (!SHARE_LINK_HOSTS.test(u.hostname)) return null;
-      return raw;
+      return link;
     } catch (e) { return null; }
   }
   function safeImgUrl(u) {
@@ -12620,7 +12624,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     status.textContent = '正在提取图片…';
     if (assistantNode) { assistantNode.appendChild(status); S.messages.push(assistantMsg); scrollToBottom(messagesEl, true); }
     try {
-      var result = await apiRequest('POST', '/media-parse', { url: link }, { timeoutMs: 60000 });
+      // Render 冷启动时 @sparticuz/chromium 需解压 73MB 二进制，首次解析可能 >60s；
+      // 给足 150s 避免误判失败（浏览器实例会复用，后续请求通常几秒返回）。
+      var result = await apiRequest('POST', '/media-parse', { url: link }, { timeoutMs: 150000 });
       var data = result && result.ok && result.data && result.data.data;
       if (status && status.parentNode) status.parentNode.removeChild(status);
       if (data) {

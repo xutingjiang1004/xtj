@@ -8541,6 +8541,9 @@ body.xtj-research-open #panelAiChat { visibility:hidden!important; pointer-event
 
 /* 2026-10-31：工具行里「查看数据」这类摘要不显示，点这一行（调用的内容）直接展开数据；
    有条数的摘要（找到 N 个网页 / N 条站内结果）保留文字，但去掉前面的小三角。 */
+/* 无匹配工具步骤时 details 只带 is-silent（没有 is-row-toggle），此前规则不命中导致
+   「查看数据」文字裸露在回复上方；这里独立隐藏，不依赖 is-row-toggle。 */
+.ai-tool-data-details.is-silent > summary { display: none !important; }
 .ai-tool-data-details.is-row-toggle.is-silent > summary { display: none !important; }
 .ai-tool-data-details.is-row-toggle > summary { list-style: none; cursor: pointer; }
 .ai-tool-data-details.is-row-toggle > summary::-webkit-details-marker { display: none; }
