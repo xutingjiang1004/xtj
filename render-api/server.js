@@ -23956,7 +23956,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
         console.error('[AGENT-CHAT] Responses API failed:', e && e.message);
         return res.status(502).json({
           error: 'AI 调用失败，请稍后再试',
-          detail: e && e.message ? String(e.message).slice(0, 200) : ''
+          detail: (e && e.providerMessage ? String(e.providerMessage).slice(0, 200) : '') || (e && e.message ? String(e.message).slice(0, 200) : '')
         });
       }
 
@@ -24047,7 +24047,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
       console.error('[AGENT-CHAT] callDeepSeek failed:', e && e.message);
       return res.status(502).json({
         error: 'AI 调用失败，请稍后再试',
-        detail: e && e.message ? String(e.message).slice(0, 200) : ''
+        detail: (e && e.providerMessage ? String(e.providerMessage).slice(0, 200) : '') || (e && e.message ? String(e.message).slice(0, 200) : '')
       });
     }
     if (typeof reply !== 'string' || !reply) reply = '（AI 没有回复，请稍后再试）';
