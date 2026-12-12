@@ -24,8 +24,11 @@ let chromiumPromise = null;
 let browser = null;
 let queueTail = Promise.resolve();
 
-const NAV_TIMEOUT = 20000;
-const PARSE_TIMEOUT = 30000;
+// ★ 2026-12-12：放宽到 5 分钟预算。v2ob 走 Cloudflare Turnstile 验证 + 第三方解析，
+//   Render 数据中心 IP 偶发要等更久；给足时间避免误判失败。
+const NAV_TIMEOUT = 35000;        // 页面导航/元素等待（原 20s）；3次×35+60=285s < guard 290s
+const PARSE_TIMEOUT = 60000;      // 单次点击后等解析响应（原 30s）
+const MAX_ATTEMPTS = 3;           // 失败重试次数（原 2）
 const V2OB_HOME = 'https://www.v2ob.com/';
 
 function getChromium() {
@@ -105,18 +108,23 @@ async function parseOnce(link) {
     //   但 Playwright 的 actionability 检查（stable/enabled/receives-events）会一直卡住，
     //   直到 click 默认 30s 超时——实测有一次因此耗时 149s 才失败，前端被 Safari 掐断成 Load failed。
     //   对策：force 跳过 actionability 直接派发点击 + DOM click 兜底 + 失败快速 reload 重试一次。
-    for (let attempt = 1; attempt <= 2 && !captured; attempt++) {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS && !captured; attempt++) {
       try {
         if (attempt === 1) await page.goto(V2OB_HOME, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
         else await page.reload({ waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
-        // 等页面安全验证脚本就绪后再提交。
-        await sleep(2500);
+        // ★ 性能优化：不再固定 sleep 2500ms。等输入框与按钮都就绪即提交（通常 <1s），
+        //   既保证脚本初始化完成，又不浪费 2.5s 死等。
         const input = page.locator('input[placeholder*="粘贴"]').first();
         await input.waitFor({ state: 'visible', timeout: NAV_TIMEOUT });
-        await input.fill(link);
         const btn = page.getByRole('button', { name: '获取下载链接' }).first();
-        await btn.waitFor({ state: 'visible', timeout: 10000 });
-        try { await btn.click({ force: true, timeout: 12000 }); }
+        await btn.waitFor({ state: 'visible', timeout: 15000 });
+        // Cloudflare Turnstile 脚本就绪信号：按钮从 disabled 变可用 / 页面 readyState complete。
+        // 最多再等 1.5s，不阻塞；有就等，没有直接走。
+        await page.waitForFunction(function() {
+          return document.readyState === 'complete';
+        }, null, { timeout: 1500 }).catch(function() {});
+        await input.fill(link);
+        try { await btn.click({ force: true, timeout: 15000 }); }
         catch (_) {
           // DOM 层直接触发 click，绕过遮挡层导致的 actionability 卡死。
           await page.evaluate(() => {
@@ -125,9 +133,9 @@ async function parseOnce(link) {
             if (hit) hit.click();
           }).catch(() => {});
         }
-        // 等响应被截获（单次最多 20s，比原来 30s 更快进入重试）。
-        const deadline = Date.now() + 20000;
-        while (!captured && Date.now() < deadline) await sleep(300);
+        // 等解析响应（单次最多 60s，轮询间隔 200ms 更快截获）。
+        const deadline = Date.now() + PARSE_TIMEOUT;
+        while (!captured && Date.now() < deadline) await sleep(200);
       } catch (e) {
         console.warn('[v2ob] parse attempt ' + attempt + ':', e && e.message);
       }

@@ -1976,9 +1976,10 @@ async function executeToolCall(toolCall, context) {
   else if (guardName === 'verify_claims') guardLimit = 60000;
   else if (guardName === 'self_check') guardLimit = 40000;
   else if (guardName === 'parallel_subtasks') guardLimit = 75000;
-  // extract_link_media 走无头浏览器解析（冷启动解压 chromium 约 90s，两次重试上限 ~150s）。
-  // 对话整体非 deep 超时 180s，这里留 30s 给模型汇总，故设 150s。
-  else if (guardName === 'extract_link_media') guardLimit = 150000;
+  // ★ 2026-12-12：extract_link_media 走无头浏览器 + Cloudflare Turnstile 验证，
+  //   Render 数据中心 IP 偶发要等更久。放宽到 290s（近 5 分钟），与 parser 内部
+  //   3 次重试 × 60s 预算匹配；对话主流程默认 30 分钟，不会先掐断。
+  else if (guardName === 'extract_link_media') guardLimit = 290000;
   else if (/^(read_document|read_zip|search_document|read_document_section|generate_pdf|make_chart|make_file|image_process)$/.test(guardName)) guardLimit = 60000;
   else if (guardName === 'run_code') guardLimit = 75000;
   if (typeof setTimeout !== 'function' || typeof clearTimeout !== 'function') return executeToolCallInner(toolCall, context);
