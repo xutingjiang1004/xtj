@@ -4152,7 +4152,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     stackexchange_search: '搜索问答', hn_search: '搜索 Hacker News', wikidata_facts: '查询维基数据', dictionary: '查词典',
     rss_read: '读取订阅', news_gdelt: '搜索新闻', wayback: '查看网页快照',
     my_activity_summary: '汇总我的动态', photo_timeline: '浏览照片时间线', my_ai_quota: '查询 AI 额度', inspect_site_content: '查看站内内容', my_site_overview: '获取站内总览', site_navigate: '准备跳转', deep_research: '建议深入研究',
-    parallel_subtasks: '并行处理子任务', verify_claims: '核对事实', self_check: '自查回答', workspace_files: '使用笔记空间', render_card: '生成卡片', render_artifact: '生成交互画布', extract_link_media: '提取链接里的照片'
+    parallel_subtasks: '并行处理子任务', verify_claims: '核对事实', self_check: '自查回答', workspace_files: '使用笔记空间', render_card: '生成卡片', render_artifact: '生成交互画布'
   };
   function inProcessRail(node) {
     return !!(node && node.closest && node.closest('.ai-process-rail'));
@@ -4207,7 +4207,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     stackexchange_search: '问答检索', hn_search: 'Hacker News', wikidata_facts: '维基数据', dictionary: '词典',
     rss_read: '订阅内容', news_gdelt: '新闻检索', wayback: '网页快照',
     my_activity_summary: '我的动态', photo_timeline: '照片时间线', my_ai_quota: 'AI 额度', inspect_site_content: '站内内容', my_site_overview: '站内总览', site_navigate: '跳转按钮', deep_research: '研究建议',
-    parallel_subtasks: '并行子任务', verify_claims: '事实核对', self_check: '回答自查', workspace_files: '笔记空间', render_card: '卡片', render_artifact: '交互画布', extract_link_media: '链接照片'
+    parallel_subtasks: '并行子任务', verify_claims: '事实核对', self_check: '回答自查', workspace_files: '笔记空间', render_card: '卡片', render_artifact: '交互画布'
   };
   // 检索类工具：命中则走"已搜索 N 个网页"句式（用户点名要的形态）
   var TOOL_SEARCH_KINDS = {
@@ -11803,11 +11803,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         });
         shell.appendChild(rcSt);
       }
-    } else if (type === 'link_media') {
-      // ★ 2026-12-12：AI 判断用户想提图后调用 extract_link_media 返回的图片卡片。
-      //   复用 buildMediaCard 的图片网格（放大预览 + 查看原帖），不再重复造轮子。
-      var mediaNode = buildMediaCard(data, data.source_url || '');
-      if (mediaNode) { mediaNode.classList.add('ai-tool-card-media'); shell.appendChild(mediaNode); }
     } else if (type === 'task_plan') {
       // ★ 2026-12-03 任务模式实时看板：支持步骤状态、进度条与同 plan_id 原地刷新
       var tpKey = String(data.plan_id || 'default').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'default';
@@ -12543,117 +12538,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     });
   }
 
-  // ★ 2026-12-11：分享链接 → 图片卡片（仅登录用户）。
-  //   用户从各平台复制的分享链接整条粘贴进来时，不走大模型（省额度、结果确定），
-  //   直接调后端 /api/agent/media-parse（v2ob 解析）取回图片/视频直链，渲染成卡片。
-  var SHARE_LINK_HOSTS = /(^|\.)(douyin\.com|iesdouyin\.com|xiaohongshu\.com|xhslink\.com|kuaishou\.com|chenzhongtech\.com|bilibili\.com|b23\.tv|ixigua\.com|pipix\.com|toutiao\.com)$/i;
-  function extractShareLink(text) {
-    var raw = String(text == null ? '' : text).trim();
-    // 各平台复制的分享口令常见格式：「标题 + 链接 + 跳转【XX】看看…」，
-    // 链接并不在开头。从全文提取第一个分享平台 URL，而不是要求整条消息是纯链接。
-    // 排除空白、中文与常见括号引号，避免把「…看看!」等尾巴并进 URL。
-    var m = raw.match(/https?:\/\/[^\s\u4e00-\u9fa5<>"'）)】]+/i);
-    if (!m) return null;
-    var link = m[0].replace(/[.,;!?，。；！？]+$/, '');
-    try {
-      var u = new URL(link);
-      if (!SHARE_LINK_HOSTS.test(u.hostname)) return null;
-      return link;
-    } catch (e) { return null; }
-  }
-  function safeImgUrl(u) {
-    return (typeof u === 'string' && /^https:\/\//i.test(u)) ? u : '';
-  }
-  function buildMediaCard(data, link) {
-    var card = el('div', { class: 'ai-media-card' });
-    var head = el('div', { class: 'ai-media-card-head' });
-    var title = el('div', { class: 'ai-media-card-title' });
-    title.textContent = String(data.title || '已提取的内容').slice(0, 120);
-    head.appendChild(title);
-    var meta = el('div', { class: 'ai-media-card-meta' });
-    var imgs = (data.images || []).map(safeImgUrl).filter(Boolean);
-    meta.textContent = imgs.length ? ('提取到 ' + imgs.length + ' 张图片') : (data.url ? '提取到视频' : '解析完成');
-    head.appendChild(meta);
-    card.appendChild(head);
-
-    if (imgs.length) {
-      var grid = el('div', { class: 'ai-media-grid' });
-      imgs.slice(0, 30).forEach(function(src) {
-        var cell = el('button', { type: 'button', class: 'ai-media-thumb', title: '点击放大' });
-        var img = document.createElement('img');
-        img.src = src; img.alt = '提取的图片'; img.loading = 'lazy';
-        cell.appendChild(img);
-        cell.addEventListener('click', function() {
-          try {
-            if (window.XTJPhotoPreview && typeof window.XTJPhotoPreview.open === 'function') window.XTJPhotoPreview.open(imgs, imgs.indexOf(src));
-            else window.open(src, '_blank', 'noopener');
-          } catch (_) { window.open(src, '_blank', 'noopener'); }
-        });
-        grid.appendChild(cell);
-      });
-      card.appendChild(grid);
-    }
-    if (data.url) {
-      var vidRow = el('div', { class: 'ai-media-card-actions' });
-      var openBtn = el('a', { class: 'ai-media-open-btn', href: data.url, target: '_blank', rel: 'noopener' });
-      openBtn.textContent = '打开视频 / 下载';
-      vidRow.appendChild(openBtn);
-      card.appendChild(vidRow);
-    }
-    var foot = el('div', { class: 'ai-media-card-foot' });
-    var srcLink = el('a', { class: 'ai-media-src', href: link, target: '_blank', rel: 'noopener' });
-    srcLink.textContent = '查看原帖';
-    foot.appendChild(srcLink);
-    card.appendChild(foot);
-    return card;
-  }
-  async function handleShareLinkSend(link, input, messagesEl) {
-    var nowIso = new Date().toISOString();
-    var userMsg = { role: 'user', content: link, created_at: nowIso, client_request_id: 'share_' + Date.now(), _pendingSync: true };
-    S.messages.push(userMsg);
-    S._pendingLocalMsgs = (Array.isArray(S._pendingLocalMsgs) ? S._pendingLocalMsgs : []).filter(function(m) { return m && S.messages.indexOf(m) >= 0; });
-    S._pendingLocalMsgs.push(userMsg);
-    if (S._pendingLocalMsgs.length > 40) S._pendingLocalMsgs = S._pendingLocalMsgs.slice(-40);
-    try { setAiHistoryCache(S.conversationId, S.messages); } catch (e0) {}
-    var userNode = appendMessage(messagesEl, userMsg);
-    S.autoScrollPinned = true;
-    scrollToBottom(messagesEl, true);
-    try { input.value = ''; input.style.height = 'auto'; updateInputMetrics(); } catch (e1) {}
-    if (window.XTJHaptics) window.XTJHaptics.play('impact');
-
-    var assistantMsg = { role: 'assistant', content: '', created_at: new Date().toISOString(), client_request_id: 'share_reply_' + Date.now(), _pendingSync: true };
-    var assistantNode = appendMessage(messagesEl, assistantMsg);
-    var bubble = assistantNode && assistantNode.querySelector('.ai-msg-bubble');
-    if (bubble) { bubble.style.display = 'none'; }
-    var status = el('div', { class: 'ai-media-status' });
-    status.textContent = '正在提取图片…';
-    if (assistantNode) { assistantNode.appendChild(status); S.messages.push(assistantMsg); scrollToBottom(messagesEl, true); }
-    try {
-      // Render 冷启动时 @sparticuz/chromium 需解压 73MB 二进制，首次解析可能 >60s；
-      // 给足 150s 避免误判失败（浏览器实例会复用，后续请求通常几秒返回）。
-      var result = await apiRequest('POST', '/media-parse', { url: link }, { timeoutMs: 150000 });
-      var data = result && result.ok && result.data && result.data.data;
-      if (status && status.parentNode) status.parentNode.removeChild(status);
-      if (data) {
-        if (assistantNode) assistantNode.appendChild(buildMediaCard(data, link));
-        assistantMsg.content = '';
-      } else {
-        var err = el('div', { class: 'ai-media-status is-error' });
-        err.textContent = (result && (result.error || (result.data && result.data.error))) || '提取失败，请稍后重试';
-        if (assistantNode) assistantNode.appendChild(err);
-      }
-    } catch (e) {
-      if (status && status.parentNode) status.parentNode.removeChild(status);
-      var err2 = el('div', { class: 'ai-media-status is-error' });
-      err2.textContent = '提取失败：' + String(e && e.message || e).slice(0, 80);
-      if (assistantNode) assistantNode.appendChild(err2);
-    } finally {
-      if (assistantNode) assistantNode.classList.remove('generating');
-      syncActiveTurnsUiState();
-      scrollToBottom(messagesEl, true);
-    }
-  }
-
   async function handleSendMessage(input, sendBtn, messagesEl, fileData, onAccepted, options) {
     // ★ A-M2：继续生成是内部续写请求，模板句不是真实用户轮次——文本走
     //   options.continuationText，不读/不写输入框，失败回填也不写模板句。
@@ -12683,10 +12567,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     // Empty/invalid drafts must never interrupt a reply. A distinct valid send
     // replaces the active turn synchronously, including its auth/preflight phase.
     if (!text && !fileList.some(function(f) { return f && f.dataUrl; })) return;
-    // ★ 2026-12-12：分享链接不再由前端无脑拦截提图。带链接的消息一律进入大模型对话，
-    //   由小猫 AI 根据用户措辞自行判断意图：想「提取/下载/看里面的照片」才调用
-    //   extract_link_media 工具出图；只是给链接让解读/分析则正常读内容。
-    //   （原 extractShareLink/handleShareLinkSend 保留但不再从发送入口触发，避免误伤。）
     // ★ D-M6：断网前置判断。离线时 fetch 会立即抛 TypeError 才提示，且访客
     //   预检（/guest-mode）也会先白跑一次；入口先判 navigator.onLine，
     //   断网直接提示、不发请求。失败后的离线指示逻辑（S.serviceStatus）不动。

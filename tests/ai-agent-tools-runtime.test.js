@@ -29,7 +29,7 @@ const UUID = '22222222-2222-4222-8222-222222222222';
 
 test('definitions are complete: every tool has a definition and a handler, descriptions stay short, meta tools are never offered to workers', () => {
   const t = createAgentTools(deps());
-  assert.equal(TOOL_DEFS.length, 14);
+  assert.equal(TOOL_DEFS.length, 13);
   for (const def of TOOL_DEFS) {
     const name = def.function.name;
     assert.ok(TOOL_NAMES.includes(name) && t.has(name), name);
@@ -203,7 +203,7 @@ test('wiring: every new tool is defined, dispatched, guarded for offline mode, t
   const client = fs.readFileSync(path.join(__dirname, '..', 'js', 'ai-agent.js'), 'utf8');
   const knowledge = require('../render-api/ai-knowledge-tools'), features = require('../render-api/ai-request-features');
   const all = knowledge.TOOL_NAMES.concat(TOOL_NAMES, ['memory_update']);
-  assert.equal(all.length, 30);
+  assert.equal(all.length, 29);
   // dispatch happens before the big switch and tolerates the isolated executor used by other tests
   const dispatch = server.indexOf("typeof aiKnowledgeTools !== 'undefined' && aiKnowledgeTools.has(name)");
   assert.ok(dispatch > 0 && dispatch < server.indexOf("  switch (name) {\n    case 'search_web'"), 'dispatch must run before the switch');
@@ -225,7 +225,7 @@ test('wiring: every new tool is defined, dispatched, guarded for offline mode, t
   const labels = client.slice(client.indexOf('var TOOL_LABELS = {'), client.indexOf('function inProcessRail')), done = client.slice(client.indexOf('var TOOL_DONE_LABELS = {'), client.indexOf('var TOOL_SEARCH_KINDS'));
   for (const name of all) { assert.match(labels, new RegExp('\\b' + name + ':'), name + ' has no step label'); assert.match(done, new RegExp('\\b' + name + ':'), name + ' has no finished label'); }
   // every card type the tools emit is drawn by the client
-  for (const type of ['link_list', 'info_card', 'navigate', 'research_offer', 'rich_card', 'link_media']) assert.ok(client.includes("type === '" + type + "'"), type + ' card has no renderer');
+  for (const type of ['link_list', 'info_card', 'navigate', 'research_offer', 'rich_card']) assert.ok(client.includes("type === '" + type + "'"), type + ' card has no renderer');
 });
 
 test('in a "use only this conversation" request the network and site tools are refused, while cards, notes, memory and pure formatting still work', async () => {

@@ -1976,10 +1976,6 @@ async function executeToolCall(toolCall, context) {
   else if (guardName === 'verify_claims') guardLimit = 60000;
   else if (guardName === 'self_check') guardLimit = 40000;
   else if (guardName === 'parallel_subtasks') guardLimit = 75000;
-  // ★ 2026-12-12：extract_link_media 走无头浏览器 + Cloudflare Turnstile 验证，
-  //   Render 数据中心 IP 偶发要等更久。放宽到 290s（近 5 分钟），与 parser 内部
-  //   3 次重试 × 60s 预算匹配；对话主流程默认 30 分钟，不会先掐断。
-  else if (guardName === 'extract_link_media') guardLimit = 290000;
   else if (/^(read_document|read_zip|search_document|read_document_section|generate_pdf|make_chart|make_file|image_process)$/.test(guardName)) guardLimit = 60000;
   else if (guardName === 'run_code') guardLimit = 75000;
   if (typeof setTimeout !== 'function' || typeof clearTimeout !== 'function') return executeToolCallInner(toolCall, context);
@@ -5380,18 +5376,6 @@ const aiAgentTools = require('./ai-agent-tools').createAgentTools({
   getMyAiSpending: function(userName, days) { return aiSiteEcosystem.getMyAiSpending(userName, days); },
   inspectSiteContent: function(args, ctx) { return aiSiteEcosystem.inspectSiteContent(args, ctx); },
   getMySiteOverview: function(args, ctx) { return aiSiteEcosystem.getMySiteOverview(args, ctx); },
-  // ★ 2026-12-12：extract_link_media 工具的执行后端。必须与 /media-parse 端点共用进程内缓存：
-  //   v2ob 解析不稳定，同一链接重复解析经常超时；端点解析成功后缓存 10 分钟，
-  //   工具调用命中缓存即可秒回，避免 AI 重试时反复走浏览器导致连环超时。
-  parseShareLink: function(url) {
-    if (typeof v2obParser === 'undefined' || !v2obParser) return Promise.resolve({ ok: false, error: '解析服务暂不可用' });
-    var hit = v2obCacheGet(url);
-    if (hit) return Promise.resolve({ ok: true, data: hit });
-    return v2obParser.parseShareLink(url).then(function(result) {
-      if (result && result.ok && result.data) v2obCacheSet(url, result.data);
-      return result;
-    });
-  },
   executeToolCall: function(toolCall, context) { return executeToolCall(toolCall, context); },
   runSubtask: function(task, context) { return runAiSubtask(task, context); },
   runCritic: function(input, context) { return runAiCritic(input, context); },
@@ -21708,45 +21692,6 @@ app.get('/api/agent/profile', authenticateUser, async (req, res) => {
     return res.status(500).json({ error: '服务器内部错误' });
   }});
 
-// ★ 2026-12-11：分享链接 → 图片/视频直链解析（用 v2ob，仅登录用户）
-//   解析走无头浏览器（v2ob 接口一次性签名+会话绑定，服务端无法直接调），较慢且吃资源，
-//   因此做按用户频率限制 + 进程内短缓存，避免滥用与重复开浏览器。
-var v2obParser = null;
-try { v2obParser = require('./v2ob-parser'); } catch (e) { console.warn('[v2ob] module load failed:', e.message); }
-var v2obCache = new Map(), V2OB_CACHE_TTL = 10 * 60 * 1000, V2OB_CACHE_MAX = 200;
-function v2obCacheGet(key) {
-  var hit = v2obCache.get(key);
-  if (hit && Date.now() - hit.t < V2OB_CACHE_TTL) return hit.data;
-  if (hit) v2obCache.delete(key);
-  return null;
-}
-function v2obCacheSet(key, data) {
-  if (v2obCache.size >= V2OB_CACHE_MAX) { var first = v2obCache.keys().next().value; v2obCache.delete(first); }
-  v2obCache.set(key, { t: Date.now(), data: data });
-}
-app.post('/api/agent/media-parse', authenticateUser, rateLimit(60000, 12), async (req, res) => {
-  try {
-    if (!v2obParser) return res.status(503).json({ ok: false, error: '解析服务暂不可用' });
-    var link = String((req.body && (req.body.url || req.body.link)) || '').trim();
-    if (!/^https?:\/\//i.test(link)) return res.status(400).json({ ok: false, error: '请提供完整的 http(s) 链接' });
-    // 只允许常见内容平台域名，防 SSRF（解析由 v2ob 完成，我们只做入口约束）。
-    var u;
-    try { u = new URL(link); } catch (_) { return res.status(400).json({ ok: false, error: '链接格式无效' }); }
-    var allowed = /(^|\.)(douyin\.com|iesdouyin\.com|xiaohongshu\.com|xhslink\.com|kuaishou\.com|chenzhongtech\.com|bilibili\.com|b23\.tv|ixigua\.com|pipix\.com|toutiao\.com|v2ob\.com)$/i;
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return res.status(400).json({ ok: false, error: '仅支持 http(s) 链接' });
-    if (!allowed.test(u.hostname)) return res.status(400).json({ ok: false, error: '暂不支持该平台的链接' });
-    var cached = v2obCacheGet(link);
-    if (cached) return res.json({ ok: true, data: cached, cached: true });
-    var result = await v2obParser.parseShareLink(link);
-    if (!result || !result.ok) return res.status(502).json({ ok: false, error: (result && result.error) || '解析失败' });
-    v2obCacheSet(link, result.data);
-    return res.json({ ok: true, data: result.data });
-  } catch (e) {
-    console.error('[media-parse]', e && e.message);
-    return res.status(500).json({ ok: false, error: '解析服务内部错误' });
-  }
-});
-
 // GET /api/agent/quota — 今日 token / 搜索额度 + Pro 状态（前端 1–2 分钟轮询）
 app.get('/api/agent/quota', guestAiAuth, async (req, res) => {
   try {
@@ -22627,8 +22572,8 @@ function buildAiCorePrompt(config) {
     sysPrompt ? '用户额外指令：' + sysPrompt : '',
     '风格 ' + style + '，普通闲聊尽量控制在 ' + (rs.max_reply_chars || 1200) + ' 字内；复杂任务以准确完成和清晰排版为先' + (rs.use_emoji === true ? '；偶尔可加 1 个有意义的 emoji，禁止一连串表情' : '；不用 emoji') + '。',
     allowWebSearch
-      ? '可用工具（' + CAT_AI_TOOL_SUMMARY + '）。用户发分享链接时先判断意图：明确要「提取/下载/看里面的照片或图片/把图弄出来」就用 extract_link_media 取真实图片卡片；只是让你解读、概括、分析或没说要图，则用 read_web_page 读正文。禁止声称“工具打不开链接/不能访问网页”，更不许用文字瞎猜图片内容。时效问题先搜索再按需读页。算数用 calculate，单位换算用 convert_units，别口算；要处理数据、生成文件、做图表、读文档等，直接调用对应工具，不要说自己没有这个能力。'
-      : '可用工具（' + CAT_AI_TOOL_SUMMARY_NO_SEARCH + '）。用户发分享链接时先判断意图：明确要「提取/下载/看里面的照片或图片/把图弄出来」就用 extract_link_media 取真实图片卡片；只是让你解读、概括、分析或没说要图，则用 read_web_page 读正文。禁止声称无法打开链接，更不许用文字瞎猜图片内容。算数用 calculate，单位换算用 convert_units，要处理数据 / 生成文件 / 做图表 / 读文档时直接调用对应工具，不要声称自己没有该能力。',
+      ? '可用工具（' + CAT_AI_TOOL_SUMMARY + '）。用户发具体 HTTPS 链接时必须用 read_web_page 读正文，禁止声称“工具打不开链接/不能访问网页”。时效问题先搜索再按需读页。算数用 calculate，单位换算用 convert_units，别口算；要处理数据、生成文件、做图表、读文档等，直接调用对应工具，不要说自己没有这个能力。'
+      : '可用工具（' + CAT_AI_TOOL_SUMMARY_NO_SEARCH + '）。用户发 HTTPS 链接时必须 read_web_page，禁止声称无法打开链接。算数用 calculate，单位换算用 convert_units，要处理数据 / 生成文件 / 做图表 / 读文档时直接调用对应工具，不要声称自己没有该能力。',
     // ★ 2026-11-25 反瞎编铁律（独立于联网开关分支，永远生效）：
     //   移除 get_weather 后模型在 auto / 未触发搜索时凭记忆编造天气数字（12°C/湿度73%），
     //   还幻觉声称"数据是这次查询返回的"。此条强制：没拿到真实工具数据就不许报时效数字、
