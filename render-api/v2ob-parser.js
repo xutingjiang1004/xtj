@@ -1,11 +1,4 @@
 'use strict';
-// ★ Render 上浏览器二进制必须放在可写且 build/run 一致的路径。
-//   Playwright 在 require 时读取该环境变量，因此必须在任何 require('playwright') 之前设置。
-try {
-  if (!process.env.PLAYWRIGHT_BROWSERS_PATH && /\/opt\/render\//.test(process.cwd() || '')) {
-    process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/render/project/.pw-browsers';
-  }
-} catch (_) {}
 /**
  * v2ob 分享链接解析（2026-12-11）
  *
@@ -50,12 +43,13 @@ function getChromium() {
       }
       try {
         const sparticuz = require('@sparticuz/chromium');
+        // executablePath() 会把包内的 chromium 解压到 /tmp 并返回路径；不要预先 existsSync 判断。
         const exe = await sparticuz.executablePath();
-        if (exe && fs.existsSync(exe)) {
+        if (exe) {
           // @sparticuz 自带针对 serverless 优化的参数集，直接用它的（避免与我们基础参数冲突）。
           return await pw.chromium.launch({ headless: true, executablePath: exe, args: sparticuz.args || baseArgs });
         }
-      } catch (_) {}
+      } catch (eSpar) { console.warn('[v2ob] @sparticuz launch failed:', eSpar && eSpar.message); }
       // 最后退回 playwright 自带（本地开发装过 playwright install 时可用）
       return await pw.chromium.launch({ headless: true, args: baseArgs });
     })().catch(err => { chromiumPromise = null; throw err; });

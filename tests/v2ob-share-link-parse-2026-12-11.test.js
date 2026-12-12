@@ -46,11 +46,12 @@ test('4. image card renders thumbs with preview and source link', () => {
   assert.match(cssSrc, /#panelAiChat \.ai-media-grid/);
 });
 
-test('5. chromium provisioning is wired for Render build', () => {
+test('5. serverless chromium ships via npm lock (no runtime download)', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   assert.ok(pkg.dependencies && pkg.dependencies.playwright, 'playwright must be a runtime dependency for Render');
-  const yaml = fs.readFileSync(path.join(root, 'render.yaml'), 'utf8');
-  assert.match(yaml, /playwright\/cli\.js install chromium/, 'build must install chromium binary');
+  assert.ok(pkg.dependencies && pkg.dependencies['@sparticuz/chromium'], '@sparticuz/chromium must be a runtime dep');
+  assert.ok(lock.packages && lock.packages['node_modules/@sparticuz/chromium'], 'lock must contain bundled chromium so npm ci installs it');
   const parser = fs.readFileSync(path.join(root, 'render-api', 'v2ob-parser.js'), 'utf8');
-  assert.match(parser, /\/usr\/bin\/chromium/, 'parser must prefer a system chromium when present');
+  assert.match(parser, /@sparticuz\/chromium/, 'parser must use the bundled chromium');
 });
