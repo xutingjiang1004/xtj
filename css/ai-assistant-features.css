@@ -875,7 +875,8 @@ html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-p
   background: color-mix(in srgb, var(--dm-ink) 6%, transparent) !important;
   color: var(--dm-ink) !important;
 }
-#panelAiChat .ai-dm-act-slot > #aiChatVoiceBtn.listening {
+#panelAiChat .ai-dm-act-slot > #aiChatVoiceBtn.listening,
+[data-theme="dark"] #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill #aiChatVoiceBtn.listening {
   background: color-mix(in srgb, var(--dm-acc) 18%, transparent) !important;
   color: var(--dm-acc) !important;
   opacity: 1 !important;
@@ -1875,7 +1876,7 @@ html[data-theme="dark"] .ai-select-pop .ai-select-opt[aria-selected="true"] {
 }
 html[data-theme="dark"] #panelAiChat .ai-study-card,
 html[data-theme="dark"] #panelAiChat .ai-study-profile-banner,
-html[data-theme="dark"] #panelAiChat .ai-study-sheet {
+html[data-theme="dark"] #panelAiChat .ai-study-sheet-panel {
   background: #161c1a !important;
   border-color: #26312d !important;
   color: #edf2f0 !important;
@@ -2204,7 +2205,13 @@ html[data-theme="dark"] .ai-context-popup {
 .ai-copy-menu .ai-reply-menu-panel[data-glass-popup="1"][data-glass-ready="1"],
 .ai-chat-more-menu[data-glass-popup="1"][data-glass-ready="1"],
 #panelPosts.active #aiToolsMenu.ai-tools-menu[data-glass-ready="1"],
-.ai-context-popup[data-glass-ready="1"] {
+.ai-tools-menu[data-glass-ready="1"],
+.ai-context-popup[data-glass-ready="1"],
+html[data-theme="dark"] .ai-copy-menu .ai-reply-menu-panel[data-glass-popup="1"][data-glass-ready="1"],
+html[data-theme="dark"] .ai-chat-more-menu[data-glass-popup="1"][data-glass-ready="1"],
+html[data-theme="dark"] #panelPosts.active #aiToolsMenu.ai-tools-menu[data-glass-ready="1"],
+html[data-theme="dark"] .ai-tools-menu[data-glass-ready="1"],
+html[data-theme="dark"] .ai-context-popup[data-glass-ready="1"] {
   background: transparent !important;
   border-color: transparent !important;
   -webkit-backdrop-filter: none !important;

@@ -2473,7 +2473,8 @@ function isAdmin() {
                 var epoch = typeof window.__xtjGetAuthEpoch === 'function' ? window.__xtjGetAuthEpoch() : 0;
                 var prev = window.__xtjAiBootPrefetch;
                 if (prev && prev.user === user && prev.epoch === epoch && (Date.now() - prev.createdAt) < 40000) return;
-                var apiOrigin = (window.XTJ_CONFIG && window.XTJ_CONFIG.apiBase) ? String(window.XTJ_CONFIG.apiBase).replace(/\/$/, '') : '';
+                var rawApiBase = (window.XTJ_CONFIG && (window.XTJ_CONFIG.API_BASE || window.XTJ_CONFIG.apiBase)) || '';
+                var apiOrigin = rawApiBase ? String(rawApiBase).replace(/\/$/, '') : '';
                 var aiBase = apiOrigin + '/api/agent';
                 var savedCid = '';
                 try {

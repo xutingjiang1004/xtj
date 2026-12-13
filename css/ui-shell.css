@@ -4272,6 +4272,7 @@ html body #dockBar > .dock-indicator .dock-liquid-shine {
 }
 html body #dockBar[data-glass-webgl="1"][data-glass-moving="1"] > .dock-indicator {
   opacity: 0 !important;
+  transition: opacity 0ms linear !important;
 }
 @media (prefers-reduced-motion: reduce) {
   html body #dockBar > .dock-indicator,

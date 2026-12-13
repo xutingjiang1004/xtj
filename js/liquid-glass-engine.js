@@ -3116,9 +3116,10 @@ function createEngine()                     {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', invalidateAll)
   // A radial bend scales with the viewport.
   window.addEventListener('resize', invalidateAll, { passive: true })
-  glCanvas.addEventListener('webglcontextlost', () => {
+  glCanvas.addEventListener('webglcontextlost', (ev) => {
+    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault()
     dead = true
-    for (const v of views) {
+    for (const v of Array.from(views)) {
       v.lost()
       v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
     }
@@ -3132,6 +3133,10 @@ function createEngine()                     {
     pulls.clear()
     startCoast()
     engine = undefined
+    try { window.dispatchEvent(new CustomEvent('xtj:glass-context-lost')) } catch (_) {}
+  })
+  glCanvas.addEventListener('webglcontextrestored', () => {
+    try { window.dispatchEvent(new CustomEvent('xtj:glass-context-restored')) } catch (_) {}
   })
 
   return {
@@ -3704,15 +3709,42 @@ function drawText(
   // Fill each line with as many words as fit (a single line takes them all).
   const words = text.split(' ')
   let next = 0
+  let wordOff = 0
   lines.forEach((rect, i) => {
     let line = ''
-    if (i === lines.length - 1) line = words.slice(next).join(' ')
-    else {
+    if (i === lines.length - 1) {
+      if (next < words.length) {
+        const firstPart = wordOff ? words[next].slice(wordOff) : words[next]
+        line = next + 1 < words.length ? `${firstPart} ${words.slice(next + 1).join(' ')}` : firstPart
+        next = words.length
+        wordOff = 0
+      }
+    } else {
       while (next < words.length) {
-        const candidate = line ? `${line} ${words[next]}` : words[next]
-        if (line && ctx.measureText(candidate).width > rect.width + 1) break
-        line = candidate
-        next++
+        const token = wordOff ? words[next].slice(wordOff) : words[next]
+        const candidate = line ? `${line} ${token}` : token
+        if (ctx.measureText(candidate).width <= rect.width + 1) {
+          line = candidate
+          next++
+          wordOff = 0
+        } else if (line) {
+          break
+        } else {
+          // Single token wider than the line box (e.g. CJK text without spaces or long URL):
+          // split by code-point width so lines 2..N render properly in the glass snapshot.
+          const chars = Array.from(token)
+          let lo = 1
+          let hi = chars.length
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1
+            if (ctx.measureText(chars.slice(0, mid).join('')).width <= rect.width + 1) lo = mid
+            else hi = mid - 1
+          }
+          line = chars.slice(0, lo).join('')
+          wordOff += line.length
+          if (wordOff >= words[next].length) { next++; wordOff = 0 }
+          break
+        }
       }
     }
     if (!line || !isVisible(rect)) return
@@ -4009,7 +4041,7 @@ function drawDom(ctx                          , root         , options          
       if (element.readyState >= 2 && element.videoWidth && isClean(element, element.currentSrc)) drawFitted(ctx, element, element.videoWidth, element.videoHeight, box, radius, style)
       return
     }
-    const clips = element !== root && style.overflow !== 'visible' && element !== document.body && element !== document.documentElement && element !== noClip
+    const clips = element !== root && style.overflow !== 'visible' && element !== document.body && element !== document.documentElement && element !== noClip && !(noClip && element.contains(noClip))
     if (clips) {
       ctx.save()
       ctx.beginPath()
@@ -5308,6 +5340,22 @@ function getGlassRuntime() {
       if (cl.contains('dock-panel') && !cl.contains('active')) return true;
       if (cl.contains('xtj-lg-surface-canvas') || cl.contains('xtj-lg-lens-canvas')) return true;
     }
+    if (excludeHost && excludeHost.id === 'dockBar') {
+      if (el.id === 'panelDeepThink' || el.id === 'aiSiteSearchPanel' || el.id === 'aiArtifactModal' || el.id === 'aiAutomationModal' || el.id === 'aiStudySheet') return true;
+      if (cl && (
+        cl.contains('modal-overlay') ||
+        cl.contains('report-modal-overlay') ||
+        cl.contains('announcement-modal-overlay') ||
+        cl.contains('photo-preview-overlay') ||
+        cl.contains('xtj-prompt-overlay') ||
+        cl.contains('ai-artifact-modal') ||
+        cl.contains('ai-auto-modal') ||
+        cl.contains('ai-study-sheet') ||
+        cl.contains('ai-process-scrim') ||
+        cl.contains('ai-process-sheet') ||
+        cl.contains('ai-conv-page-shell')
+      )) return true;
+    }
     return false;
   }
 
@@ -5444,6 +5492,7 @@ function getGlassRuntime() {
 
     var target = null;
     var active = false;
+    var disposed = false;
     var pressed = false;
     var dragging = false;
     var wasTraveling = false;
@@ -5451,9 +5500,12 @@ function getGlassRuntime() {
     var surface = [1, 1, 1];
     var selectedColor = '#1c6478';
     var track = [0.95, 0.95, 0.95];
+    var lastThemeDark = isDarkTheme();
+    var lastThemeSwitching = !!(document.documentElement && document.documentElement.classList.contains('theme-switching'));
     var paintStamp = '';
     var gestureGen = 0;
     var dockRefreshRaf = 0;
+    var dockTransitionTimer = 0;
     // 滚动窗口快照：滚动时不再重走 DOM。每次重绘只是从上一次拍好的"高快照"里取一个窗口
     // （一次 drawImage），只有滚出快照覆盖范围、或内容变了，才重新走一遍 DOM 拍新的快照。
     var tallSnap = { canvas: null, ctx: null, cssW: 0, cssH: 0, left: 0, top: 0, dpr: 1, scrollEl: null, scrollAt: 0, key: '', win: null, ok: false, stale: true, captures: 0, copies: 0, captureMs: 0 };
@@ -5470,6 +5522,25 @@ function getGlassRuntime() {
       var t = e && e.target;
       if (!t || t === document || t === document.documentElement || t === document.body) return window;
       return t;
+    };
+    var isVerticalScroller = function(el) {
+      if (!el || el === window) return true;
+      if (el.nodeType !== 1 || !el.isConnected) return false;
+      return (el.scrollHeight - el.clientHeight) > 2;
+    };
+    var activeDockScroller = function() {
+      var aiPanel = document.getElementById('panelAiChat');
+      if (aiPanel && !aiPanel.classList.contains('hidden')) {
+        var aiMsgs = document.getElementById('aiChatMessagesArea') || aiPanel.querySelector('.ai-chat-messages');
+        if (aiMsgs && aiMsgs.isConnected) return aiMsgs;
+        return aiPanel;
+      }
+      var activePanel = document.querySelector('.dock-panel.active');
+      if (lastScrollEl && lastScrollEl !== window && lastScrollEl.nodeType === 1 && lastScrollEl.isConnected && activePanel && activePanel.contains(lastScrollEl) && isVerticalScroller(lastScrollEl)) {
+        return lastScrollEl;
+      }
+      if (activePanel && isVerticalScroller(activePanel)) return activePanel;
+      return window;
     };
     // 快照上下留多少余量：按最近的滚动速度给，快甩多留，慢滚少留。
     var tallMargin = function() {
@@ -5496,7 +5567,7 @@ function getGlassRuntime() {
     }
     function invalidateDockSnapshot() {
       paintStamp = '';
-      if (active) {
+      if (active && !disposed) {
         view.dirty = true;
         engine.wake();
       }
@@ -5527,8 +5598,24 @@ function getGlassRuntime() {
       mx.x = b.x; my.x = b.y; mw.x = b.w; mh.x = b.h;
       mx.v = my.v = mw.v = mh.v = 0;
     }
+    function isFolded() {
+      return isDock && root.classList.contains('is-scroll-collapsed');
+    }
     function isCollapsed() {
       return isDock && (root.classList.contains('is-scroll-collapsed') || root.classList.contains('is-scroll-expanding'));
+    }
+    function refreshThemeColors() {
+      var dark = isDarkTheme();
+      lastThemeDark = dark;
+      lastThemeSwitching = !!(document.documentElement && document.documentElement.classList.contains('theme-switching'));
+      var hl = highlightEl || root.querySelector('[data-glass-highlight]');
+      var hlBg = hl ? getComputedStyle(hl).backgroundColor : (dark ? 'rgb(62, 66, 69)' : 'rgb(255, 255, 255)');
+      var c = engine.resolveColor(isVisibleColorCss(hlBg) ? hlBg : (dark ? 'rgb(62, 66, 69)' : 'rgb(255, 255, 255)'));
+      color = [c[0], c[1], c[2]];
+      var s = engine.resolveColor(surfaceColorOf(root.parentElement));
+      surface = [s[0], s[1], s[2]];
+      var t = engine.resolveColor(getComputedStyle(root).backgroundColor);
+      track = [lerp(s[0], t[0], t[3]), lerp(s[1], t[1], t[3]), lerp(s[2], t[2], t[3])];
     }
     function stop() {
       active = false;
@@ -5543,7 +5630,7 @@ function getGlassRuntime() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
     function start() {
-      if (active || !target || MOTION_OFF_CHECK()) return;
+      if (disposed || active || !target || MOTION_OFF_CHECK()) return;
       place(target);
       gestureGen++;
       paintStamp = '';
@@ -5579,14 +5666,7 @@ function getGlassRuntime() {
       if (!el) return null;
       var box = measureEl(el);
       if (!box) return null;
-      var hl = highlightEl || root.querySelector('[data-glass-highlight]');
-      var hlBg = hl ? getComputedStyle(hl).backgroundColor : (isDarkTheme() ? 'rgb(62, 66, 69)' : 'rgb(255, 255, 255)');
-      var c = engine.resolveColor(isVisibleColorCss(hlBg) ? hlBg : (isDarkTheme() ? 'rgb(62, 66, 69)' : 'rgb(255, 255, 255)'));
-      color = [c[0], c[1], c[2]];
-      var s = engine.resolveColor(surfaceColorOf(root.parentElement));
-      surface = [s[0], s[1], s[2]];
-      var t = engine.resolveColor(getComputedStyle(root).backgroundColor);
-      track = [lerp(s[0], t[0], t[3]), lerp(s[1], t[1], t[3]), lerp(s[2], t[2], t[3])];
+      refreshThemeColors();
       if (!active) selectedColor = getComputedStyle(el).color;
       return box;
     }
@@ -5618,7 +5698,7 @@ function getGlassRuntime() {
       dirty: false,
       visible: true,
       step: function(dt, still) {
-        if (!active || !target) {
+        if (disposed || !active || !target) {
           if (active) stop();
           return false;
         }
@@ -5628,7 +5708,7 @@ function getGlassRuntime() {
         }
         var dragGoal = readDragGoal();
         dragging = !!dragGoal;
-        var foldGoal = dragging ? null : readFoldGoal();
+        var foldGoal = (dragging || pressed) ? null : readFoldGoal();
         if (foldGoal) target = foldGoal;
         var goal = dragGoal || foldGoal || target;
         var spring = dragging ? SPRINGS.drag : SPRINGS.slide;
@@ -5656,7 +5736,14 @@ function getGlassRuntime() {
         return moving;
       },
       lens: function() {
-        if (!active || !target) return null;
+        if (disposed || !active || !target) return null;
+        var curDark = isDarkTheme();
+        var curSwitching = !!(document.documentElement && document.documentElement.classList.contains('theme-switching'));
+        if (curDark !== lastThemeDark || curSwitching !== lastThemeSwitching) {
+          refreshThemeColors();
+          paintStamp = '';
+          tallSnap.stale = true;
+        }
         var p = clamp(press.x, -0.12, 1.15);
         var pc = clamp(press.x);
         // The resting Dock capsule keeps the same optics as the pressed/travelling one:
@@ -5697,7 +5784,10 @@ function getGlassRuntime() {
           edgeClear: isDock ? 0.65 : 0,
           refraction: {
             paint: function(back) {
-              var stamp = gestureGen + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + (isDarkTheme() ? 'd' : 'l') + (isDock ? '|' + activeDockSceneKey() : '');
+              var backSizeKey = (back && back.canvas) ? (back.canvas.width + 'x' + back.canvas.height) : '';
+              var themeKey = (isDarkTheme() ? 'd' : 'l') + (document.documentElement && document.documentElement.classList.contains('theme-switching') ? '1' : '0');
+              var posKey = isDock ? ('|' + Math.round(box.left) + ',' + Math.round(box.top)) : '';
+              var stamp = gestureGen + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + backSizeKey + '|' + themeKey + posKey + (isDock ? '|' + activeDockSceneKey() : '');
               if (paintStamp === stamp) return false;
               paintStamp = stamp;
               if (isDock) {
@@ -5705,9 +5795,9 @@ function getGlassRuntime() {
                 var dw = root.offsetWidth + 2 * padX, dh = root.offsetHeight + padTop + padBottom;
                 var t0 = performance.now();
                 var dprNow = Math.min(window.devicePixelRatio || 1, 2);
-                var scroller = lastScrollEl || tallSnap.scrollEl || document.querySelector('.dock-panel.active') || window;
-                var delta = tallSnap.scrollEl ? scrollTopOf(scroller) - tallSnap.scrollAt : 0;
-                if (tallSnap.key !== stamp || !tallCovers(dl, dt, dw, dh, delta)) {
+                var scroller = activeDockScroller();
+                var delta = (tallSnap.scrollEl && tallSnap.scrollEl === scroller) ? (scrollTopOf(scroller) - tallSnap.scrollAt) : 0;
+                if (tallSnap.key !== stamp || tallSnap.scrollEl !== scroller || !tallCovers(dl, dt, dw, dh, delta)) {
                   // 拍一张高快照：Dock 区域上下各留余量，之后滚动只需移动窗口。
                   var margin = tallMargin();
                   var tl = dl, tt = dt - margin, tw = dw, th = dh + 2 * margin;
@@ -5736,12 +5826,20 @@ function getGlassRuntime() {
                   // 区域内真的被画进去的固定/吸顶元素，会让"窗口平移"画错：这类页面退回逐次重拍。
                   // 例外：包着当前滚动容器的固定壳（iOS 下 .app-container 是整屏 fixed，里面内容跟着滚动走，不会画错），以及 toast / 通知这类非内容浮层，都不算。
                   var pinnedIn = false;
-                  for (var pi = 0; pi < found.pinned.length; pi++) {
-                    var pel = found.pinned[pi];
-                    if (scroller && scroller !== window && scroller.nodeType === 1 && pel.contains(scroller)) continue;
-                    if (pel.id === 'toastContainer' || pel.id === 'notificationContainer' || (pel.classList && (pel.classList.contains('toast-container') || pel.classList.contains('notification-container')))) continue;
-                    var pr = pel.getBoundingClientRect();
-                    if (pr.width > 0 && pr.height > 0 && pr.right > tl && pr.left < tl + tw && pr.bottom > tt && pr.top < tt + th) { pinnedIn = true; break; }
+                  if (scroller && scroller !== window && scroller.nodeType === 1) {
+                    var sr = scroller.getBoundingClientRect();
+                    // 滚动容器底边停在 Dock 上方（如小猫 AI / 私聊消息列表下方有固定输入栏）：
+                    // 平移整张高快照会把静止输入栏一起拖进 Dock 胶囊，此类视图退回按帧重拍。
+                    if (sr.height > 0 && sr.bottom < dt + dh - 8) pinnedIn = true;
+                  }
+                  if (!pinnedIn) {
+                    for (var pi = 0; pi < found.pinned.length; pi++) {
+                      var pel = found.pinned[pi];
+                      if (scroller && scroller !== window && scroller.nodeType === 1 && pel.contains(scroller)) continue;
+                      if (pel.id === 'toastContainer' || pel.id === 'notificationContainer' || (pel.classList && (pel.classList.contains('toast-container') || pel.classList.contains('notification-container')))) continue;
+                      var pr = pel.getBoundingClientRect();
+                      if (pr.width > 0 && pr.height > 0 && pr.right > tl && pr.left < tl + tw && pr.bottom > tt && pr.top < tt + th) { pinnedIn = true; break; }
+                    }
                   }
                   tallSnap.ok = !pinnedIn;
                   tallSnap.stale = false;
@@ -5789,7 +5887,7 @@ function getGlassRuntime() {
         };
       },
       drawn: function() {
-        if (!active || root.hasAttribute('data-glass-moving')) return;
+        if (disposed || !active || root.hasAttribute('data-glass-moving')) return;
         root.setAttribute('data-glass-moving', '1');
         root.setAttribute('data-glass-traveling', '1');
       },
@@ -5797,6 +5895,17 @@ function getGlassRuntime() {
         pressed = false;
         dragging = false;
         stop();
+        if (!disposed) {
+          if (api) api.dispose();
+          else {
+            disposed = true;
+            root.removeAttribute('data-glass-webgl');
+            root.removeAttribute('data-glass-moving');
+            root.removeAttribute('data-glass-traveling');
+            canvas.remove();
+            attachedLenses.delete(root);
+          }
+        }
       }
     };
 
@@ -5805,7 +5914,7 @@ function getGlassRuntime() {
     // Watch overlays (plus panel, filters, dialogs) opening or closing over the page:
     // the resting snapshot must not keep showing glass over a dismissed overlay.
     var restRefresher = holdRestLens ? function() {
-      if (!active) return;
+      if (disposed || !active) return;
       tallSnap.stale = true;
       paintStamp = '';
       view.dirty = true;
@@ -5814,6 +5923,7 @@ function getGlassRuntime() {
     if (restRefresher) dockRestRefreshers.add(restRefresher);
 
     function sync(slide) {
+      if (disposed) return;
       var fold = readFoldGoal();
       if (fold) {
         // 折叠/展开中：胶囊就是折叠后的那颗，位置以 rail 写在指示器上的为准。
@@ -5880,7 +5990,7 @@ function getGlassRuntime() {
     var releaseTimer = 0;
 
     root.addEventListener('pointerdown', function(ev) {
-      if (isCollapsed() || MOTION_OFF_CHECK()) return;
+      if (disposed || isFolded() || MOTION_OFF_CHECK()) return;
       if (ev.isPrimary === false || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
       var btn = ev.target && ev.target.closest && ev.target.closest(optionsSelector);
       if (!btn || !root.contains(btn) || btn.disabled) return;
@@ -5900,7 +6010,7 @@ function getGlassRuntime() {
       releaseTimer = setTimeout(function() {
         releaseTimer = 0;
         sync(true);
-        if (active) engine.wake();
+        if (active && !disposed) engine.wake();
       }, 24);
     }
     window.addEventListener('pointerup', onRelease, { signal: sig, passive: true });
@@ -5908,6 +6018,7 @@ function getGlassRuntime() {
     window.addEventListener('blur', onRelease, { signal: sig, passive: true });
 
     var mo = new MutationObserver(function() {
+      if (disposed) return;
       if (root.classList.contains('is-dragging')) {
         if (!target) target = measure();
         start();
@@ -5921,7 +6032,7 @@ function getGlassRuntime() {
     var foldMo = null;
     if (isDock && highlightEl && typeof MutationObserver === 'function') {
       foldMo = new MutationObserver(function() {
-        if (isCollapsed()) sync(true);
+        if (!disposed && isCollapsed()) sync(true);
       });
       foldMo.observe(highlightEl, { attributes: true, attributeFilter: ['style'] });
     }
@@ -5950,45 +6061,38 @@ function getGlassRuntime() {
         if (restRefreshTimer) return;
         restRefreshTimer = setTimeout(function() {
           restRefreshTimer = 0;
-          if (active && !pressed && !dragging) invalidateDockSnapshot();
+          if (!disposed && active && !pressed && !dragging) invalidateDockSnapshot();
         }, delay);
       }
       function watchDockContent() {
         if (dockContentMo) { dockContentMo.disconnect(); dockContentMo = null; }
         var aiPanel = document.getElementById('panelAiChat');
-        if (aiPanel && !aiPanel.classList.contains('hidden')) return;
-        var panel = document.querySelector('.dock-panel.active');
+        var panel = (aiPanel && !aiPanel.classList.contains('hidden'))
+          ? (document.getElementById('aiChatMessagesArea') || aiPanel.querySelector('.ai-chat-messages') || aiPanel)
+          : document.querySelector('.dock-panel.active');
         if (!panel) return;
-        dockContentMo = new MutationObserver(function(muts) {
-          if (!active) return;
+        dockContentMo = new MutationObserver(function() {
+          if (disposed || !active) return;
           // 滚动活跃期内（180ms 内有滚动）先攒着不作废快照，等滚停再一次重拍；滚动中帖子进屏、懒加载这类高频变更不再每次都触发全量重拍。
           if (performance.now() - lastScrollAt < 180) {
             dockPendingRefresh = true;
             if (!dockPendingTimer) {
-              dockPendingTimer = setTimeout(function() {
+              var flushPending = function() {
+                var elapsed = performance.now() - lastScrollAt;
+                if (elapsed < 180) {
+                  dockPendingTimer = setTimeout(flushPending, Math.max(24, Math.ceil(180 - elapsed)));
+                  return;
+                }
                 dockPendingTimer = 0;
-                if (!dockPendingRefresh || !active) return;
+                if (disposed || !dockPendingRefresh || !active) return;
                 dockPendingRefresh = false;
                 tallSnap.stale = true;
                 if (pressed || dragging) { invalidateDockSnapshot(); return; }
                 scheduleRestRefresh(260);
-              }, 180);
+              };
+              dockPendingTimer = setTimeout(flushPending, 180);
             }
             return;
-          }
-          // 只加 .visible 的进屏淡入不作废快照（不改变折射内容）。
-          if (muts && muts.length) {
-            var onlyVisible = true;
-            for (var mi = 0; mi < muts.length; mi++) {
-              var mm = muts[mi];
-              if (mm.type !== 'attributes' || mm.attributeName !== 'class') { onlyVisible = false; break; }
-              var mt = mm.target;
-              if (!mt || !mt.classList || !mt.classList.contains('visible')) { onlyVisible = false; break; }
-              var oldCls = mm.oldValue || '';
-              if (oldCls.indexOf('visible') !== -1) { onlyVisible = false; break; }
-              if (!mt.closest || !mt.closest('.post')) { onlyVisible = false; break; }
-            }
-            if (onlyVisible) return;
           }
           tallSnap.stale = true;
           if (pressed || dragging) { invalidateDockSnapshot(); return; }
@@ -6003,16 +6107,69 @@ function getGlassRuntime() {
           attributeOldValue: true
         });
       }
-      dockPanelMo = new MutationObserver(function() { tallSnap.stale = true; invalidateDockSnapshot(); watchDockContent(); });
+      dockPanelMo = new MutationObserver(function() {
+        if (disposed) return;
+        lastScrollEl = null;
+        tallSnap.scrollEl = null;
+        scrollSpeed = 0;
+        tallSnap.stale = true;
+        invalidateDockSnapshot();
+        watchDockContent();
+        if (dockTransitionTimer) clearTimeout(dockTransitionTimer);
+        var aiPanelEl = document.getElementById('panelAiChat');
+        var aiOpen = !!(aiPanelEl && !aiPanelEl.classList.contains('hidden'));
+        dockTransitionTimer = setTimeout(function() {
+          dockTransitionTimer = 0;
+          if (disposed || !active) return;
+          tallSnap.stale = true;
+          invalidateDockSnapshot();
+          watchDockContent();
+        }, aiOpen ? 300 : 210);
+      });
       document.querySelectorAll('.dock-panel, #panelAiChat').forEach(function(p) {
         dockPanelMo.observe(p, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
       });
+      var aiPanelAnimTarget = document.getElementById('panelAiChat');
+      if (aiPanelAnimTarget) {
+        aiPanelAnimTarget.addEventListener('animationend', function() {
+          if (disposed || !active) return;
+          tallSnap.stale = true;
+          invalidateDockSnapshot();
+          watchDockContent();
+        }, { signal: sig, passive: true });
+      }
+      var onViewportShift = function() {
+        if (disposed || !active) return;
+        tallSnap.stale = true;
+        invalidateDockSnapshot();
+      };
+      window.addEventListener('xtj:visual-viewport-change', onViewportShift, { signal: sig, passive: true });
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+        window.visualViewport.addEventListener('resize', onViewportShift, { signal: sig, passive: true });
+      }
+      var lastWinScrollAt = 0;
       var onDockScroll = function(e) {
-        if (!active) return;
+        if (disposed || !active) return;
         var el = scrollerOf(e);
+        var now = performance.now();
+        if (el === window) {
+          if (now - lastWinScrollAt < 2) return;
+          lastWinScrollAt = now;
+        } else if (el && el.nodeType === 1) {
+          if (el.scrollHeight <= el.clientHeight + 2) return;
+          if (shouldSkipForSnapshot(el, root)) return;
+          var inActive = false;
+          var aiPanel = document.getElementById('panelAiChat');
+          if (aiPanel && !aiPanel.classList.contains('hidden')) {
+            inActive = aiPanel.contains(el);
+          } else {
+            var activePanel = document.querySelector('.dock-panel.active');
+            inActive = !!(activePanel && activePanel.contains(el));
+          }
+          if (!inActive) return;
+        }
         lastScrollEl = el;
         var pos = scrollTopOf(el);
-        var now = performance.now();
         if (lastScrollAt && el === tallSnap.scrollEl) {
           var span = now - lastScrollAt;
           if (span > 0) scrollSpeed = Math.abs(pos - lastScrollPos) / span * 1000;
@@ -6037,10 +6194,13 @@ function getGlassRuntime() {
     var api = {
       sync: sync,
       dispose: function() {
+        if (disposed) return;
+        disposed = true;
         if (releaseTimer) clearTimeout(releaseTimer);
         if (dockRefreshRaf) cancelAnimationFrame(dockRefreshRaf);
         if (restRefreshTimer) { clearTimeout(restRefreshTimer); restRefreshTimer = 0; }
         if (dockPendingTimer) { clearTimeout(dockPendingTimer); dockPendingTimer = 0; }
+        if (dockTransitionTimer) { clearTimeout(dockTransitionTimer); dockTransitionTimer = 0; }
         ac.abort();
         mo.disconnect();
         if (foldMo) foldMo.disconnect();
@@ -6678,6 +6838,30 @@ function getGlassRuntime() {
         watchPanel(document.getElementById(id));
       });
     }
+    var contextRecoverTimer = 0;
+    function scheduleContextRecover(delayMs) {
+      hwWebgl2Verdict = null;
+      if (contextRecoverTimer) clearTimeout(contextRecoverTimer);
+      contextRecoverTimer = setTimeout(function() {
+        contextRecoverTimer = 0;
+        if (!document.hidden) scheduleScan();
+      }, delayMs || 0);
+    }
+    window.addEventListener('xtj:glass-context-lost', function() {
+      scheduleContextRecover(400);
+    });
+    window.addEventListener('xtj:glass-context-restored', function() {
+      scheduleContextRecover(0);
+    });
+    window.addEventListener('pageshow', function(ev) {
+      if (ev && ev.persisted) scheduleContextRecover(60);
+    });
+    document.addEventListener('visibilitychange', function() {
+      if (!document.hidden) {
+        var dockBar = document.getElementById('dockBar');
+        if (dockBar && !attachedLenses.has(dockBar)) scheduleContextRecover(60);
+      }
+    });
   }
 
   window.XTJLiquidGlass = {

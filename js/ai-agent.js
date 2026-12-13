@@ -313,7 +313,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   var aiAccountIdentity = null;
   function ensureAiAccountState() {
     if (aiAccountIdentity && !customModelIdentityCurrent(aiAccountIdentity)) resetAiAccountState();
-    if (!aiAccountIdentity) S.dtResearchModel = scopedStorageGet(RESEARCH_MODEL_PREF_KEY) || 'pro';
+    if (!aiAccountIdentity) {
+      S.dtResearchModel = scopedStorageGet(RESEARCH_MODEL_PREF_KEY) || 'pro';
+      S.selectedModel = resolveInitialModel();
+      S.autonomousMode = resolveInitialAutonomousMode();
+    }
     aiAccountIdentity = customModelIdentity();
   }
   function saveCustomModels(list) {
@@ -3138,8 +3142,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (pf.fetchRef !== window.fetch) return null;
       if (Date.now() - (pf.createdAt || 0) > 45000) return null;
       if (kind === 'history') {
-        if (expectedCid && pf.convId && pf.convId !== expectedCid) return null;
-        if (!expectedCid && pf.convId) return null;
+        var pfCid = pf.convId || (pf.historyData && pf.historyData.conversation_id) || '';
+        if (expectedCid) {
+          if (!pfCid || pfCid !== expectedCid) return null;
+        } else if (pf.convId) {
+          return null;
+        }
       }
       return pf;
     } catch (_) { return null; }
@@ -3949,8 +3957,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     };
     if (!readUserName()) return fallbackConfig;
     var cfgOwner = customModelIdentity();
+    var cfgOwnerKey = cfgOwner.scope + '|' + cfgOwner.epoch;
     var now = Date.now();
-    if (S.config && S._configOwner === cfgOwner && now - S.configFetchedAt < CONFIG_CACHE_TTL) {
+    if (S.config && S._configOwner === cfgOwnerKey && now - S.configFetchedAt < CONFIG_CACHE_TTL) {
       if (S._lastConfigVersion && S.config.config_version !== S._lastConfigVersion) {
         S.configFetchedAt = 0;
         S.config = null;
@@ -3958,7 +3967,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         return S.config;
       }
     }
-    if (S._configInflight && S._configInflightOwner === cfgOwner) return S._configInflight;
+    if (S._configInflight && S._configInflightOwner === cfgOwnerKey) return S._configInflight;
     var inflight = (async function() {
       try {
         var r = null;
@@ -3973,7 +3982,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (!customModelIdentityCurrent(cfgOwner)) return S.config || fallbackConfig;
         if (r.ok && r.data && r.data.config) {
           S.config = r.data.config;
-          S._configOwner = cfgOwner;
+          S._configOwner = cfgOwnerKey;
           S.serviceStatus = 'ready';
           S.serviceStatusDetail = '';
           S.configFetchedAt = Date.now();
@@ -3998,7 +4007,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
     })();
     S._configInflight = inflight;
-    S._configInflightOwner = cfgOwner;
+    S._configInflightOwner = cfgOwnerKey;
     return inflight;
   }
 
@@ -10513,6 +10522,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     _dtFileSelectionSeq += 1;
     _dtFilesLoading = false;
     var panel = document.getElementById('panelDeepThink');
+    try { closeResearchHistoryPanel(); } catch (_) {}
     if(S._dtReading){S._dtReading.reader.dispose();S._dtReading=null;}
     if(panel)panel.querySelectorAll('.ai-research-card').forEach(function(card){if(card._exportAbort)card._exportAbort.abort();});
     resetActiveRenderersByChannel('deep');
@@ -11381,8 +11391,18 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         return true;
       }
       if (page === 'quota') {
-        var menuBtn = document.getElementById('aiMenuBtn') || document.querySelector('.ai-chat-menu-btn');
-        if (menuBtn && typeof menuBtn.click === 'function') { menuBtn.click(); return true; }
+        var plusShell = document.getElementById('aiPlusPanelShell');
+        var plusBtn = document.getElementById('aiPlusBtn');
+        if (plusShell && !plusShell.classList.contains('open') && plusBtn && typeof plusBtn.click === 'function') {
+          plusBtn.click();
+        }
+        setTimeout(function() {
+          var quotaNode = document.querySelector('#aiPlusPanelShell .ai-dm-quota, #aiQuotaSection');
+          if (quotaNode && typeof quotaNode.scrollIntoView === 'function') {
+            try { quotaNode.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+          }
+        }, 80);
+        if (plusBtn || plusShell) return true;
       }
       if (page === 'compose' && typeof window.switchDockTab === 'function') {
         closeAiChat();
@@ -11972,6 +11992,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         box.append(topBar, fullStage, fullPre);
         modal.appendChild(box);
         document.body.appendChild(modal);
+        requestAnimationFrame(function() { try { modal.classList.add('is-ready'); } catch (_) {} });
       }
 
       var artBar = el('div', { class: 'ai-artifact-toolbar' });
@@ -13323,6 +13344,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var _searchStatusSettled = false; // 搜索状态条是否已收敛为完成态（防晚到事件覆盖）
       var streamConvId = null;
       var doneReceived = false;
+      var refusalHandled = false;
       var _eofReached = false; // ★ 修复：SSE EOF flush 前置标志此前未声明（严格模式下 EOF 即抛 ReferenceError）
       var evtHandled = false;
       var _finalized = false;
@@ -13511,7 +13533,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           } catch (eOldBtn) {}
           var inputEl = S.inputEl || document.getElementById('aiChatInput');
           var sendEl = S.sendBtnEl || document.getElementById('aiChatSend');
-          var host = msgHost || S.messagesEl || document.getElementById('aiChatMessages');
+          var host = msgHost || S.messagesEl || document.getElementById('aiChatMessagesArea') || document.getElementById('aiChatMessages');
           // ★ A-M2：先把输入框里的草稿记进会话草稿表（不切换会话、不动输入框），
           //   再发起不进历史的内部续写请求；模板句不再写进输入框、不再覆盖草稿。
           try { if (typeof S._saveAiComposerDraft === 'function') S._saveAiComposerDraft(); } catch (eDraft) {}
@@ -13597,6 +13619,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         } else if (!stoppedEarly && !hasSealed && !thinkingOnly && assistantBubble) {
           // 渲染器已被 cancel() 时 finish() 不会重绘，空回复才在这里补兜底文案。
           createSmoothTextRenderer(assistantBubble).finish(fallbackText);
+        }
+        if (hasContent && assistantBubble && !assistantBubble.__copyBound) {
+          assistantBubble.__copyBound = true;
+          setupBubbleCopy(assistantBubble, messagesEl);
         }
         turnSettled = true;
         cleanupRenderers();
@@ -14514,6 +14540,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             // 思考面板仍显示第一轮思考，存档的 reasoning 累积值与显示一致。
             aiContent = '';
             doneReceived = false;
+            refusalHandled = false;
             continue;
           }
 
@@ -15435,7 +15462,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             sealedContents.length = 0;
             aiReasoning = '';
             aiContent = _refuseText;
-            doneReceived = true;
+            refusalHandled = true;
             try {
               if (assistantNode) {
                 assistantNode.querySelectorAll('.ai-content-segment, .ai-thinking, .ai-process-timeline, .ai-process-rail').forEach(function(n) {
@@ -15446,12 +15473,16 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                 assistantBubble.style.display = 'block';
                 assistantBubble.classList.remove('ai-typing', 'ai-reply-pending', 'ai-dm-typing', 'ai-typing-bubble');
                 assistantBubble.innerHTML = renderMarkdown(_refuseText);
+                if (!assistantBubble.__copyBound) {
+                  assistantBubble.__copyBound = true;
+                  setupBubbleCopy(assistantBubble, messagesEl);
+                }
               }
             } catch (_) {}
             continue;
           }
           if (evt.type === 'content') {
-            if (doneReceived) continue;
+            if (doneReceived || refusalHandled) continue;
             var contentChunk = typeof evt.text === 'string' ? evt.text : '';
             if (!contentChunk) continue;
             // ★ 内容长度上限：防止超长回复/异常流无限累积
@@ -15570,8 +15601,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               finalThinkingMode = evt.thinking_mode || evt.applied_thinking_mode || _sendThinkingMode;
               // ★ 工作模式：以后端实际回传为准（后端才真正知道这次是否按工作模式跑的）
               if (typeof evt.work_mode === 'boolean') streamWorkMode = evt.work_mode;
-              // sanitized_content 优先：后端清洗后的正文
-              if (evt.sanitized_content || evt.content) {
+              // sanitized_content 优先：后端清洗后的正文（已拒答时保留拒答提示）
+              if (!refusalHandled && (evt.sanitized_content || evt.content)) {
                 var fullAnswer = String(evt.sanitized_content || evt.content);
                 var sealedPrefix = sealedContents.join('');
                 var streamedBody = String(aiContent || '');
@@ -15631,8 +15662,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
                 ensureAssistantBubbleReady();
                 if (!contentRenderer) ensureAssistantBubbleReady();
                 if (contentRenderer) {
-                  if (_sendThinkingMode === 'off') {
-                    // 关闭思考：答案已静默缓冲完毕，整条一次性写入并随气泡弹出，不再逐字回放。
+                  if (_sendThinkingMode === 'off' || refusalHandled) {
+                    // 关闭思考或内容安全拒答：直接落定完整文案，不再逐字回放。
                     contentRenderer.finish(aiContent);
                     drained = true;
                   } else {
@@ -16207,6 +16238,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         S.loadingMore = false;
         if (S.historyController === loadController) S.historyController = null;
         if (!before && messagesEl) messagesEl.removeAttribute('aria-busy');
+        if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
         // ★ A-L1：补拉一页。两种情形：① 上翻时正在加载，滚动处理记了
         //   _historyPagePending，消费后补拉一次；② 分页加载完成时仍在顶部
         //   且 hasMore、本页确实返回了新内容，自动续拉一页。锚点回调会把
@@ -16605,6 +16637,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (!currentDelete()) return;
       if (r && r.ok) {
         S.conversationRequestId += 1;
+        invalidateConversationListCache();
         conversationMetadata.delete(cid);conversationTitleDrafts.delete(cid);setConversationTitleOverride(cid,'');
         try { setStudyConv(cid, false); } catch (_) {}
         clearAiConversationHistoryCache(cid, 'normal');
@@ -16614,6 +16647,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         S.conversations = (S.conversations || []).filter(function(c) { return c.conversation_id !== cid; });
         // 如果删除的是当前对话，重置
         if (cid === S.conversationId) {
+          try { closeProcessSheet(true); } catch (_) {}
           if (S._voiceConversation) S._voiceConversation.setEnabled(false);
           if (S._aiChatFilesCleanup) S._aiChatFilesCleanup();
           abortCurrentRequest('chat'); S.historyRequestId += 1; S._currentReqId = null;
@@ -16627,8 +16661,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           S.messages = [];
           S.oldestCursor = null;
           S.hasMore = false;
-          if (S.messagesEl) S.messagesEl.innerHTML = '';
+          if (S.messagesEl) {
+            S.messagesEl.innerHTML = '';
+            if (typeof appendEmptyState === 'function') appendEmptyState(S.messagesEl);
+          }
           if (S._updateContextCapacity) S._updateContextCapacity();
+          if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
           setAiRootState('ai-empty');
           // ★ 修复：同步清除本地记录的上次会话 id，避免刷新后
           // 用已软删除的旧会话继续发消息（写入被删会话）
@@ -16646,6 +16684,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
   async function switchConversation(cid) {
     if (!cid) return;
+    try { closeProcessSheet(true); } catch (_) {}
     if (S._voiceConversation) S._voiceConversation.setEnabled(false);
     // ★ 2026-09-24（课题③）：从历史二级页选中会话后，立即收起浮层回到聊天区，
     //   并给出"正在打开"反馈，避免用户以为点击无效。
@@ -16699,6 +16738,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
     }
     showChatMessages();
+    if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
     if (S.messagesEl) {
       S.loading = false;
       S.loadingMore = false;
@@ -16871,7 +16911,10 @@ function showChatMessages() {
         stPill.classList.toggle('go', stOn);
       }
       delCurrentAction.hidden = !(user && S.conversationId);
-      if (searchInput) searchInput.value = '';
+      if (searchInput) {
+        searchInput.value = '';
+        searchInput.dispatchEvent(new Event('input'));
+      }
     };
 
     // 抽屉内左滑跟手关闭（1:1 跟随 + 遮罩联动 + 速度甩关）
@@ -16893,6 +16936,7 @@ function showChatMessages() {
           if (rawDx < -10 && Math.abs(rawDx) > Math.abs(rawDy) * 1.25) {
             locked = true;
             shell.classList.add('is-dragging');
+            try { shell.setPointerCapture(ev.pointerId); } catch (_) {}
           } else {
             dragging = false;
             return;
@@ -16916,14 +16960,15 @@ function showChatMessages() {
         dragging = false;
         if (!locked) return;
         locked = false;
+        try { shell.releasePointerCapture(ev.pointerId); } catch (_) {}
         shell.classList.remove('is-dragging');
         shell.style.removeProperty('--drawer-x');
         shell.style.removeProperty('--drawer-scrim');
         var w = Math.max(240, card.offsetWidth || 300);
         var recentVx = (performance.now() - lastAt < 110) ? vx : 0;
-        if (dx < -Math.min(84, w * 0.28) || (recentVx < -0.45 && dx < -24)) {
+        if (ev.type !== 'pointercancel' && (dx < -Math.min(84, w * 0.28) || (recentVx < -0.45 && dx < -24))) {
           if (window.XTJHaptics) window.XTJHaptics.play('selection');
-          hideConversationListPage();
+          closeDrawerUi();
         }
       }
       shell.addEventListener('pointerup', finishDrawerDrag);
@@ -16939,7 +16984,7 @@ function showChatMessages() {
   // 之后切过去直接 0ms 画缓存、不再先转圈。顺序请求、后台优先级、抽屉关闭/切号/发送中即停。
   function prewarmRecentConversations() {
     try {
-      if (!readUserName() || !S.active || !Array.isArray(S.conversations) || !S.conversations.length) return;
+      if (!S.showingHistory || !readUserName() || !S.active || !Array.isArray(S.conversations) || !S.conversations.length) return;
       if (isSlowOrSaveDataConnection()) return;
       var owner = readUserName(), epoch = readAiAuthEpoch(), life = S.lifecycleId;
       var targets = S.conversations.filter(function(c) {
@@ -16953,11 +16998,11 @@ function showChatMessages() {
           var hasFresh = false;
           try { hasFresh = !!getAiHistoryCache(cid); } catch (_) {}
           if (hasFresh && S._prewarmedConvs[cid] === stamp) continue;
-          if (S.sending || !S.active || life !== S.lifecycleId || owner !== readUserName() || epoch !== readAiAuthEpoch()) return;
+          if (!S.showingHistory || S.sending || !S.active || life !== S.lifecycleId || owner !== readUserName() || epoch !== readAiAuthEpoch()) return;
           var r = null;
           try { r = await apiRequest('GET', '/chat/history?limit=' + HISTORY_PAGE_SIZE + '&conversation_id=' + encodeURIComponent(cid) + '&mode=normal', null, { background: true, timeoutMs: 12000 }); } catch (_) { r = null; }
           if (!r || !r.ok || !r.data || !Array.isArray(r.data.messages)) continue;
-          if (S.sending || !S.active || life !== S.lifecycleId || owner !== readUserName() || epoch !== readAiAuthEpoch()) return;
+          if (!S.showingHistory || S.sending || !S.active || life !== S.lifecycleId || owner !== readUserName() || epoch !== readAiAuthEpoch()) return;
           var mapped = mapHistoryVisionMessages(r.data.messages);
           if (!mapped.length) continue;
           try { setAiHistoryCache(cid, mapped, 'normal', true); S._prewarmedConvs[cid] = stamp; } catch (_) {}
@@ -16991,6 +17036,7 @@ function showChatMessages() {
     S.showingHistory = true;
     var root = getAiRoot();
     if (root) root.classList.add('showing-history');
+    if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
     // 下一帧加 is-open 触发滑入动画（保证 transition 生效）
     if (shell) {
       requestAnimationFrame(function() {
@@ -17034,6 +17080,7 @@ function showChatMessages() {
 
   // 返回聊天区（供页面内"返回"入口调用）
   function hideConversationListPage() {
+    if (S._prewarmTimer) { clearTimeout(S._prewarmTimer); S._prewarmTimer = null; }
     closeConversationListPage();
     if (S.messagesEl) S.messagesEl.style.display = '';
     var inputBar = document.getElementById('aiChatInputBar');
@@ -17041,6 +17088,7 @@ function showChatMessages() {
     S.showingHistory = false;
     var root = getAiRoot();
     if (root) root.classList.remove('showing-history');
+    if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
   }
 
   function showConversationList() {
@@ -17615,6 +17663,7 @@ function showChatMessages() {
           S.conversationId = null;
           if (S.messagesEl) S.messagesEl.innerHTML = '';
           if (S._updateContextCapacity) S._updateContextCapacity();
+          if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
           setAiRootState('ai-empty');
           // 开启新对话
           recreateSeq = S._newChatRequestId = (S._newChatRequestId || 0) + 1;
@@ -17632,12 +17681,14 @@ function showChatMessages() {
               S.messagesEl.innerHTML = '';
               if (typeof appendEmptyState === 'function') appendEmptyState(S.messagesEl);
             }
+            if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
           } else {
             notify('对话已删除，新对话创建失败，请点击“新对话”重试');
             if (S.messagesEl) {
               S.messagesEl.innerHTML = '';
               if (typeof appendEmptyState === 'function') appendEmptyState(S.messagesEl);
             }
+            if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
           }
         } else {
           if (currentDelete()) notify('删除失败');
@@ -17672,10 +17723,7 @@ function showChatMessages() {
         S.loading = false;
         S.loadingMore = false;
         S._pendingLocalMsgs = [];
-        _aiChatFiles = []; _aiChatFileSelectionSeq++;
-        S._aiChatFilesLoading = false;
-        if (filePreview) { filePreview.style.display = 'none'; filePreview.innerHTML = ''; }
-        if (fileInput) fileInput.value = '';
+        clearAiChatFilePreview();
         S.conversationId = '';
         writeConvId('');
         invalidateConversationListCache();
@@ -17688,6 +17736,7 @@ function showChatMessages() {
           if (typeof appendEmptyState === 'function') appendEmptyState(S.messagesEl);
           else S.messagesEl.appendChild(buildEmptyState());
         }
+        if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
         setAiRootState('ai-idle');
         applyStudyToNewConversation(studyKeep);
         notify('已开始新的游客对话');
@@ -17727,11 +17776,8 @@ function showChatMessages() {
           S.loading = false;
           S.loadingMore = false;
           S._pendingLocalMsgs = [];
-        // Pending attachments belong to the current conversation only.
-        _aiChatFiles = []; _aiChatFileSelectionSeq++;
-        S._aiChatFilesLoading = false;
-        if (filePreview) { filePreview.style.display = 'none'; filePreview.innerHTML = ''; }
-        if (fileInput) fileInput.value = '';
+          // Pending attachments belong to the current conversation only.
+          clearAiChatFilePreview();
 
           S.conversationId = r.data.conversation_id;
           writeConvId(r.data.conversation_id);
@@ -17744,6 +17790,7 @@ function showChatMessages() {
             S.messagesEl.innerHTML = '';
             appendEmptyState(S.messagesEl);
           }
+          if (typeof S._syncJumpBottom === 'function') S._syncJumpBottom();
           setAiRootState('ai-idle');
           applyStudyToNewConversation(studyKeep);
           // 若当前正停留在历史二级页，自动收起回到聊天区
@@ -18925,6 +18972,13 @@ function showChatMessages() {
       var wasClosing = panelClosing || panelShell.classList.contains('is-closing');
       panelOpen = true;
       panelClosing = false;
+      panelShell.classList.remove('is-dragging');
+      panelShell.style.removeProperty('transform');
+      panelShell.style.removeProperty('opacity');
+      if (plusScrim) {
+        plusScrim.classList.remove('is-dragging-scrim');
+        plusScrim.style.removeProperty('opacity');
+      }
       showPanelPage('primary');
       updateModelUI();
       updateThinkUI();
@@ -18961,7 +19015,13 @@ function showChatMessages() {
       if (!panelOpen && !panelClosing) return;
       if (!panelOpen && panelClosing && animate !== false) return;
       closeSelectPopup();
-      if (plusScrim) plusScrim.classList.remove('on');
+      panelShell.classList.remove('is-dragging');
+      panelShell.style.removeProperty('transform');
+      panelShell.style.removeProperty('opacity');
+      if (plusScrim) {
+        plusScrim.classList.remove('is-dragging-scrim', 'on');
+        plusScrim.style.removeProperty('opacity');
+      }
       panelClosing = true;
       panelOpen = false;
       panelShell.inert = true;
@@ -19005,7 +19065,10 @@ function showChatMessages() {
         panelShell.classList.remove('is-dragging');
         panelShell.style.removeProperty('transform');
         panelShell.style.removeProperty('opacity');
-        if (plusScrim) plusScrim.style.removeProperty('opacity');
+        if (plusScrim) {
+          plusScrim.classList.remove('is-dragging-scrim');
+          plusScrim.style.removeProperty('opacity');
+        }
       }
       head.addEventListener('pointerdown', function(ev) {
         if (!panelOpen || panelClosing) return;
@@ -19022,6 +19085,7 @@ function showChatMessages() {
           if (raw < 6) return;
           active = true;
           panelShell.classList.add('is-dragging');
+          if (plusScrim) plusScrim.classList.add('is-dragging-scrim');
           try { head.setPointerCapture(ev.pointerId); } catch (_) {}
         }
         var now = performance.now(), dt = now - lastAt;
@@ -19788,6 +19852,7 @@ function showChatMessages() {
           el.hidden = el.getAttribute('data-kind').split(' ').indexOf(kind) < 0;
         });
       }
+      if (kindSel) kindSel.addEventListener('change', syncFormKind);
       function loadTasks() {
         autoApi('GET', '').then(function(r) {
           if (!modalOwner.current()) return;
@@ -20339,6 +20404,8 @@ function showChatMessages() {
       try { _aiChatFiles = []; _aiChatFileSelectionSeq++; } catch (e) {}
       S._aiChatFilesLoading = false;
       filePreview.style.display = 'none'; filePreview.innerHTML = ''; fileInput.value = '';
+      syncComposerAction();
+      updateInputMetrics();
     };
     // ★ 2026-09-29（审计 M5「发送失败只回填文字，附件不可恢复」）：
     //   供 handleSendMessage 的失败收尾（restoreInputText）把本次附件放回输入区
@@ -20493,6 +20560,8 @@ function showChatMessages() {
   function hideAiChatForTabSwitch() {
     if (S._voiceConversation) { try { S._voiceConversation.setEnabled(false); } catch (_) {} }
     try { closeCopyMenu(); } catch (_) {}
+    try { closeProcessSheet(true); } catch (_) {}
+    if (S._prewarmTimer) { clearTimeout(S._prewarmTimer); S._prewarmTimer = null; }
     try { closeAiOwnedModals(); } catch (_) {}
     try { closeResearchSheet(false); } catch (_) {}
     try { closeResearchHistoryPanel(); } catch (_) {}
@@ -20671,7 +20740,9 @@ function showChatMessages() {
       var openingCache = null;
       try { openingCache = getAiHistoryCache(S.conversationId); } catch (eOpenCache) {}
       var bootPf = matchBootPrefetch('history', S.conversationId);
-      var bootMsgs = bootPf && bootPf.historyData && Array.isArray(bootPf.historyData.messages) && bootPf.historyData.messages.length ? bootPf.historyData.messages : null;
+      var bootMsgs = bootPf && bootPf.historyData && Array.isArray(bootPf.historyData.messages) && bootPf.historyData.messages.length
+        ? mapHistoryVisionMessages(bootPf.historyData.messages)
+        : null;
       if (!S.sending && bootMsgs) paintCachedHistory(r.messagesEl, bootMsgs);
       else if (!S.sending && openingCache && Array.isArray(openingCache.messages) && openingCache.messages.length) paintCachedHistory(r.messagesEl, openingCache.messages);
       else r.messagesEl.appendChild(buildHistoryLoadingState());
@@ -20730,7 +20801,8 @@ function showChatMessages() {
     }).then(function() {
       if (lifecycleId !== S.lifecycleId || !S.active || r.messagesEl !== S.messagesEl) return;
       setTimeout(function() {
-        if (!document.body.classList.contains('xtj-research-open') && S.active && r.input === S.inputEl) { try { r.input.focus(); } catch (e) {} }
+        if (!S.active || S._tabHidden || lifecycleId !== S.lifecycleId) return;
+        if (!document.body.classList.contains('xtj-research-open') && r.input === S.inputEl) { try { r.input.focus(); } catch (e) {} }
         updateInputMetrics();
         scheduleAutonomousReturnCheck(2500);
       }, 80);
@@ -20808,6 +20880,8 @@ function showChatMessages() {
     S._resendFn = null;
     document.querySelectorAll('.ai-research-card').forEach(function(card){if(card._exportAbort)card._exportAbort.abort();});
     closeCopyMenu();
+    try { closeProcessSheet(true); } catch (_) {}
+    if (S._prewarmTimer) { clearTimeout(S._prewarmTimer); S._prewarmTimer = null; }
     if (typeof window.__xtjCancelDmAiAsk === 'function') window.__xtjCancelDmAiAsk();
     if (S._voiceInputCleanup) { S._voiceInputCleanup(); S._voiceInputCleanup = null; }
     if(S._modelCompare)S._modelCompare.dispose();S._modelCompare=null;
@@ -21046,14 +21120,13 @@ function showChatMessages() {
     serverModelCatalog = []; serverModelIdentity = null;
     // 60 秒同步缓存属于上一个账号：不清掉的话，换账号后 openAiChat 会跳过同步，托管模型目录与新账号的模型、研究模型偏好都要等一分钟。
     S._customModelsSyncedAt = 0;
+    if (S._prewarmTimer) { clearTimeout(S._prewarmTimer); S._prewarmTimer = null; }
     S.config = null; S.configFetchedAt = 0; S._lastConfigVersion = 0; S._configOwner = '';
     S._configInflight = null; S._configInflightOwner = '';
-    // ★ 修复：切号时清除所有残留 BYOK 自定义模型选中态（原仅清理 OpenRouter 特例，
-    //   普通自带 Key 的自定义模型会残留到下一账号）。
-    if (isCustomModelId(S.selectedModel)) {
-      S.selectedModel = DEFAULT_AI_MODEL;
-      try { scopedStorageSet('xtj_ai_model', DEFAULT_AI_MODEL); } catch (_) {}
-    }
+    // ★ 修复：切号/登出只重置内存态，不覆写上一账号在 scopedStorage 里保存的模型偏好，
+    //   同时避免内置模型与自主跟进偏好串到下一账号或游客（由 ensureAiAccountState 按新作用域重读）。
+    S.selectedModel = DEFAULT_AI_MODEL;
+    S.autonomousMode = true;
     closeAiChat(true);
     closeDeepThinkPage({ skipServerCancel: true });
     closeSiteSearch();

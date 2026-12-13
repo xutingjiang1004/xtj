@@ -246,6 +246,7 @@
               var err = new Error('tts unavailable');
               err.httpStatus = response.status;
               err.code = payload && payload.code ? String(payload.code) : '';
+              err.userMessage = payload && payload.error ? String(payload.error) : '';
               throw err;
             });
           }
@@ -301,6 +302,12 @@
           if (started) { speaking = false; state(); options.notify('朗读中断，点击回复下的“朗读”可重试'); return; }
           var status = err && Number(err.httpStatus) || 0;
           var errCode = err && err.code ? String(err.code) : '';
+          if (status === 400 || errCode === 'tts_content_risk') {
+            speaking = false;
+            state();
+            options.notify((err && err.userMessage) || '内容未通过审核，无法朗读');
+            return;
+          }
           if (status === 404 || status === 501 || (status === 503 && errCode === 'tts_unconfigured')) {
             ttsUnavailable = true;
             browseSpeak(text, speechToken, speechCurrent, autoContinue);
