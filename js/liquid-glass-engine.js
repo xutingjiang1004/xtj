@@ -6552,22 +6552,33 @@ function getGlassRuntime() {
         ready = false;
         snapKey = '';
         host.removeAttribute('data-glass-ready');
+        if (!surfaceDisposed) {
+          if (api) api.dispose();
+          else {
+            surfaceDisposed = true;
+            canvas.remove();
+            attachedSurfaces.delete(host);
+          }
+        }
       }
     };
 
+    var surfaceDisposed = false;
     engine.add(view);
     var unregister = function() { engine.remove(view); };
     var dirtyTimer = 0;
     var dirtyRaf = 0;
     function markDirtyNow() {
-      if (dirtyRaf) return;
+      if (surfaceDisposed || dirtyRaf) return;
       dirtyRaf = requestAnimationFrame(function() {
         dirtyRaf = 0;
+        if (surfaceDisposed) return;
         view.dirty = true;
         engine.wake();
       });
     }
     function markDirty(delay) {
+      if (surfaceDisposed) return;
       if (delay) {
         if (dirtyTimer) clearTimeout(dirtyTimer);
         dirtyTimer = setTimeout(function() { dirtyTimer = 0; markDirtyNow(); }, delay);
@@ -6612,6 +6623,8 @@ function getGlassRuntime() {
     var api = {
       refresh: function() { snapKey = ''; markDirtyNow(); },
       dispose: function() {
+        if (surfaceDisposed) return;
+        surfaceDisposed = true;
         if (dirtyTimer) clearTimeout(dirtyTimer);
         if (dirtyRaf) cancelAnimationFrame(dirtyRaf);
         ac.abort();
@@ -6791,9 +6804,10 @@ function getGlassRuntime() {
       if (isElementShown(el)) attachSurface(el, 'popup');
     });
 
-    // H. Glass Pills (Cat AI Input Bar)
+    // H. Glass Pills (Cat AI Input Pill — attach to the actual pill, not the full-width #aiChatInputBar wrapper)
     var aiInputBar = document.getElementById('aiChatInputBar');
-    if (aiInputBar && isElementShown(aiInputBar)) attachSurface(aiInputBar, 'pill');
+    var aiInputPill = aiInputBar ? (aiInputBar.querySelector('.ai-dm-composer-pill') || aiInputBar) : null;
+    if (aiInputPill && isElementShown(aiInputPill)) attachSurface(aiInputPill, 'pill');
   }
 
   function scheduleScan() {
@@ -6816,7 +6830,7 @@ function getGlassRuntime() {
               var l = attachedLenses.get(n); if (l) l.dispose();
               var w = attachedSwitches.get(n); if (w) w.dispose();
               if (n.querySelectorAll) {
-                n.querySelectorAll('.ai-thinking-rail, .ai-network-rail, .ai-dm-sw, .post-tools-menu, .ai-reply-menu-panel, .xtj-prompt-dialog, #aiSelectPopup').forEach(function(sub) {
+                n.querySelectorAll('.ai-thinking-rail, .ai-network-rail, .ai-dm-sw, .ai-dm-composer-pill, .post-tools-menu, .ai-reply-menu-panel, .xtj-prompt-dialog, #aiSelectPopup').forEach(function(sub) {
                   var ss = attachedSurfaces.get(sub); if (ss) ss.dispose();
                   var ll = attachedLenses.get(sub); if (ll) ll.dispose();
                   var ww = attachedSwitches.get(sub); if (ww) ww.dispose();
@@ -6838,6 +6852,7 @@ function getGlassRuntime() {
         watchPanel(document.getElementById(id));
       });
     }
+    window.addEventListener('resize', scheduleScan, { passive: true });
     var contextRecoverTimer = 0;
     function scheduleContextRecover(delayMs) {
       hwWebgl2Verdict = null;

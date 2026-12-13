@@ -400,6 +400,21 @@ test('Cat AI frontend audit fixes: artifact modal clickable, automation kind swi
   assert.equal(drawerAfterReopen.hiddenItems, 0, 'drawer reopen must unhide previously filtered items');
   assert.ok(drawerAfterReopen.total >= 1);
 
+  // Composer pill glass mounts inside .ai-dm-composer-pill (NOT outer full-width #aiChatInputBar)
+  const pillGlass = await p.evaluate(async () => {
+    window.__XTJ_FORCE_WEBGL_GLASS = true;
+    if (window.XTJLiquidGlass && typeof window.XTJLiquidGlass.scan === 'function') window.XTJLiquidGlass.scan();
+    await new Promise(r => setTimeout(r, 80));
+    const bar = document.getElementById('aiChatInputBar');
+    const pill = bar && bar.querySelector('.ai-dm-composer-pill');
+    return {
+      barHasDirectCanvas: !!(bar && bar.querySelector(':scope > canvas.xtj-lg-surface-canvas')),
+      pillHasDirectCanvas: !!(pill && pill.querySelector(':scope > canvas.xtj-lg-surface-canvas'))
+    };
+  });
+  assert.equal(pillGlass.barHasDirectCanvas, false, 'outer #aiChatInputBar must NOT get a full-width double-frame glass canvas');
+  assert.equal(pillGlass.pillHasDirectCanvas, true, 'inner .ai-dm-composer-pill must host the glass pill canvas');
+
   // A13: Account switch preserves User A saved model in scopedStorage without clobbering it or leaking to User B
   const acctCheck = await p.evaluate(() => {
     localStorage.setItem('xtj_ai_model__alice', 'xtj-cat-qwen2.5-vl-7b');
