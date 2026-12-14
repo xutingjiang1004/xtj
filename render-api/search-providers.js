@@ -136,7 +136,10 @@ async function searchTavily(query, maxResults, extraOpts) {
     if (extraOpts.topic === 'news') tavilyBody.topic = 'news';
     var resp = await fetch('https://api.tavily.com/search', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // ★ 2026-12-06：Tavily 现行 API 要求 Authorization: Bearer 头，body 里的 api_key
+      //   已不再被接受（线上表现为 HTTP 400/401「接口参数错误」）。头与 body 同时带上，
+      //   兼容旧网关；认证失败的根因是缺这个头。
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
       body: JSON.stringify(tavilyBody),
       signal: providerSignal(extraOpts, 15000)
     });
@@ -1052,14 +1055,22 @@ async function searchBingHtml(query, maxResults, options) {
     var fallbackJobs = [
       trackFallback(searchDuckDuckGoHtml(query, maxResults, options)),
       trackFallback(searchYahooWeb(query, maxResults, options)),
-      searchFreeRssFallback(query, maxResults, options).then(function(list) { fallbackResponded = true; return { results: list || [], error: null }; })
+      // ★ 2026-12-06：只有真的拿到条目才算「兜底有响应」。此前 RSS 全部源失败也把
+      //   fallbackResponded 置 true，于是 searchWeb 认为「BingHtml 正常但 0 结果」，
+      //   把一次全源故障当成「无结果」缓存 3 分钟，用户随后的重试全部命中空缓存。
+      searchFreeRssFallback(query, maxResults, options).then(function(list) {
+        var rssList = Array.isArray(list) ? list : [];
+        if (rssList.length > 0) fallbackResponded = true;
+        return { results: rssList, error: rssList.length ? null : 'RSS returned 0 results' };
+      })
     ];
     if (hasCjk) {
       var cnUrl = 'https://cn.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5) + '&setlang=zh-Hans&cc=CN';
       fallbackJobs.push(fetchBingHost(cnUrl).then(function(list) {
-        fallbackResponded = true;
-        return { results: (list && !bingHtmlLooksLikeCjkDecoy(query, list)) ? list : [], error: null };
-      }).catch(function() { return { results: [], error: null }; }));
+        var cnItems = (list && !bingHtmlLooksLikeCjkDecoy(query, list)) ? list : [];
+        if (cnItems.length > 0) fallbackResponded = true;
+        return { results: cnItems, error: cnItems.length ? null : 'cnBing returned 0 results' };
+      }).catch(function() { return { results: [], error: 'cnBing error' }; }));
       fallbackJobs.push(trackFallback(searchSogouWeb(query, maxResults, options)));
       fallbackJobs.push(trackFallback(searchSogouPcWeb(query, maxResults, options)));
     }
@@ -1282,7 +1293,14 @@ async function searchWeb(query, maxResults, options) {
       }
     } catch (e) {
       if(options.signal && options.signal.aborted){clearTimeout(searchTimer);throw e;}
-      diagnostics.provider_errors.push({ provider: provider.name, error: '搜索服务请求失败' });
+      // ★ 2026-12-06：保留真实失败原因（状态码/超时/网络错误），脱敏后写进诊断与日志。
+      //   此前统一写成「搜索服务请求失败」，线上日志完全看不出是 402、超时还是 DNS 故障，
+      //   导致同类问题反复"修了但没修好"。
+      var safeProviderErr = String((e && (e.message || e.code)) || '搜索服务请求失败')
+        .replace(/(api[_-]?key|token|bearer)\s*[=:]\s*\S+/gi, '$1=***')
+        .slice(0, 140);
+      diagnostics.provider_errors.push({ provider: provider.name, error: safeProviderErr });
+      try { console.warn('[SEARCH-PROVIDER-FAIL] %s %s', provider.name, safeProviderErr); } catch (_) {}
     }
   }
 

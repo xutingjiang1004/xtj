@@ -144,7 +144,7 @@ test('工作模式：prompt 明确提示文档/文件/网页/计划四类新工�
   assert.match(taskPolicySrc, /make_file（生成 CSV 或单工作表 Excel/);
   assert.match(taskPolicySrc, /format 仅支持 csv \/ xlsx，不支持 TXT 或多工作表/);
   assert.match(taskPolicySrc, /read_web_page \/ web_extract（能抓网页正文/);
-  assert.match(taskPolicySrc, /task_plan 列出计划/);
+  assert.match(taskPolicySrc, /task_plan 列出带状态的计划看板/);
 });
 
 test('前端：工具中文名映射覆盖新增工具', () => {
@@ -171,7 +171,9 @@ test('前端：make_file / task_plan 卡片有渲染分支', () => {
 });
 
 test('工作模式：工具轮数统一为 10 且保留硬上限', () => {
-  assert.match(serverSrc, /max_tool_rounds: workModeEnabled \? aiTaskPolicy\.MAX_TOOL_ROUNDS : 4/);
+  // 2026-12-06：普通聊天轮数从 4 放宽到 NORMAL_CHAT_MAX_TOOL_ROUNDS（12），
+  // 与工作模式的 MAX_TOOL_ROUNDS（24）一起仍受 callDeepSeek 内的硬上限约束。
+  assert.match(serverSrc, /max_tool_rounds: workModeEnabled \? aiTaskPolicy\.MAX_TOOL_ROUNDS : aiTaskPolicy\.NORMAL_CHAT_MAX_TOOL_ROUNDS/);
   assert.match(serverSrc, /Math\.min\(Math\.max\(parseInt\(options && options\.max_tool_rounds\) \|\| 4, 1\), aiTaskPolicy\.MAX_TOOL_ROUNDS\)/);
 });
 

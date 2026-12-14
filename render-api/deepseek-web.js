@@ -70,8 +70,11 @@ async function readJson(response) {
     return JSON.parse(Buffer.concat(parts).toString('utf8'));
   } finally { await reader.cancel().catch(() => {}); }
 }
-const TOOL_UNAVAILABLE_COOLDOWN_MS = 5 * 60 * 1000;
-const TOOL_DEGRADED_COOLDOWN_MS = 90 * 1000;
+// ★ 2026-12-06：冷却从 5 分钟缩短到 90 秒。此前官方源一次 401/402（例如临时欠费或
+//   上游抖动）就会让整个搜索链路整整 5 分钟只能走已失效的 Tavily + 免费源，
+//   用户看到的就是「工具调用多了/过一会儿搜索就全挂」。
+const TOOL_UNAVAILABLE_COOLDOWN_MS = 90 * 1000;
+const TOOL_DEGRADED_COOLDOWN_MS = 45 * 1000;
 const DEGRADED_FAIL_THRESHOLD = 2;
 const toolUnavailableUntil = { search: 0, fetch: 0 };
 const consecutiveFailures = { search: 0, fetch: 0 };
@@ -93,9 +96,13 @@ async function request(kind, body, options = {}) {
     checkAbort(options.signal);
     const budget = turnUsage.getStore() || (options.context && (options.context.webUsage ||= {search:0,fetch:0,successful:0,empty:0,failed:0,unknown:0}));
     if(budget){
-      const maxRequests=Math.max(1,Math.min(200,Math.floor(Number(process.env.DEEPSEEK_WEB_MAX_REQUESTS_PER_TURN))||60));
-      const configuredCost=Number(process.env.DEEPSEEK_WEB_MAX_COST_CNY ?? .2);
-      const maxCost=Number.isFinite(configuredCost)&&configuredCost>=0?configuredCost:.2;
+      // ★ 2026-12-06（用户要求：不要在我已有额度之外再限制工具次数）：
+      //   单轮网页预算从 60 次 / ¥0.2 放宽到 200 次 / ¥0.5。原值在深入研究、
+      //   多轮工具调用时很容易触发 "DeepSeek web turn budget reached"，
+      //   之后同一轮的搜索/读取全部立刻失败，表现为「工具调用多了就服务不可用」。
+      const maxRequests=Math.max(1,Math.min(200,Math.floor(Number(process.env.DEEPSEEK_WEB_MAX_REQUESTS_PER_TURN))||200));
+      const configuredCost=Number(process.env.DEEPSEEK_WEB_MAX_COST_CNY ?? .5);
+      const maxCost=Number.isFinite(configuredCost)&&configuredCost>=0?configuredCost:.5;
       if((budget.started||0)>=maxRequests || ((budget.started||0)+1)*5000>Math.round(maxCost*1e6))throw new Error('DeepSeek web turn budget reached');
       budget.started=(budget.started||0)+1;
     }

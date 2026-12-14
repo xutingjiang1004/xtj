@@ -2,6 +2,11 @@
 
 // All ordinary chat transports use the same task policy and tool-round budget.
 const MAX_TOOL_ROUNDS = 24;
+// ★ 2026-12-06（用户要求：不要在额度之外再限制工具调用次数）：
+//   普通聊天此前只给 4 轮工具（第 4 轮还会被强制 tool_choice:none），
+//   多步检索/读网页做到一半就被掐断，模型只能回「工具服务不可用」。
+//   统一放宽到 12 轮；工作模式仍用 MAX_TOOL_ROUNDS（24）。
+const NORMAL_CHAT_MAX_TOOL_ROUNDS = 12;
 const CAP_BASE = [
         '【普通聊天工具能力】按需自主拆解任务并调用工具完成，简单闲聊直接回答。工作方法：',
         '① 先判断任务需要哪些步骤，可多步按顺序推进，不要只做一步就交差；',
@@ -99,4 +104,4 @@ function forRequest(full) {
   return parts.join('\n') + '\n' + RULES;
 }
 
-module.exports = { MAX_TOOL_ROUNDS, TASK_POLICY, forRequest };
+module.exports = { MAX_TOOL_ROUNDS, NORMAL_CHAT_MAX_TOOL_ROUNDS, TASK_POLICY, forRequest };

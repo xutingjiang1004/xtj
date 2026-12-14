@@ -2184,6 +2184,7 @@ async function executeToolCallInner(toolCall, context) {
       } catch (e) {
         // 脱敏：不把底层 provider/状态码透传给模型与前端
         context._searchWebFailed = true;
+        try { console.warn('[SEARCH-WEB-EXCEPTION] %s', String(e && (e.message || e.code) || 'unknown').slice(0, 200)); } catch (_) {}
         return { tool_name: name, query: q, error: '搜索服务暂时不可用' };
       }
     }
@@ -9141,15 +9142,35 @@ async function callDeepSeek(messages, options) {
         console.log('[DEEPSEEK-DEBUG] request:', JSON.stringify(debugInfo));
       }
 
-      var resp = await fetch(DEEPSEEK_API_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + DEEPSEEK_API_KEY
-        },
-        body: JSON.stringify(apiBody),
-        signal: controller.signal
-      });
+      var _postChat = function() {
+        return fetch(DEEPSEEK_API_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + DEEPSEEK_API_KEY
+          },
+          body: JSON.stringify(apiBody),
+          signal: controller.signal
+        });
+      };
+      var resp = await _postChat();
+      // ★ 2026-12-06（用户要求：工具调用/消息一多就被甩「服务器繁忙」，不要这种额外限制）：
+      //   Chat Completions 路径此前对 429/5xx 零重试，而 Responses 路径会退避重试 4 次。
+      //   多轮工具调用时每一轮都是一次独立上游请求，请求一密上游就短暂 429，
+      //   一次 429 就把整轮对话打断成「AI 上游模型当前繁忙」。这里补齐同样的退避重试：
+      //   429 最多 4 次、5xx 最多 1 次，优先遵从上游客给的 Retry-After。
+      for (var _upTry = 0; resp && (resp.status === 429 || resp.status >= 500); _upTry++) {
+        var _upCap = resp.status === 429 ? 4 : 1;
+        if (_upTry >= _upCap) break;
+        var _upRa = resp.headers && typeof resp.headers.get === 'function' ? Number(resp.headers.get('retry-after')) : NaN;
+        var _upWait = Number.isFinite(_upRa) && _upRa > 0
+          ? Math.max(1000, Math.min(8000, Math.round(_upRa * 1000)))
+          : (_upTry === 0 ? 1200 : (_upTry === 1 ? 2400 : (_upTry === 2 ? 4000 : 6000)));
+        try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
+        try { console.warn('[DEEPSEEK] upstream ' + resp.status + ', retrying #' + (_upTry + 1) + ' in ' + _upWait + 'ms, round ' + round); } catch (_) {}
+        await new Promise(function(r) { setTimeout(r, _upWait); });
+        resp = await _postChat();
+      }
       if (resp && resp.status === 400 && (apiBody.safety_check || apiBody.title || (options && options.latest_reminder))) {
         var _chatPeek = '';
         try { _chatPeek = await resp.clone().text(); } catch (_) {}
@@ -9159,15 +9180,7 @@ async function callDeepSeek(messages, options) {
           delete apiBody.safety_check;
           delete apiBody.title;
           apiBody.messages = workingMessages;
-          resp = await fetch(DEEPSEEK_API_URL, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer ' + DEEPSEEK_API_KEY
-            },
-            body: JSON.stringify(apiBody),
-            signal: controller.signal
-          });
+          resp = await _postChat();
         }
       }
 
@@ -12951,13 +12964,24 @@ app.get('/health', async (req, res) => {
   var allConfigOk = !!(DEEPSEEK_API_KEY && SUPABASE_URL && SUPABASE_SERVICE_KEY);
   var dbProbe = await probeDatabaseConnectivity();
   var dbOk = dbProbe.status === 'ok';
-  var overallOk = allConfigOk && dbOk;
+  // ★ 2026-12-06：健康检查改为「进程存活」语义，数据库探针只作为降级信息上报，不再改变 HTTP 状态。
+  //   原因：渲染平台把 /health 的 503 视为实例故障并重启实例（还会发 "Server failure detected" 邮件）。
+  //   此前只要 Supabase 探针抖动一次（延迟、限流、临时 5xx），整个服务就被判定不健康 → 重启 →
+  //   重启期间所有 AI 请求（含搜索/读网页）全部失败，用户看到的就是「用一会儿就服务不可用」。
+  //   数据库故障不应该靠重启进程来解决；真正的进程卡死仍会因健康检查超时而失败。
+  //   需要严格探针（DB 不可用即 503）时带 ?strict=1。
+  var strictHealth = String(req.query && req.query.strict || '') === '1';
+  var overallOk = strictHealth ? (allConfigOk && dbOk) : allConfigOk;
+  var degraded = !dbOk;
   // 沙箱状态：引擎名 + 可用预装库（不含任何密钥，仅用于确认部署后沙箱能力生效）
   var sandboxStatus;
   try { sandboxStatus = sandboxModule.sandboxInfo(); }
   catch (eS) { sandboxStatus = { engine: 'unknown', error: (eS && eS.message) || 'unavailable' }; }
   return res.status(overallOk ? 200 : 503).json({
     ok: overallOk,
+    // 降级标记：进程与配置正常、仅数据库探针失败。默认不影响 HTTP 状态（见上方注释），
+    // 供监控区分「实例挂了」和「数据库抖了一下」。
+    degraded: degraded,
     node: nodeStatus,
     config: Object.assign({ ok: allConfigOk }, configStatus),
     sandbox: sandboxStatus,
@@ -24325,7 +24349,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
         tool_choice: 'auto',
         // ★ 2026-11-14：非流式 /chat 路径同样支持官方文件解析（手机端会走这里）。
         input_files: collectDeepSeekFileIds(req.body && req.body.attachments, req),
-        max_tool_rounds: workModeEnabled ? aiTaskPolicy.MAX_TOOL_ROUNDS : 4,
+        max_tool_rounds: workModeEnabled ? aiTaskPolicy.MAX_TOOL_ROUNDS : aiTaskPolicy.NORMAL_CHAT_MAX_TOOL_ROUNDS,
         signal: requestAbortCtrl.signal,
         _userName: userName,
         tool_executor: async function(toolCall) {
@@ -26916,7 +26940,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
           if (!sent.length) return;
           try { writeSse(res, { type: 'sources', items: sent.slice(0, 8) }); } catch (e) {}
         },
-        max_tool_rounds: workModeEnabled ? aiTaskPolicy.MAX_TOOL_ROUNDS : 4,
+        max_tool_rounds: workModeEnabled ? aiTaskPolicy.MAX_TOOL_ROUNDS : aiTaskPolicy.NORMAL_CHAT_MAX_TOOL_ROUNDS,
         signal: requestAbortCtrl ? requestAbortCtrl.signal : null,
         _userName: userName,
         onThinkingChunk: function(chunk) {
