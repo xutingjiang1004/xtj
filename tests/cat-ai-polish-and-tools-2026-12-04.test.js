@@ -457,7 +457,10 @@ test('thinking-off mode drives top header live tool status, hides inline tool ro
 test('Cat AI removes redundant per-user message-count & logged-in IP rate caps and avoids /rate/i false positives', () => {
   const srv = require('node:fs').readFileSync('render-api/server.js', 'utf8');
   const aiJs = require('node:fs').readFileSync('js/ai-agent.js', 'utf8');
-  assert.match(srv, /AI_AGENT_ENFORCE_COUNT_LIMIT !== 'true'/, 'checkAiUserRateLimit defaults to token-quota-only without 50/h message cap');
+  // 2026-12-15：条数上限已彻底移除（连 AI_AGENT_ENFORCE_COUNT_LIMIT 开关一起删掉），
+  //   登录用户只受 token 额度约束；也不再有每条消息的 consume_ai_chat_quota RPC。
+  assert.match(srv, /async function checkAiUserRateLimit\(userName\)\s*\{[\s\S]{0,220}?allowed: true/, 'per-user message-count cap removed; token quota is the only limit');
+  assert.doesNotMatch(srv, /consume_ai_chat_quota/, 'no per-message count RPC remains');
   assert.match(srv, /function guestAwareChatRateLimit\(req, res, next\)\s*\{[\s\S]{0,260}?if \(req && req\.userName\) return next\(\);/, 'logged-in users bypass redundant IP chat rate cap');
   assert.match(srv, /function guestAwareRateLimit\(limiter\)\s*\{[\s\S]{0,160}?if \(req && req\.userName\) return next\(\);/, 'logged-in users bypass redundant per-IP AI helper rate caps');
   assert.match(srv, /AI_CHAT_MAX_CONCURRENT_PER_USER \|\| '6'/, 'concurrency gate allows 6 slots with stale pruning');

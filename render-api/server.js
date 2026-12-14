@@ -525,8 +525,8 @@ function logProviderErrorDetail(tag, status, info) {
   } catch (e) {}
 }
 
-const AI_AGENT_DAILY_LIMIT = parseInt(process.env.AI_AGENT_DAILY_LIMIT || '300', 10) || 300; // 每用户每天 AI 调用次数
-const AI_AGENT_HOURLY_LIMIT = parseInt(process.env.AI_AGENT_HOURLY_LIMIT || '50', 10) || 50; // 每用户每小时 AI 调用次数
+// ★ 2026-12-15：AI_AGENT_DAILY_LIMIT / AI_AGENT_HOURLY_LIMIT（消息条数上限）已移除，
+//   登录用户只受 5 小时 / 每周 token 额度约束（见 checkAiUserRateLimit）。
 // 文件解析库按需加载，避免服务启动阶段加载大体积解析依赖
 // ★ 2026-12-02：完整保留官方 /models 元数据。官方字段：
 //   id/name/context_window/max_output_tokens/input_modalities/output_modalities/
@@ -12017,34 +12017,13 @@ async function runDeepThinkWorker(opts) {
 }
 
 // ===================== AI 用户级限流（按 userName 而非 IP） =====================
-// ★ 两层额度：
-//   1) token/search 日额度（免费 100k token + 100 次搜索；Pro 1M + 无限搜索）
-//   2) 请求次数兜底（防刷），仍走 consume_ai_chat_quota
-// Quotas are consumed by a database RPC so limits survive restarts and are
-// shared by all Render instances.
+// ★ 2026-12-15（用户决定，延续 2026-12-06 的结论）：登录用户已有 5 小时 / 每周 token 额度，
+//   不再叠加「每小时 50 次 / 每天 300 次」的消息条数上限——用户明确要求只在 token 额度上限制。
+//   保留同名函数（enforceAiChatAccess / enforceAiChatAccessForContext 两处调用点引用），恒放行；
+//   也不再每条消息多打一次 Supabase RPC，顺带省掉一次往返与 RPC 故障时的误拦截。
 async function checkAiUserRateLimit(userName) {
   if (!userName) return { allowed: false, reason: 'no_user' };
-  // ★ 2026-12-06（用户决定）：用户已有 5 小时/每周 Token 额度体系，默认不再额外施加
-  //   50 次/小时、300 次/天的消息条数限制（同时省去每条消息一次 Supabase RPC 往返）。
-  //   如需临时开启条数兜底，显式设置 AI_AGENT_ENFORCE_COUNT_LIMIT=true。
-  if (process.env.AI_AGENT_ENFORCE_COUNT_LIMIT !== 'true') {
-    return { allowed: true, reason: null, remainingHour: -1, remainingDay: -1 };
-  }
-  try {
-    var result = await supabase.rpc('consume_ai_chat_quota', {
-      p_user_name: userName,
-      p_hourly_limit: AI_AGENT_HOURLY_LIMIT,
-      p_daily_limit: AI_AGENT_DAILY_LIMIT
-    });
-    if (result.error || !result.data) {
-      console.error('[AI-RATE] persistent quota unavailable:', result.error && result.error.message);
-      return { allowed: false, reason: 'quota_unavailable' };
-    }
-    return result.data;
-  } catch (e) {
-    console.error('[AI-RATE] persistent quota exception:', e && e.message);
-    return { allowed: false, reason: 'quota_unavailable' };
-  }
+  return { allowed: true, reason: null, remainingHour: -1, remainingDay: -1 };
 }
 
 /**
@@ -32572,7 +32551,8 @@ _httpServer = app.listen(port, () => {
   } catch (eSb) {
     console.error('[SANDBOX][CRITICAL] 沙箱状态检查失败:', eSb && eSb.message);
   }
-  console.log(`[AI-CONFIG] Rate Limit: 每小时${AI_AGENT_HOURLY_LIMIT}次 / 每天${AI_AGENT_DAILY_LIMIT}次`);
+  // ★ 2026-12-15：消息条数上限已彻底移除，这里如实打印，避免把常量误读成仍在限制。
+  console.log('[AI-CONFIG] 消息条数限制: 已关闭（只按 5 小时 / 每周 token 额度控制）');
   void refreshDeepSeekModelCatalog(true).then(function() {
     console.log('[AI-CONFIG] /models probe ready:', JSON.stringify(getDeepSeekProbeSnapshot()));
   }).catch(function(err) {
