@@ -5811,13 +5811,20 @@ function getGlassRuntime() {
                   tallSnap.ctx.clearRect(0, 0, pw, ph);
                   tallSnap.ctx.setTransform(dprNow, 0, 0, dprNow, 0, 0);
                   var found = { pinned: [], loose: false, touched: false };
+                  // 滚动容器底边停在 Dock 上方（如小猫 AI #aiChatMessagesArea / 私聊 #dockChatMessages 下方有固定输入栏）：
+                  // 必须保留该容器的 overflow 裁切（noClip: null），否则滑出消息区底部的聊天图片与文字会穿过输入栏直接画进底部液态玻璃胶囊！
+                  var scrollerStopsAboveDock = false;
+                  if (scroller && scroller !== window && scroller.nodeType === 1) {
+                    var srPre = scroller.getBoundingClientRect();
+                    if (srPre.height > 0 && srPre.bottom < dt + dh - 8) scrollerStopsAboveDock = true;
+                  }
                   drawDom(tallSnap.ctx, document.body, {
                     origin: { left: tl, top: tt },
                     region: { left: tl, top: tt, right: tl + tw, bottom: tt + th },
                     skip: function(el) { return shouldSkipForSnapshot(el, root); },
                     onStale: function() { paintStamp = ''; tallSnap.stale = true; view.dirty = true; engine.wake(); },
                     found: found,
-                    noClip: (scroller && scroller.nodeType === 1) ? scroller : null
+                    noClip: (!scrollerStopsAboveDock && scroller && scroller.nodeType === 1) ? scroller : null
                   });
                   tallSnap.left = tl; tallSnap.top = tt; tallSnap.cssW = tw; tallSnap.cssH = th; tallSnap.dpr = dprNow;
                   tallSnap.scrollEl = scroller;
@@ -5825,13 +5832,7 @@ function getGlassRuntime() {
                   tallSnap.key = stamp;
                   // 区域内真的被画进去的固定/吸顶元素，会让"窗口平移"画错：这类页面退回逐次重拍。
                   // 例外：包着当前滚动容器的固定壳（iOS 下 .app-container 是整屏 fixed，里面内容跟着滚动走，不会画错），以及 toast / 通知这类非内容浮层，都不算。
-                  var pinnedIn = false;
-                  if (scroller && scroller !== window && scroller.nodeType === 1) {
-                    var sr = scroller.getBoundingClientRect();
-                    // 滚动容器底边停在 Dock 上方（如小猫 AI / 私聊消息列表下方有固定输入栏）：
-                    // 平移整张高快照会把静止输入栏一起拖进 Dock 胶囊，此类视图退回按帧重拍。
-                    if (sr.height > 0 && sr.bottom < dt + dh - 8) pinnedIn = true;
-                  }
+                  var pinnedIn = scrollerStopsAboveDock;
                   if (!pinnedIn) {
                     for (var pi = 0; pi < found.pinned.length; pi++) {
                       var pel = found.pinned[pi];
@@ -6167,6 +6168,11 @@ function getGlassRuntime() {
             inActive = !!(activePanel && activePanel.contains(el));
           }
           if (!inActive) return;
+          // 聊天/小猫 AI 消息滚动区底边停在输入栏上方，未延伸到 Dock 背后：
+          // 滚动消息列表不会改变 Dock 后方像素，无需每 140ms 全量重拍 DOM（既省电又杜绝聊天滚动卡顿）。
+          var elRect = el.getBoundingClientRect();
+          var dockRect = root.getBoundingClientRect();
+          if (elRect.height > 0 && dockRect.height > 0 && elRect.bottom < dockRect.top - 8) return;
         }
         lastScrollEl = el;
         var pos = scrollTopOf(el);

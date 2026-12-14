@@ -2,8 +2,12 @@
   'use strict';
 
   var FALLBACK_IMG = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"%3E%3Crect fill="%23f0f0f0" width="400" height="400"/%3E%3Cpath fill="%23c9d5cf" d="M86 285h228L248 198l-42 55-31-39-89 71Z"/%3E%3Ccircle cx="132" cy="128" r="28" fill="%23bccbc4"/%3E%3C/svg%3E';
-  // P6: 加载超时后的内置占位图（"加载失败 / 点击重试"），点击卡片可重试原 URL
+  // P6: 加载超时后的内置占位图（"加载失败 / 点击重试"），点击卡片可重试原 URL（自动适配深浅色模式）
   var ERROR_IMG = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"%3E%3Crect fill="%23f0f0f0" width="400" height="400"/%3E%3Cg text-anchor="middle" font-family="sans-serif"%3E%3Ctext x="200" y="190" font-size="26" fill="%23c0392b"%3E%E5%8A%A0%E8%BD%BD%E5%A4%B1%E8%B4%A5%3C/text%3E%3Ctext x="200" y="230" font-size="16" fill="%2395a5a0"%3E%E7%82%B9%E5%87%BB%E9%87%8D%E8%AF%95%3C/text%3E%3C/g%3E%3C/svg%3E';
+  var ERROR_IMG_DARK = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"%3E%3Crect fill="%231a2420" width="400" height="400"/%3E%3Cg text-anchor="middle" font-family="sans-serif"%3E%3Ctext x="200" y="190" font-size="26" fill="%23ef8a7d"%3E%E5%8A%A0%E8%BD%BD%E5%A4%B1%E8%B4%A5%3C/text%3E%3Ctext x="200" y="230" font-size="16" fill="%238aa399"%3E%E7%82%B9%E5%87%BB%E9%87%8D%E8%AF%95%3C/text%3E%3C/g%3E%3C/svg%3E';
+  function getErrorImg(){
+    try { return document.documentElement && document.documentElement.getAttribute('data-theme') === 'dark' ? ERROR_IMG_DARK : ERROR_IMG; } catch (_) { return ERROR_IMG; }
+  }
   // 2026-11-27：照片墙改为「全部显示」。旧的 500 张 DOM 分批上限已放宽到
   // 实际不可达——用户明确要求不要「第 N 批 / 下一批」、拉到底自动全部加载。
   // 服务端分页（loadMorePhotos）+ 哨兵自动续拉 + 增量追加 负责加载更多；
@@ -414,10 +418,10 @@
             img.onerror = function(){
               if (loadGeneration !== _pwImageGeneration || img._pwLoadToken !== loadToken) return;
               slowImages.delete(img); img.onload = img.onerror = null;
-              if (img.isConnected) img.src = ERROR_IMG;
+              if (img.isConnected) img.src = getErrorImg();
               pumpImages();
             };
-          } else img.src = ERROR_IMG;
+          } else img.src = getErrorImg();
           img.style.cursor = 'pointer';
           img.onclick = function(ev){
             if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -431,6 +435,7 @@
       }
       pumpImages();
     }
+    var autoRetried = false;
     img.onload = function(){
       // 占位图自身加载完成不进入正常结算流程
       if (!requestStarted || img._pwLoadFailed) return;
@@ -438,6 +443,28 @@
     };
     img.onerror = function(){
       if (!requestStarted || img._pwLoadFailed) return;
+      if (!autoRetried && img.isConnected && loadGeneration === _pwImageGeneration && img._pwLoadToken === loadToken) {
+        autoRetried = true;
+        var kickRetry = function(){
+          if (settled || !img.isConnected || loadGeneration !== _pwImageGeneration || img._pwLoadToken !== loadToken) return;
+          var retrySrc = url;
+          try {
+            var u = new URL(url, window.location && window.location.origin ? window.location.origin : 'https://localhost');
+            u.searchParams.set('xtj_retry', String(Date.now()));
+            retrySrc = u.origin === (window.location && window.location.origin) ? (u.pathname + u.search) : u.href;
+          } catch (_) {}
+          img.src = retrySrc;
+        };
+        setTimeout(function(){
+          if (settled || !img.isConnected || loadGeneration !== _pwImageGeneration || img._pwLoadToken !== loadToken) return;
+          if (window.xtjEnsureMediaSession) {
+            Promise.resolve(window.xtjEnsureMediaSession(url, { force: true })).then(kickRetry, kickRetry);
+          } else {
+            kickRetry();
+          }
+        }, 450);
+        return;
+      }
       settleImage(true);
     };
     function requestOriginal(){

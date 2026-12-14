@@ -1842,7 +1842,7 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                                 clearPostDwellTimer(postId);
                             }
                         });
-                    }, { threshold: Array.from({ length: 21 }, function(_, n) { return n / 20; }) });
+                    }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
                 } catch (_) {
                     postDwellObserver = {
                         observe: function() {},

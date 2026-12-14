@@ -206,13 +206,23 @@
     photo_decode_busy: '同时处理的照片过多，请稍后重试',
     INVALID_IMAGE: '无法识别为有效图片',
     file_too_large: '文件超过 50 MB 限制',
+    PAYLOAD_TOO_LARGE: '文件超过 50 MB 限制',
     photo_not_owned: '上传编号冲突，请重新上传',
-    photo_ownership_forbidden: '上传编号冲突，请重新上传'
+    photo_ownership_forbidden: '上传编号冲突，请重新上传',
+    PHOTO_PROCESSING_RETRYABLE: '服务器图片校验繁忙，请点击重试',
+    PHOTO_OWNERSHIP_CHECK_FAILED: '服务器校验超时，请点击重试',
+    PHOTO_IDEMPOTENCY_LOOKUP_FAILED: '服务器查询繁忙，请点击重试',
+    PHOTO_COMMIT_UNKNOWN: '记录保存超时，请点击重试确认',
+    PHOTO_ALREADY_REFERENCED: '图片已被关联，请重新选择上传',
+    IMAGE_PROCESSING_FAILED: '图片原文件校验失败，请换一张重试',
+    INVALID_INPUT: '图片参数无效，请重新选择上传',
+    CONFLICT: '该照片已存在，请刷新照片墙'
   };
   function photoUploadFailureReason(error, stage){
     var code = error && error.photoUploadCode;
     var status = Number(error && (error.status || error.statusCode)) || 0;
-    var message = String(error && error.message || '').toLowerCase();
+    var rawMessage = String(error && error.message || '').trim();
+    var message = rawMessage.toLowerCase();
     if (code === 'identity_changed') return '账号已变化，上传已停止';
     if (code === 'cancelled') return '已取消';
     if (stage === 'pending' || code === 'timeout' || (error && error.name === 'AbortError')) return '正在确认上传结果，请稍候';
@@ -226,7 +236,12 @@
     if (status === 401 || status === 403 || /jwt|token|unauthori[sz]ed|forbidden|登录/.test(message)) return '登录已过期';
     if (status === 429) return '请求过于频繁，请稍后重试';
     if (stage === 'storage') return '图片上传失败';
-    if (stage === 'record') return '图片已上传，但记录保存失败';
+    if (stage === 'record') {
+      if (rawMessage && /[\u4e00-\u9fff]/.test(rawMessage) && rawMessage.length <= 48 && rawMessage !== '创建照片记录失败') {
+        return '图片已上传，但记录保存失败：' + rawMessage;
+      }
+      return '图片已上传，但记录保存失败';
+    }
     return '上传失败';
   }
 
@@ -885,6 +900,17 @@
     if (actionsEl) actionsEl.hidden = (s === 'success');
     if (retryBtn) { retryBtn.hidden = !(s === 'partial' || s === 'error' || s === 'pending'); retryBtn.textContent = s === 'pending' ? '确认上传结果' : '重试失败项'; }
     if (closeBtn) closeBtn.hidden = false;
+    if (s === 'error' || s === 'partial') {
+      try {
+        var firstLine = parts.length ? parts[0] : text;
+        toast((titleMap[s] || '上传异常') + '：' + firstLine.slice(0, 60));
+      } catch (_) {}
+      try {
+        if (typeof result.scrollIntoView === 'function') {
+          result.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      } catch (_) {}
+    }
   }
 
   function clearUploadResult(){ setUploadResult(''); }
@@ -1321,13 +1347,46 @@
       }
       var errBody = {};
       try { errBody = await createRes.json(); } catch (_) { errBody = {}; }
-      var recordError = new Error((errBody && errBody.error) || '创建照片记录失败');
-      recordError.status = createRes.status;
-      recordError.serverCode = errBody && errBody.code;
-      recordError.photoUploadStage = 'record';
-      var recordClean = await cleanupStorage(path, uploadId, cleanupAfterCreateOptions);
-      if (recordClean && recordClean.ok) job.storagePath = '';
-      throw recordError;
+      // 瞬态 502/503/504（Supabase/Render 临时抖动或图片信息校验暂不可用）先自动静默重试 1 次（同一幂等 upload_id），
+      // 避免图片已经上传成功却立刻被删掉报错。
+      var transientCreate = (createRes.status === 502 || createRes.status === 503 || createRes.status === 504) && errBody.retryable !== false;
+      if (transientCreate && !(signal && signal.aborted) && photoIdentityCurrent(identity)) {
+        await new Promise(function(resolve) { setTimeout(resolve, 900); });
+        if (!state.cancelRequested && !(signal && signal.aborted) && photoIdentityCurrent(identity)) {
+          try {
+            var retryRes = await photoFetch(apiUrl('/api/photo/create'), {
+              method: 'POST',
+              authIdentity: identity,
+              headers: buildPhotoCreateHeaders(headers),
+              body: JSON.stringify({
+                media_url: publicUrl,
+                upload_id: uploadId,
+                file_size: uploadFile.size || file.size || 0,
+                original_size: file.size || 0,
+                mime_type: type,
+                caption: job.caption || ''
+              }),
+              signal: signal || undefined
+            });
+            if (retryRes && retryRes.ok) {
+              createRes = retryRes;
+              errBody = null;
+            } else if (retryRes) {
+              createRes = retryRes;
+              try { errBody = await retryRes.json(); } catch (_) { errBody = {}; }
+            }
+          } catch (_) {}
+        }
+      }
+      if (!createRes.ok) {
+        var recordError = new Error((errBody && errBody.error) || '创建照片记录失败');
+        recordError.status = createRes.status;
+        recordError.serverCode = errBody && errBody.code;
+        recordError.photoUploadStage = 'record';
+        var recordClean = await cleanupStorage(path, uploadId, cleanupAfterCreateOptions);
+        if (recordClean && recordClean.ok) job.storagePath = '';
+        throw recordError;
+      }
     }
     var createData;
     try { createData = await createRes.json(); } catch (parseError) {

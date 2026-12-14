@@ -443,6 +443,10 @@ async function fetchRssFeedsForQuery(query, maxResults, options, timeoutMs) {
   var hasCjk = /[\u3400-\u9fff]/.test(String(query || ''));
   var feeds = [
     {
+      label: 'bing-web',
+      url: 'https://www.bing.com/search?q=' + encodeURIComponent(query) + '&format=rss' + (hasCjk ? '&setlang=zh-Hans&cc=CN' : '')
+    },
+    {
       label: 'bing-news',
       url: 'https://www.bing.com/news/search?q=' + encodeURIComponent(query) + '&format=rss'
     },
@@ -1018,19 +1022,27 @@ async function searchBingHtml(query, maxResults, options) {
   } catch (e) {
     primaryError = 'BingHtml error: ' + (e.message || 'unknown');
   }
+  var fallbackResponded = false;
   if (!(options && options.signal && options.signal.aborted)) {
+    var trackFallback = function(promise) {
+      return Promise.resolve(promise).then(function(res) {
+        if (res && (!res.error || /returned 0 results/i.test(String(res.error)))) fallbackResponded = true;
+        return res;
+      });
+    };
     var fallbackJobs = [
-      searchDuckDuckGoHtml(query, maxResults, options),
-      searchYahooWeb(query, maxResults, options),
-      searchFreeRssFallback(query, maxResults, options).then(function(list) { return { results: list || [], error: null }; })
+      trackFallback(searchDuckDuckGoHtml(query, maxResults, options)),
+      trackFallback(searchYahooWeb(query, maxResults, options)),
+      searchFreeRssFallback(query, maxResults, options).then(function(list) { fallbackResponded = true; return { results: list || [], error: null }; })
     ];
     if (hasCjk) {
       var cnUrl = 'https://cn.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5) + '&setlang=zh-Hans&cc=CN';
       fallbackJobs.push(fetchBingHost(cnUrl).then(function(list) {
+        fallbackResponded = true;
         return { results: (list && !bingHtmlLooksLikeCjkDecoy(query, list)) ? list : [], error: null };
       }).catch(function() { return { results: [], error: null }; }));
-      fallbackJobs.push(searchSogouWeb(query, maxResults, options));
-      fallbackJobs.push(searchSogouPcWeb(query, maxResults, options));
+      fallbackJobs.push(trackFallback(searchSogouWeb(query, maxResults, options)));
+      fallbackJobs.push(trackFallback(searchSogouPcWeb(query, maxResults, options)));
     }
     var fbPool = await settleWithEarlyExit(fallbackJobs, query, { minGood: 3, windowMs: 350 });
     if (fbPool.length > 0) {
@@ -1044,7 +1056,7 @@ async function searchBingHtml(query, maxResults, options) {
     }
   }
   if (decoyItems && decoyItems.length > 0) return { results: decoyItems.slice(0, maxResults || 5), error: null };
-  return { results: [], error: primaryError };
+  return { results: [], error: fallbackResponded ? null : primaryError };
 }
 
 // ★ 2026-12-06 增量：所有免费源零可用结果时的「降词重试」。

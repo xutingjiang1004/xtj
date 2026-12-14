@@ -593,6 +593,9 @@ async function createPhotoRecord(options) {
   if (cleanupResult.queue_failed) {
     return { status: 503, body: { ok: false, error: 'Photo save failed and cleanup could not be queued', code: 'PHOTO_CLEANUP_QUEUE_FAILED', retryable: true, cleanup_pending: false } };
   }
+  if (options.logger && insertResult && insertResult.error) {
+    options.logger.error('[PHOTO_CREATE_INSERT_FAILED]', insertResult.error.code || '', insertResult.error.message || insertResult.error);
+  }
   return { status: 500, body: { ok: false, error: '照片保存失败', code: 'UPSTREAM_ERROR' } };
 }
 

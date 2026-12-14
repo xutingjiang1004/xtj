@@ -249,7 +249,13 @@ function createMediaPreviews({ supabase, sharp, fetchImpl = fetch, traffic = med
       if (!item || item.owner !== owner || now() - item.at > 300000) return null;
       let current;
       try { current = await info(bucket, path); }
-      catch (error) { error.transient = true; throw error; }
+      catch (error) {
+        // Incomplete Storage /object/info/ fields (e.g. missing etag/mimetype on fresh upload):
+        // return null so photo-create falls back to inspectPhotoOriginal instead of aborting with 503.
+        if (error && error.message === 'preview_source_unsupported') return null;
+        error.transient = true;
+        throw error;
+      }
       return current.tag === item.tag && current.size === item.info.fileSize ? { ...item.info } : null;
     },
     inspect: () => ({ bytes, entries: cache.size, pending: pending.size, queued: queue.length })

@@ -242,3 +242,39 @@ test('8. Approved rate-limit and body-budget hardening on 5 authenticated routes
   assert.match(dsFiles, /router\.post\('\/upload',\s*guestAiAuth,\s*rateLimit\(60000,\s*12\),\s*uploadJson,/);
 });
 
+test('9. Screenshot bug fixes: Dock glass chat bleed clip, Photo Wall load/upload UX & retry, Cat AI search fallback', () => {
+  const lg = read('js/liquid-glass-engine.js');
+  assert.match(lg, /var scrollerStopsAboveDock = false;/);
+  assert.match(lg, /noClip:\s*\(!scrollerStopsAboveDock && scroller && scroller\.nodeType === 1\) \? scroller : null/);
+  assert.match(lg, /elRect\.bottom < dockRect\.top - 8/);
+
+  const html = read('index.html');
+  const resultIdx = html.indexOf('id="pwUploadResult"');
+  const gridIdx = html.indexOf('id="photoGrid"');
+  assert.ok(resultIdx > 0 && gridIdx > 0 && resultIdx < gridIdx, '#pwUploadResult must appear above #photoGrid');
+
+  const uploadUi = read('js/photo-wall/upload-ui.js');
+  assert.match(uploadUi, /PHOTO_PROCESSING_RETRYABLE:/);
+  assert.match(uploadUi, /transientCreate/);
+  assert.match(uploadUi, /result\.scrollIntoView/);
+
+  const pwData = read('js/photo-wall/data.js');
+  assert.match(pwData, /hasCache \? 10000 : 25000/);
+  assert.match(pwData, /hasCache \? 18000 : 25000/);
+
+  const pwRender = read('js/photo-wall/render.js');
+  assert.match(pwRender, /ERROR_IMG_DARK/);
+  assert.match(pwRender, /xtjEnsureMediaSession\(url,\s*\{\s*force:\s*true\s*\}\)/);
+
+  const previews = read('render-api/media-previews.js');
+  assert.match(previews, /error\.message === 'preview_source_unsupported'\) return null;/);
+
+  const searchProviders = read('render-api/search-providers.js');
+  assert.match(searchProviders, /label:\s*'bing-web'/);
+  assert.match(searchProviders, /fallbackResponded \? null : primaryError/);
+
+  const server = read('render-api/server.js');
+  assert.match(server, /douyin\\\.com\|iesdouyin\\\.com\|xiaohongshu\\\.com\|xhslink\\\.com/);
+});
+
+

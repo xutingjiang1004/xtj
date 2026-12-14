@@ -3078,6 +3078,16 @@ async function executeToolCallInner(toolCall, context) {
         // ★ M7 审计修复：与 search_web 一致，统一固定脱敏文案，
         //   不透传底层错误（内网/超时差异会成为 SSRF 探测 oracle）。
         console.warn('[read_web_page] 网页读取失败:', pageUrl, e && e.message || e);
+        var hostLower = '';
+        try { hostLower = new URL(pageUrl).hostname.toLowerCase(); } catch (_) {}
+        if (/(^|\.)(douyin\.com|iesdouyin\.com|xiaohongshu\.com|xhslink\.com)$/.test(hostLower)) {
+          return {
+            tool_name: name,
+            url: pageUrl,
+            error: '该平台页面开启了反爬/登录限制，服务端无法直接读取正文；请不要重复抓取同一链接，可改用关键词搜索公开线索或请用户提供文字/截图',
+            recoverable: false
+          };
+        }
         return { tool_name: name, url: pageUrl, error: '网页读取失败，请稍后重试' };
       }
     }

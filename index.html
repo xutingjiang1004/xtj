@@ -92,15 +92,15 @@
          DCL 因此推迟到 4s 量级。preload 只提前「下载」，不改变执行顺序
          （defer 仍按文档顺序执行），构建脚本会同步刷新 ?v= 指纹。 -->
     <link rel="preload" as="script" href="js/vendor/supabase.min.js?v=e8c548fa1b" />
-    <link rel="preload" as="script" href="js/core.min.js?v=e07622728d" />
+    <link rel="preload" as="script" href="js/core.min.js?v=5527252581" />
     <!-- 修复(P0-01)：删除 ai-agent.js 未压缩版的强制 preload（1MB 阻塞首屏，
          且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载，
          使用低优先级 prefetch 在空闲时提前进缓存，不抢占首屏连接。 -->
     <link rel="prefetch" as="script" href="js/ai-agent.min.js?v=512a363d71" />
     <link rel="prefetch" as="style" href="css/ai-agent.min.css?v=0ef1fa8d22" />
     <!-- 照片墙与图片预览改为低优先级 prefetch，不再抢占首屏 style.min.css / core.min.js / /api/feed 的并发连接 -->
-    <link rel="prefetch" as="script" href="js/photo-wall/data.min.js?v=83d42997ca" />
-    <link rel="prefetch" as="script" href="js/photo-wall/render.min.js?v=f5746b789b" />
+    <link rel="prefetch" as="script" href="js/photo-wall/data.min.js?v=0cc4d4346e" />
+    <link rel="prefetch" as="script" href="js/photo-wall/render.min.js?v=8ea28babd2" />
     <link rel="prefetch" as="script" href="js/photo-wall/photo-wall.min.js?v=412f91a2d2" />
     <link rel="prefetch" as="script" href="js/photo-wall/preview.min.js?v=281585b445" />
     <link rel="prefetch" as="script" href="js/photo-wall/preview-hotfix.min.js?v=dc0895b645" />
@@ -111,9 +111,9 @@
     <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=0776147c68">
     <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=281585b445">
     <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=dc0895b645">
-    <meta name="xtj-module-photo-upload" content="js/photo-wall/upload-ui.min.js?v=acc45d0442">
-    <meta name="xtj-module-photo-data" content="js/photo-wall/data.min.js?v=83d42997ca">
-    <meta name="xtj-module-photo-render" content="js/photo-wall/render.min.js?v=f5746b789b">
+    <meta name="xtj-module-photo-upload" content="js/photo-wall/upload-ui.min.js?v=a768e37bf9">
+    <meta name="xtj-module-photo-data" content="js/photo-wall/data.min.js?v=0cc4d4346e">
+    <meta name="xtj-module-photo-render" content="js/photo-wall/render.min.js?v=8ea28babd2">
     <meta name="xtj-module-photo-main" content="js/photo-wall/photo-wall.min.js?v=412f91a2d2">
     <meta name="xtj-module-core-animations" content="js/core-animations.min.js?v=3a199a5900">
     <meta name="xtj-module-features" content="js/features.min.js?v=5a7b00eb6e">
@@ -494,6 +494,26 @@
                         </button>
                     </div>
                 </div>
+                <div id="pwUploadResult" class="pw-upload-result" role="alert" data-state="idle" hidden>
+                    <div class="pw-upload-result-row">
+                        <span class="pw-upload-result-icon" aria-hidden="true"></span>
+                        <div class="pw-upload-result-body">
+                            <div class="pw-upload-result-title" id="pwUploadResultTitle"></div>
+                            <div class="pw-upload-result-detail" id="pwUploadResultDetail"></div>
+                        </div>
+                        <button type="button" class="pw-upload-result-close" id="pwUploadResultClose" aria-label="关闭结果提示" hidden>
+                            <span aria-hidden="true">×</span>
+                        </button>
+                    </div>
+                    <div class="pw-upload-result-actions" id="pwUploadResultActions" hidden>
+                        <button type="button" class="pw-upload-result-action" id="pwUploadResultRetry" data-action="retry-failed" hidden>
+                            重试失败项
+                        </button>
+                        <button type="button" class="pw-upload-result-action" id="pwUploadResultRefreshBtn" data-action="refresh-photos">
+                            刷新照片
+                        </button>
+                    </div>
+                </div>
                 <div id="pwAlbumContainer" style="display:none;"></div>
                 <div class="photo-wall-grid" id="photoGrid"></div>
                 <div class="pw-upload-sheet" id="pwUploadSheet" aria-hidden="true" inert role="dialog" aria-modal="true" aria-labelledby="pwUploadSheetTitle" tabindex="-1">
@@ -597,26 +617,6 @@
                             <div class="pw-upload-progress-bar-fill" id="pwUploadProgressFill"></div>
                         </div>
                         <button type="button" class="pw-upload-sheet-btn is-ghost" id="pwUploadProgressCancel">取消上传</button>
-                    </div>
-                </div>
-                <div id="pwUploadResult" class="pw-upload-result" role="alert" data-state="idle" hidden>
-                    <div class="pw-upload-result-row">
-                        <span class="pw-upload-result-icon" aria-hidden="true"></span>
-                        <div class="pw-upload-result-body">
-                            <div class="pw-upload-result-title" id="pwUploadResultTitle"></div>
-                            <div class="pw-upload-result-detail" id="pwUploadResultDetail"></div>
-                        </div>
-                        <button type="button" class="pw-upload-result-close" id="pwUploadResultClose" aria-label="关闭结果提示" hidden>
-                            <span aria-hidden="true">×</span>
-                        </button>
-                    </div>
-                    <div class="pw-upload-result-actions" id="pwUploadResultActions" hidden>
-                        <button type="button" class="pw-upload-result-action" id="pwUploadResultRetry" data-action="retry-failed" hidden>
-                            重试失败项
-                        </button>
-                        <button type="button" class="pw-upload-result-action" id="pwUploadResultRefreshBtn" data-action="refresh-photos">
-                            刷新照片
-                        </button>
                     </div>
                 </div>
 
@@ -1293,7 +1293,7 @@
     <script defer src="js/core-utils.min.js?v=582867dc44"></script>
     <script defer src="js/photo-wall/story.min.js?v=ddc57e9127"></script>
     <script defer src="js/voice-transcription.min.js?v=bcd5497d33"></script>
-    <script defer src="js/core.min.js?v=e07622728d"></script>
+    <script defer src="js/core.min.js?v=5527252581"></script>
     <script defer src="js/ai-core/errors.min.js?v=6c29359562"></script>
     <script defer src="js/ai-core/request-controller.min.js?v=b064f8e5bf"></script>
     <script defer src="js/ai-core/transport.min.js?v=3b1144db43"></script>
@@ -1309,7 +1309,7 @@
     <script defer src="js/desktop-shell.min.js?v=a90a38dee8"></script>
     <script defer src="js/ux-features.min.js?v=29eb4c089b"></script>
     <script defer src="js/chat-groups.min.js?v=fce24c46b4"></script>
-    <script defer src="js/liquid-glass-engine.min.js?v=668da69a93"></script>
+    <script defer src="js/liquid-glass-engine.min.js?v=de4841f13f"></script>
 
 <!-- 深入研究二级页面：直接放在 body 下，确保真全屏覆盖 -->
 <div class="dock-panel hidden" id="panelDeepThink">

@@ -510,14 +510,24 @@
         }
       }
 
-      // 首次请求 25s，已有缓存时后台刷新 10s
+      // 首次请求 25s，已有缓存时首轮 10s；若遇 Render 冷启动超时/5xx 自动静默重试 1 次（18s 宽限），大幅减少误报「照片加载失败」
       var knownIdsAtRequest = new Set((window.photoWallData || []).filter(Boolean).map(function(item){
         return String(item.cloudId || item.id);
       }));
       var paginationRevisionAtRequest = photoPaginationRevision;
       var resetSortedPages = photoSortNeedsReset;
       var requestId = 'load_' + photoLoadGeneration + '_' + Date.now();
-      var rows = await fetchPhotoPage(0, hasCache ? 10000 : 25000, signal, requestId, currentGen);
+      var rows;
+      try {
+        rows = await fetchPhotoPage(0, hasCache ? 10000 : 25000, signal, requestId, currentGen);
+      } catch (firstErr) {
+        var isAbort = firstErr && firstErr.name === 'AbortError';
+        var canRetry = !isAbort && firstErr && firstErr.retryable !== false && firstErr.status !== 401 && firstErr.status !== 403 && currentGen === photoLoadGeneration && !(signal && signal.aborted);
+        if (!canRetry) throw firstErr;
+        await new Promise(function(resolve) { setTimeout(resolve, 800); });
+        if (currentGen !== photoLoadGeneration || (signal && signal.aborted)) return window.photoWallData;
+        rows = await fetchPhotoPage(0, hasCache ? 18000 : 25000, signal, requestId + '_r1', currentGen);
+      }
       if (currentGen !== photoLoadGeneration) return window.photoWallData; // Aborted by newer request
       
       firstPageLoaded = true;
