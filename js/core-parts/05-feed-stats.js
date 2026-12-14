@@ -1936,6 +1936,9 @@
             var _dockExpandTimer = 0;
             var _dockCollapseToggleAt = 0;
             var _dockDirCache = { at: 0, column: false };
+            var _dockFoldCacheKey = '';
+            var _dockScrollRaf = 0;
+            var _dockPendingCollapse = null;
             var _dockScrollStates = typeof WeakMap === 'function' ? new WeakMap() : null;
 
             function isMobileHorizontalDockBar(dockBar) {
@@ -1972,15 +1975,17 @@
                 return currentDockTab === 'posts' || currentDockTab === 'ai' || currentDockTab === 'chat' || currentDockTab === 'profile';
             }
 
-            function updateDockFoldOffsets(dockBar) {
+            function updateDockFoldOffsets(dockBar, force) {
                 dockBar = dockBar || document.getElementById('dockBar');
                 if (!dockBar) return false;
+                var cacheKey = (window.innerWidth || 0) + 'x' + (dockBar.offsetWidth || 0);
+                if (!force && _dockFoldCacheKey && _dockFoldCacheKey === cacheKey) return true;
                 var tabs = Array.prototype.filter.call(dockBar.querySelectorAll('.dock-tab'), function(t) {
                     return t && t.offsetWidth > 0 && t.offsetHeight > 0;
                 });
                 if (tabs.length < 2) return false;
                 // 2026-12-06 帖子板块 P0-5：原来读 offsetLeft/offsetWidth 与写 --dock-fold-x 交错在同一个
-                // 循环里，每次写都会让下一次读强制同步布局 → 改成「先全部读完，再全部写」。
+                // 循环里，每次写都会让下一次读强制同步布局 → 改成「先全部读完，再全部写」并按宽度缓存。
                 var metrics = [];
                 for (var i = 0; i < tabs.length; i++) {
                     metrics.push({ tab: tabs[i], center: tabs[i].offsetLeft + tabs[i].offsetWidth / 2 });
@@ -1990,7 +1995,23 @@
                     var foldX = Math.round((anchorCenter - metrics[j].center) * 100) / 100;
                     metrics[j].tab.style.setProperty('--dock-fold-x', foldX + 'px');
                 }
+                _dockFoldCacheKey = cacheKey;
                 return true;
+            }
+
+            function scheduleDockScrollAction(wantCollapsed, opts) {
+                _dockPendingCollapse = { want: !!wantCollapsed, opts: opts || {} };
+                if (_dockScrollRaf) return;
+                var flush = function() {
+                    _dockScrollRaf = 0;
+                    var req = _dockPendingCollapse;
+                    _dockPendingCollapse = null;
+                    if (!req) return;
+                    if (req.want) setDockScrollCollapsed(true, req.opts);
+                    else expandDockBar(req.opts);
+                };
+                if (typeof requestAnimationFrame === 'function') _dockScrollRaf = requestAnimationFrame(flush);
+                else flush();
             }
 
             function setDockScrollCollapsed(collapsed, opts) {
@@ -2070,7 +2091,7 @@
                     if (window.__xtjProgrammaticScrollUntil && Date.now() < window.__xtjProgrammaticScrollUntil) return;
                     if (!isDockScrollerActive(target)) return;
                     if (!isMobileHorizontalDockBar(dockBar) || !canDockCollapseOnActiveView()) {
-                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar({ immediate: true });
+                        if (dockBar.classList.contains('is-scroll-collapsed')) scheduleDockScrollAction(false, { immediate: true });
                         return;
                     }
                     var top = target.scrollTop;
@@ -2085,7 +2106,7 @@
                         state.lastTop = Math.max(0, top);
                         state.downAccum = 0;
                         state.upAccum = 0;
-                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar();
+                        if (dockBar.classList.contains('is-scroll-collapsed')) scheduleDockScrollAction(false);
                         return;
                     }
                     // Ignore iOS top overscroll bounce
@@ -2093,7 +2114,7 @@
                         state.lastTop = 0;
                         state.downAccum = 0;
                         state.upAccum = 0;
-                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar();
+                        if (dockBar.classList.contains('is-scroll-collapsed')) scheduleDockScrollAction(false);
                         return;
                     }
                     // Ignore iOS bottom rubber-band bounce so bouncing at the bottom doesn't falsely re-expand
@@ -2107,7 +2128,7 @@
                     if (top <= 24) {
                         state.downAccum = 0;
                         state.upAccum = 0;
-                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar();
+                        if (dockBar.classList.contains('is-scroll-collapsed')) scheduleDockScrollAction(false);
                         return;
                     }
                     if (Math.abs(delta) < 1) return;
@@ -2118,14 +2139,14 @@
                         state.downAccum += delta;
                         if (!collapsed && top > 52 && state.downAccum >= 30 && (now - _dockCollapseToggleAt) >= 220) {
                             state.downAccum = 0;
-                            setDockScrollCollapsed(true);
+                            scheduleDockScrollAction(true);
                         }
                     } else {
                         state.downAccum = 0;
                         state.upAccum += -delta;
                         if (collapsed && state.upAccum >= 20 && (now - _dockCollapseToggleAt) >= 220) {
                             state.upAccum = 0;
-                            expandDockBar();
+                            scheduleDockScrollAction(false);
                         }
                     }
                 }
@@ -2137,10 +2158,11 @@
                     }
                 });
                 window.addEventListener('resize', function() {
+                    _dockFoldCacheKey = '';
                     if (!isMobileHorizontalDockBar(dockBar)) {
                         expandDockBar({ immediate: true });
                     } else if (dockBar.classList.contains('is-scroll-collapsed')) {
-                        updateDockFoldOffsets(dockBar);
+                        updateDockFoldOffsets(dockBar, true);
                         syncDockIndicator();
                     }
                 }, { passive: true });

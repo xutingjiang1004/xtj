@@ -9529,6 +9529,7 @@
                     '        <div class="post-detail-owner-copy">',
                     '          <div class="pdh-name">' + escapeHtml(normalizedPost.user_name || '未知用户') + '</div>',
                     '          <div class="pdh-time">' + window.safeParseDate(normalizedPost.created_at).toLocaleString() + '</div>',
+                    (typeof window.__xtjBuildPostEditedLine === 'function' ? window.__xtjBuildPostEditedLine(normalizedPost) : ''),
                     '        </div>',
                     '      </div>',
                     '      <span class="post-detail-visibility">' + visibilityLabel + '</span>',

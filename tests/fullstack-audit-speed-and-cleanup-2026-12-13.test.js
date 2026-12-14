@@ -277,4 +277,49 @@ test('9. Screenshot bug fixes: Dock glass chat bleed clip, Photo Wall load/uploa
   assert.match(server, /douyin\\\.com\|iesdouyin\\\.com\|xiaohongshu\\\.com\|xhslink\\\.com/);
 });
 
+test('10. Liquid glass bottlenecks, 6 composer enhancements, 30-min re-edit, and permanent post edit with edited timestamp', () => {
+  const lg = read('js/liquid-glass-engine.js');
+  assert.match(lg, /part:\s*isDock/, 'Dock refraction enables partial GPU upload');
+
+  const feedStats = read('js/core-parts/05-feed-stats.js');
+  assert.match(feedStats, /_dockFoldCacheKey/, 'updateDockFoldOffsets caches layout width key');
+  assert.match(feedStats, /function scheduleDockScrollAction\(/, 'scroll-collapse state changes are rAF-batched');
+
+  const ux = read('js/ux-features.js');
+  assert.match(ux, /panel\.scrollTo\(\{\s*top:\s*targetTop,\s*behavior:/, 'mobile header settle uses smooth scrollTo');
+
+  const html = read('index.html');
+  assert.match(html, /id="postReeditBanner"/);
+  assert.match(html, /id="postReeditBtn"/);
+  assert.match(html, /id="postCharCount"/);
+  assert.match(html, /value="allow_list"/);
+  assert.match(html, /value="deny_list"/);
+  assert.match(html, /id="postVisibilityUsersBtn"/);
+  assert.match(html, /id="pubCancelBtn"/);
+
+  const composerMedia = read('js/post-composer-media.js');
+  assert.match(composerMedia, /xtj:composer-media-change/);
+  assert.match(composerMedia, /getPreviewItems/);
+
+  const interactions = read('js/core-parts/04-posts-interactions.js');
+  assert.match(interactions, /POST_REEDIT_WINDOW_MS = 30 \* 60 \* 1000/);
+  assert.match(interactions, /async function captureDeletedPostReeditSnapshot\(/);
+  assert.match(interactions, /function showDeletedPostReeditBanner\(/);
+  assert.match(interactions, /data-post-tool="edit"/);
+  assert.match(interactions, /window\.openPostEditModal = function\(/);
+  assert.match(interactions, /function buildPostEditedLine\(/);
+  assert.match(interactions, /已编辑 · 编辑于 /);
+  assert.match(interactions, /insertOptimisticPublishCard/);
+  assert.match(interactions, /Promise\.all\(\[originalUploadTask,\s*thumbUploadTask,\s*dimsTask\]\)/);
+
+  const chatNav = read('js/core-parts/06-chat-and-nav.js');
+  assert.match(chatNav, /window\.__xtjBuildPostEditedLine/);
+
+  const server = read('render-api/server.js');
+  assert.match(server, /visibility_mode/);
+  assert.match(server, /var editMedia = req\.body && req\.body\.edit_media === true;/);
+  assert.match(server, /stampPostEditedAt/);
+});
+
+
 

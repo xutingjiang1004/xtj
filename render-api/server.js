@@ -15238,6 +15238,7 @@ app.post('/api/post/create', authenticateUser, rateLimit(60000, 20), async (req,
     var mediaUrl = String(req.body && req.body.media_url || '');
     var mediaType = String(req.body && req.body.media_type || '');
     var visibility = String(req.body && req.body.visibility || 'public');
+    var requestedVisMode = String(req.body && req.body.visibility_mode || '').trim().toLowerCase();
     var attachments;
     try { attachments = validatePostAttachments(req.body && req.body.attachments, SUPABASE_URL); }
     catch (error) { return res.status(400).json({ error: error.message, code: error.code }); }
@@ -15249,7 +15250,23 @@ app.post('/api/post/create', authenticateUser, rateLimit(60000, 20), async (req,
     if (content.length > 50000) return res.status(400).json({ error: '内容长度超过限制', code: 'content_too_long' });
     // 帖子元数据里的缩略图/封面地址由客户端自填，只保留本站自己的几种地址形态。
     content = sanitizePostContent(content, { supabaseUrl: SUPABASE_URL, hosts: [SERVER_HOSTNAME, req.headers.host] }).content;
-    if (['public', 'private'].indexOf(visibility) < 0) return res.status(400).json({ error: '可见范围无效', code: 'invalid_visibility' });
+    if (requestedVisMode === 'allow_list' || requestedVisMode === 'deny_list') {
+      var rawCreateUsers = req.body && req.body.visibility_users;
+      if (!Array.isArray(rawCreateUsers)) return res.status(400).json({ error: '请选择指定用户', code: 'invalid_visibility_users' });
+      var cleanedCreateUsers = cleanVisibilityUsers(rawCreateUsers, req.userName);
+      if (!cleanedCreateUsers.length) return res.status(400).json({ error: '请至少选择一位用户', code: 'empty_visibility_users' });
+      if (cleanedCreateUsers.length > MAX_VISIBILITY_USERS) return res.status(400).json({ error: '最多只能选择 ' + MAX_VISIBILITY_USERS + ' 位用户', code: 'too_many_visibility_users' });
+      var createUserCheck = await supabase.from('posts').select('user_name').eq('media_type', AUTH_MARKER).in('user_name', cleanedCreateUsers);
+      if (createUserCheck.error) return res.status(503).json({ error: '用户校验暂不可用，请稍后重试', code: 'user_lookup_failed', retryable: true });
+      var existingCreateSet = new Set((createUserCheck.data || []).map(function(r) { return String(r.user_name || '').trim(); }).filter(Boolean));
+      var verifiedCreateUsers = cleanedCreateUsers.filter(function(u) { return existingCreateSet.has(u); });
+      if (verifiedCreateUsers.length !== cleanedCreateUsers.length) return res.status(400).json({ error: '部分所选用户不存在或已注销，请重新选择', code: 'invalid_visibility_users' });
+      var appliedVis = applyPostVisibilityToContent(content, requestedVisMode, verifiedCreateUsers, req.userName);
+      content = sanitizePostContent(appliedVis.content, { supabaseUrl: SUPABASE_URL, hosts: [SERVER_HOSTNAME, req.headers.host], authorName: req.userName }).content;
+      visibility = appliedVis.dbVisibility;
+    } else if (['public', 'private'].indexOf(visibility) < 0) {
+      return res.status(400).json({ error: '可见范围无效', code: 'invalid_visibility' });
+    }
     if (mediaUrl && !/^https:\/\//i.test(mediaUrl)) return res.status(400).json({ error: '媒体地址无效', code: 'invalid_media_url' });
     // ★ 2026-09-26（审计 P2-7）：media_url 此前只校验 https 前缀，配合全局 12MB
     //   body 上限，单行可写入约 12MB 的 URL，造成 DB 行膨胀与前端渲染/日志负担。
@@ -15262,7 +15279,7 @@ app.post('/api/post/create', authenticateUser, rateLimit(60000, 20), async (req,
     }
     // ★ 2026-09-26（审计 P2-7）：actor_key（幂等键）此前完全无校验，客户端可写入
     //   任意长度/任意字符，混淆唯一索引语义。这里限定形态与长度，非法时改用服务端生成值。
-    if (!req.body.visibility) visibility = (await profileSettings.readProfileSettings(supabase, req.userName)).default_visibility;
+    if (!req.body.visibility && !requestedVisMode) visibility = (await profileSettings.readProfileSettings(supabase, req.userName)).default_visibility;
     var clientActorKey = String(req.body && req.body.actor_key || '');
     if (clientActorKey && !/^[A-Za-z0-9_:.\-]{1,128}$/.test(clientActorKey)) {
       return res.status(400).json({ error: '幂等键格式无效', code: 'invalid_actor_key' });
@@ -15585,13 +15602,33 @@ app.post('/api/location/reverse', authenticateUser, rateLimit(60000, 10), async 
   return res.status(502).json({ error: '地址解析失败，请重试', code: 'geocode_failed' });
 });
 
+function stampPostEditedAt(rawContent, isoTime) {
+  var raw = String(rawContent == null ? '' : rawContent);
+  try {
+    var parsed = JSON.parse(raw);
+    if (parsed && parsed.__type === '__xtj_post_v2__' && typeof parsed === 'object') {
+      parsed.meta = (parsed.meta && typeof parsed.meta === 'object' && !Array.isArray(parsed.meta)) ? parsed.meta : {};
+      parsed.meta.edited_at = isoTime;
+      return JSON.stringify(parsed);
+    }
+  } catch (_) {}
+  return JSON.stringify({
+    __type: '__xtj_post_v2__',
+    version: 2,
+    text: raw,
+    meta: { edited_at: isoTime }
+  });
+}
+
 app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req, res) => {
   try {
+    var banCheck = userBanError(req);
+    if (banCheck) return res.status(banCheck.status || 403).json({ error: banCheck.message, code: banCheck.code });
     var postId = normalizePostId(req.body && req.body.post_id);
     if (!postId) return res.status(400).json({ error: '帖子参数无效', code: 'invalid_post_id' });
     // ★ 2026-09-26（审计 P3-6）：解构 error 并 fail-closed，避免 DB 故障被误报为
     //   "帖子不存在"(404)，误导客户端。
-    var { data: post, error: postLookupError } = await supabase.from('posts').select('user_name, media_type, media_url, content, visibility, is_deleted').eq('id', postId).maybeSingle();
+    var { data: post, error: postLookupError } = await supabase.from('posts').select('id, user_name, media_type, media_url, content, visibility, is_deleted').eq('id', postId).maybeSingle();
     if (postLookupError) return res.status(503).json({ error: '修改校验暂不可用，请稍后重试', code: 'update_lookup_failed', retryable: true });
     if (!post || post.is_deleted === true) return res.status(404).json({ error: '帖子不存在' });
     var isAdmin = req.userName === ADMIN_USERNAME;
@@ -15614,10 +15651,170 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
     if (Object.prototype.hasOwnProperty.call(req.body, 'is_pinned') || Object.prototype.hasOwnProperty.call(req.body, 'pinned_at')) {
       return res.status(400).json({ error: 'Use /api/post/pin to change pin state', code: 'use_pin_endpoint' });
     }
+
+    // ── 完整媒体编辑（仅作者本人可增删/重排自己帖子的图片/视频/音频） ──
+    var editMedia = req.body && req.body.edit_media === true;
+    var finalAttachmentRows = null; // null = 不改 post_attachments; [] = 清空; [...] = 替换
+    var newlyAttachedUploadIds = [];
+    var newlyAttachedStoragePaths = [];
+    if (editMedia) {
+      if (post.user_name !== req.userName) {
+        return res.status(403).json({ error: '只有帖子作者可以编辑帖子媒体', code: 'author_only' });
+      }
+      var curAttachRes = await supabase.from('post_attachments')
+        .select('id, position, media_type, media_url, storage_path, width, height, file_size')
+        .eq('post_id', postId)
+        .order('position');
+      if (curAttachRes.error) {
+        return res.status(503).json({ error: '附件读取失败，请稍后重试', code: 'attachments_lookup_failed', retryable: true });
+      }
+      var curRows = curAttachRes.data || [];
+      var existingByUrl = new Map();
+      curRows.forEach(function(r) {
+        if (r && r.media_url) existingByUrl.set(String(r.media_url), r);
+      });
+      if (post.media_url && !existingByUrl.has(String(post.media_url))) {
+        var legacyPath = parsePostMediaUrl(post.media_url, SUPABASE_URL);
+        existingByUrl.set(String(post.media_url), {
+          media_type: (postMediaType === 'video' || postMediaType === 'audio') ? postMediaType : 'image',
+          media_url: String(post.media_url),
+          storage_path: legacyPath || '',
+          width: null,
+          height: null,
+          file_size: 1
+        });
+      }
+
+      var nextMediaType = String(req.body.media_type == null ? '' : req.body.media_type).trim().toLowerCase();
+      if (!nextMediaType) {
+        updates.media_url = '';
+        updates.media_type = '';
+        finalAttachmentRows = [];
+      } else if (nextMediaType === 'image' || nextMediaType === 'album') {
+        var newAtts = [];
+        if (Array.isArray(req.body.new_attachments) && req.body.new_attachments.length) {
+          try { newAtts = validatePostAttachments(req.body.new_attachments, SUPABASE_URL); }
+          catch (attErr) { return res.status(400).json({ error: attErr.message, code: attErr.code }); }
+          // 验证所有新上传图片的归属登记（post_media_uploads）与 OSS 对象存在性
+          var newUploadIds = newAtts.map(function(a) { return a.upload_id; });
+          var regCheck = await supabase.from('post_media_uploads')
+            .select('upload_id, storage_path, user_name, status')
+            .eq('user_name', req.userName)
+            .in('upload_id', newUploadIds);
+          if (regCheck.error) return res.status(503).json({ error: '上传登记校验失败，请重试', code: 'upload_registry_failed', retryable: true });
+          var regById = new Map();
+          (regCheck.data || []).forEach(function(r) { regById.set(String(r.upload_id), r); });
+          for (var na = 0; na < newAtts.length; na++) {
+            var reg = regById.get(String(newAtts[na].upload_id));
+            if (!reg || reg.storage_path !== newAtts[na].storage_path || reg.status === 'cleanup') {
+              return res.status(400).json({ error: '图片上传登记无效，请重新选择', code: 'media_ownership' });
+            }
+          }
+          var newOssItems = newAtts.filter(function(item) { return isOssMediaUrl(item.media_url); })
+            .map(function(item) { return { path: item.storage_path, size: item.file_size, kind: 'image' }; });
+          if (newOssItems.length) {
+            var newOssCheck = await verifyPostOssMedia(newOssItems);
+            if (!newOssCheck.ok) return res.status(newOssCheck.status || 400).json({ error: newOssCheck.error, code: newOssCheck.code, retryable: newOssCheck.retryable || undefined });
+          }
+        }
+        var newByUploadId = new Map();
+        newAtts.forEach(function(a) { newByUploadId.set(String(a.upload_id), a); });
+        var mediaOrder = Array.isArray(req.body.media_order) ? req.body.media_order : [];
+        if (!mediaOrder.length || mediaOrder.length > 9) {
+          return res.status(400).json({ error: '图片数量无效（1~9 张）', code: 'invalid_attachments' });
+        }
+        var builtRows = [];
+        var usedPaths = new Set();
+        for (var oi = 0; oi < mediaOrder.length; oi++) {
+          var entry = mediaOrder[oi];
+          if (!entry || typeof entry !== 'object') return res.status(400).json({ error: '媒体顺序参数无效', code: 'invalid_attachments' });
+          if (entry.kind === 'existing') {
+            var ex = existingByUrl.get(String(entry.media_url || ''));
+            if (!ex || ex.media_type !== 'image' || !ex.storage_path) {
+              return res.status(400).json({ error: '引用的原图不存在或不属于本帖', code: 'media_ownership' });
+            }
+            if (usedPaths.has(ex.storage_path)) continue;
+            usedPaths.add(ex.storage_path);
+            builtRows.push({
+              post_id: postId,
+              position: builtRows.length,
+              media_type: 'image',
+              media_url: ex.media_url,
+              storage_path: ex.storage_path,
+              width: ex.width || null,
+              height: ex.height || null,
+              file_size: Number(ex.file_size) > 0 ? Number(ex.file_size) : 1
+            });
+          } else if (entry.kind === 'new') {
+            var nw = newByUploadId.get(String(entry.upload_id || ''));
+            if (!nw) return res.status(400).json({ error: '新增图片信息缺失', code: 'invalid_attachments' });
+            if (usedPaths.has(nw.storage_path)) continue;
+            usedPaths.add(nw.storage_path);
+            newlyAttachedUploadIds.push(nw.upload_id);
+            newlyAttachedStoragePaths.push(nw.storage_path);
+            builtRows.push({
+              post_id: postId,
+              position: builtRows.length,
+              media_type: 'image',
+              media_url: nw.media_url,
+              storage_path: nw.storage_path,
+              width: nw.width || null,
+              height: nw.height || null,
+              file_size: nw.file_size
+            });
+          } else {
+            return res.status(400).json({ error: '媒体顺序类型无效', code: 'invalid_attachments' });
+          }
+        }
+        if (!builtRows.length) return res.status(400).json({ error: '图片列表无效', code: 'invalid_attachments' });
+        updates.media_url = builtRows[0].media_url;
+        updates.media_type = builtRows.length > 1 ? 'album' : 'image';
+        finalAttachmentRows = builtRows;
+      } else if (nextMediaType === 'video' || nextMediaType === 'audio') {
+        if (req.body.keep_existing_media === true && post.media_url && postMediaType === nextMediaType) {
+          updates.media_url = post.media_url;
+          updates.media_type = nextMediaType;
+        } else {
+          var editMediaUrl = String(req.body.media_url || '').trim();
+          var editMediaPath = parsePostMediaUrl(editMediaUrl, SUPABASE_URL);
+          var editUploadId = String(req.body.media_upload_id || '').trim();
+          if (!editMediaUrl || !/^https:\/\//i.test(editMediaUrl) || editMediaUrl.length > 2048 || !editMediaPath || req.body.media_storage_path !== editMediaPath || !/^[a-zA-Z0-9_-]{8,128}$/.test(editUploadId)) {
+            return res.status(400).json({ error: '媒体上传登记无效，请重新选择附件', code: 'media_ownership' });
+          }
+          var singleReg = await supabase.from('post_media_uploads')
+            .select('upload_id, storage_path, user_name, status')
+            .eq('user_name', req.userName)
+            .eq('upload_id', editUploadId)
+            .maybeSingle();
+          if (singleReg.error) return res.status(503).json({ error: '上传登记校验失败，请重试', code: 'upload_registry_failed', retryable: true });
+          if (!singleReg.data || singleReg.data.storage_path !== editMediaPath || singleReg.data.status === 'cleanup') {
+            return res.status(400).json({ error: '媒体上传登记无效，请重新选择附件', code: 'media_ownership' });
+          }
+          if (isOssMediaUrl(editMediaUrl)) {
+            var singleOss = await verifyPostOssMedia([{ path: editMediaPath, kind: nextMediaType }]);
+            if (!singleOss.ok) return res.status(singleOss.status || 400).json({ error: singleOss.error, code: singleOss.code, retryable: singleOss.retryable || undefined });
+          }
+          newlyAttachedUploadIds.push(editUploadId);
+          newlyAttachedStoragePaths.push(editMediaPath);
+          updates.media_url = editMediaUrl;
+          updates.media_type = nextMediaType;
+        }
+        finalAttachmentRows = [];
+      } else {
+        return res.status(400).json({ error: '媒体类型无效', code: 'invalid_media_type' });
+      }
+    }
+
+    var effectiveMediaUrl = Object.prototype.hasOwnProperty.call(updates, 'media_url') ? updates.media_url : post.media_url;
     if (Object.prototype.hasOwnProperty.call(req.body, 'content')) {
       var contentStr = String(req.body.content);
       if (contentStr.length > 50000) return res.status(400).json({ error: '内容长度超过限制（50000字符）' });
-      if (!contentStr.trim() && !post.media_url) return res.status(400).json({ error: '请输入帖子内容', code: 'empty_post' });
+      var plainCheck = contentStr;
+      try {
+        var parsedCheck = JSON.parse(contentStr);
+        if (parsedCheck && parsedCheck.__type === '__xtj_post_v2__') plainCheck = String(parsedCheck.text || '');
+      } catch (_) {}
+      if (!plainCheck.trim() && !effectiveMediaUrl) return res.status(400).json({ error: '请输入帖子内容', code: 'empty_post' });
       updates.content = sanitizePostContent(contentStr, { supabaseUrl: SUPABASE_URL, hosts: [SERVER_HOSTNAME, req.headers.host], authorName: post.user_name }).content;
     }
     if (updates.visibility) {
@@ -15627,12 +15824,46 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
     }
     // 服务端生成 updated_at（不允许客户端传入）
     if (Object.keys(updates).length === 0) return res.status(400).json({ error: '没有要更新的字段' });
-    updates.updated_at = new Date().toISOString();
+    var nowIso = new Date().toISOString();
+    updates.updated_at = nowIso;
+    if (req.body && (req.body.mark_edited === true || editMedia)) {
+      var contentForStamp = Object.prototype.hasOwnProperty.call(updates, 'content') ? updates.content : post.content;
+      updates.content = stampPostEditedAt(contentForStamp, nowIso);
+    }
     var { data: updatedPost, error } = await supabase.from('posts').update(updates).eq('id', postId).select('*').maybeSingle();
     if (error) return res.status(400).json({ error: sanitizeError(error) });
     if (!updatedPost) return res.status(500).json({ error: '更新失败：未返回数据' });
+
+    // 同步 post_attachments & 标记新增媒体为 attached
+    if (editMedia && Array.isArray(finalAttachmentRows)) {
+      var delAtt = await supabase.from('post_attachments').delete().eq('post_id', postId);
+      if (delAtt && delAtt.error) {
+        console.error('[API] post update delete old attachments failed:', delAtt.error.message);
+      }
+      if (finalAttachmentRows.length) {
+        var insAtt = await supabase.from('post_attachments').insert(finalAttachmentRows);
+        if (insAtt && insAtt.error) {
+          console.error('[API] post update insert attachments failed:', insAtt.error.message);
+          return res.status(500).json({ error: '附件保存失败，请重试', code: 'attachments_update_failed' });
+        }
+      }
+      if (newlyAttachedUploadIds.length) {
+        try {
+          await supabase.from('post_media_uploads')
+            .update({ status: 'attached', post_id: postId })
+            .eq('user_name', req.userName)
+            .in('upload_id', newlyAttachedUploadIds);
+        } catch (_) {}
+      }
+      try {
+        if (typeof markAuxAttached === 'function') await markAuxAttached(supabase, req.userName, updatedPost.content);
+      } catch (_) {}
+    }
+
+    var hydratedPost = updatedPost;
+    try { hydratedPost = (await loadPostAttachments(supabase, [updatedPost]))[0] || updatedPost; } catch (_) {}
     invalidateAnonFeedCache();
-    return res.json({ ok: true, data: updatedPost });
+    return res.json({ ok: true, data: hydratedPost });
   } catch (e) { console.error('[API] post update:', e.message); return res.status(500).json({ error: '更新失败' }); }
 });
 

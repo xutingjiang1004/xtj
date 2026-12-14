@@ -7363,6 +7363,9 @@ function renderProfileActivityList(kind) {
                 if (!session || !session.postId || String(session.postId) === String(postId)) {
                     cleanupDeleteSession({ restoreVisual: false, hideModal: true, resetTarget: true });
                 }
+                if (session && session.reeditSnapshot && typeof showDeletedPostReeditBanner === 'function') {
+                    try { showDeletedPostReeditBanner(session.reeditSnapshot); } catch (_) {}
+                }
                 showToast("帖子已删除");
                 if (window.XTJHaptics) window.XTJHaptics.play('success');
                 // 不再调用 loadFeed(true)，避免整页重建和闪白
@@ -7466,6 +7469,10 @@ function renderProfileActivityList(kind) {
                 }, 30000);
 
                 try {
+                    if (typeof captureDeletedPostReeditSnapshot === 'function') {
+                        try { session.reeditSnapshot = await captureDeletedPostReeditSnapshot(targetPostId); } catch (_) { session.reeditSnapshot = null; }
+                        if (finished || !currentDelete()) return;
+                    }
                     var deleteController = typeof AbortController === 'function' ? new AbortController() : null;
                     var deleteTimedOut = false;
                     var deleteTimeoutMs = Number(window.__xtjPostDeleteRequestTimeoutMs) > 0 ? Number(window.__xtjPostDeleteRequestTimeoutMs) : 10000;
@@ -9448,6 +9455,8 @@ function renderProfileActivityList(kind) {
                         media_type: payload.media_type || '',
                         actor_key: payload.actor_key || '',
                         visibility: payload.visibility || 'public',
+                        visibility_mode: payload.visibility_mode || undefined,
+                        visibility_users: Array.isArray(payload.visibility_users) && payload.visibility_users.length ? payload.visibility_users : undefined,
                         media_upload_id: payload.media_upload_id || null,
                         media_storage_path: payload.media_storage_path || null,
                         attachments: payload.attachments || undefined
@@ -9840,10 +9849,26 @@ function renderProfileActivityList(kind) {
                 var normalized = normalizePostForRender(post);
                 var parsedTime = normalized.created_at ? window.safeParseDate(normalized.created_at) : null;
                 var time = parsedTime && Number.isFinite(parsedTime.getTime()) ? parsedTime.toLocaleString() : "";
-                var editedAt = normalized._contentMeta && normalized._contentMeta.edited_at ? normalized._contentMeta.edited_at : null;
-                if (editedAt) return time + " (已编辑)";
                 return time;
             }
+
+            function formatPostEditedTime(iso) {
+                if (!iso) return "";
+                var d = window.safeParseDate ? window.safeParseDate(iso) : new Date(iso);
+                if (!d || !Number.isFinite(d.getTime())) return "";
+                var pad = function(n) { return n < 10 ? "0" + n : String(n); };
+                return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+            }
+
+            function buildPostEditedLine(post) {
+                var normalized = normalizePostForRender(post);
+                var editedAt = normalized._contentMeta && normalized._contentMeta.edited_at ? normalized._contentMeta.edited_at : null;
+                if (!editedAt) return "";
+                var formatted = formatPostEditedTime(editedAt);
+                if (!formatted) return "";
+                return '<span class="post-edited-line post-meta-line">已编辑 · 编辑于 ' + escapeHtml(formatted) + '</span>';
+            }
+            window.__xtjBuildPostEditedLine = buildPostEditedLine;
 
             function buildPostBadges(post) {
                 var normalized = normalizePostForRender(post);
@@ -10021,6 +10046,7 @@ function renderProfileActivityList(kind) {
                 var svgAi = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3l1.9 5.8 1.9-5.8a2 2 0 0 1 1.3-1.3l5.8-1.9-5.8-1.9a2 2 0 0 1-1.3-1.3z"/></svg>';
                 var svgReport = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>';
                 var svgShare = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>';
+                var svgEdit = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
                 var svgLock = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
                 var post = feedAllPosts.find(function(p) { return String(p.id) === String(postId); });
                 if (!post && window.__xtjPostDetailSnapshot && String(window.__xtjPostDetailSnapshot.id) === String(postId)) post = window.__xtjPostDetailSnapshot;
@@ -10030,11 +10056,12 @@ function renderProfileActivityList(kind) {
                 try { var toolPayload = JSON.parse(postText); if (toolPayload && toolPayload.__type === '__xtj_post_v2__') postText = String(toolPayload.text || ''); } catch (_) {}
                 var hasText = postText.trim().length > 0;
                 var hasImages = post && window.XtjPostMedia && window.XtjPostMedia.getPostMediaItems(post).some(function (item) { return /^(image|photo)$/.test(item.media_type); });
+                var btnEdit = isAuthor ? '<button type="button" role="menuitem" data-post-tool="edit" data-post-id="' + escapeHtml(postId) + '">' + svgEdit + '<span>编辑</span></button>' : '';
                 var btnVisibility = isAuthor ? '<button type="button" role="menuitem" data-post-tool="visibility" data-post-id="' + escapeHtml(postId) + '">' + svgLock + '<span>权限</span></button>' : '';
                 var btnTranslate = hasText ? '<button type="button" role="menuitem" data-post-tool="translate" data-post-id="' + escapeHtml(postId) + '">' + svgTranslate + '<span>翻译帖子</span></button>' : '';
                 var btnAi = hasText || hasImages ? '<button type="button" role="menuitem" data-post-tool="ask-ai" data-post-id="' + escapeHtml(postId) + '">' + svgAi + '<span>锐评 AI</span></button>' : '';
                 var btnShare = '<button type="button" role="menuitem" data-post-tool="share" data-post-id="' + escapeHtml(postId) + '">' + svgShare + '<span>分享帖子</span></button>';
-                menu.innerHTML = btnVisibility + btnShare + btnTranslate + btnAi +
+                menu.innerHTML = btnEdit + btnVisibility + btnShare + btnTranslate + btnAi +
                                  '<button type="button" role="menuitem" data-destructive="1" data-post-tool="report" data-post-id="' + escapeHtml(postId) + '">' + svgReport + '<span>举报帖子</span></button>';
                 Array.prototype.forEach.call(menu.querySelectorAll('[role="menuitem"]'), function(btn, idx) {
                     btn.style.setProperty('--glass-i', String(idx));
@@ -10741,6 +10768,7 @@ function renderProfileActivityList(kind) {
                       <div class="user-info">
                         <span class="user-name">${escapeHtml(normalized.user_name)}</span>
                         <span class="post-time post-meta-line">${escapeHtml(formatPostTime(normalized))}</span>
+                        ${buildPostEditedLine(normalized)}
                       </div>
                       <div class="post-badge-stack">${buildPostBadges(normalized)}</div>
                     </div>
@@ -13110,7 +13138,9 @@ function renderProfileActivityList(kind) {
                     }
                     if (!window.currentUser) { showToast('请先登录'); return; }
                     closePostToolsMenu();
-                    if (postTool === 'visibility' && typeof window.openPostVisibilityModal === 'function') {
+                    if (postTool === 'edit' && typeof window.openPostEditModal === 'function') {
+                        window.openPostEditModal(postToolPostId);
+                    } else if (postTool === 'visibility' && typeof window.openPostVisibilityModal === 'function') {
                         window.openPostVisibilityModal(postToolPostId);
                     } else if (postTool === 'translate' && typeof window.requestPostTranslation === 'function') {
                         window.requestPostTranslation(postToolPostId);
@@ -13518,7 +13548,18 @@ function renderProfileActivityList(kind) {
                 catch (selectionError) { cancelInvalidTap(); showToast(selectionError.message); return; }
                 var file = selectedPostMedia[0] || null;
                 var visibilityEl = document.getElementById("postVisibility");
-                var visibility = visibilityEl ? visibilityEl.value : "public";
+                var rawVis = visibilityEl ? visibilityEl.value : "public";
+                var visibilityMode = (rawVis === 'allow_list' || rawVis === 'deny_list' || rawVis === 'private') ? rawVis : 'public';
+                var visibilityUsers = (visibilityMode === 'allow_list' || visibilityMode === 'deny_list')
+                    ? (Array.isArray(composerVisibilityState.users) ? composerVisibilityState.users.slice() : [])
+                    : [];
+                if ((visibilityMode === 'allow_list' || visibilityMode === 'deny_list') && !visibilityUsers.length) {
+                    cancelInvalidTap();
+                    showToast("请先选择指定用户");
+                    if (typeof openComposerVisibilityPicker === 'function') openComposerVisibilityPicker(visibilityMode);
+                    return;
+                }
+                var visibility = (visibilityMode === 'allow_list' || visibilityMode === 'deny_list') ? 'unlisted' : visibilityMode;
                 if (!content && !file) { cancelInvalidTap(); showToast("请输入帖子内容"); return; }
                 if (content.length > 2000) { cancelInvalidTap(); showToast("内容不能超过2000字"); return; }
                 var maxFileSize = 50 * 1024 * 1024;
@@ -13529,11 +13570,11 @@ function renderProfileActivityList(kind) {
                     var typeOk = allowedTypes.some(function(t) { return publishType.startsWith(t); });
                     if (!typeOk) { cancelInvalidTap(); showToast("不支持的文件类型，仅支持图片、视频、音频"); return; }
                 }
-                var flight = { owner: currentUser, epoch: _authStateEpoch, button: btn, markup: btn.innerHTML };
+                var flight = { owner: currentUser, epoch: _authStateEpoch, button: btn, markup: btn.innerHTML, cancelled: false, optimisticCard: null };
                 postPublishFlight = flight;
                 activePostUploadFlights.add(flight);
                 var publishLocation = postLocationData ? Object.assign({}, postLocationData) : null;
-                var requestKey = postRequestKeyFor(flight.owner, submittedText, selectedPostMedia, visibility, publishLocation);
+                var requestKey = postRequestKeyFor(flight.owner, submittedText, selectedPostMedia, visibilityMode + ':' + visibilityUsers.join(','), publishLocation);
                 var cachedUpload = postUploadCache.get(requestKey);
                 var reusedUpload = false;
                 btn.disabled = true;
@@ -13542,7 +13583,23 @@ function renderProfileActivityList(kind) {
                 btn.dataset.originalText = btn.textContent;btn._composeMarkup=btn.innerHTML;
                 if (window.XTJHaptics && typeof window.XTJHaptics.setButtonHtml === 'function') window.XTJHaptics.setButtonHtml(btn, '<span>发布中</span>');
                 else btn.innerHTML = '<span>发布中</span>';
-                if (window.XtjPostPublishProgress) flight.progress = window.XtjPostPublishProgress.begin(btn, selectedPostMedia, function() { return postPublishIdentityCurrent(flight); });
+                if (window.XtjPostPublishProgress) flight.progress = window.XtjPostPublishProgress.begin(btn, selectedPostMedia, function() { return !flight.cancelled && postPublishIdentityCurrent(flight); });
+                var cancelBtn = document.getElementById('pubCancelBtn');
+                if (cancelBtn) {
+                    cancelBtn.hidden = false;
+                    cancelBtn.onclick = function() {
+                        if (flight.cancelled) return;
+                        flight.cancelled = true;
+                        if (flight.progress && typeof flight.progress.cancel === 'function') {
+                            try { flight.progress.cancel(); } catch (_) {}
+                        }
+                        removeOptimisticPublishCard(flight);
+                        cancelBtn.hidden = true;
+                        if (window.XTJHaptics) window.XTJHaptics.play('selection');
+                        showToast('已取消发布，草稿已保留');
+                    };
+                }
+                flight.optimisticCard = insertOptimisticPublishCard(flight.owner, content, selectedPostMedia);
                 var uploadedPath = '', mediaUploadId = '', uploadedMedia = [], posterUrl = '', thumbUrls = [];
                 try {
                     var media_url = "";
@@ -13569,6 +13626,7 @@ function renderProfileActivityList(kind) {
                                 } catch (_) {}
                             }
                             var uploaded = await window.XtjPostMedia.mapUploads(selectedPostMedia, async function(selectedFile, position) {
+                                if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                                 assertPostPublishIdentity(flight);
                                 var path = buildStorageUploadPath('posts', selectedFile.name), uploadId = safeRandomUuid();
                                 var pending = { storage_path: path, upload_id: uploadId };
@@ -13576,47 +13634,54 @@ function renderProfileActivityList(kind) {
                                 rememberPendingPostMedia(flight.owner, path, uploadId);
                                 var prepareResponse = await window.xtjProtectedFetch('/api/post/media/prepare', { method: 'POST', authOwner: flight.owner, authEpoch: flight.epoch, body: JSON.stringify(pending) });
                                 var prepared = await prepareResponse.json();
+                                if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                                 assertPostPublishIdentity(flight);
                                 if (!prepareResponse.ok || !prepared.ok || prepared.storage_path !== path) throw new Error(prepared.error || '上传准备失败');
-                                // 文件名唯一、内容不可覆盖：顺手给存储侧打一年缓存，
-                                // 以后任何直连场景都不会 1 小时失效、反复重下。
-                                // ★ 2026-11-02：优先 OSS 直传（不吃 Supabase / Render 出站），
-                                //   签名不可用或 PUT 失败时静默回退 Supabase，发帖不受影响。
+                                // ★ 2026-12-14 提速：原图上传与 480px 缩略图上传并行执行（Promise.all），
+                                //   多图发布不再每张串行等待两次往返。
                                 var selectedType = window.XtjPostMedia && window.XtjPostMedia.effectiveType ? window.XtjPostMedia.effectiveType(selectedFile) : String(selectedFile.type || '');
-                                var viaOss = await uploadPostObjectToOss(path, selectedFile, selectedType, { owner: flight.owner, epoch: flight.epoch, progress: flight.progress });
-                                assertPostPublishIdentity(flight);
-                                var uploadRes;
-                                if (viaOss.ok) {
-                                    uploadRes = { error: null };
-                                    // FIX MEDIA-02: 直传完成后把该文件计入已上传字节。
-                                    if (flight.progress && typeof flight.progress.uploaded === 'function') flight.progress.uploaded(position, selectedFile);
-                                }
-                                else uploadRes = flight.progress ? await flight.progress.upload(sb, path, selectedFile, position) : await sb.storage.from('uploads').upload(path, selectedFile, { upsert: false, cacheControl: '31536000' });
-                                assertPostPublishIdentity(flight);
-                                if (uploadRes.error) throw uploadRes.error;
-                                var dimensions = String(selectedType || selectedFile.type || '').startsWith('image/') ? await readPostImageDimensions(selectedFile) : {};
-                                assertPostPublishIdentity(flight);
-                                // ★ 2026-11-02：缩略图另存一份。信息流一格只有 100–200 CSS px，
-                                //   却要拉 1MB 以上的原图，手机首屏和存储出站流量都被它吃光。
-                                //   原图照旧上传（点开看原图），缩略图走 posts/thumb_ 前缀单独存一份，
-                                //   地址写进帖子 metadata 的 thumbs 数组（按 position 对齐）。
-                                var thumbUrl = '';
                                 var thumbFile = window.XtjPostComposerMedia && typeof window.XtjPostComposerMedia.thumbFile === 'function' ? window.XtjPostComposerMedia.thumbFile(selectedFile) : null;
+                                var thumbPath = '';
                                 if (thumbFile) {
-                                    var thumbPath = 'posts/thumb_' + safeRandomUuid().replace(/-/g, '') + '.jpg';
-                                    // 先登记再上传：上传途中失败/关页，清理也能带上这张缩略图。
+                                    thumbPath = 'posts/thumb_' + safeRandomUuid().replace(/-/g, '') + '.jpg';
                                     pending.extra_paths = [thumbPath];
                                     rememberPendingPostMedia(flight.owner, path, uploadId, false, pending.extra_paths);
-                                    var thumbViaOss = await uploadPostObjectToOss(thumbPath, thumbFile, 'image/jpeg', { owner: flight.owner, epoch: flight.epoch, progress: flight.progress });
-                                    if (thumbViaOss.ok) thumbUrl = thumbViaOss.url;
-                                    else {
-                                        var thumbUpload = await sb.storage.from('uploads').upload(thumbPath, thumbFile, { upsert: false, cacheControl: '31536000' })
-                                            .catch(function () { return { error: true }; });
-                                        assertPostPublishIdentity(flight);
-                                        // uploads 桶是私有的，缩略图地址要走同源代理，不能直接给存储直链。
-                                        if (!thumbUpload.error) thumbUrl = (window.API_BASE || '').replace(/\/$/, '') + '/api/uploads/media?path=' + encodeURIComponent(thumbPath);
-                                    }
                                 }
+                                var originalUploadTask = (async function() {
+                                    var viaOss = await uploadPostObjectToOss(path, selectedFile, selectedType, { owner: flight.owner, epoch: flight.epoch, progress: flight.progress });
+                                    if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
+                                    assertPostPublishIdentity(flight);
+                                    var uploadRes;
+                                    if (viaOss.ok) {
+                                        uploadRes = { error: null };
+                                        if (flight.progress && typeof flight.progress.uploaded === 'function') flight.progress.uploaded(position, selectedFile);
+                                    } else {
+                                        uploadRes = flight.progress ? await flight.progress.upload(sb, path, selectedFile, position) : await sb.storage.from('uploads').upload(path, selectedFile, { upsert: false, cacheControl: '31536000' });
+                                    }
+                                    if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
+                                    assertPostPublishIdentity(flight);
+                                    if (uploadRes.error) throw uploadRes.error;
+                                    updateOptimisticPublishProgress(flight, Math.min(88, Math.round(((position + 1) / Math.max(1, selectedPostMedia.length)) * 85)));
+                                    return viaOss;
+                                })();
+                                var thumbUploadTask = (async function() {
+                                    if (!thumbFile || !thumbPath) return '';
+                                    var thumbViaOss = await uploadPostObjectToOss(thumbPath, thumbFile, 'image/jpeg', { owner: flight.owner, epoch: flight.epoch });
+                                    if (thumbViaOss.ok) return thumbViaOss.url;
+                                    var thumbUpload = await sb.storage.from('uploads').upload(thumbPath, thumbFile, { upsert: false, cacheControl: '31536000' })
+                                        .catch(function () { return { error: true }; });
+                                    if (flight.cancelled) return '';
+                                    assertPostPublishIdentity(flight);
+                                    if (!thumbUpload.error) return (window.API_BASE || '').replace(/\/$/, '') + '/api/uploads/media?path=' + encodeURIComponent(thumbPath);
+                                    return '';
+                                })();
+                                var dimsTask = String(selectedType || selectedFile.type || '').startsWith('image/') ? readPostImageDimensions(selectedFile) : Promise.resolve({});
+                                var parallelDone = await Promise.all([originalUploadTask, thumbUploadTask, dimsTask]);
+                                var viaOss = parallelDone[0];
+                                var thumbUrl = parallelDone[1] || '';
+                                var dimensions = parallelDone[2] || {};
+                                if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
+                                assertPostPublishIdentity(flight);
                                 thumbUrls[position] = thumbUrl || null;
                                 var uploadedItem = Object.assign({}, pending, dimensions, { position: position, media_type: String(selectedType || '').split('/')[0],
                                     media_url: viaOss.ok ? viaOss.url : sb.storage.from('uploads').getPublicUrl(path).data.publicUrl, thumb_url: thumbUrl, file_size: selectedFile.size });
@@ -13629,21 +13694,17 @@ function renderProfileActivityList(kind) {
                             if (media_type === 'album' || media_type === 'image') attachments = uploaded;
                             else { uploadedPath = uploaded[0].storage_path; mediaUploadId = uploaded[0].upload_id; }
                             // 视频封面：单独上传成一张图片，但**绝对不能**放进 attachments。
-                            // 发布接口和数据库函数 create_post_with_attachments 都把「带附件的帖子」
-                            // 强制写成 image/album，视频帖一挂附件就变成图片帖，视频直接丢失。
-                            // 所以封面走帖子内容里的元数据（poster_url），帖子本体仍是纯视频。
                             if (media_type === 'video' && window.XtjPostComposerMedia && typeof window.XtjPostComposerMedia.posterFile === 'function') {
                                 var posterFile = null;
                                 try { posterFile = window.XtjPostComposerMedia.posterFile(selectedPostMedia[0]); } catch (_) { posterFile = null; }
                                 if (posterFile && posterFile.size > 0 && posterFile.size <= window.XtjPostMedia.MAX_POST_FILE_BYTES) {
-                                    // 封面单独放 posters/：这个前缀按公开缩略图处理，不用回表匹配帖子。
                                     var posterPath = buildStorageUploadPath('posters', posterFile.name);
                                     if (uploadedMedia[0]) {
                                         uploadedMedia[0].extra_paths = (uploadedMedia[0].extra_paths || []).concat(posterPath).slice(0, 2);
                                         rememberPendingPostMedia(flight.owner, uploadedMedia[0].storage_path, uploadedMedia[0].upload_id, false, uploadedMedia[0].extra_paths);
                                     }
-                                    // ★ 2026-11-02：封面同样优先直传 OSS，失败再回退 Supabase。
                                     var posterViaOss = await uploadPostObjectToOss(posterPath, posterFile, posterFile.type || 'image/jpeg', { owner: flight.owner, epoch: flight.epoch, progress: flight.progress });
+                                    if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                                     assertPostPublishIdentity(flight);
                                     if (posterViaOss.ok) {
                                         posterUrl = posterViaOss.url;
@@ -13651,7 +13712,6 @@ function renderProfileActivityList(kind) {
                                         var posterUpload = await sb.storage.from('uploads').upload(posterPath, posterFile, { upsert: false, cacheControl: '31536000' })
                                             .catch(function () { return { error: true }; });
                                         assertPostPublishIdentity(flight);
-                                        // 封面传失败就当作没有封面，帖子照常发，不让它连累视频。
                                         if (!posterUpload.error) posterUrl = sb.storage.from('uploads').getPublicUrl(posterPath).data.publicUrl;
                                     }
                                 }
@@ -13670,8 +13730,15 @@ function renderProfileActivityList(kind) {
                     } else if (file) {
                         throw new Error('附件模块未加载，请刷新后重试');
                     }
+                    if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                     var plainText = content.slice(0, 2000);
-                    var metadata = collectPostMetadata ? collectPostMetadata(visibility, { location: publishLocation, poster_url: posterUrl || '', thumbs: thumbUrls }) : { visibility: visibility || "public" };
+                    var metadata = collectPostMetadata ? collectPostMetadata(visibility, {
+                        location: publishLocation,
+                        poster_url: posterUrl || '',
+                        thumbs: thumbUrls,
+                        visibility_mode: visibilityMode,
+                        visibility_users: visibilityUsers
+                    }) : { visibility: visibility || "public" };
                     var contentPayload = buildPostContentPayload(plainText, metadata);
                     var payload = {
                         user_name: flight.owner,
@@ -13680,6 +13747,8 @@ function renderProfileActivityList(kind) {
                         media_type: media_type || null,
                         actor_key: requestKey,
                         visibility: metadata.visibility,
+                        visibility_mode: visibilityMode,
+                        visibility_users: visibilityUsers,
                         is_pinned: false,
                         pinned_at: null,
                         updated_at: null,
@@ -13690,6 +13759,7 @@ function renderProfileActivityList(kind) {
                     };
                     assertPostPublishIdentity(flight);
                     if (flight.progress) flight.progress.saving();
+                    updateOptimisticPublishProgress(flight, 95);
                     var insertRes = await insertPostRecord(payload, contentPayload, flight);
                     assertPostPublishIdentity(flight);
                     if (!insertRes.ok) {
@@ -13721,7 +13791,11 @@ function renderProfileActivityList(kind) {
                     if (window.XtjPostOriginals) window.XtjPostOriginals.prepare(selectedPostMedia, insertRes.data);
                     var publishMotion = window.XtjPostPublishMotion && window.XtjPostPublishMotion.capture(selectedPostMedia, plainText, function() { return currentUser === flight.owner && _authStateEpoch === flight.epoch; });
                     var textUnchanged = postInpEl.value === submittedText;
-                    if (textUnchanged) postInpEl.value = '';
+                    if (textUnchanged) {
+                        postInpEl.value = '';
+                        if (typeof clearSavedPostDraft === 'function') clearSavedPostDraft(flight.owner);
+                        if (typeof syncComposerInputUi === 'function') syncComposerInputUi();
+                    }
                     var mediaUnchanged = window.XtjPostComposerMedia
                         ? window.XtjPostComposerMedia.getVersion() === submittedMediaVersion
                         : selectedPostMedia.every(function(item,index) { return fileInpEl && fileInpEl.files[index] === item; }) && (!fileInpEl || fileInpEl.files.length === selectedPostMedia.length);
@@ -13730,10 +13804,13 @@ function renderProfileActivityList(kind) {
                         if (window.XtjPostComposerMedia) window.XtjPostComposerMedia.clear();
                         if (typeof window.resetPostPreview === 'function') window.resetPostPreview();
                     }
-                    if (textUnchanged && visibilityEl && visibilityEl.value === visibility) visibilityEl.value = window.__xtjDefaultPostVisibility || 'public';
+                    if (textUnchanged && visibilityEl && visibilityEl.value === rawVis) {
+                        visibilityEl.value = window.__xtjDefaultPostVisibility || 'public';
+                        if (typeof resetComposerVisibilityState === 'function') resetComposerVisibilityState();
+                    }
                     if (textUnchanged && JSON.stringify(postLocationData || null) === JSON.stringify(publishLocation)) resetPostLocation();
-                    // Only the submitted media snapshot is cleared above.
-                    // Failed submissions retain their preview and retry files.
+                    if (typeof dismissDeletedPostReeditBanner === 'function') dismissDeletedPostReeditBanner();
+                    removeOptimisticPublishCard(flight);
                     showToast(insertRes.fallback ? "发布成功，已兼容旧数据结构" : "发布成功");
                     if (window.XTJHaptics) window.XTJHaptics.play('success');
                     if (!insertPublishedPostIntoFeed(insertRes.data, !!publishMotion)) {
@@ -13753,10 +13830,13 @@ function renderProfileActivityList(kind) {
                     if (publishMotion && window.XtjPostPublishMotion && window.XtjPostPublishMotion.stop) {
                         try { window.XtjPostPublishMotion.stop(publishMotion); } catch (_) {}
                     }
+                    removeOptimisticPublishCard(flight);
                     postUploadCache.delete(requestKey);
                     await Promise.all(uploadedMedia.map(function(item) { return cleanupPendingPostMedia(flight, item.storage_path, item.upload_id, item.extra_paths); }));
-                    if (postPublishIdentityCurrent(flight)) showToast("发布失败: " + (e.message || "网络错误"));
+                    if (!flight.cancelled && postPublishIdentityCurrent(flight)) showToast("发布失败: " + (e.message || "网络错误"));
                 } finally {
+                    removeOptimisticPublishCard(flight);
+                    if (cancelBtn) { cancelBtn.hidden = true; cancelBtn.onclick = null; }
                     activePostUploadFlights.delete(flight);
                     if (!postPublishIdentityCurrent(flight) && currentUser === flight.owner) retryPendingPostMedia();
                     if (postPublishFlight === flight) {
@@ -13765,6 +13845,948 @@ function renderProfileActivityList(kind) {
                     }
                 }
             };
+
+            // ── 发帖体验增强：4 档可见范围 / 草稿自动保存 / 字数统计 / 拖拽粘贴 / 折叠输入 / 乐观发布卡片 ──
+            var composerVisibilityState = { mode: 'public', users: [] };
+            var POST_DRAFT_STORAGE_PREFIX = 'xtj_post_draft_v1:';
+            var POST_REEDIT_WINDOW_MS = 30 * 60 * 1000;
+            var lastDeletedPostReeditSnapshot = null;
+
+            function updateComposerVisibilityUsersPill() {
+                var sel = document.getElementById('postVisibility');
+                var btn = document.getElementById('postVisibilityUsersBtn');
+                var mode = sel ? String(sel.value || 'public') : composerVisibilityState.mode;
+                composerVisibilityState.mode = mode;
+                if (!btn) return;
+                if (mode === 'allow_list' || mode === 'deny_list') {
+                    var cnt = composerVisibilityState.users.length;
+                    btn.hidden = false;
+                    btn.textContent = cnt > 0
+                        ? ((mode === 'allow_list' ? '可见 ' : '屏蔽 ') + cnt + ' 人 · 修改')
+                        : (mode === 'allow_list' ? '选择可见用户' : '选择屏蔽用户');
+                } else {
+                    btn.hidden = true;
+                    btn.textContent = '';
+                }
+            }
+
+            function resetComposerVisibilityState() {
+                var sel = document.getElementById('postVisibility');
+                var mode = (sel && sel.value) ? String(sel.value) : (window.__xtjDefaultPostVisibility || 'public');
+                composerVisibilityState = { mode: mode, users: [] };
+                updateComposerVisibilityUsersPill();
+            }
+
+            function openComposerVisibilityPicker(mode) {
+                var targetMode = (mode === 'deny_list') ? 'deny_list' : 'allow_list';
+                return new Promise(function(resolve) {
+                    if (!window.currentUser) { showToast('请先登录'); resolve(null); return; }
+                    var existing = document.getElementById('postComposerVisPickerModal');
+                    if (existing) existing.remove();
+                    var selectedSet = new Set(Array.isArray(composerVisibilityState.users) ? composerVisibilityState.users : []);
+                    var allUsers = [];
+                    var loading = true;
+                    var serverSearchUsers = null;
+                    var searchTimer = null;
+                    var searchSeq = 0;
+
+                    var overlay = document.createElement('div');
+                    overlay.id = 'postComposerVisPickerModal';
+                    overlay.className = 'post-vis-overlay active';
+                    overlay.innerHTML =
+                        '<div class="post-vis-dialog" role="dialog" aria-modal="true" aria-labelledby="postComposerVisTitle">' +
+                            '<div class="post-vis-head">' +
+                                '<div class="post-vis-title-group">' +
+                                    '<h3 id="postComposerVisTitle">' + (targetMode === 'allow_list' ? '选择可见用户' : '选择屏蔽用户') + '</h3>' +
+                                    '<p class="post-vis-sub">' + (targetMode === 'allow_list' ? '仅选中的用户与自己可以看到这条动态' : '选中的用户将无法看到这条动态') + '</p>' +
+                                '</div>' +
+                                '<button type="button" class="post-vis-close" aria-label="关闭">×</button>' +
+                            '</div>' +
+                            '<div class="post-vis-picker">' +
+                                '<div class="post-vis-picker-head">' +
+                                    '<span class="post-vis-picker-title">选择站内用户</span>' +
+                                    '<span class="post-vis-picker-count">已选 0 人</span>' +
+                                '</div>' +
+                                '<div class="post-vis-search-wrap">' +
+                                    '<input type="search" class="post-vis-search" placeholder="搜索站内用户名…" autocomplete="off" aria-label="搜索用户">' +
+                                '</div>' +
+                                '<div class="post-vis-chips"></div>' +
+                                '<div class="post-vis-user-list" role="listbox" aria-multiselectable="true"></div>' +
+                            '</div>' +
+                            '<div class="post-vis-actions">' +
+                                '<button type="button" class="post-vis-cancel">取消</button>' +
+                                '<button type="button" class="post-vis-save">确定</button>' +
+                            '</div>' +
+                        '</div>';
+
+                    var countEl = overlay.querySelector('.post-vis-picker-count');
+                    var searchInput = overlay.querySelector('.post-vis-search');
+                    var chipsEl = overlay.querySelector('.post-vis-chips');
+                    var userListEl = overlay.querySelector('.post-vis-user-list');
+
+                    function renderChips() {
+                        var list = Array.from(selectedSet);
+                        countEl.textContent = '已选 ' + list.length + ' 人';
+                        chipsEl.hidden = !list.length;
+                        chipsEl.innerHTML = list.map(function(u) {
+                            return '<span class="post-vis-chip"><span>' + escapeHtml(u) + '</span><button type="button" class="post-vis-chip-rm" data-rm="' + escapeHtml(u) + '" aria-label="移除">×</button></span>';
+                        }).join('');
+                    }
+
+                    function renderList() {
+                        if (loading) {
+                            userListEl.innerHTML = '<div class="post-vis-empty">正在加载用户列表…</div>';
+                            return;
+                        }
+                        var q = String(searchInput.value || '').trim().toLowerCase();
+                        var source = (q && Array.isArray(serverSearchUsers)) ? serverSearchUsers : allUsers;
+                        var merged = source.slice();
+                        selectedSet.forEach(function(u) { if (merged.indexOf(u) < 0) merged.unshift(u); });
+                        var filtered = q ? merged.filter(function(u) { return u.toLowerCase().indexOf(q) >= 0; }) : merged;
+                        if (!filtered.length) {
+                            userListEl.innerHTML = '<div class="post-vis-empty">' + (q ? '没有找到匹配的用户' : '暂无可选用户') + '</div>';
+                            return;
+                        }
+                        userListEl.innerHTML = filtered.map(function(u) {
+                            var checked = selectedSet.has(u);
+                            return '<button type="button" class="post-vis-user-row' + (checked ? ' selected' : '') + '" data-user="' + escapeHtml(u) + '" role="option" aria-selected="' + (checked ? 'true' : 'false') + '">' +
+                                '<span class="post-vis-user-name">' + escapeHtml(u) + '</span>' +
+                                '<span class="post-vis-user-check">' + (checked ? '✓' : '') + '</span>' +
+                            '</button>';
+                        }).join('');
+                    }
+
+                    function finish(result) {
+                        if (searchTimer) clearTimeout(searchTimer);
+                        document.removeEventListener('keydown', onKey);
+                        overlay.remove();
+                        resolve(result);
+                    }
+                    function onKey(e) { if (e.key === 'Escape') finish(null); }
+                    document.addEventListener('keydown', onKey);
+
+                    overlay.addEventListener('click', function(e) {
+                        if (e.target === overlay || e.target.closest('.post-vis-close') || e.target.closest('.post-vis-cancel')) {
+                            finish(null);
+                            return;
+                        }
+                        var rm = e.target.closest('[data-rm]');
+                        if (rm) {
+                            selectedSet.delete(rm.getAttribute('data-rm'));
+                            renderChips();
+                            renderList();
+                            return;
+                        }
+                        var row = e.target.closest('[data-user]');
+                        if (row) {
+                            var uname = row.getAttribute('data-user');
+                            if (selectedSet.has(uname)) selectedSet.delete(uname);
+                            else if (selectedSet.size >= 50) { showToast('最多选择 50 位用户'); return; }
+                            else selectedSet.add(uname);
+                            renderChips();
+                            renderList();
+                            return;
+                        }
+                        if (e.target.closest('.post-vis-save')) {
+                            var out = Array.from(selectedSet);
+                            if (!out.length) {
+                                showToast(targetMode === 'allow_list' ? '请至少选择 1 位可见用户' : '请至少选择 1 位屏蔽用户');
+                                return;
+                            }
+                            composerVisibilityState.mode = targetMode;
+                            composerVisibilityState.users = out;
+                            updateComposerVisibilityUsersPill();
+                            finish(out);
+                        }
+                    });
+
+                    searchInput.addEventListener('input', function() {
+                        renderList();
+                        var q = String(searchInput.value || '').trim();
+                        if (searchTimer) clearTimeout(searchTimer);
+                        if (!q) { serverSearchUsers = null; renderList(); return; }
+                        searchTimer = setTimeout(async function() {
+                            var seq = ++searchSeq;
+                            try {
+                                var resp = await window.xtjProtectedFetch('/api/users/directory?limit=100&q=' + encodeURIComponent(q), { method: 'GET' });
+                                var body = await resp.json().catch(function() { return {}; });
+                                if (seq !== searchSeq) return;
+                                if (resp.ok && Array.isArray(body.users)) {
+                                    serverSearchUsers = body.users.map(function(u) { return String(u || '').trim(); })
+                                        .filter(function(u) { return u && u !== String(window.currentUser || ''); });
+                                    renderList();
+                                }
+                            } catch (_) {}
+                        }, 200);
+                    });
+
+                    document.body.appendChild(overlay);
+                    renderChips();
+                    renderList();
+                    (async function() {
+                        try {
+                            var resp = await window.xtjProtectedFetch('/api/users/directory?limit=100', { method: 'GET' });
+                            var body = await resp.json().catch(function() { return {}; });
+                            if (resp.ok && Array.isArray(body.users)) {
+                                allUsers = body.users.map(function(u) { return String(u || '').trim(); })
+                                    .filter(function(u) { return u && u !== String(window.currentUser || ''); });
+                            }
+                        } catch (_) {}
+                        loading = false;
+                        renderList();
+                    })();
+                });
+            }
+
+            function getPostDraftKey(owner) {
+                var u = String(owner || currentUser || '').trim();
+                return u ? (POST_DRAFT_STORAGE_PREFIX + u) : '';
+            }
+
+            function clearSavedPostDraft(owner) {
+                var key = getPostDraftKey(owner);
+                if (!key) return;
+                try { localStorage.removeItem(key); } catch (_) {}
+            }
+
+            var postDraftSaveTimer = null;
+            function scheduleSavePostDraft() {
+                if (postDraftSaveTimer) clearTimeout(postDraftSaveTimer);
+                postDraftSaveTimer = setTimeout(function() {
+                    postDraftSaveTimer = null;
+                    var key = getPostDraftKey();
+                    var inp = document.getElementById('postInp');
+                    if (!key || !inp) return;
+                    var val = String(inp.value || '');
+                    try {
+                        if (!val.trim()) localStorage.removeItem(key);
+                        else localStorage.setItem(key, JSON.stringify({ text: val.slice(0, 2000), updatedAt: Date.now() }));
+                    } catch (_) {}
+                }, 350);
+            }
+
+            function restoreSavedPostDraft() {
+                var key = getPostDraftKey();
+                var inp = document.getElementById('postInp');
+                if (!key || !inp || inp.value.trim()) return;
+                try {
+                    var raw = localStorage.getItem(key);
+                    if (!raw) return;
+                    var parsed = JSON.parse(raw);
+                    if (!parsed || typeof parsed.text !== 'string' || !parsed.text.trim()) return;
+                    if (parsed.updatedAt && (Date.now() - parsed.updatedAt) > 7 * 24 * 3600 * 1000) {
+                        localStorage.removeItem(key);
+                        return;
+                    }
+                    inp.value = parsed.text.slice(0, 2000);
+                    syncComposerInputUi();
+                } catch (_) {}
+            }
+
+            function isMobileCompactViewport() {
+                return window.matchMedia && window.matchMedia('(max-width: 767.98px)').matches;
+            }
+
+            function composerHasContent() {
+                var inp = document.getElementById('postInp');
+                var hasText = !!(inp && inp.value && inp.value.trim().length > 0);
+                var hasMedia = !!(window.XtjPostComposerMedia && window.XtjPostComposerMedia.getFiles && window.XtjPostComposerMedia.getFiles().length > 0);
+                var hasLoc = !!postLocationData;
+                return hasText || hasMedia || hasLoc;
+            }
+
+            function setComposerCompact(compact) {
+                var box = document.getElementById('publishBox');
+                if (!box) return;
+                if (compact && isMobileCompactViewport() && !composerHasContent() && !postPublishFlight) {
+                    box.classList.add('is-compact');
+                } else {
+                    box.classList.remove('is-compact');
+                }
+            }
+
+            function syncComposerInputUi() {
+                var inp = document.getElementById('postInp');
+                var counter = document.getElementById('postCharCount');
+                var box = document.getElementById('publishBox');
+                if (inp) {
+                    var len = inp.value.length;
+                    if (counter) {
+                        counter.textContent = len > 0 ? (len + ' / 2000') : '';
+                        counter.classList.toggle('is-warn', len >= 1800 && len <= 2000);
+                        counter.classList.toggle('is-over', len > 2000);
+                    }
+                    if (!box || !box.classList.contains('is-compact')) {
+                        inp.style.height = 'auto';
+                        inp.style.height = Math.min(220, Math.max(82, inp.scrollHeight)) + 'px';
+                    }
+                }
+                if (composerHasContent()) setComposerCompact(false);
+            }
+
+            function insertOptimisticPublishCard(owner, text, files) {
+                var feed = document.getElementById('feed');
+                if (!feed) return null;
+                var card = document.createElement('article');
+                card.className = 'post-card post-feed-item post-optimistic-card';
+                card.setAttribute('aria-live', 'polite');
+                var fileCount = Array.isArray(files) ? files.length : 0;
+                var mediaHint = fileCount > 0 ? (' · ' + fileCount + ' 个媒体文件') : '';
+                var previewText = String(text || '').trim().slice(0, 180);
+                card.innerHTML =
+                    '<div class="post-head">' +
+                        '<div class="user-info">' +
+                            '<strong class="user-name">' + escapeHtml(owner || '我') + '</strong>' +
+                            '<span class="post-optimistic-status">发布中…' + escapeHtml(mediaHint) + '</span>' +
+                        '</div>' +
+                    '</div>' +
+                    (previewText ? '<div class="post-content">' + escapeHtml(previewText) + '</div>' : '') +
+                    '<div class="post-optimistic-bar"><i style="transform:scaleX(0.12)"></i></div>';
+                feed.insertBefore(card, feed.firstChild);
+                return card;
+            }
+
+            function updateOptimisticPublishProgress(flight, pct) {
+                if (!flight || !flight.optimisticCard) return;
+                var bar = flight.optimisticCard.querySelector('.post-optimistic-bar > i');
+                var status = flight.optimisticCard.querySelector('.post-optimistic-status');
+                var clamped = Math.max(8, Math.min(100, Number(pct) || 12));
+                if (bar) bar.style.transform = 'scaleX(' + (clamped / 100).toFixed(3) + ')';
+                if (status) {
+                    status.textContent = clamped >= 95 ? '正在保存动态…' : ('发布中 ' + Math.round(clamped) + '%…');
+                }
+            }
+
+            function removeOptimisticPublishCard(flight) {
+                if (!flight || !flight.optimisticCard) return;
+                try {
+                    if (flight.optimisticCard.parentNode) flight.optimisticCard.parentNode.removeChild(flight.optimisticCard);
+                } catch (_) {}
+                flight.optimisticCard = null;
+            }
+
+            // ── 微信朋友圈式「30 分钟内删除支持重新编辑」 ──
+            function resolvePostMediaUrlsForReedit(normalized) {
+                var urls = [];
+                if (Array.isArray(normalized.attachments) && normalized.attachments.length) {
+                    normalized.attachments.forEach(function(att) {
+                        var u = att && (att.media_url || att.url);
+                        if (u) urls.push({ url: String(u), type: String(att.media_type || 'image') });
+                    });
+                } else if (normalized.media_url) {
+                    urls.push({ url: String(normalized.media_url), type: String(normalized.media_type || 'image') });
+                }
+                return urls.slice(0, 9);
+            }
+
+            async function fetchUrlAsFileForReedit(url, mediaType, idx) {
+                var controller = typeof AbortController === 'function' ? new AbortController() : null;
+                var timer = setTimeout(function() { if (controller) try { controller.abort(); } catch (_) {} }, 5000);
+                try {
+                    var resp = await fetch(url, { signal: controller ? controller.signal : undefined, credentials: 'omit' });
+                    if (!resp.ok) return null;
+                    var blob = await resp.blob();
+                    if (!blob || !blob.size) return null;
+                    var mime = blob.type || (mediaType === 'video' ? 'video/mp4' : mediaType === 'audio' ? 'audio/mpeg' : 'image/jpeg');
+                    var ext = mime.split('/')[1] ? mime.split('/')[1].split(';')[0].replace('jpeg', 'jpg') : (mediaType === 'video' ? 'mp4' : mediaType === 'audio' ? 'mp3' : 'jpg');
+                    return new File([blob], 'reedit_' + (idx + 1) + '.' + ext, { type: mime, lastModified: Date.now() });
+                } catch (_) {
+                    return null;
+                } finally {
+                    clearTimeout(timer);
+                }
+            }
+
+            async function captureDeletedPostReeditSnapshot(postId) {
+                try {
+                    var post = (typeof getPostShareSource === 'function' ? getPostShareSource(postId) : null) ||
+                        feedAllPosts.find(function(p) { return String(p.id) === String(postId); });
+                    if (!post) return null;
+                    var normalized = normalizePost(post);
+                    if (!currentUser || String(normalized.user_name || '') !== String(currentUser)) return null;
+                    var createdMs = normalized.created_at ? new Date(normalized.created_at).getTime() : 0;
+                    if (!createdMs || isNaN(createdMs) || (Date.now() - createdMs) > POST_REEDIT_WINDOW_MS) return null;
+                    var mediaList = resolvePostMediaUrlsForReedit(normalized);
+                    var fetchedFiles = [];
+                    if (mediaList.length) {
+                        var results = await Promise.all(mediaList.map(function(item, idx) {
+                            return fetchUrlAsFileForReedit(item.url, item.type, idx);
+                        }));
+                        fetchedFiles = results.filter(Boolean);
+                    }
+                    return {
+                        postId: String(normalized.id || postId),
+                        owner: String(currentUser),
+                        text: String(normalized.content || ''),
+                        visibility: normalized.visibility || 'public',
+                        visibility_mode: normalized.visibility_mode || (normalized.visibility === 'private' ? 'private' : 'public'),
+                        visibility_users: Array.isArray(normalized.visibility_users) ? normalized.visibility_users.slice() : [],
+                        location: normalized.location ? Object.assign({}, normalized.location) : null,
+                        mediaType: String(normalized.media_type || ''),
+                        files: fetchedFiles,
+                        capturedAt: Date.now()
+                    };
+                } catch (_) {
+                    return null;
+                }
+            }
+
+            function dismissDeletedPostReeditBanner() {
+                lastDeletedPostReeditSnapshot = null;
+                var banner = document.getElementById('postReeditBanner');
+                if (banner) banner.hidden = true;
+            }
+
+            function showDeletedPostReeditBanner(snapshot) {
+                if (!snapshot || snapshot.owner !== String(currentUser || '')) return;
+                lastDeletedPostReeditSnapshot = snapshot;
+                var banner = document.getElementById('postReeditBanner');
+                var copy = document.getElementById('postReeditText');
+                if (!banner) return;
+                if (copy) copy.textContent = '已删除动态，可恢复内容重新编辑';
+                banner.hidden = false;
+            }
+
+            function applyDeletedPostReeditSnapshot() {
+                var snap = lastDeletedPostReeditSnapshot;
+                if (!snap) { dismissDeletedPostReeditBanner(); return; }
+                var inp = document.getElementById('postInp');
+                var visEl = document.getElementById('postVisibility');
+                setComposerCompact(false);
+                if (inp) {
+                    inp.value = String(snap.text || '').slice(0, 2000);
+                    syncComposerInputUi();
+                    scheduleSavePostDraft();
+                }
+                if (visEl) {
+                    var mode = ['public', 'private', 'allow_list', 'deny_list'].indexOf(snap.visibility_mode) >= 0 ? snap.visibility_mode : (snap.visibility === 'private' ? 'private' : 'public');
+                    visEl.value = mode;
+                    composerVisibilityState = { mode: mode, users: Array.isArray(snap.visibility_users) ? snap.visibility_users.slice() : [] };
+                    updateComposerVisibilityUsersPill();
+                }
+                if (snap.location && snap.location.name && typeof window.selectPostLocationOption === 'function') {
+                    window.selectPostLocationOption(snap.location);
+                } else {
+                    resetPostLocation();
+                }
+                if (window.XtjPostComposerMedia) {
+                    window.XtjPostComposerMedia.clear();
+                    if (Array.isArray(snap.files) && snap.files.length) {
+                        window.XtjPostComposerMedia.addFiles(snap.files);
+                    }
+                }
+                dismissDeletedPostReeditBanner();
+                var panel = document.getElementById('panelPosts');
+                if (panel && panel.scrollTo) {
+                    try { panel.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) { panel.scrollTop = 0; }
+                }
+                if (inp) {
+                    try { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+                }
+                showToast('已恢复原动态内容，修改后可重新发布');
+            }
+
+            // ── 全功能帖子编辑弹窗（不限发布时间，支持修改文字 + 增删/重排图片/视频/音频，保存后展示「已编辑 · 编辑于…」） ──
+            window.openPostEditModal = function(postId) {
+                var id = String(postId || '');
+                if (!id) return;
+                if (!window.currentUser) { showToast('请先登录'); return; }
+                var post = (typeof getPostShareSource === 'function' ? getPostShareSource(id) : null) ||
+                    feedAllPosts.find(function(p) { return String(p.id) === id; });
+                if (!post) { showToast('找不到该帖子'); return; }
+                var normalized = normalizePost(post);
+                if (String(normalized.user_name || '') !== String(window.currentUser)) {
+                    showToast('只有帖子作者可以编辑这条动态');
+                    return;
+                }
+                var existingModal = document.getElementById('postEditModal');
+                if (existingModal) existingModal.remove();
+
+                var identity = capturePostActionIdentity();
+                var returnFocus = document.activeElement;
+                var saving = false;
+                var createdObjectUrls = [];
+
+                // 初始化媒体列表
+                var mediaItems = [];
+                var existingThumbs = (normalized._contentMeta && Array.isArray(normalized._contentMeta.thumbs)) ? normalized._contentMeta.thumbs : [];
+                var existingPosterUrl = (normalized._contentMeta && normalized._contentMeta.poster_url) ? String(normalized._contentMeta.poster_url) : '';
+                if (Array.isArray(normalized.attachments) && normalized.attachments.length) {
+                    normalized.attachments.forEach(function(att, idx) {
+                        if (!att || !att.media_url) return;
+                        mediaItems.push({
+                            kind: 'existing',
+                            media_type: String(att.media_type || 'image'),
+                            media_url: String(att.media_url),
+                            previewUrl: String(existingThumbs[idx] || att.media_url),
+                            thumb_url: existingThumbs[idx] || null
+                        });
+                    });
+                } else if (normalized.media_url) {
+                    var mt = String(normalized.media_type || 'image').toLowerCase();
+                    if (mt === 'album') mt = 'image';
+                    mediaItems.push({
+                        kind: 'existing',
+                        media_type: (mt === 'video' || mt === 'audio') ? mt : 'image',
+                        media_url: String(normalized.media_url),
+                        previewUrl: String(existingThumbs[0] || normalized.media_url),
+                        thumb_url: existingThumbs[0] || null
+                    });
+                }
+
+                var overlay = document.createElement('div');
+                overlay.id = 'postEditModal';
+                overlay.className = 'post-edit-overlay active';
+                overlay.innerHTML =
+                    '<div class="post-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="postEditTitle">' +
+                        '<div class="post-edit-head">' +
+                            '<h3 id="postEditTitle">编辑动态</h3>' +
+                            '<button type="button" class="post-edit-close" aria-label="关闭编辑弹窗">' +
+                                '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>' +
+                            '</button>' +
+                        '</div>' +
+                        '<div class="post-edit-body">' +
+                            '<textarea class="post-edit-textarea" id="postEditTextarea" maxlength="2000" placeholder="修改动态内容…"></textarea>' +
+                            '<div class="post-edit-media-bar">' +
+                                '<button type="button" class="post-edit-add-media" id="postEditAddMediaBtn">+ 添加照片 / 视频 / 音频</button>' +
+                                '<span class="post-char-count" id="postEditCharCount"></span>' +
+                                '<input type="file" id="postEditFileInput" multiple accept="image/*,video/*,audio/*" style="display:none">' +
+                            '</div>' +
+                            '<div class="post-edit-media-grid" id="postEditMediaGrid"></div>' +
+                        '</div>' +
+                        '<div class="post-edit-foot">' +
+                            '<button type="button" class="post-edit-cancel">取消</button>' +
+                            '<button type="button" class="post-edit-save">保存修改</button>' +
+                        '</div>' +
+                    '</div>';
+
+                var textarea = overlay.querySelector('#postEditTextarea');
+                var charCountEl = overlay.querySelector('#postEditCharCount');
+                var gridEl = overlay.querySelector('#postEditMediaGrid');
+                var addMediaBtn = overlay.querySelector('#postEditAddMediaBtn');
+                var fileInput = overlay.querySelector('#postEditFileInput');
+                var saveBtn = overlay.querySelector('.post-edit-save');
+                textarea.value = String(normalized.content || '').slice(0, 2000);
+
+                function updateCharCount() {
+                    var len = textarea.value.length;
+                    charCountEl.textContent = len + ' / 2000';
+                    charCountEl.classList.toggle('is-warn', len >= 1800 && len <= 2000);
+                    charCountEl.classList.toggle('is-over', len > 2000);
+                }
+
+                function renderEditMediaGrid() {
+                    if (!mediaItems.length) {
+                        gridEl.innerHTML = '';
+                        gridEl.hidden = true;
+                        return;
+                    }
+                    gridEl.hidden = false;
+                    gridEl.innerHTML = '';
+                    var isMultiImages = mediaItems.length > 1 && mediaItems.every(function(it) { return it.media_type === 'image'; });
+                    mediaItems.forEach(function(item, idx) {
+                        var cell = document.createElement('div');
+                        cell.className = 'post-edit-media-item' + (item.media_type === 'audio' ? ' is-audio' : '');
+                        if (item.media_type === 'video') {
+                            var vid = document.createElement('video');
+                            vid.src = item.previewUrl;
+                            vid.muted = true;
+                            vid.playsInline = true;
+                            vid.preload = 'metadata';
+                            cell.appendChild(vid);
+                        } else if (item.media_type === 'audio') {
+                            var aud = document.createElement('audio');
+                            aud.src = item.previewUrl;
+                            aud.controls = true;
+                            cell.appendChild(aud);
+                        } else {
+                            var img = document.createElement('img');
+                            img.src = item.previewUrl;
+                            img.alt = '媒体 ' + (idx + 1);
+                            cell.appendChild(img);
+                        }
+                        var rm = document.createElement('button');
+                        rm.type = 'button';
+                        rm.className = 'post-edit-media-remove';
+                        rm.setAttribute('aria-label', '移除媒体');
+                        rm.textContent = '×';
+                        rm.addEventListener('click', function() {
+                            if (saving) return;
+                            mediaItems.splice(idx, 1);
+                            renderEditMediaGrid();
+                        });
+                        cell.appendChild(rm);
+                        if (isMultiImages) {
+                            var moveWrap = document.createElement('div');
+                            moveWrap.className = 'post-edit-media-move';
+                            if (idx > 0) {
+                                var leftBtn = document.createElement('button');
+                                leftBtn.type = 'button';
+                                leftBtn.textContent = '←';
+                                leftBtn.setAttribute('aria-label', '前移');
+                                leftBtn.addEventListener('click', function() {
+                                    if (saving) return;
+                                    var tmp = mediaItems[idx - 1];
+                                    mediaItems[idx - 1] = mediaItems[idx];
+                                    mediaItems[idx] = tmp;
+                                    renderEditMediaGrid();
+                                });
+                                moveWrap.appendChild(leftBtn);
+                            }
+                            if (idx < mediaItems.length - 1) {
+                                var rightBtn = document.createElement('button');
+                                rightBtn.type = 'button';
+                                rightBtn.textContent = '→';
+                                rightBtn.setAttribute('aria-label', '后移');
+                                rightBtn.addEventListener('click', function() {
+                                    if (saving) return;
+                                    var tmp = mediaItems[idx + 1];
+                                    mediaItems[idx + 1] = mediaItems[idx];
+                                    mediaItems[idx] = tmp;
+                                    renderEditMediaGrid();
+                                });
+                                moveWrap.appendChild(rightBtn);
+                            }
+                            cell.appendChild(moveWrap);
+                        }
+                        gridEl.appendChild(cell);
+                    });
+                }
+
+                function closeModal() {
+                    if (saving) return;
+                    document.removeEventListener('keydown', onKeyDown);
+                    createdObjectUrls.forEach(function(u) { try { URL.revokeObjectURL(u); } catch (_) {} });
+                    createdObjectUrls = [];
+                    overlay.remove();
+                    if (returnFocus && typeof returnFocus.focus === 'function') {
+                        try { returnFocus.focus(); } catch (_) {}
+                    }
+                }
+                function onKeyDown(e) { if (e.key === 'Escape') closeModal(); }
+                document.addEventListener('keydown', onKeyDown);
+
+                addMediaBtn.addEventListener('click', function() {
+                    if (saving) return;
+                    fileInput.value = '';
+                    fileInput.click();
+                });
+
+                fileInput.addEventListener('change', function() {
+                    var picked = Array.from(fileInput.files || []);
+                    if (!picked.length) return;
+                    var nonImage = picked.find(function(f) {
+                        var t = (window.XtjPostMedia && window.XtjPostMedia.effectiveType) ? window.XtjPostMedia.effectiveType(f) : String(f.type || '');
+                        return !t.startsWith('image/');
+                    });
+                    if (nonImage) {
+                        if (window.XtjPostMedia && window.XtjPostMedia.validateSelection) {
+                            var vSingle = window.XtjPostMedia.validateSelection([nonImage]);
+                            if (!vSingle.ok) { showToast(vSingle.error || '不支持该文件'); return; }
+                        }
+                        var nt = (window.XtjPostMedia && window.XtjPostMedia.effectiveType) ? window.XtjPostMedia.effectiveType(nonImage) : String(nonImage.type || '');
+                        var kindType = nt.startsWith('video/') ? 'video' : 'audio';
+                        var objUrl = URL.createObjectURL(nonImage);
+                        createdObjectUrls.push(objUrl);
+                        mediaItems = [{ kind: 'new', media_type: kindType, file: nonImage, previewUrl: objUrl }];
+                        renderEditMediaGrid();
+                        return;
+                    }
+                    // 仅图片：若当前已有视频/音频则先替换；否则追加至最多 9 张
+                    if (mediaItems.some(function(it) { return it.media_type !== 'image'; })) {
+                        mediaItems = [];
+                    }
+                    var remain = Math.max(0, 9 - mediaItems.length);
+                    if (!remain) { showToast('最多支持 9 张图片'); return; }
+                    var toAdd = picked.slice(0, remain);
+                    if (window.XtjPostMedia && window.XtjPostMedia.validateSelection) {
+                        var vImgs = window.XtjPostMedia.validateSelection(toAdd);
+                        if (!vImgs.ok) { showToast(vImgs.error || '图片格式或大小不支持'); return; }
+                    }
+                    toAdd.forEach(function(file) {
+                        var url = URL.createObjectURL(file);
+                        createdObjectUrls.push(url);
+                        mediaItems.push({ kind: 'new', media_type: 'image', file: file, previewUrl: url });
+                    });
+                    renderEditMediaGrid();
+                });
+
+                textarea.addEventListener('input', updateCharCount);
+
+                async function uploadSingleEditFile(file, owner, epoch) {
+                    var selectedType = (window.XtjPostMedia && window.XtjPostMedia.effectiveType) ? window.XtjPostMedia.effectiveType(file) : String(file.type || '');
+                    var uploadId = safeRandomUuid().replace(/-/g, '');
+                    var path = buildStorageUploadPath('posts', file.name);
+                    var pending = { upload_id: uploadId, storage_path: path, mime_type: selectedType, file_size: file.size };
+                    rememberPendingPostMedia(owner, path, uploadId);
+                    var prepResp = await window.xtjProtectedFetch('/api/post/media/prepare', { method: 'POST', authOwner: owner, authEpoch: epoch, body: JSON.stringify(pending) });
+                    var prepData = await prepResp.json().catch(function() { return {}; });
+                    if (!prepResp.ok || !prepData.ok || prepData.storage_path !== path) {
+                        throw new Error(prepData.error || '媒体上传准备失败');
+                    }
+                    var viaOss = await uploadPostObjectToOss(path, file, selectedType, { owner: owner, epoch: epoch });
+                    var mediaUrl = '';
+                    if (viaOss.ok) {
+                        mediaUrl = viaOss.url;
+                    } else {
+                        var upRes = await sb.storage.from('uploads').upload(path, file, { upsert: false, cacheControl: '31536000' });
+                        if (upRes.error) throw upRes.error;
+                        mediaUrl = sb.storage.from('uploads').getPublicUrl(path).data.publicUrl;
+                    }
+                    var dims = String(selectedType || '').startsWith('image/') ? await readPostImageDimensions(file) : {};
+                    return Object.assign({}, pending, dims, {
+                        media_type: String(selectedType || '').split('/')[0] || 'image',
+                        media_url: mediaUrl
+                    });
+                }
+
+                saveBtn.addEventListener('click', async function() {
+                    if (saving) return;
+                    var plainText = String(textarea.value || '').trim().slice(0, 2000);
+                    if (!plainText && !mediaItems.length) {
+                        showToast('内容和媒体不能同时为空');
+                        return;
+                    }
+                    saving = true;
+                    saveBtn.disabled = true;
+                    saveBtn.textContent = '保存中…';
+                    var uploadedPending = [];
+                    try {
+                        var bodyPayload = {
+                            post_id: id,
+                            edit_media: true,
+                            mark_edited: true
+                        };
+                        var nextThumbs = [];
+                        var nextPosterUrl = '';
+
+                        if (!mediaItems.length) {
+                            bodyPayload.media_type = '';
+                        } else if (mediaItems[0].media_type === 'video' || mediaItems[0].media_type === 'audio') {
+                            var single = mediaItems[0];
+                            bodyPayload.media_type = single.media_type;
+                            if (single.kind === 'existing') {
+                                bodyPayload.keep_existing_media = true;
+                                nextPosterUrl = existingPosterUrl;
+                            } else {
+                                var upSingle = await uploadSingleEditFile(single.file, identity.owner, identity.epoch);
+                                uploadedPending.push(upSingle);
+                                bodyPayload.media_url = upSingle.media_url;
+                                bodyPayload.media_upload_id = upSingle.upload_id;
+                                bodyPayload.media_storage_path = upSingle.storage_path;
+                            }
+                        } else {
+                            var newAttachments = [];
+                            var mediaOrder = [];
+                            for (var i = 0; i < mediaItems.length; i++) {
+                                var it = mediaItems[i];
+                                if (it.kind === 'existing') {
+                                    mediaOrder.push({ kind: 'existing', media_url: it.media_url });
+                                    nextThumbs.push(it.thumb_url || null);
+                                } else {
+                                    var upImg = await uploadSingleEditFile(it.file, identity.owner, identity.epoch);
+                                    upImg.position = newAttachments.length;
+                                    uploadedPending.push(upImg);
+                                    newAttachments.push(upImg);
+                                    mediaOrder.push({ kind: 'new', upload_id: upImg.upload_id });
+                                    nextThumbs.push(null);
+                                }
+                            }
+                            bodyPayload.media_type = mediaOrder.length > 1 ? 'album' : 'image';
+                            bodyPayload.media_order = mediaOrder;
+                            bodyPayload.new_attachments = newAttachments;
+                        }
+
+                        var existingMeta = Object.assign({}, normalized._contentMeta || {});
+                        var nextMeta = {
+                            visibility: normalized.visibility || 'public',
+                            visibility_mode: normalized.visibility_mode || (normalized.visibility === 'private' ? 'private' : 'public'),
+                            visibility_users: Array.isArray(normalized.visibility_users) ? normalized.visibility_users.slice() : [],
+                            location: normalized.location || null,
+                            poster_url: nextPosterUrl || '',
+                            thumbs: nextThumbs.some(Boolean) ? nextThumbs : [],
+                            edited_at: existingMeta.edited_at || undefined
+                        };
+                        bodyPayload.content = buildPostContentPayload(plainText, nextMeta);
+
+                        var resp = await window.xtjProtectedFetch('/api/post/update', {
+                            method: 'POST',
+                            authOwner: identity.owner,
+                            authEpoch: identity.epoch,
+                            body: JSON.stringify(bodyPayload)
+                        });
+                        var data = await resp.json().catch(function() { return {}; });
+                        if (!resp.ok || !data.ok) {
+                            throw new Error(data.error || '保存失败');
+                        }
+                        uploadedPending.forEach(function(item) { forgetPendingPostMedia(identity.owner, item.storage_path); });
+
+                        var updatedRaw = data.post || Object.assign({}, post, {
+                            content: bodyPayload.content,
+                            updated_at: new Date().toISOString()
+                        });
+                        var idxInFeed = feedAllPosts.findIndex(function(p) { return String(p.id) === id; });
+                        if (idxInFeed >= 0) {
+                            feedAllPosts[idxInFeed] = Object.assign({}, feedAllPosts[idxInFeed], updatedRaw);
+                        }
+                        if (window.__xtjPostDetailSnapshot && String(window.__xtjPostDetailSnapshot.id) === id) {
+                            window.__xtjPostDetailSnapshot = Object.assign({}, window.__xtjPostDetailSnapshot, updatedRaw);
+                        }
+                        if (typeof syncPostInfoCache === 'function') syncPostInfoCache(updatedRaw);
+                        if (typeof window.__xtjUpdateAuthorPost === 'function') window.__xtjUpdateAuthorPost(updatedRaw);
+                        if (typeof patchSinglePostCard === 'function') patchSinglePostCard(id);
+                        if (typeof refreshPostDetailIfActive === 'function') refreshPostDetailIfActive(id);
+                        writeFeedCacheSnapshot();
+                        clearEarlyFeedCacheV1();
+
+                        saving = false;
+                        closeModal();
+                        if (window.XTJHaptics) window.XTJHaptics.play('success');
+                        showToast('帖子已更新');
+                    } catch (err) {
+                        var cleanupFlight = { owner: identity.owner, epoch: identity.epoch };
+                        await Promise.all(uploadedPending.map(function(item) {
+                            return cleanupPendingPostMedia(cleanupFlight, item.storage_path, item.upload_id);
+                        }));
+                        saving = false;
+                        saveBtn.disabled = false;
+                        saveBtn.textContent = '保存修改';
+                        showToast('保存失败: ' + ((err && err.message) || '网络错误'));
+                    }
+                });
+
+                overlay.addEventListener('click', function(e) {
+                    if (e.target === overlay || e.target.closest('.post-edit-close') || e.target.closest('.post-edit-cancel')) {
+                        closeModal();
+                    }
+                });
+
+                document.body.appendChild(overlay);
+                updateCharCount();
+                renderEditMediaGrid();
+                try { textarea.focus(); textarea.setSelectionRange(textarea.value.length, textarea.value.length); } catch (_) {}
+            };
+
+            function initPostComposerEnhancements() {
+                var box = document.getElementById('publishBox');
+                var inp = document.getElementById('postInp');
+                var visEl = document.getElementById('postVisibility');
+                var visUsersBtn = document.getElementById('postVisibilityUsersBtn');
+                var reeditBtn = document.getElementById('postReeditBtn');
+                var reeditClose = document.getElementById('postReeditClose');
+
+                if (inp && !inp._xtjComposerBound) {
+                    inp._xtjComposerBound = true;
+                    inp.addEventListener('input', function() {
+                        syncComposerInputUi();
+                        scheduleSavePostDraft();
+                    });
+                    inp.addEventListener('keydown', function(e) {
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                            e.preventDefault();
+                            if (typeof window.doPublish === 'function') window.doPublish();
+                        }
+                    });
+                    inp.addEventListener('paste', function(e) {
+                        var cd = e.clipboardData;
+                        if (!cd || !cd.items) return;
+                        var imgs = [];
+                        for (var i = 0; i < cd.items.length; i++) {
+                            var it = cd.items[i];
+                            if (it && it.kind === 'file' && String(it.type || '').startsWith('image/')) {
+                                var f = it.getAsFile();
+                                if (f) imgs.push(f);
+                            }
+                        }
+                        if (imgs.length && window.XtjPostComposerMedia) {
+                            e.preventDefault();
+                            setComposerCompact(false);
+                            window.XtjPostComposerMedia.addFiles(imgs);
+                        }
+                    });
+                }
+
+                if (box && !box._xtjComposerBoxBound) {
+                    box._xtjComposerBoxBound = true;
+                    setComposerCompact(true);
+                    box.addEventListener('focusin', function() { setComposerCompact(false); });
+                    box.addEventListener('click', function() {
+                        if (box.classList.contains('is-compact')) {
+                            setComposerCompact(false);
+                            if (inp) try { inp.focus(); } catch (_) {}
+                        }
+                    });
+                    box.addEventListener('focusout', function() {
+                        setTimeout(function() {
+                            if (!box.contains(document.activeElement)) setComposerCompact(true);
+                        }, 120);
+                    });
+                    box.addEventListener('dragover', function(e) {
+                        if (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0) {
+                            e.preventDefault();
+                            box.classList.add('is-drag-over');
+                        }
+                    });
+                    box.addEventListener('dragleave', function(e) {
+                        if (!box.contains(e.relatedTarget)) box.classList.remove('is-drag-over');
+                    });
+                    box.addEventListener('drop', function(e) {
+                        box.classList.remove('is-drag-over');
+                        var files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+                        if (files.length && window.XtjPostComposerMedia) {
+                            e.preventDefault();
+                            setComposerCompact(false);
+                            window.XtjPostComposerMedia.addFiles(files);
+                        }
+                    });
+                }
+
+                if (visEl && !visEl._xtjVisBound) {
+                    visEl._xtjVisBound = true;
+                    visEl.addEventListener('change', function() {
+                        var nextMode = String(visEl.value || 'public');
+                        composerVisibilityState.mode = nextMode;
+                        updateComposerVisibilityUsersPill();
+                        if (nextMode === 'allow_list' || nextMode === 'deny_list') {
+                            openComposerVisibilityPicker(nextMode);
+                        }
+                    });
+                }
+                if (visUsersBtn && !visUsersBtn._xtjVisBtnBound) {
+                    visUsersBtn._xtjVisBtnBound = true;
+                    visUsersBtn.addEventListener('click', function() {
+                        var mode = visEl ? String(visEl.value || 'allow_list') : 'allow_list';
+                        if (mode === 'allow_list' || mode === 'deny_list') openComposerVisibilityPicker(mode);
+                    });
+                }
+                if (reeditBtn && !reeditBtn._xtjReeditBound) {
+                    reeditBtn._xtjReeditBound = true;
+                    reeditBtn.addEventListener('click', applyDeletedPostReeditSnapshot);
+                }
+                if (reeditClose && !reeditClose._xtjReeditCloseBound) {
+                    reeditClose._xtjReeditCloseBound = true;
+                    reeditClose.addEventListener('click', dismissDeletedPostReeditBanner);
+                }
+
+                window.addEventListener('xtj:composer-media-change', function() {
+                    if (composerHasContent()) setComposerCompact(false);
+                });
+                window.addEventListener('xtj:auth-ready', function() {
+                    restoreSavedPostDraft();
+                    if (lastDeletedPostReeditSnapshot && lastDeletedPostReeditSnapshot.owner !== String(currentUser || '')) {
+                        dismissDeletedPostReeditBanner();
+                    }
+                });
+                restoreSavedPostDraft();
+                syncComposerInputUi();
+                updateComposerVisibilityUsersPill();
+            }
+
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', initPostComposerEnhancements);
+            } else {
+                initPostComposerEnhancements();
+            }
 
             loadFeed = async function(forceRefresh, retriedRelations) {
                 // ★ 修复：loadFeed 语义为"重新加载 feed"——所有路径（缓存快路径/
@@ -16601,6 +17623,9 @@ function renderProfileActivityList(kind) {
             var _dockExpandTimer = 0;
             var _dockCollapseToggleAt = 0;
             var _dockDirCache = { at: 0, column: false };
+            var _dockFoldCacheKey = '';
+            var _dockScrollRaf = 0;
+            var _dockPendingCollapse = null;
             var _dockScrollStates = typeof WeakMap === 'function' ? new WeakMap() : null;
 
             function isMobileHorizontalDockBar(dockBar) {
@@ -16637,15 +17662,17 @@ function renderProfileActivityList(kind) {
                 return currentDockTab === 'posts' || currentDockTab === 'ai' || currentDockTab === 'chat' || currentDockTab === 'profile';
             }
 
-            function updateDockFoldOffsets(dockBar) {
+            function updateDockFoldOffsets(dockBar, force) {
                 dockBar = dockBar || document.getElementById('dockBar');
                 if (!dockBar) return false;
+                var cacheKey = (window.innerWidth || 0) + 'x' + (dockBar.offsetWidth || 0);
+                if (!force && _dockFoldCacheKey && _dockFoldCacheKey === cacheKey) return true;
                 var tabs = Array.prototype.filter.call(dockBar.querySelectorAll('.dock-tab'), function(t) {
                     return t && t.offsetWidth > 0 && t.offsetHeight > 0;
                 });
                 if (tabs.length < 2) return false;
                 // 2026-12-06 帖子板块 P0-5：原来读 offsetLeft/offsetWidth 与写 --dock-fold-x 交错在同一个
-                // 循环里，每次写都会让下一次读强制同步布局 → 改成「先全部读完，再全部写」。
+                // 循环里，每次写都会让下一次读强制同步布局 → 改成「先全部读完，再全部写」并按宽度缓存。
                 var metrics = [];
                 for (var i = 0; i < tabs.length; i++) {
                     metrics.push({ tab: tabs[i], center: tabs[i].offsetLeft + tabs[i].offsetWidth / 2 });
@@ -16655,7 +17682,23 @@ function renderProfileActivityList(kind) {
                     var foldX = Math.round((anchorCenter - metrics[j].center) * 100) / 100;
                     metrics[j].tab.style.setProperty('--dock-fold-x', foldX + 'px');
                 }
+                _dockFoldCacheKey = cacheKey;
                 return true;
+            }
+
+            function scheduleDockScrollAction(wantCollapsed, opts) {
+                _dockPendingCollapse = { want: !!wantCollapsed, opts: opts || {} };
+                if (_dockScrollRaf) return;
+                var flush = function() {
+                    _dockScrollRaf = 0;
+                    var req = _dockPendingCollapse;
+                    _dockPendingCollapse = null;
+                    if (!req) return;
+                    if (req.want) setDockScrollCollapsed(true, req.opts);
+                    else expandDockBar(req.opts);
+                };
+                if (typeof requestAnimationFrame === 'function') _dockScrollRaf = requestAnimationFrame(flush);
+                else flush();
             }
 
             function setDockScrollCollapsed(collapsed, opts) {
@@ -16735,7 +17778,7 @@ function renderProfileActivityList(kind) {
                     if (window.__xtjProgrammaticScrollUntil && Date.now() < window.__xtjProgrammaticScrollUntil) return;
                     if (!isDockScrollerActive(target)) return;
                     if (!isMobileHorizontalDockBar(dockBar) || !canDockCollapseOnActiveView()) {
-                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar({ immediate: true });
+                        if (dockBar.classList.contains('is-scroll-collapsed')) scheduleDockScrollAction(false, { immediate: true });
                         return;
                     }
                     var top = target.scrollTop;
@@ -16750,7 +17793,7 @@ function renderProfileActivityList(kind) {
                         state.lastTop = Math.max(0, top);
                         state.downAccum = 0;
                         state.upAccum = 0;
-                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar();
+                        if (dockBar.classList.contains('is-scroll-collapsed')) scheduleDockScrollAction(false);
                         return;
                     }
                     // Ignore iOS top overscroll bounce
@@ -16758,7 +17801,7 @@ function renderProfileActivityList(kind) {
                         state.lastTop = 0;
                         state.downAccum = 0;
                         state.upAccum = 0;
-                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar();
+                        if (dockBar.classList.contains('is-scroll-collapsed')) scheduleDockScrollAction(false);
                         return;
                     }
                     // Ignore iOS bottom rubber-band bounce so bouncing at the bottom doesn't falsely re-expand
@@ -16772,7 +17815,7 @@ function renderProfileActivityList(kind) {
                     if (top <= 24) {
                         state.downAccum = 0;
                         state.upAccum = 0;
-                        if (dockBar.classList.contains('is-scroll-collapsed')) expandDockBar();
+                        if (dockBar.classList.contains('is-scroll-collapsed')) scheduleDockScrollAction(false);
                         return;
                     }
                     if (Math.abs(delta) < 1) return;
@@ -16783,14 +17826,14 @@ function renderProfileActivityList(kind) {
                         state.downAccum += delta;
                         if (!collapsed && top > 52 && state.downAccum >= 30 && (now - _dockCollapseToggleAt) >= 220) {
                             state.downAccum = 0;
-                            setDockScrollCollapsed(true);
+                            scheduleDockScrollAction(true);
                         }
                     } else {
                         state.downAccum = 0;
                         state.upAccum += -delta;
                         if (collapsed && state.upAccum >= 20 && (now - _dockCollapseToggleAt) >= 220) {
                             state.upAccum = 0;
-                            expandDockBar();
+                            scheduleDockScrollAction(false);
                         }
                     }
                 }
@@ -16802,10 +17845,11 @@ function renderProfileActivityList(kind) {
                     }
                 });
                 window.addEventListener('resize', function() {
+                    _dockFoldCacheKey = '';
                     if (!isMobileHorizontalDockBar(dockBar)) {
                         expandDockBar({ immediate: true });
                     } else if (dockBar.classList.contains('is-scroll-collapsed')) {
-                        updateDockFoldOffsets(dockBar);
+                        updateDockFoldOffsets(dockBar, true);
                         syncDockIndicator();
                     }
                 }, { passive: true });
@@ -26377,6 +27421,7 @@ function renderProfileActivityList(kind) {
                     '        <div class="post-detail-owner-copy">',
                     '          <div class="pdh-name">' + escapeHtml(normalizedPost.user_name || '未知用户') + '</div>',
                     '          <div class="pdh-time">' + window.safeParseDate(normalizedPost.created_at).toLocaleString() + '</div>',
+                    (typeof window.__xtjBuildPostEditedLine === 'function' ? window.__xtjBuildPostEditedLine(normalizedPost) : ''),
                     '        </div>',
                     '      </div>',
                     '      <span class="post-detail-visibility">' + visibilityLabel + '</span>',
@@ -26814,14 +27859,14 @@ function renderProfileActivityList(kind) {
  */
         (function installFocusSurfaceLifecycle() {
             if (typeof MutationObserver !== 'function') return;
-            var selector = '.modal-overlay, .announcement-modal-overlay, .report-modal-overlay, #ppConfirmOverlay, #photoPreviewOverlay, #pwUploadSheet, #ppInfoModal, #imgViewer, .pp-download-confirm-overlay, [data-xtj-ai-modal], .xtj-prompt-overlay, #postShareOverlay, #postVisibilityModal, #aiSiteSearchPanel, .grp-sheet, .grp-viewer';
+            var selector = '.modal-overlay, .announcement-modal-overlay, .report-modal-overlay, #ppConfirmOverlay, #photoPreviewOverlay, #pwUploadSheet, #ppInfoModal, #imgViewer, .pp-download-confirm-overlay, [data-xtj-ai-modal], .xtj-prompt-overlay, #postShareOverlay, #postVisibilityModal, #postComposerVisPickerModal, #postEditModal, #aiSiteSearchPanel, .grp-sheet, .grp-viewer';
             var surfaces = new Map(), background = new Map(), sequence = 0, top = null, syncing = false;
             function visible(root) {
                 if (root.closest && root.closest('.dock-panel:not(.active)')) return false;
                 if (root.id === 'ppConfirmOverlay' && root.classList.contains('closing')) return false;
                 if (root.hasAttribute('data-xtj-ai-modal')) return !root.hidden && root.classList.contains('is-ready');
                 if (root.id === 'ppInfoModal') return root.getAttribute('aria-hidden') === 'false' && root.style.display !== 'none';
-                if (root.classList.contains('xtj-prompt-overlay') || root.id === 'postShareOverlay' || root.id === 'postVisibilityModal' || root.classList.contains('grp-viewer')) {
+                if (root.classList.contains('xtj-prompt-overlay') || root.id === 'postShareOverlay' || root.id === 'postVisibilityModal' || root.id === 'postComposerVisPickerModal' || root.id === 'postEditModal' || root.classList.contains('grp-viewer')) {
                     return !root.hidden && root.style.display !== 'none' && !root.classList.contains('closing');
                 }
                 if (root.classList.contains('grp-sheet')) {

@@ -6,14 +6,14 @@
  */
         (function installFocusSurfaceLifecycle() {
             if (typeof MutationObserver !== 'function') return;
-            var selector = '.modal-overlay, .announcement-modal-overlay, .report-modal-overlay, #ppConfirmOverlay, #photoPreviewOverlay, #pwUploadSheet, #ppInfoModal, #imgViewer, .pp-download-confirm-overlay, [data-xtj-ai-modal], .xtj-prompt-overlay, #postShareOverlay, #postVisibilityModal, #aiSiteSearchPanel, .grp-sheet, .grp-viewer';
+            var selector = '.modal-overlay, .announcement-modal-overlay, .report-modal-overlay, #ppConfirmOverlay, #photoPreviewOverlay, #pwUploadSheet, #ppInfoModal, #imgViewer, .pp-download-confirm-overlay, [data-xtj-ai-modal], .xtj-prompt-overlay, #postShareOverlay, #postVisibilityModal, #postComposerVisPickerModal, #postEditModal, #aiSiteSearchPanel, .grp-sheet, .grp-viewer';
             var surfaces = new Map(), background = new Map(), sequence = 0, top = null, syncing = false;
             function visible(root) {
                 if (root.closest && root.closest('.dock-panel:not(.active)')) return false;
                 if (root.id === 'ppConfirmOverlay' && root.classList.contains('closing')) return false;
                 if (root.hasAttribute('data-xtj-ai-modal')) return !root.hidden && root.classList.contains('is-ready');
                 if (root.id === 'ppInfoModal') return root.getAttribute('aria-hidden') === 'false' && root.style.display !== 'none';
-                if (root.classList.contains('xtj-prompt-overlay') || root.id === 'postShareOverlay' || root.id === 'postVisibilityModal' || root.classList.contains('grp-viewer')) {
+                if (root.classList.contains('xtj-prompt-overlay') || root.id === 'postShareOverlay' || root.id === 'postVisibilityModal' || root.id === 'postComposerVisPickerModal' || root.id === 'postEditModal' || root.classList.contains('grp-viewer')) {
                     return !root.hidden && root.style.display !== 'none' && !root.classList.contains('closing');
                 }
                 if (root.classList.contains('grp-sheet')) {

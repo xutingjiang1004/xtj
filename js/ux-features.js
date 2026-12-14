@@ -27,10 +27,17 @@
       var top = nav.offsetTop - panel.scrollTop;
       var height = nav.offsetHeight;
       if (top >= 0 || top + height <= 0) return;
-      // 2026-12-06：这是程序化滚动，写 scrollTop 会触发 scroll 事件 → Dock 收缩逻辑误判成用户下滑。
-      // 打一个短窗口标记，Dock 侧据此忽略。
-      window.__xtjProgrammaticScrollUntil = Date.now() + 260;
-      panel.scrollTop = top + height >= height / 2 ? 0 : nav.offsetTop + height + 1;
+      // 2026-12-14：平滑归位取代硬跳 scrollTop，消除松手 160ms 后页面突然“咯噔”跳一下的顿挫感；
+      // 同时把程序化滚动守卫窗口放宽到 420ms，避免平滑归位误触发 Dock 收缩。
+      var targetTop = top + height >= height / 2 ? 0 : nav.offsetTop + height + 1;
+      var reduceMotion = document.documentElement.getAttribute('data-xtj-motion') === 'off' ||
+        (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      window.__xtjProgrammaticScrollUntil = Date.now() + (reduceMotion ? 260 : 420);
+      if (!reduceMotion && typeof panel.scrollTo === 'function') {
+        try { panel.scrollTo({ top: targetTop, behavior: 'smooth' }); } catch (_) { panel.scrollTop = targetTop; }
+      } else {
+        panel.scrollTop = targetTop;
+      }
     }
     function schedule() {
       window.clearTimeout(timer);

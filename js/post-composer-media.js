@@ -250,12 +250,36 @@
       remove.setAttribute('aria-label', '移除第' + (index + 1) + '个附件');
       remove.addEventListener('click', function() { if (busy()) return; discard(entry); entries.splice(entries.indexOf(entry), 1); selectionVersion++; render(); });
       node.append(media, remove); grid.appendChild(node);
-      if (!isVideo && !isAudio) { media.draggable = false; node.classList.add('is-sortable'); bindReorder(node, entry); }
+      if (!isVideo && !isAudio) {
+        media.draggable = false;
+        node.classList.add('is-sortable');
+        bindReorder(node, entry);
+        var tapDown = null;
+        media.addEventListener('pointerdown', function(ev) {
+          if (ev.button !== 0) return;
+          tapDown = { x: ev.clientX, y: ev.clientY };
+        }, { passive: true });
+        media.addEventListener('click', function(ev) {
+          if (busy()) return;
+          if (tapDown && Math.hypot(ev.clientX - tapDown.x, ev.clientY - tapDown.y) >= 8) { tapDown = null; return; }
+          tapDown = null;
+          if (typeof window.openImageViewer === 'function') window.openImageViewer(entry.url);
+          else if (typeof window.openPhotoPreview === 'function') {
+            var imgItems = entries.filter(function(it) {
+              var t = window.XtjPostMedia && window.XtjPostMedia.effectiveType ? window.XtjPostMedia.effectiveType(it.file) : String(it.file.type || '');
+              return t.startsWith('image/');
+            });
+            var idx = Math.max(0, imgItems.indexOf(entry));
+            window.openPhotoPreview(idx, { photos: imgItems.map(function(it, i) { return { id: 'draft_' + i, imageUrl: it.url, thumbUrl: it.url, username: window.currentUser || '我', timestamp: Date.now() }; }) });
+          }
+        });
+      }
     });
     var firstType = entries[0] && window.XtjPostMedia && window.XtjPostMedia.effectiveType ? window.XtjPostMedia.effectiveType(entries[0].file) : (entries[0] ? String(entries[0].file.type || '') : '');
     if (count) count.textContent = entries.length && firstType.startsWith('image/')
-      ? '已选择 ' + entries.length + ' / ' + mediaApi.MAX_POST_IMAGES + ' 张图片' : '已选择 ' + entries.length + ' 个文件';
+      ? '已选择 ' + entries.length + ' / ' + mediaApi.MAX_POST_IMAGES + ' 张图片（点图可预览，拖图可排序）' : '已选择 ' + entries.length + ' 个文件';
     wrap.style.display = entries.length ? '' : 'none'; wrap.classList.toggle('is-active', !!entries.length);
+    try { window.dispatchEvent(new CustomEvent('xtj:composer-media-change', { detail: { count: entries.length } })); } catch (_) {}
   }
   function clear() { entries.forEach(discard); entries = []; selectionVersion++; render(); }
   function append(files) {
@@ -306,6 +330,12 @@
   }
   window.XtjPostComposerMedia = { getFiles: function() { finishDrag(); return entries.map(function(e) { return e.file; }); }, clear: clear, append: append, reorder: reorder,
     getVersion: function() { return selectionVersion; }, retainImage: retainImage,
+    getPreviewItems: function() {
+      return entries.map(function(e) {
+        var t = window.XtjPostMedia && window.XtjPostMedia.effectiveType ? window.XtjPostMedia.effectiveType(e.file) : String(e.file.type || '');
+        return { file: e.file, url: e.url, posterUrl: e.posterUrl || '', type: t };
+      });
+    },
     ready: function() { return Promise.all(entries.map(function(e) { return e.readyPromise || Promise.resolve(); })); },
     // 视频封面（第一帧）在选片时就截好，发布时作为图片附件一起上传。
     posterFile: function(file) { var entry = entries.find(function(e) { return e.file === file; }); return entry && entry.posterFile ? entry.posterFile : null; },
