@@ -1005,9 +1005,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     stopQuotaPolling();
     fetchAiQuota(false);
     S._quotaTimer = setInterval(function() {
-      if (!S.active) return;
+      if (!S.active || (typeof document !== 'undefined' && document.hidden) || S.sending) return;
       fetchAiQuota(false);
-    }, AI_QUOTA_CACHE_MS);
+    }, AI_QUOTA_CACHE_MS * 3);
   }
 
   function stopQuotaPolling() {
@@ -1017,7 +1017,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
   }
 
-  // ★ D-M4：三个轮询定时器（状态 60s、配置 5 分钟、配额 30s）统一启停。
+  // ★ D-M4：三个轮询定时器（状态 60s、配置 5 分钟、配额 60s）统一启停。
   //   切 tab 时 S.active 仍为 true，配额回调的 `if (!S.active) return`
   //   拦不住、状态/配置回调根本没有守卫，所以 hide 时必须直接停掉，
   //   restore 时重建。流式请求本身不受影响（只停轮询，流继续跑）。
@@ -1030,8 +1030,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     S._configRefreshTimer = setInterval(function() { ensureConfig().then(applyConfigToUI).catch(function(){}); }, CONFIG_REFRESH_INTERVAL);
     if (S._liveSyncTimer) { try { clearInterval(S._liveSyncTimer); } catch (e) {} }
     S._liveSyncTimer = setInterval(function() {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (typeof syncLiveBackgroundMessages === 'function') syncLiveBackgroundMessages(false);
-    }, 25000);
+    }, 60000);
     startQuotaPolling();
   }
 
@@ -13183,9 +13184,11 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }
       }
 
-      // ★ 2026-12-06：对瞬时 429（例如代理突发、请求体预算释放间隙或上游短暂拥塞）
-      //   静默自动退避重试最多 2 次，遵守 Retry-After；真正硬额度耗尽绝不重试。
+      // ★ 2026-12-14：对瞬时 429（例如代理突发、并发或上游短暂拥塞）
+      //   静默自动退避重试最多 3 次，充分遵守 Retry-After（最高 10s）并加抖动，避免短间隔连撞延长限流窗口；
+      //   真正硬额度耗尽绝不重试。
       var preReadErrText = null;
+      var last429RetryAfter = 0;
       if (resp && resp.status === 429) {
         var hardQuotaCodes = {
           token_limit: 1,
@@ -13195,7 +13198,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           guest_daily_limit: 1,
           quota_unavailable: 1
         };
-        for (var _retry429 = 0; _retry429 < 2 && resp && resp.status === 429; _retry429++) {
+        for (var _retry429 = 0; _retry429 < 3 && resp && resp.status === 429; _retry429++) {
           preReadErrText = await resp.text().catch(function() { return ''; });
           var _parsed429 = null;
           if (preReadErrText) {
@@ -13204,9 +13207,17 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           var _code429 = _parsed429 && _parsed429.code ? String(_parsed429.code) : '';
           if (_code429 && hardQuotaCodes[_code429]) break;
           var _raHdr = resp.headers && typeof resp.headers.get === 'function' ? Number(resp.headers.get('retry-after')) : NaN;
-          var _wait429 = Number.isFinite(_raHdr) && _raHdr > 0
-            ? Math.min(3200, Math.max(900, Math.round(_raHdr * 1000)))
-            : (_retry429 === 0 ? 1100 : 2200);
+          var _raBody = _parsed429 && Number(_parsed429.retry_after);
+          var _raSec = Number.isFinite(_raHdr) && _raHdr > 0 ? _raHdr : (Number.isFinite(_raBody) && _raBody > 0 ? _raBody : 0);
+          if (_raSec > 0) last429RetryAfter = Math.ceil(_raSec);
+          var _jitter = Math.floor(Math.random() * 450);
+          var _wait429 = _raSec > 0
+            ? Math.min(10000, Math.max(1200, Math.round(_raSec * 1000) + _jitter))
+            : ((_retry429 === 0 ? 1600 : (_retry429 === 1 ? 3200 : 5200)) + _jitter);
+          try {
+            var _retryHintNode = assistantNode && assistantNode.querySelector('.ai-thinking[data-phase]');
+            if (_retryHintNode) setThinkingStatus(_retryHintNode, '服务较忙，自动重试中…');
+          } catch (_) {}
           await new Promise(function(resolve) {
             var done = false;
             var t = setTimeout(function() { if (!done) { done = true; resolve(); } }, _wait429);
@@ -13262,7 +13273,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           } else if (resp.status === 401) {
             responseMessage = '登录已失效，请重新登录';
           } else if (resp.status === 429 && !hasBackendCopy) {
-            responseMessage = '服务当前有点忙，请稍后再试';
+            var _finalRa = resp.headers && typeof resp.headers.get === 'function' ? Number(resp.headers.get('retry-after')) : NaN;
+            var _secHint = (Number.isFinite(_finalRa) && _finalRa > 0) ? Math.min(60, Math.ceil(_finalRa)) : last429RetryAfter;
+            responseMessage = _secHint > 0 ? ('服务当前有点忙，请 ' + _secHint + ' 秒后再试') : '服务当前有点忙，请稍后再试';
             hasBackendCopy = true;
           }
         } catch(e) {}
@@ -16382,11 +16395,16 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   // 后台静默刷新会话列表：不禁用按钮、不改文案、不阻塞任何点击。
   // 首屏由缓存渲染；刷新回来仅在当前列表可见时重绘，并自动续拉更早会话。
   function refreshConversationsInBackground(force) {
-    if (S._historyBusy) return;
+    if (S._historyBusy && !force) return;
     if (!force && S._conversationsFreshUntil && Date.now() < S._conversationsFreshUntil && S.conversations && S.conversations.length) return;
     S._historyBusy = true;
+    S._conversationsLoading = true;
     var life = S.lifecycleId, owner = window.currentUser || '', epoch = readAiAuthEpoch();
-    function alive() { return life === S.lifecycleId && owner === (window.currentUser || '') && epoch === readAiAuthEpoch(); }
+    var runId = (S._historyBgRunId = (S._historyBgRunId || 0) + 1);
+    function alive() { return runId === S._historyBgRunId && life === S.lifecycleId && owner === (window.currentUser || '') && epoch === readAiAuthEpoch(); }
+    if (conversationListShown() && S.conversationsEl && !S.conversations.length) {
+      renderConversationListStyled(S.conversationsEl);
+    }
     function repaint() {
       if (!alive() || !conversationListShown() || !S.conversationsEl) return;
       if (S.conversationsEl._xtjConvFingerprint === conversationListFingerprint()) return;
@@ -16400,7 +16418,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     function step(append) {
       return fetchConversations(append).then(function(loaded) {
         if (!alive()) return;
-        if (loaded) repaint();
+        if (loaded) {
+          S._conversationsLoading = false;
+          repaint();
+        }
         // 「立马全部显示」：第一页到达后后台逐页补齐更早会话，用户全程可点
         if (loaded && !append && S.conversationHasMore && S.conversationCursor && extraPages < 5) {
           extraPages += 1;
@@ -16410,6 +16431,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     step(false).catch(function() {
       if (!alive() || !conversationListShown() || !S.conversationsEl) return;
+      S._conversationsLoading = false;
       // 仅当完全没有可显示的会话时才给失败重试入口，不打扰正常浏览
       if (S.conversations.length) return;
       renderConversationListStyled(S.conversationsEl);
@@ -16419,7 +16441,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         refreshConversationsInBackground(true);
       };
       S.conversationsEl.insertBefore(retryHistory, S.conversationsEl.firstChild);
-    }).then(function() { S._historyBusy = false; });
+    }).then(function() {
+      if (runId === S._historyBgRunId) {
+        S._conversationsLoading = false;
+        S._historyBusy = false;
+        if (alive() && conversationListShown() && S.conversationsEl && !S.conversations.length && !S.conversationsEl.querySelector('.ai-history-retry')) {
+          renderConversationListStyled(S.conversationsEl);
+        }
+      }
+    });
   }
 
   async function fetchConversations(append) {
@@ -16439,6 +16469,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
       if (!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) {
         r = await apiRequest('GET', path, null, { timeoutMs: 15000 });
+      }
+      if ((!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) && current() && (!r || r.error_code !== 'aborted')) {
+        var retryableConv = !r || r.status === 0 || r.status >= 500 || r.error_code === 'timeout' || r.error_code === 'network_error';
+        if (retryableConv) {
+          await new Promise(function(resolve) { setTimeout(resolve, 450); });
+          if (!current()) return false;
+          r = await apiRequest('GET', path, null, { timeoutMs: 16000 });
+        }
       }
       if (!current()) return false;
       if (!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) throw new Error('历史会话加载失败');
@@ -16549,7 +16587,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
 
   function conversationListFingerprint() {
     var list = Array.isArray(S.conversations) ? S.conversations : [];
-    var parts = [S.conversationId || '', S.conversationHasMore ? '1' : '0', String(list.length)];
+    var parts = [S.conversationId || '', S.conversationHasMore ? '1' : '0', String(list.length), S._conversationsLoading ? 'L' : ''];
     for (var i = 0; i < list.length; i++) {
       var c = list[i];
       if (!c) continue;
@@ -16594,7 +16632,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     listBar.appendChild(listClose);
     container.appendChild(listBar);
     if (!S.conversations.length) {
-      container.appendChild(el('div', { class: 'ai-no-history', text: readUserName() ? '暂无聊天记录' : '游客模式下不保存历史对话，登录后自动同步' }));
+      var emptyTxt = !readUserName()
+        ? '游客模式下不保存历史对话，登录后自动同步'
+        : (S._conversationsLoading ? '正在加载聊天记录…' : '暂无聊天记录');
+      container.appendChild(el('div', { class: 'ai-no-history', text: emptyTxt }));
       return;
     }
     var groups = {};

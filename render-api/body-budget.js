@@ -6,8 +6,8 @@
 // 几个账号同时发大请求就能把只有几百 MB 的实例打垮。照片上传早有「全局缓冲字节预算」，这里给 AI 接口补上同样的闸：
 // 按声明的 Content-Length（缺失时按解析上限）预留，响应结束时归还；超出预算返回可重试的 429。
 // 小请求（默认 1MB 以内）不占预算，普通聊天不受影响。
-const DEFAULT_BUDGET_MB = 160;
-const SMALL_BODY_BYTES = 1024 * 1024;
+const DEFAULT_BUDGET_MB = 256;
+const SMALL_BODY_BYTES = 2 * 1024 * 1024;
 
 function budgetBytes(env) {
   const raw = Number((env || process.env).AI_BODY_BUDGET_MB);

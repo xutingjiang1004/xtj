@@ -279,7 +279,7 @@ test('9. Screenshot bug fixes: Dock glass chat bleed clip, Photo Wall load/uploa
 
 test('10. Liquid glass bottlenecks, 6 composer enhancements, 30-min re-edit, and permanent post edit with edited timestamp', () => {
   const lg = read('js/liquid-glass-engine.js');
-  assert.match(lg, /part:\s*isDock/, 'Dock refraction enables partial GPU upload');
+  assert.doesNotMatch(lg, /part:\s*isDock/, 'Dock refraction must NOT enable partial upload (causes blank-canvas solid-white capsule on horizontal drag)');
 
   const feedStats = read('js/core-parts/05-feed-stats.js');
   assert.match(feedStats, /_dockFoldCacheKey/, 'updateDockFoldOffsets caches layout width key');
@@ -320,6 +320,60 @@ test('10. Liquid glass bottlenecks, 6 composer enhancements, 30-min re-edit, and
   assert.match(server, /var editMedia = req\.body && req\.body\.edit_media === true;/);
   assert.match(server, /stampPostEditedAt/);
 });
+
+test('11. Screenshot round-2 fixes: Bing English bot-decoy rejection, fast conversation list, tool round cap, and 429 recovery', () => {
+  const sp = read('render-api/search-providers.js');
+  assert.match(sp, /speedtest\\\.net/);
+  assert.match(sp, /!\/\[\\u3400-\\u9fff\]\/\.test\(textHaystack\)/);
+  assert.doesNotMatch(sp, /if \(decoyItems && decoyItems\.length > 0\) return/);
+
+  const policy = require('../render-api/ai-task-policy');
+  assert.ok(policy.MAX_TOOL_ROUNDS >= 24, 'MAX_TOOL_ROUNDS raised to >= 24');
+
+  const server = read('render-api/server.js');
+  assert.match(server, /async function listAiConversationsFast\(/);
+  assert.match(server, /var AI_CHAT_SLOT_STALE_MS = 45000;/);
+
+  const ai = read('js/ai-agent.js');
+  assert.match(ai, /for \(var _retry429 = 0; _retry429 < 3 && resp && resp\.status === 429; _retry429\+\+\)/);
+  assert.match(ai, /正在加载聊天记录…/);
+  assert.match(ai, /if \(S\._historyBusy && !force\) return;/);
+});
+
+test('12. Runtime: searchWeb rejects Bing Speedtest/GoogleWifi English decoy on Chinese query and recovers via DDG/RSS', async (t) => {
+  const realFetch = global.fetch;
+  t.after(() => { global.fetch = realFetch; });
+  for (const id of Object.keys(require.cache)) {
+    if (/render-api[\\/](search-providers|deepseek-web)\.js$/.test(id)) delete require.cache[id];
+  }
+  const sp = require('../render-api/search-providers');
+  sp._searchCache.clear();
+  const decoyHtml = '<ol>' +
+    '<li class="b_algo"><h2><a href="https://www.speedtest.net/">Speedtest.net - Official Site</a></h2><p>Test your internet speed</p></li>' +
+    '<li class="b_algo"><h2><a href="https://support.google.com/googlehome/answer/6246489?hl=en">Troubleshoot slow internet on Google Nest Wifi</a></h2><p>Fix slow Wi-Fi</p></li>' +
+    '</ol>';
+  const rssXml = '<?xml version="1.0"?><rss><channel>' +
+    '<item><title>济州岛全年气温一览表</title><link>https://example.org/jeju-temp</link><description>济州岛年平均气温 16 度</description></item>' +
+    '<item><title>济州岛降水与气候指南</title><link>https://example.org/jeju-rain</link><description>济州岛夏季多雨</description></item>' +
+    '<item><title>韩国济州气候数据</title><link>https://example.org/jeju-climate</link><description>年降水量约 1500 毫米</description></item>' +
+    '</channel></rss>';
+  global.fetch = async (url) => {
+    const s = String(url);
+    if (s.includes('bing.com/search') && !s.includes('format=rss')) {
+      return new Response(decoyHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+    if (s.includes('format=rss')) {
+      return new Response(rssXml, { status: 200, headers: { 'content-type': 'application/xml' } });
+    }
+    return new Response('', { status: 500 });
+  };
+  const out = await sp.searchWeb('济州岛 气候 全年平均气温 降水量', 5, { freeOnly: true });
+  assert.ok(out.results.length >= 3, 'should recover >= 3 real Chinese results via fallback');
+  assert.ok(out.results.every(r => !/speedtest\.net|googlehome/i.test(r.url)), 'decoy URLs must never leak');
+  assert.match(out.results[0].title, /济州/);
+});
+
+
 
 
 

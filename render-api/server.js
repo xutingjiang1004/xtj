@@ -6752,7 +6752,7 @@ function rateLimitPathKey(req) {
 //   释放挂在 res 的 close/finish 上：SSE 正常结束或客户端断开都会触发，且只释放
 //   一次，避免异常路径漏放导致用户被永久 429。
 var AI_CHAT_MAX_CONCURRENT_PER_USER = Math.max(1, parseInt(process.env.AI_CHAT_MAX_CONCURRENT_PER_USER || '6', 10) || 6);
-var AI_CHAT_SLOT_STALE_MS = 90000;
+var AI_CHAT_SLOT_STALE_MS = 45000;
 var aiChatActiveByUser = new Map(); // userName -> Array<{ id, at }>
 var _aiChatSlotSeq = 0;
 function pruneStaleAiChatSlots(list, now) {
@@ -6764,7 +6764,10 @@ function tryAcquireAiChatSlot(userName) {
   if (!key) return 1; // 未认证请求由 authenticateUser 拦截，这里不额外限制
   var now = Date.now();
   var list = pruneStaleAiChatSlots(aiChatActiveByUser.get(key), now);
-  if (list.length >= AI_CHAT_MAX_CONCURRENT_PER_USER) {
+  var effectiveCap = (typeof ADMIN_USERNAME === 'string' && ADMIN_USERNAME && key === ADMIN_USERNAME.toLowerCase())
+    ? Math.max(AI_CHAT_MAX_CONCURRENT_PER_USER, 20)
+    : Math.max(AI_CHAT_MAX_CONCURRENT_PER_USER, 12);
+  if (list.length >= effectiveCap) {
     aiChatActiveByUser.set(key, list);
     return 0;
   }
@@ -10364,13 +10367,13 @@ async function callDeepSeekViaResponses(messages, options) {
               continue;
             }
           }
-          var _maxUpRetries = (resp && resp.status === 429) ? 3 : 1;
+          var _maxUpRetries = (resp && resp.status === 429) ? 4 : 1;
           if (resp && (resp.status >= 500 || resp.status === 429) && retried5xx < _maxUpRetries) {
             retried5xx++;
             var _raHeader = resp.headers && typeof resp.headers.get === 'function' ? Number(resp.headers.get('retry-after')) : NaN;
             var _waitMs = Number.isFinite(_raHeader) && _raHeader > 0
-              ? Math.max(900, Math.min(3500, Math.round(_raHeader * 1000)))
-              : (retried5xx === 1 ? 900 : (retried5xx === 2 ? 1800 : 2800));
+              ? Math.max(1000, Math.min(8000, Math.round(_raHeader * 1000)))
+              : (retried5xx === 1 ? 1200 : (retried5xx === 2 ? 2400 : (retried5xx === 3 ? 4000 : 6000)));
             try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
             console.error('[RESPONSES] upstream ' + resp.status + ', retrying #' + retried5xx + ' in ' + _waitMs + 'ms, round', round);
             await new Promise(function(r) { setTimeout(r, _waitMs); });
@@ -27780,18 +27783,18 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     
     var streamResp;
     try {
-      for (var _dsAttempt = 0; _dsAttempt < 4; _dsAttempt++) {
+      for (var _dsAttempt = 0; _dsAttempt < 5; _dsAttempt++) {
         streamResp = await fetch(DEEPSEEK_API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + DEEPSEEK_API_KEY },
           body: JSON.stringify(apiBody),
           signal: controller.signal
         });
-        if (streamResp.status !== 429 || _dsAttempt >= 3 || aborted) break;
+        if (streamResp.status !== 429 || _dsAttempt >= 4 || aborted) break;
         var _dsRetryAfter = streamResp.headers && typeof streamResp.headers.get === 'function' ? Number(streamResp.headers.get('retry-after')) : NaN;
         var _dsDelayMs = Number.isFinite(_dsRetryAfter) && _dsRetryAfter > 0
-          ? Math.min(3500, Math.max(900, Math.round(_dsRetryAfter * 1000)))
-          : (_dsAttempt === 0 ? 900 : (_dsAttempt === 1 ? 1800 : 2800));
+          ? Math.min(8000, Math.max(1000, Math.round(_dsRetryAfter * 1000)))
+          : (_dsAttempt === 0 ? 1200 : (_dsAttempt === 1 ? 2400 : (_dsAttempt === 2 ? 4000 : 6000)));
         try { if (streamResp.body && typeof streamResp.body.cancel === 'function') streamResp.body.cancel(); } catch (_) {}
         await new Promise(function(resolve) { setTimeout(resolve, _dsDelayMs); });
         if (aborted) return safeEnd();
@@ -28520,6 +28523,180 @@ function runListAiConversationsRpc(params) {
   return promise;
 }
 
+// ★ 2026-12-14 提速修复（历史会话打不开 / 503 超时）：
+//   旧路径直调 list_ai_conversations RPC，会无上限全表扫描该用户全部 AI 消息并对每行大文本
+//   content 执行 xtj_private.safe_jsonb()（PL/pgSQL EXCEPTION 子事务回滚 + TOAST 解压），
+//   活跃账号稳定命中 Postgres statement_timeout 导致侧边栏永久「加载失败，点击重试」。
+//   改为两步轻量查询：
+//   ① 仅扫描轻量列 (id, actor_key, created_at) 按时间倒序分页（绝不读 content/media_url 大字段），
+//      按 actor_key 提取 convId 聚合出最新 N 个会话的边界行 id；
+//   ② 仅按主键 .in('id', ...) 批量读取边界行（最多 ~120 行）的 content/media_url，在 JS 侧秒解标题与预览。
+//   查询受 bindPrivateAiData 自动注入的 ai_account_id 隔离；异常或遇到无 actor_key 前缀的旧数据时自动回退原 RPC。
+var aiConvFastInflight = new Map();
+async function listAiConversationsFast(params) {
+  var userName = String(params && params.p_user_name || '').trim();
+  if (!userName || !supabase || typeof supabase.from !== 'function') return null;
+  var dedupeKey = JSON.stringify([userName, params.p_mode || '', params.p_limit || 0, params.p_before_at || '', params.p_before_id || '']);
+  if (aiConvFastInflight.has(dedupeKey)) return aiConvFastInflight.get(dedupeKey);
+  var job = (async function() {
+  var fastStart = Date.now();
+  var mode = String(params && params.p_mode || '').trim();
+  var limit = Math.min(Math.max(parseInt(params && params.p_limit, 10) || AI_AGENT_CONVERSATION_LIST_LIMIT, 1), 100);
+  var beforeAt = params && params.p_before_at ? String(params.p_before_at) : null;
+  var beforeId = params && params.p_before_id ? String(params.p_before_id) : null;
+
+  var convMap = new Map();
+  var convOrder = [];
+  var scanCursor = null;
+  var pageSize = 250;
+  var maxPages = 4;
+  var exhausted = false;
+  var targetPool = Math.min(140, limit + (mode ? 16 : 4));
+  var eligibleCount = 0;
+
+  function passesBefore(updatedAt, cid) {
+    if (!beforeAt) return true;
+    if (updatedAt < beforeAt) return true;
+    if (updatedAt === beforeAt && beforeId && cid < beforeId) return true;
+    return false;
+  }
+
+  for (var page = 0; page < maxPages; page++) {
+    if (page > 0 && eligibleCount > 0 && (Date.now() - fastStart) > 3500) break;
+    var q = supabase.from('posts')
+      .select('id,actor_key,created_at')
+      .eq('user_name', userName)
+      .eq('media_type', AI_AGENT_MESSAGE_MARKER);
+    if (typeof q.in !== 'function') return null;
+    if (typeof q.or === 'function') q = q.or('media_url.is.null,media_url.not.like.%"deleted":true%');
+    q = q.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(pageSize);
+    if (scanCursor) {
+      q = applyAiHistoryCursor(q, scanCursor);
+    }
+    var scanRes = await q;
+    if (!scanRes || scanRes.error || !Array.isArray(scanRes.data)) return null;
+    var rows = scanRes.data;
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var cid = typeof getConvIdFromActorKey === 'function' ? getConvIdFromActorKey(row && row.actor_key) : '';
+      if (!cid || !/^[A-Za-z0-9-]{6,128}$/.test(cid)) {
+        // 遇到缺少规范 actor_key 的历史老行，交回 RPC 兜底以保完整性
+        if (convOrder.length === 0 && page === 0) return null;
+        continue;
+      }
+      var entry = convMap.get(cid);
+      var isUserActor = typeof row.actor_key === 'string' && row.actor_key.indexOf('_user_') >= 0;
+      if (!entry) {
+        entry = {
+          conversation_id: cid,
+          updated_at: row.created_at,
+          message_count: 1,
+          lastId: row.id,
+          firstId: row.id,
+          firstUserId: isUserActor ? row.id : null
+        };
+        convMap.set(cid, entry);
+        convOrder.push(entry);
+        if (passesBefore(entry.updated_at, cid)) eligibleCount++;
+      } else {
+        entry.message_count += 1;
+        entry.firstId = row.id;
+        if (isUserActor) entry.firstUserId = row.id;
+      }
+    }
+    if (rows.length < pageSize) {
+      exhausted = true;
+      break;
+    }
+    if (eligibleCount >= targetPool) break;
+    var tail = rows[rows.length - 1];
+    if (!tail || !tail.created_at || !tail.id) break;
+    scanCursor = { at: tail.created_at, id: tail.id };
+  }
+
+  var candidates = convOrder.filter(function(c) { return passesBefore(c.updated_at, c.conversation_id); });
+  if (!candidates.length) {
+    return { ok: true, conversations: [], has_more: false, next_cursor: null };
+  }
+  var hydrateSlice = candidates.slice(0, targetPool);
+  var idSet = new Set();
+  hydrateSlice.forEach(function(c) {
+    if (c.lastId) idSet.add(c.lastId);
+    if (c.firstUserId) idSet.add(c.firstUserId);
+    else if (c.firstId) idSet.add(c.firstId);
+  });
+  var fetchIds = Array.from(idSet);
+  var rowById = new Map();
+  for (var off = 0; off < fetchIds.length; off += 80) {
+    var chunk = fetchIds.slice(off, off + 80);
+    var detailRes = await supabase.from('posts')
+      .select('id,actor_key,content,media_url,created_at')
+      .eq('user_name', userName)
+      .eq('media_type', AI_AGENT_MESSAGE_MARKER)
+      .in('id', chunk);
+    if (!detailRes || detailRes.error || !Array.isArray(detailRes.data)) return null;
+    detailRes.data.forEach(function(dr) { if (dr && dr.id) rowById.set(String(dr.id), dr); });
+  }
+
+  function extractPreview(row, meta) {
+    var raw = String((row && row.content) || '');
+    var role = (meta && meta.role) || (row && row.media_url === 'assistant' ? 'assistant' : 'user');
+    if (role === 'assistant' && raw.charCodeAt(0) === 123) {
+      try {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.reply === 'string' && parsed.reply) raw = parsed.reply;
+        else if (parsed && typeof parsed.answer === 'string' && parsed.answer) raw = parsed.answer;
+      } catch (_) {}
+    }
+    return raw.slice(0, 100);
+  }
+
+  var built = [];
+  for (var ci = 0; ci < hydrateSlice.length; ci++) {
+    var c = hydrateSlice[ci];
+    var lastRow = rowById.get(String(c.lastId)) || null;
+    var firstRow = rowById.get(String(c.firstUserId || c.firstId)) || lastRow;
+    var lastMeta = lastRow ? parseMsgMeta(lastRow) : {};
+    var firstMeta = firstRow ? parseMsgMeta(firstRow) : {};
+    if ((lastMeta && lastMeta.deleted) && (firstMeta && firstMeta.deleted)) continue;
+    var isDeep = !!((lastMeta && (lastMeta.chat_mode === 'deep_think' || (lastMeta.role === 'assistant' && lastMeta.type === 'tavily_research'))) ||
+      (firstMeta && (firstMeta.chat_mode === 'deep_think' || (firstMeta.role === 'assistant' && firstMeta.type === 'tavily_research'))));
+    var chatMode = isDeep ? 'deep_think' : 'normal';
+    if (mode && chatMode !== mode) continue;
+    var titleRaw = firstRow && ((firstMeta && firstMeta.role === 'user') || (typeof firstRow.actor_key === 'string' && firstRow.actor_key.indexOf('_user_') >= 0))
+      ? extractPreview(firstRow, firstMeta).slice(0, 20)
+      : '新对话';
+    var title = titleRaw.trim() || '新对话';
+    var lastMessage = lastRow ? extractPreview(lastRow, lastMeta) : '';
+    built.push({
+      conversation_id: c.conversation_id,
+      updated_at: c.updated_at,
+      message_count: c.message_count,
+      title: title,
+      last_message: lastMessage,
+      chat_mode: chatMode
+    });
+  }
+
+  built.sort(function(a, b) {
+    if (a.updated_at !== b.updated_at) return b.updated_at.localeCompare(a.updated_at);
+    return b.conversation_id.localeCompare(a.conversation_id);
+  });
+  var hasMore = built.length > limit || (!exhausted && candidates.length >= targetPool);
+  var visible = built.slice(0, limit);
+  var boundary = visible.length ? visible[visible.length - 1] : null;
+  return {
+    ok: true,
+    conversations: visible,
+    has_more: hasMore,
+    next_cursor: (hasMore && boundary) ? JSON.stringify({ at: boundary.updated_at, id: boundary.conversation_id }) : null
+  };
+  })();
+  aiConvFastInflight.set(dedupeKey, job);
+  try { return await job; }
+  finally { if (aiConvFastInflight.get(dedupeKey) === job) aiConvFastInflight.delete(dedupeKey); }
+}
+
 app.get('/api/agent/chat/conversations', guestAiAuth, async (req, res) => {
   // ★ 2026-11-13 限时开放 15 天：窗口内游客无账号会话，直接返回空列表，跳过 list_ai_conversations RPC（不查库）；到期自动失效
   if (req.guestAi && guestAiPublicWindowOpen()) {
@@ -28531,9 +28708,22 @@ app.get('/api/agent/chat/conversations', guestAiAuth, async (req, res) => {
     var cursor;
     try { cursor = parseAiHistoryCursor(String(req.query.before || '').trim(), true); }
     catch (_) { return res.status(400).json({ ok: false, code: 'invalid_history_cursor' }); }
-    var result = await runListAiConversationsRpc({ p_user_name: req.userName, p_mode: mode || null,
+    var convParams = {
+      p_user_name: req.userName,
+      p_mode: mode || null,
       p_limit: Math.min(Math.max(parseInt(req.query.limit, 10) || AI_AGENT_CONVERSATION_LIST_LIMIT, 1), 100),
-      p_before_at: cursor && cursor.at, p_before_id: cursor && cursor.id });
+      p_before_at: cursor && cursor.at,
+      p_before_id: cursor && cursor.id
+    };
+    if (typeof listAiConversationsFast === 'function') {
+      try {
+        var fastData = await listAiConversationsFast(convParams);
+        if (fastData && fastData.ok === true) return res.json(fastData);
+      } catch (_eFastConv) {}
+    }
+    var result = typeof runListAiConversationsRpc === 'function'
+      ? await runListAiConversationsRpc(convParams)
+      : await supabase.rpc('list_ai_conversations', convParams);
     if (!result || result.error || !result.data || result.data.ok !== true) throw new Error('conversation_list_failed');
     return res.json(result.data);
   } catch (e) {
@@ -30857,7 +31047,7 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
           .or('media_url.is.null,media_url.not.like.%"deleted":true%')
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })
-          .limit(20);
+          .limit(60);
         if (recentRes && !recentRes.error && Array.isArray(recentRes.data)) {
           var seenConvOrder = [];
           var convIsDeep = Object.create(null);
@@ -30883,7 +31073,7 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
               break;
             }
           }
-          if (!fastConvId && recentRes.data.length >= 20) fastNeedFallback = true;
+          if (!fastConvId && recentRes.data.length >= 60) fastNeedFallback = true;
         } else {
           fastNeedFallback = true;
         }
@@ -30894,10 +31084,22 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
       if (fastConvId) {
         resolvedConvId = fastConvId;
       } else if (fastNeedFallback) {
-        var lookup = await runListAiConversationsRpc({ p_user_name: userName, p_mode: mode || null,
-          p_limit: 1, p_conversation_id: null });
-        if (!lookup || lookup.error || !lookup.data || lookup.data.ok !== true) throw new Error('history_unavailable');
-        var candidate = lookup.data.conversations && lookup.data.conversations[0];
+        var lookupData = null;
+        if (typeof listAiConversationsFast === 'function') {
+          try {
+            var fastHit = await listAiConversationsFast({ p_user_name: userName, p_mode: mode || null, p_limit: 1 });
+            if (fastHit && fastHit.ok === true) lookupData = fastHit;
+          } catch (_) {}
+        }
+        if (!lookupData) {
+          var lookupParams = { p_user_name: userName, p_mode: mode || null, p_limit: 1, p_conversation_id: null };
+          var lookup = typeof runListAiConversationsRpc === 'function'
+            ? await runListAiConversationsRpc(lookupParams)
+            : await supabase.rpc('list_ai_conversations', lookupParams);
+          if (!lookup || lookup.error || !lookup.data || lookup.data.ok !== true) throw new Error('history_unavailable');
+          lookupData = lookup.data;
+        }
+        var candidate = lookupData.conversations && lookupData.conversations[0];
         if (!candidate) return res.json({ ok: true, conversation_id: null, messages: [], has_more: false });
         resolvedConvId = candidate.conversation_id;
       } else {

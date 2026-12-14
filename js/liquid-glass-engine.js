@@ -5878,8 +5878,7 @@ function getGlassRuntime() {
             dispersion: 0.12 * (isDock ? optics : pc),
             blurCenter: isDock ? 0 : lerp(0.35, 2.5, frost),
             blurEdge: isDock ? 0.8 : lerp(2.2, 3.2, frost),
-            frost: frost,
-            part: isDock
+            frost: frost
           },
           cursorLight: isDock,
           pointerLight: true,

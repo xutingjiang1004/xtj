@@ -93,7 +93,7 @@ async function request(kind, body, options = {}) {
     checkAbort(options.signal);
     const budget = turnUsage.getStore() || (options.context && (options.context.webUsage ||= {search:0,fetch:0,successful:0,empty:0,failed:0,unknown:0}));
     if(budget){
-      const maxRequests=Math.max(1,Math.min(200,Math.floor(Number(process.env.DEEPSEEK_WEB_MAX_REQUESTS_PER_TURN))||40));
+      const maxRequests=Math.max(1,Math.min(200,Math.floor(Number(process.env.DEEPSEEK_WEB_MAX_REQUESTS_PER_TURN))||60));
       const configuredCost=Number(process.env.DEEPSEEK_WEB_MAX_COST_CNY ?? .2);
       const maxCost=Number.isFinite(configuredCost)&&configuredCost>=0?configuredCost:.2;
       if((budget.started||0)>=maxRequests || ((budget.started||0)+1)*5000>Math.round(maxCost*1e6))throw new Error('DeepSeek web turn budget reached');

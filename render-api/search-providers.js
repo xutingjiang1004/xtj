@@ -410,13 +410,35 @@ function relaxSearchQuery(query) {
 function bingHtmlLooksLikeCjkDecoy(query, items) {
   if (!Array.isArray(items) || !items.length) return false;
   var q = String(query || '').toLowerCase();
+  var haystack = items.map(function(it) {
+    return (String(it.title || '') + ' ' + String(it.snippet || '') + ' ' + String(it.url || '')).toLowerCase();
+  }).join(' ');
+  // ★ 2026-12-14 修复：必应海外云 IP 反爬常对任意查询返回英文假页（如 Speedtest.net +
+  //   Troubleshoot slow internet on Google Nest Wifi + Google Voice call quality）。
+  //   命中该经典假页簇且用户并未查询测速/WiFi/网络故障时，直接判为假页放行 DDG / Bing RSS。
+  if (!/speedtest|测速|网速|wifi|wi-fi|nest\s*wifi|google\s*voice|路由器|网络故障/i.test(q)) {
+    var botDecoyHits = 0;
+    for (var bi = 0; bi < items.length; bi++) {
+      var bu = String(items[bi] && items[bi].url || '').toLowerCase();
+      if (/(^|\/\/|\.)speedtest\.net\b|support\.google\.com\/(?:googlehome|voice)\b|(^|\/\/|\.)fast\.com\b/i.test(bu)) {
+        botDecoyHits++;
+      }
+    }
+    if (botDecoyHits >= 2 || (items.length <= 2 && botDecoyHits >= 1)) return true;
+  }
   var cjkRuns = q.match(/[\u3400-\u9fff]{2,}/g) || [];
   if (!cjkRuns.length) return false;
-  // ★ 2026-12-06 复查回退：曾试过「零关键词命中即判假页」的通用判定，实测会误杀合法结果
-  //   ——查询词被切成 2 字前后缀后，长查询（如「2026年贵州专升本最低投档控制分数线」）
-  //   的 token 只剩「年贵 / 线」，正常结果页几乎必然「零命中」，于是整页被当成假页，
-  //   白白把 6 个兜底源全打一遍（tests/search-supplement-runtime.test.js 明确要求
-  //   首源够数必须停链、一个多余请求都不许发）。判定保持保守的域名特征。
+  // ★ 2026-12-14 修复：纯中文查询却返回 0 个汉字的整页纯英文结果（且未命中查询中任何英文词），
+  //   属于典型的必应海外云 IP 反爬假页；既有单测里的中文 mock（如「一 / 二 / 三」）含汉字不受影响。
+  var textHaystack = items.map(function(it) {
+    return String(it.title || '') + ' ' + String(it.snippet || '');
+  }).join(' ');
+  if (!/[\u3400-\u9fff]/.test(textHaystack)) {
+    var qLatin = q.match(/[a-z0-9]{2,}/g) || [];
+    var hasLatinMatch = qLatin.some(function(tok) { return haystack.indexOf(tok) >= 0; });
+    if (!hasLatinMatch) return true;
+  }
+  // 既有保守百度百科/知道假页判定
   var hasDecoyHost = items.some(function(it) {
     return /baike\.baidu\.com|zhidao\.baidu\.com/i.test(String(it && it.url || ''));
   });
@@ -430,9 +452,6 @@ function bingHtmlLooksLikeCjkDecoy(query, items) {
     }
   }
   if (!tokens.length) return false;
-  var haystack = items.map(function(it) {
-    return (String(it.title || '') + ' ' + String(it.snippet || '') + ' ' + String(it.url || '')).toLowerCase();
-  }).join(' ');
   for (var k = 0; k < tokens.length; k++) {
     if (haystack.indexOf(tokens[k]) >= 0) return false;
   }
@@ -678,7 +697,7 @@ async function searchDuckDuckGoHtml(query, maxResults, options) {
   // ★ 2026-12-06：两个端点并行 + 单次 2s。原来串行 3.2s + 3.2s = 6.4s，
   //   会把 BingHtml 的 7s 单源预算吃光，连带作废其他已经拿到结果的兜底源。
   function attemptEndpoint(ep) {
-    return fetch(ep.url, Object.assign({}, ep.init, { signal: providerSignal(options, 2000) }))
+    return fetch(ep.url, Object.assign({}, ep.init, { signal: providerSignal(options, 3000) }))
       .then(function(resp) {
         if (!resp || !resp.ok) { lastErr = 'DDG status=' + (resp && resp.status || 0); return []; }
         var len = Number(resp.headers && resp.headers.get && resp.headers.get('content-length'));
@@ -1055,7 +1074,8 @@ async function searchBingHtml(query, maxResults, options) {
       };
     }
   }
-  if (decoyItems && decoyItems.length > 0) return { results: decoyItems.slice(0, maxResults || 5), error: null };
+  // ★ 2026-12-14：被判为反爬假页（如 Speedtest.net / Google Wifi / 零汉字英文页）的结果绝不作为
+  //   合法结果返回给模型，否则会污染回答并阻断后续 RelaxedRetry 与 KnowledgeFallback。
   return { results: [], error: fallbackResponded ? null : primaryError };
 }
 

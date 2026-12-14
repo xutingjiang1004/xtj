@@ -1,7 +1,7 @@
 'use strict';
 
 // All ordinary chat transports use the same task policy and tool-round budget.
-const MAX_TOOL_ROUNDS = 16;
+const MAX_TOOL_ROUNDS = 24;
 const CAP_BASE = [
         '【普通聊天工具能力】按需自主拆解任务并调用工具完成，简单闲聊直接回答。工作方法：',
         '① 先判断任务需要哪些步骤，可多步按顺序推进，不要只做一步就交差；',
