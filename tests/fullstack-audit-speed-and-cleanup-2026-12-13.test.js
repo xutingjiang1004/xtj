@@ -228,3 +228,17 @@ test('7. Backend server.js speed, security & dead-code contracts', () => {
   assert.doesNotMatch(server, /function cleanLoginValue\b/);
   assert.doesNotMatch(server, /async function countEmailSentToday\b/);
 });
+
+test('8. Approved rate-limit and body-budget hardening on 5 authenticated routes & deepseek-files upload', () => {
+  const server = read('render-api/server.js');
+  assert.match(server, /app\.get\('\/api\/announcements\/read',\s*authenticateUser,\s*rateLimit\(/);
+  assert.match(server, /app\.get\('\/api\/report\/notifications',\s*authenticateUser,\s*rateLimit\(/);
+  assert.match(server, /app\.post\('\/api\/report\/notifications\/mark-read',\s*authenticateUser,\s*rateLimit\(/);
+  assert.match(server, /app\.get\('\/api\/likes\/user\/:userName',\s*authenticateUser,\s*rateLimit\(/);
+  assert.match(server, /app\.delete\('\/api\/likes\/user\/:userName\/post\/:postId',\s*authenticateUser,\s*rateLimit\(/);
+
+  const dsFiles = read('render-api/deepseek-files.js');
+  assert.match(dsFiles, /require\('\.\/body-budget'\)\.withBodyBudget\(express\.json\(\{\s*limit:\s*BODY_LIMIT\s*\}\)/);
+  assert.match(dsFiles, /router\.post\('\/upload',\s*guestAiAuth,\s*rateLimit\(60000,\s*12\),\s*uploadJson,/);
+});
+

@@ -13967,7 +13967,7 @@ app.delete('/api/admin/announcement/:id', authenticateUser, requireAdminUser, se
 // ===================== 公告已读（跨设备同步） ======================
 // 复用 posts marker（media_type=__ann_read__, media_url=announcementId）
 // 同一用户对同一公告只允许一条记录（actor_key 唯一 + 23505 错误处理）
-app.get('/api/announcements/read', authenticateUser, async (req, res) => {
+app.get('/api/announcements/read', authenticateUser, rateLimit(60000, 60), async (req, res) => {
   try {
     const userName = req.userName;
     const { data, error } = await supabase
@@ -14141,7 +14141,7 @@ app.delete('/admin/comment/:id', verifyToken, securityRateLimit(60000, 30), asyn
     return res.status(code === 'not_found' ? 404 : code === 'forbidden' ? 403 : 503)
       .json({ ok: false, code, error: '评论删除未完成', retryable: code !== 'not_found' && code !== 'forbidden' });
   }
-  invalidateAnonFeedCache();
+  if (typeof invalidateAnonFeedCache === 'function') invalidateAnonFeedCache();
   await logAdminAudit('delete_comment', req.adminName || ADMIN_USERNAME, 'comment_id:' + id);
   return res.json({ ok: true, data });
   } catch (e) {
@@ -14149,8 +14149,9 @@ app.delete('/admin/comment/:id', verifyToken, securityRateLimit(60000, 30), asyn
     return res.status(500).json({ error: '服务器内部错误' });
   }});
 
+// ===================== 举报通知辅助函数 ======================
 // ===================== 举报通知查询 API ======================
-app.get('/api/report/notifications', authenticateUser, async (req, res) => {
+app.get('/api/report/notifications', authenticateUser, rateLimit(60000, 60), async (req, res) => {
   const userName = req.userName;
   try {
     const { data, error } = await supabase.from('posts')
@@ -14173,7 +14174,7 @@ app.get('/api/report/notifications', authenticateUser, async (req, res) => {
   } catch(e) { return res.status(500).json({ error: '查询失败' }); }
 });
 
-app.post('/api/report/notifications/mark-read', authenticateUser, async (req, res) => {
+app.post('/api/report/notifications/mark-read', authenticateUser, rateLimit(60000, 30), async (req, res) => {
   const userName = req.userName;
   try {
     var readBefore = new Date().toISOString();
@@ -14189,14 +14190,19 @@ app.post('/api/report/notifications/mark-read', authenticateUser, async (req, re
     var marked = 0;
     var failed = 0;
     for (var i=0; i<(data || []).length; i++) {
-      var hasUnread = false;
-      try {
-        var parsedReport = JSON.parse(data[i].content || '{}');
-        if (Array.isArray(parsedReport.notifications)) {
-          hasUnread = parsedReport.notifications.some(function(n) { return n && !n.is_read; });
-        }
-      } catch (_) { hasUnread = true; }
-      if (!hasUnread) continue;
+      var skipClean = false;
+      if (typeof data[i].content === 'string') {
+        try {
+          var parsedReport = JSON.parse(data[i].content || '{}');
+          if (parsedReport && typeof parsedReport === 'object') {
+            var notifs = parsedReport.notifications;
+            if (!Array.isArray(notifs) || !notifs.some(function(n) { return n && !n.is_read; })) {
+              skipClean = true;
+            }
+          }
+        } catch (_) {}
+      }
+      if (skipClean) continue;
       try {
         var result = await checkedRpc(supabase,'mutate_report_record',{
           p_report_id:data[i].id,p_patch:{},p_notification:null,p_reader:userName,p_read_before:readBefore
@@ -15878,7 +15884,7 @@ app.post('/api/post/delete', authenticateUser, rateLimit(60000, 20), async (req,
 
 // ===================== 点赞接口（修复 RLS 权限问题） ======================
 // GET /api/likes/user/:userName - 获取用户的点赞列表
-app.get('/api/likes/user/:userName', authenticateUser, async (req, res) => {
+app.get('/api/likes/user/:userName', authenticateUser, rateLimit(60000, 60), async (req, res) => {
   try {
     const targetUser = String(req.params.userName || '').trim();
     if (!targetUser) return res.status(400).json({ error: '缺少用户名' });
@@ -15897,7 +15903,7 @@ app.get('/api/likes/user/:userName', authenticateUser, async (req, res) => {
 });
 
 // DELETE /api/likes/user/:userName/post/:postId - 取消点赞
-app.delete('/api/likes/user/:userName/post/:postId', authenticateUser, async (req, res) => {
+app.delete('/api/likes/user/:userName/post/:postId', authenticateUser, rateLimit(60000, 60), async (req, res) => {
   try {
     var banCheck = userBanError(req);
     if (banCheck) return res.status(banCheck.status || 403).json({ error: banCheck.message, code: banCheck.code });

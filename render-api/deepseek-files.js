@@ -107,7 +107,9 @@ function createDeepSeekFiles({
   });
 
   // 上传并解析：body = { name, type, data_url }。返回 file_id 供聊天时引用。
-  router.post('/upload', guestAiAuth, rateLimit(60000, 12), express.json({ limit: BODY_LIMIT }), async (req, res) => {
+  // 50MB JSON 解析走全局并发内存预算闸，防止多账号同时上传把实例内存打爆。
+  const uploadJson = require('./body-budget').withBodyBudget(express.json({ limit: BODY_LIMIT }), { parserLimit: 50 * 1024 * 1024 });
+  router.post('/upload', guestAiAuth, rateLimit(60000, 12), uploadJson, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const s = settings(env);
     if (!s.enabled) return res.status(503).json({ ok: false, code: 'files_unconfigured', error: '文件解析服务未配置' });
