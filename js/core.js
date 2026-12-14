@@ -10032,6 +10032,24 @@ function renderProfileActivityList(kind) {
                     }
                 }
                 window.__xtjPostToolsFocusFirst = true;
+                // 2026-12-14: 该菜单是动态 append 的，玻璃引擎靠 MutationObserver->rAF 扫描挂载。
+                // 扫描若落在入场动画 opacity≈0 阶段，lens() 因 opacity<0.15 跳过绘制，偶发停在 CSS 磨砂兜底。
+                // 动画结束后主动补一次挂载（幂等，已挂载则直接返回），消除竞态；只作用于本菜单，不碰其它元素。
+                try {
+                    if (entry.animation && typeof entry.animation.finished === 'object' && typeof entry.animation.finished.then === 'function') {
+                        entry.animation.finished.then(function() {
+                            try {
+                                if (menu.isConnected && !menu.classList.contains('is-closing') && window.XTJLiquidGlass && typeof window.XTJLiquidGlass.scan === 'function') window.XTJLiquidGlass.scan();
+                            } catch (_) {}
+                        }, function() {});
+                    } else {
+                        setTimeout(function() {
+                            try {
+                                if (menu.isConnected && !menu.classList.contains('is-closing') && window.XTJLiquidGlass && typeof window.XTJLiquidGlass.scan === 'function') window.XTJLiquidGlass.scan();
+                            } catch (_) {}
+                        }, 220);
+                    }
+                } catch (_) {}
             }
 
             function openPostToolsMenu(trigger) {
