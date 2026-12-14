@@ -86,6 +86,9 @@ function noteFailure(kind) {
   if (consecutiveFailures[kind] >= DEGRADED_FAIL_THRESHOLD) tripCircuit(kind, TOOL_DEGRADED_COOLDOWN_MS);
 }
 async function request(kind, body, options = {}) {
+  // ★ 2026-12-15：调用方可能把工具上下文对象误当 signal 传进来，直接做可选链调用会抛
+  //   「options.signal?.addEventListener is not a function」。这里只保留真正的 AbortSignal。
+  if (options.signal != null && typeof options.signal.addEventListener !== 'function') options.signal = null;
   const key = credentials(options); if (!key) throw new Error('DeepSeek web not configured');
   const usingDefaultKey = !options.deepseekKey;
   if (usingDefaultKey && toolUnavailableUntil[kind] > Date.now()) {

@@ -10,7 +10,16 @@
 const { assertSafeWebUrl, requestPinnedJson } = require('./web-fetch');
 const deepseekWeb = require('./deepseek-web');
 const { createHash } = require('node:crypto');
-function providerSignal(options, ms) { return options && options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms); }
+// ★ 2026-12-15（P0 根因）：调用方可能把「工具上下文对象」误当成 signal 传进来
+//   （线上表现为 AbortSignal.any 抛 “signals[0] must be an instance of AbortSignal”，
+//     以及 externalSignal.addEventListener is not a function，导致所有搜索源全挂）。
+//   这里只接受真正的 AbortSignal（有 addEventListener + aborted），其余一律当作没有 signal，
+//   让搜索继续跑，而不是因为一个坏参数把整条链路打死。
+function isAbortSignalLike(s) { return !!s && typeof s.addEventListener === 'function' && typeof s.aborted === 'boolean'; }
+function providerSignal(options, ms) {
+  var ext = options && isAbortSignalLike(options.signal) ? options.signal : null;
+  return ext ? AbortSignal.any([ext, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+}
 
 function buildSearchQuery(message) {
   var q = String(message || '').trim();
@@ -1149,16 +1158,18 @@ function queryMatchScore(query, item) {
 // M-6: 给单个搜索 provider 套超时（Promise.race），防止无自带超时的 provider
 // 挂起永久卡住整个串行搜索链并泄漏整体定时器
 function withSearchProviderTimeout(providerFn, timeoutMs, externalSignal) {
+  // 只接受真正的 AbortSignal；传入普通对象时忽略，而不是在 addEventListener 上抛错。
+  var extSig = isAbortSignalLike(externalSignal) ? externalSignal : null;
   return new Promise(function(resolve, reject) {
     var controller = new AbortController(), settled = false;
     function finish(error, value) {
       if (settled) return; settled = true; clearTimeout(timer);
-      if (externalSignal) externalSignal.removeEventListener('abort', cancel);
+      if (extSig) { try { extSig.removeEventListener('abort', cancel); } catch (_) {} }
       if (error) { controller.abort(); reject(error); } else resolve(value);
     }
     function cancel() { finish(Object.assign(new Error('Search cancelled'), {name:'AbortError'})); }
     var timer = setTimeout(function(){finish(Object.assign(new Error('search provider timed out'),{code:'SEARCH_PROVIDER_TIMEOUT'}));}, timeoutMs);
-    if(externalSignal){if(externalSignal.aborted){cancel();return;}externalSignal.addEventListener('abort',cancel,{once:true});}
+    if(extSig){if(extSig.aborted){cancel();return;}extSig.addEventListener('abort',cancel,{once:true});}
     Promise.resolve().then(function(){if(!settled)return providerFn(controller.signal);}).then(function(value){finish(null,value);},function(error){finish(error);});
   });
 }

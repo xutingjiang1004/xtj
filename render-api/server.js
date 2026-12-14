@@ -866,7 +866,11 @@ function buildToolExecutor(sseSend, agentRole, sourcesAccum, queriesAccum, searc
   if (typeof quotaCtx.searchConsumed !== 'number') quotaCtx.searchConsumed = 0;
   return async function(tc, signal) {
     var tRes = null;
-    quotaCtx.signal = signal || null;
+    // ★ 2026-12-15：第二个参数在不同链路分别是 AbortSignal（Chat）或上下文对象（Responses），
+    //   只接受真正的信号写进 quotaCtx，避免坏对象沿 context.signal 传到搜索/读网页工具。
+    if (signal && typeof signal.addEventListener === 'function') quotaCtx.signal = signal;
+    else if (signal && signal.signal && typeof signal.signal.addEventListener === 'function') quotaCtx.signal = signal.signal;
+    else quotaCtx.signal = null;
     try { tRes = await executeToolCall(tc, quotaCtx); } catch (e) {
       tRes = { tool_name: (tc.function && tc.function.name) || '', error: (e && e.message) || '工具执行失败' };
     }
@@ -26952,7 +26956,18 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
           } catch (e) {}
         },
         tool_executor: async function(toolCall, toolSignal) {
-          var _respToolCtx = Object.assign(requestSearchCtx(req, userName), { signal: toolSignal || (requestAbortCtrl ? requestAbortCtrl.signal : null) });
+          // ★ 2026-12-15（P0 根因：所有搜索/读网页全挂）：
+          //   Responses 路径（callDeepSeekViaResponses）调用 tool_executor 时，第二个参数是
+          //   **工具上下文对象** {userName, searchConsumed, signal}（默认 executeToolCall 需要它），
+          //   而 Chat 路径传的是 AbortSignal。此处此前直接把第二个参数当 signal 用，
+          //   于是 context.signal 变成普通对象 → search-providers 里
+          //   AbortSignal.any / addEventListener 立刻抛错，所有搜索源与 read_web_page 全部失败
+          //   （线上日志：externalSignal.addEventListener is not a function）。
+          //   现按两种形态兼容取值，只接受真正的 AbortSignal。
+          var _toolSig = null;
+          if (toolSignal && typeof toolSignal.addEventListener === 'function') _toolSig = toolSignal;
+          else if (toolSignal && toolSignal.signal && typeof toolSignal.signal.addEventListener === 'function') _toolSig = toolSignal.signal;
+          var _respToolCtx = Object.assign(requestSearchCtx(req, userName), { signal: _toolSig || (requestAbortCtrl ? requestAbortCtrl.signal : null) });
           var tcResult = await executeToolCall(toolCall, _respToolCtx);
           // ★ 修复（工作模式时间线永远停在"进行中"）：
           //   此前 Responses 路径只在 /chat/stream 旧路径推 tool_result，
@@ -29208,7 +29223,12 @@ async function runResearchSubAgent(opts) {
         });
       },
       tool_executor: async function(toolCall, toolSignal) {
-        var callCtx = Object.assign({}, subSearchCtx, { signal: toolSignal || subAbortCtrl.signal });
+        // 与 /chat/stream 同一修复：第二个参数可能是上下文对象（Responses 路径）
+        // 也可能是 AbortSignal（Chat 路径），只接受真正的信号，避免污染 context.signal。
+        var _subSig = null;
+        if (toolSignal && typeof toolSignal.addEventListener === 'function') _subSig = toolSignal;
+        else if (toolSignal && toolSignal.signal && typeof toolSignal.signal.addEventListener === 'function') _subSig = toolSignal.signal;
+        var callCtx = Object.assign({}, subSearchCtx, { signal: _subSig || subAbortCtrl.signal });
         var tcRes = await executeToolCall(toolCall, callCtx);
         subSearchCtx.searchConsumed = Math.max(subSearchCtx.searchConsumed || 0, callCtx.searchConsumed || 0);
         try {
