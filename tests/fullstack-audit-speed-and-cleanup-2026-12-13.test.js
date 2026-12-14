@@ -373,6 +373,133 @@ test('12. Runtime: searchWeb rejects Bing Speedtest/GoogleWifi English decoy on 
   assert.match(out.results[0].title, /济州/);
 });
 
+test('13. Cat AI speed overhaul: zero media_url.not.like TOAST scans, split user/agent hydration, image compaction, and frontend timeouts/dedupe', () => {
+  const aiHist = read('render-api/ai-history.js');
+  assert.doesNotMatch(aiHist, /media_url\.not\.like/, 'queryAiHistoryPage must not trigger Postgres TOAST decompression');
+
+  const server = read('render-api/server.js');
+  assert.doesNotMatch(server, /media_url\.not\.like\.%"deleted":true%/, 'server.js must not use media_url.not.like TOAST scan');
+  assert.match(server, /async function tryListAiConversationsV2Rpc\(/);
+  assert.match(server, /var titleOnlyIdSet = new Set\(\);/);
+  assert.match(server, /async function compactHistoryVisionUrls\(/);
+  assert.match(server, /onPrivateAiMutation: invalidateAiUserReadCaches/);
+
+  const priv = read('render-api/ai-private-data.js');
+  assert.match(priv, /'list_ai_conversations_v2'/);
+  assert.match(priv, /onPrivateAiMutation/);
+
+  const boot = read('js/core-parts/01-bootstrap.js');
+  assert.match(boot, /ctrl\.abort\(\);\s*\}\s*catch \(_\) \{\}\s*\}, 7000\)/);
+  assert.match(boot, /\/chat\/conversations\?limit=20&mode=normal/);
+
+  const ai = read('js/ai-agent.js');
+  assert.match(ai, /var AI_HISTORY_CACHE_TTL_MS = 24 \* 60 \* 60 \* 1000;/);
+  assert.match(ai, /S\._convFetchInflight/);
+  assert.match(ai, /var pageLimit = append \? 30 : 20;/);
+  assert.match(ai, /canvas\.toDataURL\('image\/jpeg', 0\.84\)/);
+});
+
+test('14. Runtime: ai-private-data onPrivateAiMutation fires on message insert and soft-delete RPC', () => {
+  const { bindPrivateAiData, runAsAccount } = require('../render-api/ai-private-data');
+  const mutated = [];
+  const fakeClient = {
+    rpc(name, args) { return Promise.resolve({ data: { ok: true, name, args }, error: null }); },
+    from() {
+      const q = {
+        insert() { return q; },
+        select() { return q; },
+        eq() { return q; },
+        or() { return q; }
+      };
+      return q;
+    }
+  };
+  const db = bindPrivateAiData(fakeClient, { onPrivateAiMutation: u => mutated.push(u) });
+  runAsAccount({ userName: 'xxz', accountId: 'acc-xxz' }, () => {
+    db.from('posts').insert([{ user_name: 'xxz', media_type: '__ai_agent_msg__', content: 'hi' }]);
+    db.rpc('soft_delete_ai_conversation', { p_user_name: 'xxz', p_conversation_id: 'CONV001' });
+  });
+  assert.deepEqual(mutated, ['xxz', 'xxz']);
+});
+
+test('15. User directives (IMG_1099): weather strictly uses web search (no weather tool) and inline news/search/info cards are suppressed', () => {
+  const server = read('render-api/server.js');
+  assert.match(server, /function shouldSuppressChatToolCard\(card\)/);
+  assert.match(server, /t === 'web_search' \|\| t === 'link_list' \|\| t === 'info_card'/);
+  assert.match(server, /var _earlyWeatherPromise = null;/);
+  assert.match(server, /var weatherWebQuery = loc \+ ' 今日天气 实时温度 天气预报';/);
+  assert.match(server, /if \(typeof shouldSuppressChatToolCard === 'function' && shouldSuppressChatToolCard\(card\)\) return;/);
+
+  const ai = read('js/ai-agent.js');
+  assert.match(ai, /var SUPPRESSED_INLINE_CARD_TYPES = \{ web_search: 1, link_list: 1, info_card: 1 \};/);
+  assert.match(ai, /if \(SUPPRESSED_INLINE_CARD_TYPES\[String\(card\.type \|\| ''\)\]\) return null;/);
+  assert.match(ai, /if \(evt\.card && SUPPRESSED_INLINE_CARD_TYPES\[String\(evt\.card\.type \|\| ''\)\]\) continue;/);
+});
+
+test('16. Runtime: listAiConversationsFast splits user title queries from media_url and skips deleted/deep_think rows', async () => {
+  const vm = require('node:vm');
+  const server = read('render-api/server.js');
+  const start = server.indexOf('var aiConvFastInflight = new Map();');
+  const end = server.indexOf("app.get('/api/agent/chat/conversations'", start);
+  assert.ok(start > 0 && end > start);
+  const queries = [];
+  const rows = [
+    { id: '00000000-0000-4000-8000-000000000004', user_name: 'xxz', media_type: '__ai_agent_msg__', actor_key: 'ai_msg_conv_CONV001_agent_xxz_4', content: '最新回复', media_url: JSON.stringify({ role: 'assistant', convId: 'CONV001', chat_mode: 'normal' }), created_at: '2026-12-14T07:04:00.000Z' },
+    { id: '00000000-0000-4000-8000-000000000003', user_name: 'xxz', media_type: '__ai_agent_msg__', actor_key: 'ai_msg_conv_CONV001_user_xxz_3', content: '看下这张超大图', media_url: JSON.stringify({ role: 'user', convId: 'CONV001', vision_urls: ['data:image/png;base64,' + 'A'.repeat(500000)] }), created_at: '2026-12-14T07:03:00.000Z' },
+    { id: '00000000-0000-4000-8000-000000000002', user_name: 'xxz', media_type: '__ai_agent_msg__', actor_key: 'ai_msg_conv_DEL0002_agent_xxz_2', content: '已删', media_url: JSON.stringify({ role: 'assistant', convId: 'DEL0002', deleted: true }), created_at: '2026-12-14T07:02:00.000Z' },
+    { id: '00000000-0000-4000-8000-000000000001', user_name: 'xxz', media_type: '__ai_agent_msg__', actor_key: 'ai_msg_conv_DEEP003_agent_xxz_1', content: '深度研究', media_url: JSON.stringify({ role: 'assistant', convId: 'DEEP003', chat_mode: 'deep_think' }), created_at: '2026-12-14T07:01:00.000Z' }
+  ];
+  const fakeSupabase = {
+    async rpc() { return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }; },
+    from() {
+      let cols = '';
+      let inIds = null;
+      const q = {
+        select(c) { cols = c; return q; },
+        eq() { return q; },
+        in(_k, ids) { inIds = ids.map(String); return q; },
+        or() { throw new Error('must not call .or() on fast scan'); },
+        order() { return q; },
+        limit() { return q; },
+        then(resolve, reject) {
+          queries.push({ cols, inIds });
+          let out = inIds ? rows.filter(r => inIds.includes(r.id)) : rows.slice();
+          const fields = cols.split(',').map(s => s.trim());
+          out = out.map(r => {
+            const o = {};
+            fields.forEach(f => { o[f] = r[f]; });
+            return o;
+          });
+          return Promise.resolve({ data: out, error: null }).then(resolve, reject);
+        }
+      };
+      return q;
+    }
+  };
+  const ctx = {
+    supabase: fakeSupabase,
+    AI_AGENT_MESSAGE_MARKER: '__ai_agent_msg__',
+    AI_AGENT_CONVERSATION_LIST_LIMIT: 50,
+    applyAiHistoryCursor: (q) => q,
+    getConvIdFromActorKey: ak => { const m = String(ak || '').match(/^ai_msg_conv_([A-Za-z0-9-]+)_/); return m ? m[1] : ''; },
+    parseMsgMeta: r => { try { return JSON.parse(r.media_url); } catch (_) { return {}; } },
+    aiConvListCache: new Map(),
+    getBoundedAiReadCache: () => null,
+    setBoundedAiReadCache: () => {},
+    console: { log() {}, warn() {}, error() {} }
+  };
+  vm.runInNewContext(server.slice(start, end) + '\nthis.__fn = listAiConversationsFast;', ctx);
+  const res = await ctx.__fn({ p_user_name: 'xxz', p_mode: 'normal', p_limit: 20 }, 'acc-xxz');
+  assert.equal(res.ok, true);
+  assert.equal(res.conversations.length, 1);
+  assert.equal(res.conversations[0].conversation_id, 'CONV001');
+  assert.equal(res.conversations[0].title, '看下这张超大图');
+  assert.equal(res.conversations[0].last_message, '最新回复');
+  // Verify user row 00000000-...-0003 was ONLY queried without media_url!
+  const userRowMetaQuery = queries.find(q => q.inIds && q.inIds.includes('00000000-0000-4000-8000-000000000003') && q.cols.includes('media_url'));
+  assert.equal(userRowMetaQuery, undefined, 'user first-message row must NOT select media_url when assistant row exists');
+});
+
 
 
 

@@ -34,9 +34,8 @@ async function queryAiHistoryPage(db, options) {
     const pageSize = page === 0 ? Math.min(safeLimit + 2, 100) : Math.min(safeLimit + 24, 100);
     let query = db.from('posts').select('id,user_name,actor_key,content,media_url,created_at')
       .eq('user_name', userName).eq('media_type', marker)
-      .filter('actor_key', 'like', aiConversationActorPattern(convId));
-    if (typeof query.or === 'function') query = query.or('media_url.is.null,media_url.not.like.%"deleted":true%');
-    query = query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(pageSize);
+      .filter('actor_key', 'like', aiConversationActorPattern(convId))
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(pageSize);
     const result = await applyAiHistoryCursor(query, cursor);
     if (!result || result.error) throw result && result.error || new Error('history_unavailable');
     const rows = result.data || [];

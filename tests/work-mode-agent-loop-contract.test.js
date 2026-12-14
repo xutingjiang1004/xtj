@@ -135,8 +135,8 @@ test('修复③：工作模式在非流式 /chat 路径同样生效', () => {
   );
   assert.match(
     serverSrc,
-    /function aiToolsForWorkMode\(\)\s*\{\s*return typeof aiRequestFeatures[^;]+aiRequestFeatures.tools\(AI_TOOLS\);/,
-    '工作模式工具集应恒返回全量 AI_TOOLS'
+    /function aiToolsForWorkMode\(\)\s*\{[\s\S]{0,240}aiRequestFeatures\.tools\(AI_TOOLS\)/,
+    '工作模式工具集应基于全量 AI_TOOLS（并按用户要求排除 get_weather）'
   );
 });
 

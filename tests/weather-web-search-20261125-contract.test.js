@@ -80,20 +80,19 @@ test('W6: core prompt 含独立于联网开关的反瞎编铁律（禁止编造�
   assert.ok(noSearchPos > -1 && ironPos > noSearchPos, '铁律须放在联网分支之后，对 off/auto/required 一律生效');
 });
 
-// ★ 2026-12-05 修复：服务端已用 Open-Meteo 注入【天气工具结果】时，prompt 必须明确
-//   承认这就是本轮真实工具数据、直接作答免搜索。否则模型被"必须自己搜索才算数"的铁律
-//   逼去调全挂的 search_web / read_web_page，反复失败→纠结→甚至念出系统提示词。
-test('W7: 已注入【天气工具结果】时 prompt 明确免搜索，且不降低反瞎编强度', () => {
-  const iron = server.slice(server.indexOf('【时效信息铁律·最高优先级】'), server.indexOf('【时效信息铁律·最高优先级】') + 1200);
-  assert.match(iron, /已由服务端注入【天气工具结果】/, '铁律须承认服务端注入的天气数据');
-  assert.match(iron, /直接据其作答/, '铁律须允许直接据注入数据作答');
-  assert.match(iron, /不必再调用 search_web \/ read_web_page/, '有真实数据时不得再强制搜索');
-  assert.match(iron, /绝不允许因搜索失败就说[^\n]*丢弃已到手的真实天气数据/, '禁止因搜索失败误报查不到');
-  // 反瞎编底线仍在：完全没有数据时依然强制搜索、禁止编造
-  assert.match(iron, /没有真实工具数据就绝对禁止编造任何具体数值/, '反瞎编底线不得削弱');
-  assert.match(iron, /只有手上完全没有真实天气数据时/, '仅在无数据时才强制搜索');
+// ★ 2026-12-14（用户明确要求）：不再使用缓慢的专用天气工具（含工作模式与服务端预查），
+//   天气/气温/预报一律直接通过网页搜索（search_web）获取实时结果，反瞎编底线保持不变。
+test('W7: 工作模式同步排除 get_weather，关闭服务端慢天气预查，并强制网页搜索防编造', () => {
+  const wmStart = server.indexOf('function aiToolsForWorkMode(');
+  assert.ok(wmStart > -1);
+  const wmSeg = server.slice(wmStart, wmStart + 500);
+  assert.match(wmSeg, /get_weather/, 'aiToolsForWorkMode 必须同样排除 get_weather');
 
-  const usage = server.slice(server.indexOf('工具使用规范：①'), server.indexOf('工具使用规范：①') + 500);
-  assert.match(usage, /若上下文已有服务端注入的【天气工具结果】/, '工具规范须承认注入数据');
-  assert.match(usage, /禁止把搜索失败当成[“"]没数据[”"]/, '工具规范须禁止搜索失败即等于没数据');
+  const iron = server.slice(server.indexOf('【时效信息铁律·最高优先级】'), server.indexOf('【时效信息铁律·最高优先级】') + 900);
+  assert.match(iron, /没有真实工具数据就绝对禁止编造任何具体数值/, '反瞎编底线不得削弱');
+  assert.match(iron, /禁止调用专用天气工具/, '铁律须禁止调用专用天气工具');
+
+  const usage = server.slice(server.indexOf('工具使用规范：①'), server.indexOf('工具使用规范：①') + 400);
+  assert.match(usage, /一律直接用网页搜索（search_web）/, '工具规范须明确天气直走网页搜索');
+  assert.doesNotMatch(server, /_earlyWeatherPromise\s*\?\s*await\s+_earlyWeatherPromise\s*:\s*await\s+queryWeather/, 'chat/stream 不得再同步 await 慢速 queryWeather');
 });

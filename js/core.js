@@ -2511,13 +2511,21 @@ function isAdmin() {
                 var fetchFn = window.fetch;
                 if (typeof fetchFn !== 'function') return;
                 var makeJsonGet = function(path, validate) {
-                    return fetchFn(aiBase + path, { method: 'GET', credentials: 'include', headers: reqHeaders }).then(function(res) {
+                    var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+                    var timer = ctrl ? setTimeout(function() { try { ctrl.abort(); } catch (_) {} }, 7000) : null;
+                    var fetchOpts = { method: 'GET', credentials: 'include', headers: reqHeaders };
+                    if (ctrl) fetchOpts.signal = ctrl.signal;
+                    return fetchFn(aiBase + path, fetchOpts).then(function(res) {
+                        if (timer) { clearTimeout(timer); timer = null; }
                         if (!res || !res.ok) return null;
                         return res.json().then(function(data) {
                             if (!validate(data)) return null;
                             return { ok: true, status: res.status, data: data };
                         }).catch(function() { return null; });
-                    }).catch(function() { return null; });
+                    }).catch(function() {
+                        if (timer) { clearTimeout(timer); timer = null; }
+                        return null;
+                    });
                 };
                 var pf = {
                     user: user,
@@ -2544,7 +2552,7 @@ function isAdmin() {
                     if (r && window.__xtjAiBootPrefetch === pf) pf.historyData = r.data;
                     return r;
                 });
-                pf.conversations = makeJsonGet('/chat/conversations?limit=50&mode=normal', function(d) { return !!(d && d.ok && Array.isArray(d.conversations)); }).then(function(r) {
+                pf.conversations = makeJsonGet('/chat/conversations?limit=20&mode=normal', function(d) { return !!(d && d.ok && Array.isArray(d.conversations)); }).then(function(r) {
                     if (r && window.__xtjAiBootPrefetch === pf) pf.conversationsData = r.data;
                     return r;
                 });

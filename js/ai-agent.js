@@ -38,7 +38,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   var CONFIG_CACHE_TTL = 5 * 60 * 1000;
   // ★ D-M5：历史缓存 TTL（30 分钟）。写入时就有 cached_at，但此前从未被读取，
   //   旧缓存会无限期用于首屏绘制；过期视为无缓存，改走服务端历史。
-  var AI_HISTORY_CACHE_TTL_MS = 30 * 60 * 1000;
+  var AI_HISTORY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
   var CONFIG_REFRESH_INTERVAL = 5 * 60 * 1000; // ★ U3: 与 TTL 保持一致，避免每分钟做无用功
   var CONV_ID_KEY = 'xtj_ai_last_conversation_id';
   var REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
@@ -1679,9 +1679,50 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     var reader = new FileReader();
     reader.onload = function(e) {
-      try {
-        onLoaded({ name: file.name, type: file.type || mimeFromFilename(file.name) || 'application/octet-stream', dataUrl: e.target.result, size: file.size });
-      } catch (err) {}
+      var rawDataUrl = e && e.target ? e.target.result : '';
+      var mimeType = file.type || mimeFromFilename(file.name) || 'application/octet-stream';
+      var deliver = function(finalUrl, finalType, finalSize) {
+        try {
+          onLoaded({ name: file.name, type: finalType, dataUrl: finalUrl, size: finalSize });
+        } catch (err) {}
+      };
+      // ★ 2026-12-14 提速防膨胀：对 >350KB 的非 GIF 图片做轻量压缩（最长边 1600px，JPEG 0.84），
+      //   清晰保留截图文字供看图/OCR，同时避免单张 5~12MB 原图把发送与历史记录拖慢。
+      if (typeof Image === 'function' && typeof document !== 'undefined' &&
+          /^image\/(jpeg|jpg|png|webp)$/i.test(mimeType) && file.size > 350 * 1024 && typeof rawDataUrl === 'string' && rawDataUrl.indexOf('data:image/') === 0) {
+        try {
+          var img = new Image();
+          img.onload = function() {
+            try {
+              var w = img.naturalWidth || img.width || 0;
+              var h = img.naturalHeight || img.height || 0;
+              if (!w || !h) return deliver(rawDataUrl, mimeType, file.size);
+              var maxSide = 1600;
+              var scale = Math.min(1, maxSide / Math.max(w, h));
+              var tw = Math.max(1, Math.round(w * scale));
+              var th = Math.max(1, Math.round(h * scale));
+              var canvas = document.createElement('canvas');
+              canvas.width = tw;
+              canvas.height = th;
+              var ctx = canvas.getContext && canvas.getContext('2d');
+              if (!ctx) return deliver(rawDataUrl, mimeType, file.size);
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, tw, th);
+              ctx.drawImage(img, 0, 0, tw, th);
+              var compressed = canvas.toDataURL('image/jpeg', 0.84);
+              if (compressed && compressed.indexOf('data:image/jpeg;base64,') === 0 && compressed.length < rawDataUrl.length) {
+                var estBytes = Math.round((compressed.length - 23) * 0.75);
+                return deliver(compressed, 'image/jpeg', estBytes);
+              }
+            } catch (_) {}
+            deliver(rawDataUrl, mimeType, file.size);
+          };
+          img.onerror = function() { deliver(rawDataUrl, mimeType, file.size); };
+          img.src = rawDataUrl;
+          return;
+        } catch (_) {}
+      }
+      deliver(rawDataUrl, mimeType, file.size);
     };
     reader.onerror = function() {
       if (opts.isCurrent && !opts.isCurrent()) return;
@@ -11514,8 +11555,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     return meta.join(' · ');
   }
 
+  // ★ 2026-12-14（用户要求）：联网搜索/新闻/信息检索类卡片（如「新闻 · ...」）不再在聊天区占屏展示，
+  //   结果由模型整合后直接写在回复正文里；仅保留图表/文件/确认/跳转/画布/任务看板等交付交互卡片。
+  var SUPPRESSED_INLINE_CARD_TYPES = { web_search: 1, link_list: 1, info_card: 1 };
+
   function renderAiToolCard(messagesEl, card, insertBeforeNode) {
     if (!messagesEl || !card || card.protocol !== 'xtj.ai.ui.v1') return null;
+    if (SUPPRESSED_INLINE_CARD_TYPES[String(card.type || '')]) return null;
     if (card.type === 'web_search') {
       // Older history can contain only a structured search card. Keep its sources compact.
       var searchSteps = messagesEl.querySelectorAll('.ai-tool-step');
@@ -14839,6 +14885,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           
           if (evt.type === 'card') {
             try {
+              if (evt.card && SUPPRESSED_INLINE_CARD_TYPES[String(evt.card.type || '')]) continue;
               if (evt.card) {
                 if (evt.call_id) evt.card.tool_call_id = evt.call_id;
                 if (evt.card.type === 'task_plan') {
@@ -16123,7 +16170,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         var pfHist = matchBootPrefetch('history', S.conversationId);
         if (pfHist && pfHist.history && !pfHist.historyConsumed) {
           pfHist.historyConsumed = true;
-          try { r = await pfHist.history; } catch (_) { r = null; }
+          try {
+            r = await Promise.race([
+              pfHist.history,
+              new Promise(function(resolve) { setTimeout(function() { resolve(null); }, 7000); })
+            ]);
+          } catch (_) { r = null; }
         }
       }
       if (!r || !r.ok || !r.data) {
@@ -16388,6 +16440,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   }
   function invalidateConversationListCache() {
     S._conversationsFreshUntil = 0;
+    S._convFetchInflight = null;
     // 内存列表变化（新建/删除会话）后同步刷新持久化缓存，
     // 避免下次打开面板先从旧缓存里冒出已删除/过时的会话
     writeConversationListCache();
@@ -16453,72 +16506,96 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   }
 
   async function fetchConversations(append) {
-    var seq = ++S.conversationRequestId, life = S.lifecycleId;
+    var life = S.lifecycleId;
     var owner = window.currentUser || '', epoch = readAiAuthEpoch();
-    function current() { return seq === S.conversationRequestId && life === S.lifecycleId && owner === (window.currentUser || '') && epoch === readAiAuthEpoch(); }
-    try {
-      var path = '/chat/conversations?limit=50&mode=normal';
-      if (append && S.conversationCursor) path += '&before=' + encodeURIComponent(S.conversationCursor);
-      var r = null;
-      if (!append) {
-        var pfConv = matchBootPrefetch('conversations');
-        if (pfConv && pfConv.conversations && !pfConv.conversationsConsumed) {
-          pfConv.conversationsConsumed = true;
-          try { r = await pfConv.conversations; } catch (_) { r = null; }
-        }
-      }
-      if (!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) {
-        r = await apiRequest('GET', path, null, { timeoutMs: 15000 });
-      }
-      if ((!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) && current() && (!r || r.error_code !== 'aborted')) {
-        var retryableConv = !r || r.status === 0 || r.status >= 500 || r.error_code === 'timeout' || r.error_code === 'network_error';
-        if (retryableConv) {
-          await new Promise(function(resolve) { setTimeout(resolve, 450); });
-          if (!current()) return false;
-          r = await apiRequest('GET', path, null, { timeoutMs: 16000 });
-        }
-      }
-      if (!current()) return false;
-      if (!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) throw new Error('历史会话加载失败');
-      var prior = append ? S.conversations || [] : [];
-      S.conversations = prior.concat(r.data.conversations.filter(function(row) {
-        return !prior.some(function(old) { return old.conversation_id === row.conversation_id; });
-      }));
-      S.conversationHasMore = r.data.has_more === true;
-      S.conversationCursor = r.data.next_cursor || null;
-      // ★ 2026-12-02：会话标题只是增强信息，绝不能阻塞主列表渲染。
-      //   旧实现 await 这个次要请求（最长 10s）：主列表 RPC 早已返回，界面
-      //   却仍停在「暂无聊天记录」。改为后台刷新，回来后只就地更新标题文本，
-      //   不整页重建（避免动画重播 / 用户点击瞬间 DOM 被替换导致点不中）。
-      var ids = r.data.conversations.map(function(row) { return row.conversation_id; });
-      refreshConversationMetadata(ids, current).then(function() {
-        if (!current() || !conversationListShown() || !S.conversationsEl) return;
-        try {
-          var nodes = S.conversationsEl.querySelectorAll('.ai-conv-item');
-          Array.prototype.forEach.call(nodes, function(node) {
-            var cid = node.getAttribute('data-conv-id');
-            var titleEl = node.querySelector('.ai-conv-title');
-            if (!cid || !titleEl || ids.indexOf(cid) < 0) return;
-            var override = getConversationTitleOverride(cid);
-            if (override) {
-              var studyTag = titleEl.querySelector('.ai-conv-study-tag');
-              titleEl.textContent = override;
-              if (studyTag) titleEl.appendChild(studyTag);
-            }
-          });
-        } catch (eTitleSync) {}
-      }).catch(function() {});
-      if (!append && S.conversations.length) S._conversationsFreshUntil = Date.now() + 60000;
-      if (S.conversations.length) writeConversationListCache();
-      if (S.showingHistory && !append && S.conversations.length) {
-        if (S._prewarmTimer) clearTimeout(S._prewarmTimer);
-        S._prewarmTimer = setTimeout(prewarmRecentConversations, 400);
-      }
-      return true;
-    } catch (error) {
-      if (!current()) return false;
-      throw error;
+    if (!append && S._convFetchInflight &&
+        S._convFetchInflight.life === life &&
+        S._convFetchInflight.owner === owner &&
+        S._convFetchInflight.epoch === epoch) {
+      return S._convFetchInflight.promise;
     }
+    var seq = ++S.conversationRequestId;
+    function current() { return seq === S.conversationRequestId && life === S.lifecycleId && owner === (window.currentUser || '') && epoch === readAiAuthEpoch(); }
+    var runPromise = (async function() {
+      try {
+        var pageLimit = append ? 30 : 20;
+        var path = '/chat/conversations?limit=' + pageLimit + '&mode=normal';
+        if (append && S.conversationCursor) path += '&before=' + encodeURIComponent(S.conversationCursor);
+        var r = null;
+        if (!append) {
+          var pfConv = matchBootPrefetch('conversations');
+          if (pfConv && pfConv.conversations && !pfConv.conversationsConsumed) {
+            pfConv.conversationsConsumed = true;
+            try {
+              r = await Promise.race([
+                pfConv.conversations,
+                new Promise(function(resolve) { setTimeout(function() { resolve(null); }, 7000); })
+              ]);
+            } catch (_) { r = null; }
+          }
+        }
+        if (!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) {
+          r = await apiRequest('GET', path, null, { timeoutMs: 15000 });
+        }
+        if ((!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) && current() && (!r || r.error_code !== 'aborted')) {
+          var retryableConv = !r || r.status === 0 || r.status >= 500 || r.error_code === 'timeout' || r.error_code === 'network_error';
+          if (retryableConv) {
+            await new Promise(function(resolve) { setTimeout(resolve, 450); });
+            if (!current()) return false;
+            r = await apiRequest('GET', path, null, { timeoutMs: 16000 });
+          }
+        }
+        if (!current()) return false;
+        if (!r || !r.ok || !r.data || !Array.isArray(r.data.conversations)) throw new Error('历史会话加载失败');
+        var prior = append ? S.conversations || [] : [];
+        S.conversations = prior.concat(r.data.conversations.filter(function(row) {
+          return !prior.some(function(old) { return old.conversation_id === row.conversation_id; });
+        }));
+        S.conversationHasMore = r.data.has_more === true;
+        S.conversationCursor = r.data.next_cursor || null;
+        // ★ 2026-12-02：会话标题只是增强信息，绝不能阻塞主列表渲染。
+        //   旧实现 await 这个次要请求（最长 10s）：主列表 RPC 早已返回，界面
+        //   却仍停在「暂无聊天记录」。改为后台刷新，回来后只就地更新标题文本，
+        //   不整页重建（避免动画重播 / 用户点击瞬间 DOM 被替换导致点不中）。
+        var ids = r.data.conversations.map(function(row) { return row.conversation_id; });
+        refreshConversationMetadata(ids, current).then(function() {
+          if (!current() || !conversationListShown() || !S.conversationsEl) return;
+          try {
+            var nodes = S.conversationsEl.querySelectorAll('.ai-conv-item');
+            Array.prototype.forEach.call(nodes, function(node) {
+              var cid = node.getAttribute('data-conv-id');
+              var titleEl = node.querySelector('.ai-conv-title');
+              if (!cid || !titleEl || ids.indexOf(cid) < 0) return;
+              var override = getConversationTitleOverride(cid);
+              if (override) {
+                var studyTag = titleEl.querySelector('.ai-conv-study-tag');
+                titleEl.textContent = override;
+                if (studyTag) titleEl.appendChild(studyTag);
+              }
+            });
+          } catch (eTitleSync) {}
+        }).catch(function() {});
+        if (!append && S.conversations.length) S._conversationsFreshUntil = Date.now() + 60000;
+        if (S.conversations.length) writeConversationListCache();
+        if (S.showingHistory && !append && S.conversations.length) {
+          if (S._prewarmTimer) clearTimeout(S._prewarmTimer);
+          S._prewarmTimer = setTimeout(prewarmRecentConversations, 400);
+        }
+        return true;
+      } catch (error) {
+        if (!current()) return false;
+        throw error;
+      }
+    })();
+    if (!append) {
+      var flight = { life: life, owner: owner, epoch: epoch, promise: runPromise };
+      S._convFetchInflight = flight;
+      runPromise.then(
+        function() { if (S._convFetchInflight === flight) S._convFetchInflight = null; },
+        function() { if (S._convFetchInflight === flight) S._convFetchInflight = null; }
+      );
+    }
+    return runPromise;
   }
 
   var conversationMetadata = new Map(), conversationTitleDrafts = new Map(), historyExports = new Set();
