@@ -253,21 +253,6 @@ async function inspectPhotoOriginal(options) {
   };
 }
 
-async function cleanupStorageFile(supabase, storagePath, logger, options) {
-  if (!storagePath) return { ok: true, cleanup_pending: false };
-  const result = await removeStorageWithQueue(supabase, {
-    bucket: PHOTO_BUCKET,
-    paths: [storagePath],
-    photoId: options && options.photoId
-  });
-  if (!result.ok && logger) logger.error('[PHOTO_STORAGE_CLEANUP_FAILED]', {
-    target: storagePath.indexOf('photos/thumbs/') === 0 ? 'thumbnail' : 'original',
-    cleanup_pending: result.cleanup_pending === true,
-    queue_failed: result.queue_failed === true
-  });
-  return result;
-}
-
 async function findExistingPhotoByActorKey(supabase, actorKey, userName) {
   try {
     var query = supabase.from('posts').select('id,user_name,media_url,content,created_at,views,actor_key').eq('actor_key', actorKey);
@@ -617,6 +602,5 @@ module.exports = {
   validatePhotoCreatePayload,
   createPhotoRecord,
   findStoragePathRefs,
-  inspectPhotoOriginal,
-  cleanupStorageFile
+  inspectPhotoOriginal
 };

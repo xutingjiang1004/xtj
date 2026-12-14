@@ -454,14 +454,16 @@
                 return new Promise(function(resolve) { setTimeout(resolve, ms); });
             }
 
-            function readFeedSnapshotCache() {
+            var FEED_SWR_MAX_AGE = 24 * 60 * 60 * 1000;
+            function readFeedSnapshotCache(opts) {
                 try {
                     var raw = window.safeStorage.get(CACHE_KEY);
                     if (!raw) return null;
                     var parsed = JSON.parse(raw);
                     if (!parsed || typeof parsed !== 'object') return null;
                     var age = Date.now() - Number(parsed.timestamp || 0);
-                    if (!(age >= 0 && age < CACHE_DURATION)) return null;
+                    var maxAge = (opts && opts.allowStale) ? FEED_SWR_MAX_AGE : CACHE_DURATION;
+                    if (!(age >= 0 && age < maxAge)) return null;
                     var expectedOwner = String(window.currentUser || '');
                     if (!Object.prototype.hasOwnProperty.call(parsed, 'owner') || String(parsed.owner) !== expectedOwner) return null;
                     var normalized = normalizeFeedSnapshotCache(parsed);
@@ -902,7 +904,7 @@
                             likes: feedAllLikes || []
                         });
                     } else {
-                        var cachedFeed = readFeedSnapshotCache();
+                        var cachedFeed = readFeedSnapshotCache({ allowStale: true });
                         if (cachedFeed && cachedFeed.data) {
                             usedFastSnapshot = hydrateFeedStateFromSnapshot(cachedFeed);
                             if (usedFastSnapshot) {

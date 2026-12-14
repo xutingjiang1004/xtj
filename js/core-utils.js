@@ -175,7 +175,6 @@
         '.ai-chat-more-menu button',
         '.ai-msg-action',
         '.ai-thinking-toggle',
-        '.ai-dm-drawer-action',
         '.ai-conv-page-close',
         '.ai-conv-open',
         '.ai-conv-rename',
@@ -419,12 +418,39 @@
         }
     }
 
-    function scheduleScan() {
-        if (scanRaf || mode() !== 'ios-switch' || !enabled()) return;
+    var pendingScanRoots = [];
+    var pendingFullScan = false;
+    function scheduleScan(root) {
+        if (mode() !== 'ios-switch' || !enabled()) return;
+        if (root && root !== document.body && !pendingFullScan) {
+            if (pendingScanRoots.length < 20) {
+                if (pendingScanRoots.indexOf(root) === -1) pendingScanRoots.push(root);
+            } else {
+                pendingFullScan = true;
+                pendingScanRoots.length = 0;
+            }
+        } else {
+            pendingFullScan = true;
+            pendingScanRoots.length = 0;
+        }
+        if (scanRaf) return;
         var raf = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame : function(cb) { return setTimeout(cb, 16); };
         scanRaf = raf(function() {
             scanRaf = 0;
-            if (mode() === 'ios-switch' && enabled() && document.body) enhanceSubtree(document.body);
+            var full = pendingFullScan;
+            var roots = pendingScanRoots.slice();
+            pendingFullScan = false;
+            pendingScanRoots.length = 0;
+            if (mode() !== 'ios-switch' || !enabled() || !document.body) return;
+            if (full) {
+                enhanceSubtree(document.body);
+                return;
+            }
+            for (var ri = 0; ri < roots.length; ri++) {
+                var target = roots[ri];
+                if (!target || target.isConnected === false) continue;
+                enhanceSubtree(target);
+            }
         });
     }
 
@@ -451,17 +477,17 @@
                         if (r.addedNodes && r.addedNodes.length) {
                             for (var k = 0; k < r.addedNodes.length; k++) {
                                 var n = r.addedNodes[k];
-                                if (n && n.nodeType === 1 && !(n.classList && (n.classList.contains(OVERLAY_CLASS) || n.id === SWITCH_ID || n.id === LABEL_ID))) {
-                                    scheduleScan();
-                                    return;
-                                }
+                                if (!n || n.nodeType !== 1) continue;
+                                if (n.id === SWITCH_ID || n.id === LABEL_ID) continue;
+                                if (n.classList && (n.classList.contains(OVERLAY_CLASS) || n.classList.contains('ai-ink') || n.classList.contains('ai-stream-cursor'))) continue;
+                                scheduleScan(n);
                             }
                         }
                         if (r.removedNodes && r.removedNodes.length) {
                             for (var m = 0; m < r.removedNodes.length; m++) {
                                 var rem = r.removedNodes[m];
                                 if (rem && rem.nodeType === 1 && rem.classList && rem.classList.contains(OVERLAY_CLASS)) {
-                                    scheduleScan();
+                                    scheduleScan(document.body);
                                     return;
                                 }
                             }

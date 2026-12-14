@@ -83,11 +83,13 @@ function extractSiteShareLinks(text) {
 async function downloadPhotoAsDataUrl({ row, supabase, supabaseUrl, sharp }) {
   const path = originalPhotoPath(row, supabaseUrl);
   if (!path || !supabase || !supabase.storage) return null;
-  const thumbKey = 'photos/thumbs/' + crypto.createHash('sha256').update(PHOTO_BUCKET + '\0' + path).digest('hex') + '.webp';
+  const { photoThumbPath } = require('./media-previews');
+  const thumbKey = photoThumbPath(path);
   let buf = null;
   try {
     const tRes = await supabase.storage.from(PHOTO_BUCKET).download(thumbKey);
     if (tRes && !tRes.error && tRes.data) {
+      if (typeof tRes.data.size === 'number' && tRes.data.size > 15 * 1024 * 1024) return null;
       buf = Buffer.from(await tRes.data.arrayBuffer());
     }
   } catch (_) {}
@@ -95,11 +97,12 @@ async function downloadPhotoAsDataUrl({ row, supabase, supabaseUrl, sharp }) {
     try {
       const oRes = await supabase.storage.from(PHOTO_BUCKET).download(path);
       if (oRes && !oRes.error && oRes.data) {
+        if (typeof oRes.data.size === 'number' && oRes.data.size > 15 * 1024 * 1024) return null;
         buf = Buffer.from(await oRes.data.arrayBuffer());
       }
     } catch (_) {}
   }
-  if (!buf || !buf.length) return null;
+  if (!buf || !buf.length || buf.length > 15 * 1024 * 1024) return null;
   if (sharp) {
     try {
       const jpeg = await sharp(buf, { failOn: 'none', limitInputPixels: 40000000 })
@@ -440,15 +443,16 @@ function createAiSiteEcosystem(deps) {
     if (!me || (ctx && ctx.guest)) return { error: '需要登录后才能查看自己的站内总览' };
     const [infoRes, friendsRes, groupsRes, postsCnt, photosCnt] = await Promise.allSettled([
       supabase.from('posts').select('content,created_at').eq('user_name', me).eq('media_type', '__user_info__').order('created_at', { ascending: false }).limit(1).maybeSingle(),
-      supabase.rpc('chat_list_conversations', { p_user_name: me }),
-      supabase.rpc('chat_group_list', { p_user: me }),
-      supabase.from('posts').select('id', { count: 'exact', head: true }).eq('user_name', me).or('is_deleted.is.null,is_deleted.eq.false').in('media_type', ['text', 'image', 'photo', 'album', 'video', 'audio']),
+      supabase.rpc('chat_list_conversations', { p_actor_name: me }),
+      supabase.rpc('chat_group_list', { p_actor: me }),
+      supabase.from('posts').select('id', { count: 'exact', head: true }).eq('user_name', me).or('is_deleted.is.null,is_deleted.eq.false').or('media_type.is.null,media_type.eq."",media_type.in.(text,image,photo,album,video,audio)'),
       supabase.from('posts').select('id', { count: 'exact', head: true }).eq('user_name', me).eq('media_type', '__photo_wall__').or('is_deleted.is.null,is_deleted.eq.false')
     ]);
     const infoRow = infoRes.status === 'fulfilled' && infoRes.value && !infoRes.value.error ? infoRes.value.data : null;
     const infoObj = parseJsonSafe(infoRow && infoRow.content);
     const convList = friendsRes.status === 'fulfilled' && friendsRes.value && !friendsRes.value.error && Array.isArray(friendsRes.value.data) ? friendsRes.value.data : [];
-    const groupList = groupsRes.status === 'fulfilled' && groupsRes.value && !groupsRes.value.error && Array.isArray(groupsRes.value.data) ? groupsRes.value.data : [];
+    const groupData = groupsRes.status === 'fulfilled' && groupsRes.value && !groupsRes.value.error ? groupsRes.value.data : null;
+    const groupList = Array.isArray(groupData) ? groupData : (groupData && Array.isArray(groupData.groups) ? groupData.groups : []);
     const totalPosts = postsCnt.status === 'fulfilled' && postsCnt.value && Number.isFinite(postsCnt.value.count) ? postsCnt.value.count : null;
     const totalPhotos = photosCnt.status === 'fulfilled' && photosCnt.value && Number.isFinite(photosCnt.value.count) ? photosCnt.value.count : null;
 
@@ -456,7 +460,7 @@ function createAiSiteEcosystem(deps) {
     if (infoObj.bio || infoObj.signature) lines.push('· 个人简介：' + clip(infoObj.bio || infoObj.signature, 120));
     lines.push('· 内容统计：发帖 ' + (totalPosts == null ? '未知' : totalPosts + ' 篇') + '｜照片墙 ' + (totalPhotos == null ? '未知' : totalPhotos + ' 张'));
     if (convList.length) {
-      const peers = convList.slice(0, 12).map(c => String(c.peer_user || c.other_user || c.user_name || '').trim()).filter(Boolean);
+      const peers = convList.slice(0, 12).map(c => String(c.peer_name || c.peer_user || c.other_user || c.user_name || '').trim()).filter(Boolean);
       lines.push('· 最近私信联系人（' + convList.length + ' 人）：' + (peers.join('、') || '暂无'));
     } else {
       lines.push('· 最近私信联系人：暂无');

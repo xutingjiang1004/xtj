@@ -20,7 +20,7 @@ function avatarImageUrl(userName, mediaUrl) {
   return '/api/avatar/image/' + encodeURIComponent(userName) + '?v=' + version(mediaUrl);
 }
 
-function registerAvatarImage(app, { supabase, supabaseUrl, sharp, rateLimit, fetchImpl = (...args) => fetch(...args) }) {
+function registerAvatarImage(app, { supabase, supabaseUrl, sharp, rateLimit, readAvatarMediaUrl, fetchImpl = (...args) => fetch(...args) }) {
   const cache = new Map(), inflight = new Map();
   function remember(key, value) {
     cache.delete(key);
@@ -79,27 +79,46 @@ function registerAvatarImage(app, { supabase, supabaseUrl, sharp, rateLimit, fet
     return work;
   }
 
+  function matchesIfNoneMatch(headerVal, etag) {
+    if (!headerVal || !etag) return false;
+    const clean = String(etag).replace(/^W\//i, '').trim();
+    return String(headerVal).split(',').some(function (part) {
+      const p = part.trim();
+      return p === '*' || p.replace(/^W\//i, '').trim() === clean;
+    });
+  }
+
   app.get('/api/avatar/image/:userName', rateLimit(60000, 600), async (req, res) => {
     const userName = String(req.params.userName || '').trim();
     if (!userName || userName.length > 100) return res.status(400).end();
     try {
-      const { data, error } = await supabase.from('posts').select('media_url')
-        .eq('user_name', userName).eq('media_type', '__avatar__').eq('actor_key', '__avatar__')
-        .order('created_at', { ascending: false }).limit(1);
-      if (error) throw error;
-      const mediaUrl = data && data[0] && data[0].media_url;
+      let mediaUrl = null;
+      if (typeof readAvatarMediaUrl === 'function') {
+        mediaUrl = await readAvatarMediaUrl(userName);
+      } else {
+        const { data, error } = await supabase.from('posts').select('media_url')
+          .eq('user_name', userName).eq('media_type', '__avatar__').eq('actor_key', '__avatar__')
+          .order('created_at', { ascending: false }).limit(1);
+        if (error) throw error;
+        mediaUrl = data && data[0] && data[0].media_url;
+      }
       if (!mediaUrl) return res.status(404).end();
       const current = version(mediaUrl);
       const large = String(req.query.size || '') === 'large';
       const fmt = String(req.query.format || '').toLowerCase();
       const format = fmt === 'jpg' || fmt === 'jpeg' ? 'jpeg' : 'webp';
-      const image = await render(mediaUrl, large, format);
+      const expectedEtag = '"' + current + (large ? ':L' : '') + (format === 'jpeg' ? ':J' : '') + '"';
       // The version in the URL names the exact avatar: a match is immutable, a stale link only gets a short life.
       const exact = String(req.query.v || '') === current;
-      res.set({ 'Cache-Control': exact ? 'public, max-age=31536000, immutable' : 'public, max-age=60',
+      const cacheControl = exact ? 'public, max-age=31536000, immutable' : 'public, max-age=60';
+      if (matchesIfNoneMatch(req.headers['if-none-match'], expectedEtag)) {
+        res.set({ 'Cache-Control': cacheControl, 'X-Content-Type-Options': 'nosniff', ETag: expectedEtag });
+        return res.status(304).end();
+      }
+      const image = await render(mediaUrl, large, format);
+      res.set({ 'Cache-Control': cacheControl,
         'Content-Type': format === 'jpeg' ? 'image/jpeg' : 'image/webp',
         'X-Content-Type-Options': 'nosniff', ETag: image.etag });
-      if (req.headers['if-none-match'] === image.etag) return res.status(304).end();
       return res.send(image.buffer);
     } catch (_) {
       return res.status(503).json({ ok: false, retryable: true });

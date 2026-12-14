@@ -84,14 +84,13 @@ async function apiRequest(method, path, body = null) {
   if (body) opts.body = JSON.stringify(body);
   try {
     const res = await fetch(url, opts);
+    const rawText = await res.text();
     var data;
     try {
-      data = await res.json();
+      data = rawText ? JSON.parse(rawText) : {};
     } catch (jsonErr) {
       // 非 JSON 响应（如 502 HTML 页面）
-      var text = '';
-      try { text = await res.text(); } catch (_) {}
-      throw new Error(`API 返回非 JSON (${res.status}): ${text.slice(0, 200)}`);
+      throw new Error(`API 返回非 JSON (${res.status}): ${String(rawText || '').slice(0, 200)}`);
     }
     if (!res.ok) {
       if (res.status === 401) { authToken = null; authTokenAt = 0; }

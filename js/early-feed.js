@@ -187,6 +187,14 @@
   if (typeof document.addEventListener === 'function') document.addEventListener('DOMContentLoaded', function () {
     var el = feedEl();
     if (!el || !stillSkeleton(el)) return;
+    // 首屏秒显：命中本账号已校验缓存时在 DOMContentLoaded 直接画出上次首屏帖子，
+    // 不再干等 2.5s 才展示缓存或一直盯着加载动画（不影响 __xtjEarlyFeedPromise 时序）。
+    try {
+      var instantSaved = sameBootViewer() ? readFeedCache() : null;
+      if (instantSaved && Array.isArray(instantSaved.posts) && instantSaved.posts.length) {
+        if (paintMinimal(instantSaved)) return;
+      }
+    } catch (_) {}
     var garden = window.xtjFeedLoadingHtml('正在加载帖子');
     if (garden) el.innerHTML = garden;
     // Free-tier hosts sleep; say so instead of an unexplained spinner, and offer a retry later.
@@ -236,6 +244,21 @@
     }
   }
 
+  function readCachedAvatarMap() {
+    var map = Object.create(null);
+    try {
+      var raw = JSON.parse(localStorage.getItem('xtj_avatars_v2') || 'null');
+      var data = raw && raw.data && typeof raw.data === 'object' ? raw.data : null;
+      if (!data) return map;
+      Object.keys(data).forEach(function (user) {
+        var entry = data[user];
+        var url = entry && typeof entry.url === 'string' ? entry.url.trim() : '';
+        if (url && /^(https?:\/\/|\/)/i.test(url)) map[user] = url;
+      });
+    } catch (_) {}
+    return map;
+  }
+
   function paintMinimal(data) {
     var el = feedEl();
     if (!el) return false;
@@ -253,9 +276,11 @@
       state.painted = true;
       return true;
     }
+    var avatarMap = readCachedAvatarMap();
     var html = posts
       .map(function (p) {
-        var name = esc(p.user_name || '用户');
+        var rawUser = String(p.user_name || '用户');
+        var name = esc(rawUser);
         var rawText = postText(p.content);
         var text = esc(rawText).replace(/\n/g, '<br>');
         var time = '';
@@ -276,12 +301,16 @@
               }).join('') + '</div>';
           }
         }
+        var avatarUrl = avatarMap[rawUser] || '';
+        var avatarInner = avatarUrl
+          ? '<img src="' + esc(avatarUrl) + '" alt="" loading="eager" decoding="async" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block">'
+          : esc((Array.from(rawUser)[0] || '用').toUpperCase());
         return (
           '<div class="post post-feed-item visible" data-post-id="' +
           esc(p.id) +
           '" data-early="1">' +
           '<div class="post-header"><span class="avatar">' +
-          esc((Array.from(String(p.user_name || '用户'))[0] || '用').toUpperCase()) +
+          avatarInner +
           '</span><div class="user-info"><span class="user-name">' +
           name +
           '</span><span class="post-time">' +
@@ -299,11 +328,6 @@
       else if (sp) sp.textContent = String(posts.length);
     } catch (e2) {}
     return true;
-  }
-
-  function applyToCoreIfReady() {
-    if (!state.data || state.status !== 'ok') return;
-    // (死钩子已删：core 实际消费路径为 window.__xtjEarlyFeed，见 __xtjEarlyFeedPromise)
   }
 
   var resolveEarly;
@@ -354,7 +378,6 @@
       if (stillSkeleton(feedEl()) || !feedEl() || !feedEl().querySelector('.post')) {
         paintMinimal(data);
       }
-      applyToCoreIfReady();
     }, 0);
     // Second chance after core should have loaded
     setTimeout(function () {
@@ -362,7 +385,6 @@
       if (state.status !== 'ok' || state.data !== data) return;
       var el = feedEl();
       if (stillSkeleton(el) || (el && !el.querySelector('.post') && !String(el.textContent || '').trim() && !window.__xtjCoreFeedReady)) paintMinimal(data);
-      applyToCoreIfReady();
     }, 2500);
   }
 
@@ -395,6 +417,7 @@
   // empty "timed out" message, and the real answer replaces them when it arrives. Only the
   // same account (or the same signed-out viewer) can ever read this copy.
   var FEED_CACHE_KEY = 'xtj_feed_cache_v1';
+  var FEED_CORE_CACHE_KEY = 'xtj_feed_cache_v8';
   var FEED_CACHE_MAX_AGE = 7 * 86400000;
   var FEED_CACHE_MAX_CHARS = 700000;
   var FEED_SLOW_MS = 2500;
@@ -405,10 +428,21 @@
   function readFeedCache() {
     try {
       var saved = JSON.parse(localStorage.getItem(FEED_CACHE_KEY) || 'null');
-      if (!saved || saved.user !== state.bootUser || !saved.data || !Array.isArray(saved.data.posts)) return null;
-      if (!(Date.now() - Number(saved.t) <= FEED_CACHE_MAX_AGE)) return null;
-      return saved.data;
-    } catch (_) { return null; }
+      if (saved && saved.user === state.bootUser && saved.data && Array.isArray(saved.data.posts) && (Date.now() - Number(saved.t) <= FEED_CACHE_MAX_AGE)) {
+        return saved.data;
+      }
+    } catch (_) {}
+    // 回退读 core 写入的同账号 v8 快照（已登录用户的裸 early-feed 不写 v1，
+    // 此前导致已登录用户冷启动永远命中不了本地首屏缓存）。
+    try {
+      var v8 = JSON.parse(localStorage.getItem(FEED_CORE_CACHE_KEY) || 'null');
+      if (v8 && Object.prototype.hasOwnProperty.call(v8, 'owner') && String(v8.owner) === String(state.bootUser || '') &&
+          v8.data && Array.isArray(v8.data.posts) && v8.data.posts.length &&
+          (Date.now() - Number(v8.timestamp || 0) <= FEED_CACHE_MAX_AGE)) {
+        return { ok: true, posts: v8.data.posts, comments: v8.data.comments || [], likes: v8.data.likes || [] };
+      }
+    } catch (_) {}
+    return null;
   }
   function writeFeedCache(data) {
     try {

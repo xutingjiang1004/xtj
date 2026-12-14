@@ -64,7 +64,10 @@ function createAdminVerifier(expectedSupabaseUrl, revokedTokenMarker, options = 
     if (!token) {
       for (const pair of (request.headers.get('cookie') || '').split(';')) {
         const index = pair.indexOf('=');
-        if (index > 0 && pair.slice(0, index).trim() === 'xtj_admin_token') token = pair.slice(index + 1).trim();
+        if (index > 0 && pair.slice(0, index).trim() === 'xtj_admin_token') {
+          token = pair.slice(index + 1).trim();
+          break;
+        }
       }
     }
     if (!token) return { status: 401, body: { error: '未提供认证令牌' } };

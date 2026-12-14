@@ -121,10 +121,6 @@ function createDeepSeekFiles({
     if (!decoded) return res.status(400).json({ ok: false, code: 'invalid_file_data', error: '文件数据无效或超过 32MB' });
 
     // ★ 官方要求：purpose 必须在 file 之前，否则返回 400。
-    //   仅允许已鉴权管理员显式切换 text_recognition/rich_layout_recognition，避免匿名或普通请求篡改计费档位。
-    if (req.adminName && LAYOUT_EXTS.has(extOf(filename)) && (body.purpose === 'text_recognition' || body.purpose === 'rich_layout_recognition')) {
-      pick.purpose = body.purpose;
-    }
     const form = new FormData();
     form.append('purpose', pick.purpose);
     form.append('file', new Blob([decoded.buffer], { type: decoded.mime || 'application/octet-stream' }), filename);

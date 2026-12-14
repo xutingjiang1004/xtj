@@ -883,15 +883,39 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
             //   修法：用 opts.background 区分调用来源。只有「用户主动操作」才清零冷却
             //   （保证点了按钮能立即刷新）；后台/被动路径保留冷却，冷却期内直接返回
             //   上次失败结果，不再发起刷新。
+            var _startupAuthWaiters = [];
+            function notifyStartupAuthSettled() {
+                if (!_startupAuthWaiters.length) return;
+                var list = _startupAuthWaiters.splice(0, _startupAuthWaiters.length);
+                for (var wi = 0; wi < list.length; wi++) {
+                    try { list[wi](); } catch (_) {}
+                }
+            }
+            window.__xtjNotifyStartupAuthSettled = notifyStartupAuthSettled;
+            function waitForStartupAuthStep(maxMs) {
+                return new Promise(function(resolve) {
+                    var done = false;
+                    var finish = function() {
+                        if (done) return;
+                        done = true;
+                        clearTimeout(timer);
+                        var idx = _startupAuthWaiters.indexOf(finish);
+                        if (idx >= 0) _startupAuthWaiters.splice(idx, 1);
+                        resolve();
+                    };
+                    _startupAuthWaiters.push(finish);
+                    var timer = setTimeout(finish, Math.max(10, Math.min(Number(maxMs) || 150, 5000)));
+                });
+            }
             window.ensureProtectedOperationAuth = async function(opts) {
                 // 后台/被动路径显式传 { background: true }；默认（无参）= 用户主动操作。
                 var _isBackground = !!(opts && opts.background);
                 var operationEpoch = _authStateEpoch;
-                // ★ 启动验证未完成时，等待验证完成（最多 5 秒）
+                // ★ 启动验证未完成时，等待验证完成（最多 5 秒；状态一旦切换立即唤醒，不再 150ms 轮询）
                 if (window._xtjAuthState === 'auth_pending') {
                     var waitStart = Date.now();
                     while (window._xtjAuthState === 'auth_pending' && (Date.now() - waitStart) < 5000) {
-                        await new Promise(function(r) { setTimeout(r, 150); });
+                        await waitForStartupAuthStep(5000 - (Date.now() - waitStart));
                         if (operationEpoch !== _authStateEpoch) return { ok: false, reason: 'identity_changed', token: '', user_name: '' };
                     }
                 }
@@ -1477,6 +1501,7 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                             window._lastKnownUser = serverUser;
                             writeUserSession(serverUser, { resetLoginAt: false });
                         }
+                        try { if (typeof window.__xtjPrefetchAiDataOnBoot === 'function') window.__xtjPrefetchAiDataOnBoot(); } catch (_) {}
                     } else {
                         // ★ 修复：refreshUserTokenViaCookie 对 401/403/网络错误从不 reject（返回空对象），
                         // 此前都没有分支处理：auth_pending 卡死、UI 维持"已登录"幽灵态、受保护操作
@@ -1510,6 +1535,7 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                                     _startupAuthVerified = true;
                                     window._xtjAuthState = 'authenticated';
                                     window._xtjCanonicalUser = _recheck.user_name || currentUser;
+                                    try { if (typeof window.__xtjPrefetchAiDataOnBoot === 'function') window.__xtjPrefetchAiDataOnBoot(); } catch (_) {}
                                 }
                             } else if (_lastRefreshAuthResult.reason === 'expired' || _lastRefreshAuthResult.reason === 'forbidden') {
                                 // 二次确认仍确证失效：清除幽灵登录
@@ -1545,6 +1571,8 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                         // 网络暂时失败，保留本地用户名但标记为 offline_unverified
                         window._xtjAuthState = 'offline_unverified';
                     }
+                } finally {
+                    notifyStartupAuthSettled();
                 }
             })();
         }
@@ -2372,14 +2400,12 @@ function isAdmin() {
                         errorState.config = true;
                         throw new Error('ai_module_not_ready');
                     };
-                    if (!currentUser || (typeof getUserToken === 'function' && getUserToken())) {
-                        return proceedToOpen();
+                    // 立刻进入真实 AI 页面（openAiChat 会先同步渲染界面与本地缓存历史，再异步鉴权刷新），
+                    // 不再卡在「正在恢复登录状态...」等整轮 refresh 往返。
+                    if (currentUser && !(typeof getUserToken === 'function' && getUserToken())) {
+                        try { ensureUserToken().catch(function() {}); } catch (_) {}
                     }
-                    if (loadingEl) loadingEl.textContent = '正在恢复登录状态...';
-                    return ensureUserToken().then(function(token) {
-                        if (openGeneration !== _aiChatOpenGeneration) return;
-                        return proceedToOpen();
-                    });
+                    return proceedToOpen();
                 }).catch(function(err) {
                     if (openGeneration !== _aiChatOpenGeneration) return;
                     _aiChatLastError = err;
@@ -2526,6 +2552,11 @@ function isAdmin() {
             } catch (_) {}
         }
         window.__xtjPrefetchAiDataOnBoot = prefetchAiDataOnBoot;
+        // 关键：首屏 350ms 触发时 access token 通常仍在 refresh，auth-ready 到达后立刻补一次预拉取，
+        // 这样点开小猫 AI 时 config/history/conversations 已在内存中就绪。
+        window.addEventListener('auth-ready', function() {
+            prefetchAiDataOnBoot();
+        });
         function scheduleAiPreload() {
             if (_aiPreloadScheduled) return;
             _aiPreloadScheduled = true;
@@ -11252,10 +11283,12 @@ function renderProfileActivityList(kind) {
                     var cacheLikes = (feedAllLikes || []).filter(function(like) {
                         return like && firstPageIds.has(String(like.post_id || ''));
                     });
+                    var cacheOwner = String(window.currentUser || '');
+                    var nowTs = Date.now();
                     localStorage.setItem(CACHE_KEY, JSON.stringify({
                         version: 8,
                         // FIX POSTB-05: 快照带上归属账号，失败回退时才能拒绝上一账号的私密帖。
-                        owner: String(window.currentUser || ''),
+                        owner: cacheOwner,
                         data: {
                             posts: cachePosts,
                             comments: cacheComments,
@@ -11273,11 +11306,43 @@ function renderProfileActivityList(kind) {
                             endReached: !!feedEndReached && cachePosts.length === (feedAllPosts || []).length && cachePosts.length >= FEED_PAGE_SIZE,
                             pageSize: FEED_PAGE_SIZE
                         },
-                        timestamp: Date.now()
+                        timestamp: nowTs
                     }));
+                    // 同步写一份同账号首屏快照到 xtj_feed_cache_v1，供 early-feed.js 下次冷启动秒绘。
+                    try {
+                        if (cachePosts.length) {
+                            var v1Raw = JSON.stringify({
+                                t: nowTs,
+                                user: cacheOwner,
+                                data: {
+                                    ok: true,
+                                    viewer_id: cacheOwner,
+                                    posts: cachePosts,
+                                    comments: cacheComments,
+                                    likes: cacheLikes,
+                                    total_post_count: typeof window._xtjTotalPostCount === 'number' ? window._xtjTotalPostCount : undefined
+                                }
+                            });
+                            if (v1Raw.length <= 700000) localStorage.setItem('xtj_feed_cache_v1', v1Raw);
+                        }
+                    } catch (_) {}
                 } catch (e) {
                     console.warn('[feed-cache] failed to persist feed cache', e);
                 }
+            }
+
+            function flushPendingFeedCacheWrite() {
+                if (!feedCacheWriteTimer) return;
+                clearTimeout(feedCacheWriteTimer);
+                feedCacheWriteTimer = null;
+                persistFeedCacheSnapshotNow();
+            }
+            if (!window.__xtjFeedCacheFlushBound && typeof window.addEventListener === 'function') {
+                window.__xtjFeedCacheFlushBound = true;
+                window.addEventListener('pagehide', flushPendingFeedCacheWrite);
+                document.addEventListener('visibilitychange', function() {
+                    if (document.visibilityState === 'hidden') flushPendingFeedCacheWrite();
+                });
             }
 
             function writeFeedCacheSnapshot() {
@@ -11544,7 +11609,7 @@ function renderProfileActivityList(kind) {
                         serverNextOffset = early.next_offset != null ? Number(early.next_offset) : null;
                         serverNextCursor = early.next_cursor || null;
                         usedApi = true;
-                    } else if (page === 0 && mayReuseEarlyFeed && start === 0 && !usedApi && window.__xtjEarlyFeedPromise && !(window.__xtjEarlyFeed && window.__xtjEarlyFeed.stale)) {
+                    } else if (page === 0 && mayReuseEarlyFeed && !knownUser && start === 0 && !usedApi && window.__xtjEarlyFeedPromise && !(window.__xtjEarlyFeed && window.__xtjEarlyFeed.stale)) {
                         try {
                             var early2 = await (typeof window.xtjWithTimeout === 'function'
                                 ? window.xtjWithTimeout(window.__xtjEarlyFeedPromise, Math.min(FEED_NET_TIMEOUT_MS, 12000), 'early-feed')
@@ -26265,26 +26330,7 @@ function renderProfileActivityList(kind) {
                 // No-op: spring loader removed
             };
 
-            // Disabled on purpose: this global loader patch was replacing live content areas
-            // after render, which could cause feed/chat content loss and persistent jank.
-            if (false && typeof loadFeed === 'function' && !loadFeed.__xtjMagicLoaderV4) {
-                var orig = loadFeed;
-                loadFeed = window.loadFeed = function(forceRefresh) {
-                    var r = orig.apply(this, arguments);
-                    var feed = document.getElementById('feed');
-                    if (feed && /loading-spinner|loading-text|内容加载中/.test(feed.innerHTML || '')) {
-                        feed.innerHTML = magicHtml();
-                        if (window.initAllSpringLoaders) {
-                            window.initAllSpringLoaders(feed);
-                        }
-                    }
-                    return r;
-                };
-                loadFeed.__xtjMagicLoaderV4 = true;
-            }
-
-            // ★ 2026-09-25 清理（审计 L-3）：此处原有一段 `if (false && ...)` 包裹的
-            //   openChat 覆盖实现（永久不可达），已删除以免误导后续维护。
+            // ★ 已清理两段不可达的 `if (false && ...)` 旧版 loadFeed / openChat 覆盖死代码。
 
 
         })();
@@ -27216,14 +27262,16 @@ function renderProfileActivityList(kind) {
                 return new Promise(function(resolve) { setTimeout(resolve, ms); });
             }
 
-            function readFeedSnapshotCache() {
+            var FEED_SWR_MAX_AGE = 24 * 60 * 60 * 1000;
+            function readFeedSnapshotCache(opts) {
                 try {
                     var raw = window.safeStorage.get(CACHE_KEY);
                     if (!raw) return null;
                     var parsed = JSON.parse(raw);
                     if (!parsed || typeof parsed !== 'object') return null;
                     var age = Date.now() - Number(parsed.timestamp || 0);
-                    if (!(age >= 0 && age < CACHE_DURATION)) return null;
+                    var maxAge = (opts && opts.allowStale) ? FEED_SWR_MAX_AGE : CACHE_DURATION;
+                    if (!(age >= 0 && age < maxAge)) return null;
                     var expectedOwner = String(window.currentUser || '');
                     if (!Object.prototype.hasOwnProperty.call(parsed, 'owner') || String(parsed.owner) !== expectedOwner) return null;
                     var normalized = normalizeFeedSnapshotCache(parsed);
@@ -27664,7 +27712,7 @@ function renderProfileActivityList(kind) {
                             likes: feedAllLikes || []
                         });
                     } else {
-                        var cachedFeed = readFeedSnapshotCache();
+                        var cachedFeed = readFeedSnapshotCache({ allowStale: true });
                         if (cachedFeed && cachedFeed.data) {
                             usedFastSnapshot = hydrateFeedStateFromSnapshot(cachedFeed);
                             if (usedFastSnapshot) {

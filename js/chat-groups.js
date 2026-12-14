@@ -107,8 +107,12 @@
 
   // ----------------------------------------------------------- avatars
   var avatarUrls = Object.create(null), avatarWaiters = Object.create(null);
+  function safeGroupAvatarUrl(url) {
+    var s = String(url == null ? '' : url).trim();
+    return /^(https?:\/\/|blob:|\/)/i.test(s) ? s : '';
+  }
   function avatarHtml(userName, cls) {
-    var url = avatarUrls[userName];
+    var url = safeGroupAvatarUrl(avatarUrls[userName]);
     var style = 'style="--grp-hue:' + hue(userName) + '"';
     if (url) return '<span class="' + (cls || 'grp-user-avatar') + '" ' + style + '><img src="' + esc(url) + '" alt="" loading="lazy" decoding="async"></span>';
     return '<span class="' + (cls || 'grp-user-avatar') + ' is-initial" ' + style + ' data-avatar-user="' + esc(userName) + '">' + esc(initials(userName === '已注销用户' ? '?' : userName).slice(0, 1)) + '</span>';
@@ -118,19 +122,16 @@
     names.forEach(function (name) {
       if (!name || name === '已注销用户' || avatarUrls[name] !== undefined || avatarWaiters[name]) return;
       avatarWaiters[name] = Promise.resolve(window.xtjFetchAvatarUrl(name)).then(function (url) {
-        avatarUrls[name] = url || '';
-        if (!url) return;
+        var safeUrl = safeGroupAvatarUrl(url);
+        avatarUrls[name] = safeUrl;
+        if (!safeUrl) return;
         var scope = root && root.isConnected ? root : document;
         scope.querySelectorAll('[data-avatar-user="' + (window.CSS && CSS.escape ? CSS.escape(name) : name) + '"]').forEach(function (node) {
           node.classList.remove('is-initial'); node.removeAttribute('data-avatar-user');
-          node.innerHTML = '<img src="' + esc(url) + '" alt="" decoding="async">';
+          node.innerHTML = '<img src="' + esc(safeUrl) + '" alt="" decoding="async">';
         });
       }).catch(function () { avatarUrls[name] = ''; }).finally(function () { delete avatarWaiters[name]; });
     });
-  }
-  function safeGroupAvatarUrl(url) {
-    var s = String(url == null ? '' : url).trim();
-    return /^(https?:\/\/|blob:|\/)/i.test(s) ? s : '';
   }
   function groupAvatarHtml(group, cls) {
     var imgUrl = safeGroupAvatarUrl(group && group.avatar_url);
@@ -1332,9 +1333,11 @@
   }
 
   function openImageViewer(src) {
+    var safeSrc = String(src == null ? '' : src).trim();
+    if (!/^(https?:\/\/|blob:|\/|data:image\/)/i.test(safeSrc)) return;
     var overlay = document.createElement('div');
     overlay.className = 'grp-viewer grp-ui'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-label', '查看图片');
-    overlay.innerHTML = '<img src="' + esc(src) + '" alt="图片"><button type="button" class="grp-viewer-x" aria-label="关闭">×</button>';
+    overlay.innerHTML = '<img src="' + esc(safeSrc) + '" alt="图片"><button type="button" class="grp-viewer-x" aria-label="关闭">×</button>';
     document.body.appendChild(overlay);
     animate(overlay, [{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
     animate(overlay.querySelector('img'), [{ transform: 'scale(.92)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' });

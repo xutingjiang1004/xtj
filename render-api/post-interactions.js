@@ -75,22 +75,32 @@ async function readFeedEngagement(db, posts, owner) {
   let comments = [];
   let likes = [];
 
-  if (standardPosts.length) {
-    const result = await db.rpc('xtj_feed_engagement', { p_post_ids: standardPosts.map(p => p.id), p_owner: actor });
-    if (result.error || !result.data || !Array.isArray(result.data.posts) || !Array.isArray(result.data.comments) || !Array.isArray(result.data.likes)) throw new Error('feed_relations_failed');
-    (result.data.posts || []).forEach(p => stats.set(String(p.id), p));
-    comments = comments.concat(result.data.comments || []);
-    likes = likes.concat(result.data.likes || []);
+  const [stdRes, audRes] = await Promise.all([
+    standardPosts.length
+      ? db.rpc('xtj_feed_engagement', { p_post_ids: standardPosts.map(p => p.id), p_owner: actor })
+      : Promise.resolve(null),
+    audiencePosts.length
+      ? (function () {
+          const extraIds = audiencePosts.map(p => p.id);
+          return Promise.all([
+            db.from('likes').select('id::text,post_id,user_name,created_at').in('post_id', extraIds),
+            db.from('comments').select('id::text,post_id,user_name,content,parent_comment_id::text,generated_by_ai,created_at').in('post_id', extraIds).order('created_at', { ascending: true }).order('id', { ascending: true })
+          ]);
+        })()
+      : Promise.resolve(null)
+  ]);
+
+  if (stdRes) {
+    if (stdRes.error || !stdRes.data || !Array.isArray(stdRes.data.posts) || !Array.isArray(stdRes.data.comments) || !Array.isArray(stdRes.data.likes)) throw new Error('feed_relations_failed');
+    (stdRes.data.posts || []).forEach(p => stats.set(String(p.id), p));
+    comments = comments.concat(stdRes.data.comments || []);
+    likes = likes.concat(stdRes.data.likes || []);
   }
 
   // 仅谁可见 / 仅谁不可见 帖子在库中为 visibility='unlisted'，原 xtj_feed_engagement RPC 只收
   // public 或本人帖；这里对已通过 canUserViewPost 鉴权的非本人受众帖直接读 service_role 互动数据。
-  if (audiencePosts.length) {
-    const extraIds = audiencePosts.map(p => p.id);
-    const [likesRes, commentsRes] = await Promise.all([
-      db.from('likes').select('id::text,post_id,user_name,created_at').in('post_id', extraIds),
-      db.from('comments').select('id::text,post_id,user_name,content,parent_comment_id::text,generated_by_ai,created_at').in('post_id', extraIds).order('created_at', { ascending: true }).order('id', { ascending: true })
-    ]);
+  if (audRes) {
+    const [likesRes, commentsRes] = audRes;
     if (!likesRes || likesRes.error || !commentsRes || commentsRes.error) throw new Error('feed_relations_failed');
     const likesByPost = new Map();
     const commentsByPost = new Map();

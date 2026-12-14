@@ -333,22 +333,25 @@ function createPhotoAccess({ app, supabase, supabaseUrl, secret, authenticateUse
       // 分享页面向游客公开，但只放行公开且未删除的普通帖子；
       // 文字、图片、视频、音频帖子共用同一个分享地址，微信好友点开即可查看。
       if (!row || row.is_deleted === true || !['','text','image','video','audio','photo','album',null].includes(row.media_type) || (row.visibility && row.visibility !== 'public') || !normalPostAllowed(row)) return missing(res);
-      const posts = await loadPostAttachments(supabase,[row]);
-      const items = (posts[0].media_items || []).map((item,index) => ({ ...item, share_media_url:'/api/post/' + row.id + '/media/' + index }));
       const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
       const origin = (/^https?$/.test(proto) ? proto : 'https') + '://' + req.get('host');
-      // 正文里第一条公网链接做成卡片：音乐可试听、网页显示封面与标题，避免好友只看到裸 URL。
-      const preview = await linkPreview((String(postShareText(row)).match(POST_URL_RE) || [])[0]);
-      // 纯文字帖的微信卡片图用发布者头像；查不到就用站点默认封面。
-      let avatarUrl = '';
-      try {
-        const avatarRow = await checked(supabase.from('posts').select('media_url')
-          .eq('user_name', row.user_name).eq('media_type', '__avatar__').eq('actor_key', '__avatar__')
-          .order('created_at', { ascending: false }).limit(1).maybeSingle());
-        const avatarPath = avatarRow && avatarRow.media_url ? avatarImageUrl(row.user_name, avatarRow.media_url) : '';
-        // 微信抓取端对 webp 支持不稳定，这里显式要 JPEG。
-        if (avatarPath) avatarUrl = origin + avatarPath + '&size=large&format=jpg';
-      } catch (_) { avatarUrl = ''; }
+      // 附件、外链预览、作者头像三路互不依赖，并行执行避免串联等待。
+      const [posts, preview, avatarUrl] = await Promise.all([
+        loadPostAttachments(supabase, [row]),
+        linkPreview((String(postShareText(row)).match(POST_URL_RE) || [])[0]),
+        (async () => {
+          try {
+            if (!row.user_name) return '';
+            const avatarRow = await checked(supabase.from('posts').select('media_url')
+              .eq('user_name', row.user_name).eq('media_type', '__avatar__').eq('actor_key', '__avatar__')
+              .order('created_at', { ascending: false }).limit(1).maybeSingle());
+            const avatarPath = avatarRow && avatarRow.media_url ? avatarImageUrl(row.user_name, avatarRow.media_url) : '';
+            // 微信抓取端对 webp 支持不稳定，这里显式要 JPEG。
+            return avatarPath ? origin + avatarPath + '&size=large&format=jpg' : '';
+          } catch (_) { return ''; }
+        })()
+      ]);
+      const items = (posts[0].media_items || []).map((item,index) => ({ ...item, share_media_url:'/api/post/' + row.id + '/media/' + index }));
       res.set({'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer'}).type('html').send(renderPostSharePage(posts[0] || row, items, origin, preview, { avatarUrl, sharer:String(req.query.from || ''), poster: sharePosterUrl(origin, posts[0] && posts[0].poster_url) }));
     } catch (_) { unavailable(res); }
   });

@@ -115,7 +115,10 @@ function createLoginBackend(expectedUrl, revokedMarker, cryptoApi, BufferApi, op
     const cookies = Object.create(null);
     for (const pair of (request.headers.get('cookie') || '').split(';')) {
       const index = pair.indexOf('=');
-      if (index > 0) cookies[pair.slice(0, index).trim()] = pair.slice(index + 1).trim();
+      if (index > 0) {
+        const k = pair.slice(0, index).trim();
+        if (k && !(k in cookies)) cookies[k] = pair.slice(index + 1).trim();
+      }
     }
     // Preview credentials are host-only. Cross-site, null-Origin, or unproven
     // cookie writes must never mint/rotate/revoke a browser session.
@@ -382,14 +385,16 @@ function createLoginBackend(expectedUrl, revokedMarker, cryptoApi, BufferApi, op
       if (path === '/api/user/refresh') {
         const payload = verify(cookies.xtj_user_refresh, 'user_refresh');
         if (!payload) return invalid();
-        const restriction = await restrictions(payload.user_name);
-        if (restriction.is_banned) return result(403, { error: '该账号已被封禁，无法继续使用', code: 'account_banned' });
-        const current = await identity(payload.user_name);
-        if (!matches(payload, current, REFRESH_MS)) return invalid();
         const nonce = body.refresh_request_id;
         if (nonce != null && (typeof nonce !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(nonce))) return result(400,{error:'刷新请求标识无效'});
         const requestHash = nonce ? hash(nonce.toLowerCase()) : null;
-        const active = await rows({ select: 'id', media_type: 'eq.__refresh_token__', media_url: 'eq.' + payload.jti, limit: '2' });
+        const [restriction, current, active] = await Promise.all([
+          restrictions(payload.user_name),
+          identity(payload.user_name),
+          rows({ select: 'id', media_type: 'eq.__refresh_token__', media_url: 'eq.' + payload.jti, limit: '2' })
+        ]);
+        if (restriction.is_banned) return result(403, { error: '该账号已被封禁，无法继续使用', code: 'account_banned' });
+        if (!matches(payload, current, REFRESH_MS)) return invalid();
         if (active.length !== 1 && !requestHash) return result(409, { error: '会话已更新，请重试', code: 'token_reused', retryable: true });
         const session = tokens(payload.user_name, current, device);
         const rotated = requestHash ? await rpc('rotate_user_refresh_token_v2',{p_user_name:payload.user_name,p_account_id:String(current.id),p_old_jti:payload.jti,p_request_hash:requestHash,p_successor:session.payload}) : await rpc('rotate_user_refresh_token', { p_user_name: payload.user_name, p_account_id: String(current.id),

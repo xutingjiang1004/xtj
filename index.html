@@ -14,7 +14,6 @@
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="img/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="img/icon-180.png" />
-    <meta name="theme-color" content="#059669" />
     <link rel="preconnect" href="https://ithowxqignlhkwaykglt.supabase.co" />
     <link rel="dns-prefetch" href="https://ithowxqignlhkwaykglt.supabase.co" />
     <script>
@@ -75,7 +74,7 @@
     <link rel="preload" as="style" href="css/visual-refinements.min.css?v=3fd6a30cd9" />
     <link rel="preload" as="style" href="css/ui-enhance.min.css?v=4458010354" />
     <link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" media="print" onload="this.media='all'" />
-    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=0ef1fa8d22" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=a4cbe1acb7" /></noscript>
+    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=0ef1fa8d22" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=a4cbe1acb7" /><link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb" /><link rel="stylesheet" href="css/author-posts.min.css?v=add9467b31" /><link rel="stylesheet" href="css/chat-groups.min.css?v=51246628b1" /></noscript>
     <!-- ★ 2026-09-22 响应式修复（补完）：desktop.css 自身首条断点就是 @media (min-width: 768px)，
          只按宽度加载会让「横屏手机」（宽 ≥768、高 ≈390）也套上桌面两列栅格，与 ui-shell.css 侧
          已加的 min-height:480px 门禁不一致（会出现"桌面栅格 + 移动外壳"的混合布局）。
@@ -84,17 +83,21 @@
     <link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="css/ui-shell.min.css?v=a4cbe1acb7">
     <link rel="stylesheet" href="css/post-feed.min.css?v=5eb5d59066">
-    <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb">
-    <link rel="stylesheet" href="css/author-posts.min.css?v=add9467b31">
-    <link rel="stylesheet" href="css/chat-groups.min.css?v=51246628b1">
+    <!-- 非首屏子页面样式改为异步加载，避免阻塞首屏帖子绘制 -->
+    <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="css/author-posts.min.css?v=add9467b31" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="css/chat-groups.min.css?v=51246628b1" media="print" onload="this.media='all'">
     <!-- 首屏关键脚本提前抓取：core.min.js 在文档中排在第 31 个 defer 脚本，
          浏览器受同源连接数限制，实测它的 TTFB 被前面的小文件挤到 1s 以上，
          DCL 因此推迟到 4s 量级。preload 只提前「下载」，不改变执行顺序
          （defer 仍按文档顺序执行），构建脚本会同步刷新 ?v= 指纹。 -->
     <link rel="preload" as="script" href="js/vendor/supabase.min.js?v=e8c548fa1b" />
-    <link rel="preload" as="script" href="js/core.min.js?v=75dca0864a" />
+    <link rel="preload" as="script" href="js/core.min.js?v=e07622728d" />
     <!-- 修复(P0-01)：删除 ai-agent.js 未压缩版的强制 preload（1MB 阻塞首屏，
-         且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载。 -->
+         且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载，
+         使用低优先级 prefetch 在空闲时提前进缓存，不抢占首屏连接。 -->
+    <link rel="prefetch" as="script" href="js/ai-agent.min.js?v=512a363d71" />
+    <link rel="prefetch" as="style" href="css/ai-agent.min.css?v=0ef1fa8d22" />
     <!-- 照片墙与图片预览改为低优先级 prefetch，不再抢占首屏 style.min.css / core.min.js / /api/feed 的并发连接 -->
     <link rel="prefetch" as="script" href="js/photo-wall/data.min.js?v=83d42997ca" />
     <link rel="prefetch" as="script" href="js/photo-wall/render.min.js?v=f5746b789b" />
@@ -104,7 +107,7 @@
     <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=0ef1fa8d22">
     <meta name="xtj-module-ai-reading-style" content="css/ai-reading.min.css?v=69f38f78de">
     <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=71e9ffb70b">
-    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=aa1396449b">
+    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=512a363d71">
     <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=0776147c68">
     <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=281585b445">
     <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=dc0895b645">
@@ -112,8 +115,8 @@
     <meta name="xtj-module-photo-data" content="js/photo-wall/data.min.js?v=83d42997ca">
     <meta name="xtj-module-photo-render" content="js/photo-wall/render.min.js?v=f5746b789b">
     <meta name="xtj-module-photo-main" content="js/photo-wall/photo-wall.min.js?v=412f91a2d2">
-    <meta name="xtj-module-core-animations" content="js/core-animations.min.js?v=278c8d8eaf">
-    <meta name="xtj-module-features" content="js/features.min.js?v=93266150b7">
+    <meta name="xtj-module-core-animations" content="js/core-animations.min.js?v=3a199a5900">
+    <meta name="xtj-module-features" content="js/features.min.js?v=5a7b00eb6e">
     <meta name="xtj-module-ui-effects" content="js/ui-effects.min.js?v=91dbf623d2">
 
         </head>
@@ -341,7 +344,7 @@
                 </div>
                 <!-- 首屏并行拉帖：不依赖 core.js / supabase，避免大包未下载完时永久 skeleton -->
                 <script src="js/post-media.min.js?v=d0996b0ee6"></script>
-                <script src="js/early-feed.min.js?v=7f9b760103"></script>
+                <script src="js/early-feed.min.js?v=46b614079f"></script>
             </div>
         </div>
 
@@ -1278,19 +1281,19 @@
     <script defer src="js/mobile-viewport.min.js?v=3b1b69fbaf"></script>
     <script defer src="js/media-session.min.js?v=b21c710268"></script>
     <script defer src="js/media-cache.min.js?v=8acfd77f0b"></script>
-    <script defer src="js/image-load-guard.min.js?v=0c6461e54e"></script>
+    <script defer src="js/image-load-guard.min.js?v=79e6d1d24b"></script>
     <script defer src="js/post-composer-media.min.js?v=ccb45ff6b8"></script>
     <script defer src="js/post-originals.min.js?v=b907d1a716"></script>
     <script defer src="js/post-publish-progress.min.js?v=54c0ab8abf"></script>
     <script defer src="js/post-publish-motion.min.js?v=bb4c31fe26"></script>
-    <script defer src="js/profile-settings.min.js?v=ac2c97c626"></script>
+    <script defer src="js/profile-settings.min.js?v=0062eebed5"></script>
     <script defer src="js/author-posts.min.js?v=331e6d3735"></script>
     <script defer src="js/ip-city-data.min.js?v=84becef210"></script>
     <script defer src="js/ip-location.min.js?v=ab51fe25f2"></script>
-    <script defer src="js/core-utils.min.js?v=96ce83c1ec"></script>
+    <script defer src="js/core-utils.min.js?v=582867dc44"></script>
     <script defer src="js/photo-wall/story.min.js?v=ddc57e9127"></script>
     <script defer src="js/voice-transcription.min.js?v=bcd5497d33"></script>
-    <script defer src="js/core.min.js?v=75dca0864a"></script>
+    <script defer src="js/core.min.js?v=e07622728d"></script>
     <script defer src="js/ai-core/errors.min.js?v=6c29359562"></script>
     <script defer src="js/ai-core/request-controller.min.js?v=b064f8e5bf"></script>
     <script defer src="js/ai-core/transport.min.js?v=3b1144db43"></script>
@@ -1302,10 +1305,10 @@
     <script defer src="js/ai-core/assistant-features.min.js?v=817f88250f"></script>
     <script defer src="js/ai-core/voice-conversation.min.js?v=0f7b0f878c"></script>
     <script defer src="js/login-device.min.js?v=0e908dc5b1"></script>
-    <script defer src="js/theme-toggle.min.js?v=79a30b6ba8"></script>
+    <script defer src="js/theme-toggle.min.js?v=58b6549a05"></script>
     <script defer src="js/desktop-shell.min.js?v=a90a38dee8"></script>
-    <script defer src="js/ux-features.min.js?v=d3f59be090"></script>
-    <script defer src="js/chat-groups.min.js?v=b57ba79afb"></script>
+    <script defer src="js/ux-features.min.js?v=29eb4c089b"></script>
+    <script defer src="js/chat-groups.min.js?v=fce24c46b4"></script>
     <script defer src="js/liquid-glass-engine.min.js?v=668da69a93"></script>
 
 <!-- 深入研究二级页面：直接放在 body 下，确保真全屏覆盖 -->

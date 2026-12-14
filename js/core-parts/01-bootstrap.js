@@ -877,15 +877,39 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
             //   修法：用 opts.background 区分调用来源。只有「用户主动操作」才清零冷却
             //   （保证点了按钮能立即刷新）；后台/被动路径保留冷却，冷却期内直接返回
             //   上次失败结果，不再发起刷新。
+            var _startupAuthWaiters = [];
+            function notifyStartupAuthSettled() {
+                if (!_startupAuthWaiters.length) return;
+                var list = _startupAuthWaiters.splice(0, _startupAuthWaiters.length);
+                for (var wi = 0; wi < list.length; wi++) {
+                    try { list[wi](); } catch (_) {}
+                }
+            }
+            window.__xtjNotifyStartupAuthSettled = notifyStartupAuthSettled;
+            function waitForStartupAuthStep(maxMs) {
+                return new Promise(function(resolve) {
+                    var done = false;
+                    var finish = function() {
+                        if (done) return;
+                        done = true;
+                        clearTimeout(timer);
+                        var idx = _startupAuthWaiters.indexOf(finish);
+                        if (idx >= 0) _startupAuthWaiters.splice(idx, 1);
+                        resolve();
+                    };
+                    _startupAuthWaiters.push(finish);
+                    var timer = setTimeout(finish, Math.max(10, Math.min(Number(maxMs) || 150, 5000)));
+                });
+            }
             window.ensureProtectedOperationAuth = async function(opts) {
                 // 后台/被动路径显式传 { background: true }；默认（无参）= 用户主动操作。
                 var _isBackground = !!(opts && opts.background);
                 var operationEpoch = _authStateEpoch;
-                // ★ 启动验证未完成时，等待验证完成（最多 5 秒）
+                // ★ 启动验证未完成时，等待验证完成（最多 5 秒；状态一旦切换立即唤醒，不再 150ms 轮询）
                 if (window._xtjAuthState === 'auth_pending') {
                     var waitStart = Date.now();
                     while (window._xtjAuthState === 'auth_pending' && (Date.now() - waitStart) < 5000) {
-                        await new Promise(function(r) { setTimeout(r, 150); });
+                        await waitForStartupAuthStep(5000 - (Date.now() - waitStart));
                         if (operationEpoch !== _authStateEpoch) return { ok: false, reason: 'identity_changed', token: '', user_name: '' };
                     }
                 }
@@ -1471,6 +1495,7 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                             window._lastKnownUser = serverUser;
                             writeUserSession(serverUser, { resetLoginAt: false });
                         }
+                        try { if (typeof window.__xtjPrefetchAiDataOnBoot === 'function') window.__xtjPrefetchAiDataOnBoot(); } catch (_) {}
                     } else {
                         // ★ 修复：refreshUserTokenViaCookie 对 401/403/网络错误从不 reject（返回空对象），
                         // 此前都没有分支处理：auth_pending 卡死、UI 维持"已登录"幽灵态、受保护操作
@@ -1504,6 +1529,7 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                                     _startupAuthVerified = true;
                                     window._xtjAuthState = 'authenticated';
                                     window._xtjCanonicalUser = _recheck.user_name || currentUser;
+                                    try { if (typeof window.__xtjPrefetchAiDataOnBoot === 'function') window.__xtjPrefetchAiDataOnBoot(); } catch (_) {}
                                 }
                             } else if (_lastRefreshAuthResult.reason === 'expired' || _lastRefreshAuthResult.reason === 'forbidden') {
                                 // 二次确认仍确证失效：清除幽灵登录
@@ -1539,6 +1565,8 @@ window.handleProtectedAuthFailure = handleProtectedAuthFailure;
                         // 网络暂时失败，保留本地用户名但标记为 offline_unverified
                         window._xtjAuthState = 'offline_unverified';
                     }
+                } finally {
+                    notifyStartupAuthSettled();
                 }
             })();
         }
@@ -2366,14 +2394,12 @@ function isAdmin() {
                         errorState.config = true;
                         throw new Error('ai_module_not_ready');
                     };
-                    if (!currentUser || (typeof getUserToken === 'function' && getUserToken())) {
-                        return proceedToOpen();
+                    // 立刻进入真实 AI 页面（openAiChat 会先同步渲染界面与本地缓存历史，再异步鉴权刷新），
+                    // 不再卡在「正在恢复登录状态...」等整轮 refresh 往返。
+                    if (currentUser && !(typeof getUserToken === 'function' && getUserToken())) {
+                        try { ensureUserToken().catch(function() {}); } catch (_) {}
                     }
-                    if (loadingEl) loadingEl.textContent = '正在恢复登录状态...';
-                    return ensureUserToken().then(function(token) {
-                        if (openGeneration !== _aiChatOpenGeneration) return;
-                        return proceedToOpen();
-                    });
+                    return proceedToOpen();
                 }).catch(function(err) {
                     if (openGeneration !== _aiChatOpenGeneration) return;
                     _aiChatLastError = err;
@@ -2520,6 +2546,11 @@ function isAdmin() {
             } catch (_) {}
         }
         window.__xtjPrefetchAiDataOnBoot = prefetchAiDataOnBoot;
+        // 关键：首屏 350ms 触发时 access token 通常仍在 refresh，auth-ready 到达后立刻补一次预拉取，
+        // 这样点开小猫 AI 时 config/history/conversations 已在内存中就绪。
+        window.addEventListener('auth-ready', function() {
+            prefetchAiDataOnBoot();
+        });
         function scheduleAiPreload() {
             if (_aiPreloadScheduled) return;
             _aiPreloadScheduled = true;

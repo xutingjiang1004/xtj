@@ -125,7 +125,8 @@ function createDeepSeekBalance({
       return res.json(Object.assign({ ok: true }, value));
     }).catch(function (err) {
       const up = err && err.http_status;
-      const outStatus = up && up >= 400 && up < 600 ? up : 502;
+      // 上游 401/403 不可原样返回 401，否则前端 apiRequest 会误以为 XTJ 登录态过期并触发 token 刷新与重复请求。
+      const outStatus = (up === 401 || up === 403) ? 400 : (up && up >= 400 && up < 600 ? up : 502);
       return res.status(outStatus).json({
         ok: false,
         code: up === 401 || up === 403 ? 'invalid_key' : (up === 429 ? 'balance_busy' : 'balance_failed'),

@@ -5389,7 +5389,8 @@
                         });
                         var result = await apiCall('POST', '/admin/ai-agent/avatar', { image: base64Data, ext: ext });
                         if (result && result.ok && result.avatar_url) {
-                            if (previewEl) previewEl.innerHTML = '<img src="' + escapeHtml(result.avatar_url) + '?v=' + (result.avatar_version || 0) + '" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display=\'none\';this.parentElement.textContent=\'🐱\'">';
+                            var safeAvatarUrl = /^(https?:\/\/|\/)/i.test(String(result.avatar_url).trim()) ? String(result.avatar_url).trim() : '';
+                            if (previewEl && safeAvatarUrl) previewEl.innerHTML = '<img src="' + escapeHtml(safeAvatarUrl) + '?v=' + encodeURIComponent(String(result.avatar_version || 0)) + '" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display=\'none\';this.parentElement.textContent=\'🐱\'">';
                             if (statusEl) statusEl.textContent = '上传成功，记得保存配置';
                             showToast('头像上传成功，请点击保存配置');
                         } else {

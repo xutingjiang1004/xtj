@@ -189,6 +189,7 @@
 
   document.addEventListener('click', function (e) {
     var target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
     var post = target.closest('.post');
     if (!post || isDock(target)) return;
     if (target.closest(postToggleIgnoreSelector) || target.closest('.action-btn')) return;
@@ -196,7 +197,8 @@
   }, true);
 
   document.addEventListener('click', function (e) {
-    if (e.target.closest('.post')) return;
+    var target = e.target;
+    if (target && typeof target.closest === 'function' && target.closest('.post')) return;
     var expanded = document.querySelector('.post.xtj-expanded');
     if (!expanded) return;
     collapsePost(expanded);

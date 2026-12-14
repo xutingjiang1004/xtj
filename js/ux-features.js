@@ -91,7 +91,10 @@
     try {
       if (tab === 'chat' && typeof window.loadDockChatList === 'function') {
         window.loadDockChatList();
-      } else if (tab === 'ai' || tab === 'photo' || tab === 'posts') {
+      } else if (tab === 'ai') {
+        if (typeof window.__xtjEnsureAiAgentLoaded === 'function') window.__xtjEnsureAiAgentLoaded().catch(function () {});
+        if (typeof window.__xtjPrefetchAiDataOnBoot === 'function') window.__xtjPrefetchAiDataOnBoot();
+      } else if (tab === 'photo' || tab === 'posts') {
         if (typeof window.prefetchStatData === 'function') window.prefetchStatData();
       } else if (tab === 'profile') {
         if (typeof window.loadProfileActivity === 'function') {
@@ -210,34 +213,8 @@
     window.addEventListener('pagehide', clearAllPresses);
   }
 
-  // ---------- Site 2 chat: typing indicator + long-press menu ----------
-  function ensureTypingEl() {
-    var messages = document.getElementById('dockChatMessages');
-    if (!messages) return null;
-    var el = document.getElementById('dockChatTyping');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'dockChatTyping';
-      el.className = 'chat-typing-indicator';
-      el.hidden = true;
-      el.innerHTML = '<span class="chat-typing-dots"><i></i><i></i><i></i></span><span class="chat-typing-text">发送中…</span>';
-      messages.parentNode && messages.parentNode.insertBefore(el, messages.nextSibling);
-    }
-    return el;
-  }
-
-  // ★ 2026-09-25 改造：原来的「发送中…」是假的 —— 它只绑在发送按钮的 click 上、固定显示 1.8 秒，
-  //   跟真实发送状态无关：按回车不触发、消息早已送达它还在闪、发送失败时它照样显示「发送中」，
-  //   而气泡里已经有真实的「图片上传中…」，属于重复且误导。
-  //   现在改为由 06-chat-and-nav.js 的 sendDockChatMessage 在开始/结束时回调真实状态。
-  // ★ 2026-09-26（用户反馈）：这条「●●● 发送中…」出现在**输入框上方**，位置不对——
-  //   发送状态应该跟着气泡走。现在媒体消息的真实进度（进度环 + 百分比）直接显示在
-  //   气泡下方（setDockChatUploadProgress），文字消息则完全不需要"发送中"（发送很快）。
-  //   因此这里**不再显示**消息列表下方的指示条（DOM 永远保持 hidden），
-  //   只保留发送按钮上的 is-sending 微动画作为轻量反馈。
+  // 发送按钮轻量 is-sending 反馈（已清理长期 hidden 的死节点 #dockChatTyping）。
   function setChatSending(on) {
-    var tip = ensureTypingEl();
-    if (tip) tip.hidden = true;
     var sendBtn = document.getElementById('dockChatSendBtn');
     if (sendBtn) {
       try { sendBtn.classList.toggle('is-sending', !!on); } catch (e) {}
@@ -404,10 +381,10 @@
           }
           clearTimeout(timer); del.disabled = true;
           request('/api/user/ai-memory/' + encodeURIComponent(item.id), { method: 'DELETE' }).then(function (result) {
-            if (!same()) return;
+            if (!same() || !aiMemoryDialog) return;
             if (!result.ok) { del.disabled = false; toast(result.data.error || '删除失败，请重试', 'error'); return; }
             state.items = state.items.filter(function (x) { return x.id !== item.id; }); render(); toast('已删除', 'success');
-          }).catch(function () { del.disabled = false; toast('网络异常，删除未完成', 'error'); });
+          }).catch(function () { if (!same() || !aiMemoryDialog) return; del.disabled = false; toast('网络异常，删除未完成', 'error'); });
         });
         li.appendChild(info); li.appendChild(del); list.appendChild(li);
       });
@@ -453,7 +430,7 @@
         if (!same() || !aiMemoryDialog) return;
         if (!result.ok) { render(); toast(result.data.error || '添加失败，请重试', 'error'); return; }
         input.value = ''; toast(result.data.duplicate ? '已经记过这一条了' : '已添加', 'success'); load();
-      }).catch(function () { state.busy = false; render(); toast('网络异常，添加未完成', 'error'); });
+      }).catch(function () { state.busy = false; if (!same() || !aiMemoryDialog) return; render(); toast('网络异常，添加未完成', 'error'); });
     }
     toggle.addEventListener('click', function () {
       if (!state.ready || toggleBusy) return;
@@ -464,7 +441,7 @@
         if (!result.ok) { state.enabled = !next; render(); toast(result.data.error || '设置未保存，请重试', 'error'); return; }
         render();
         toast(next ? '已开启记忆' : '已关闭记忆，小猫不会再使用或保存记忆', 'success');
-      }).catch(function () { toggleBusy = false; state.enabled = !next; render(); toast('网络异常，设置未保存', 'error'); });
+      }).catch(function () { toggleBusy = false; state.enabled = !next; if (!same() || !aiMemoryDialog) return; render(); toast('网络异常，设置未保存', 'error'); });
     });
     addBtn.addEventListener('click', add);
     input.addEventListener('keydown', function (event) { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); add(); } });
@@ -476,7 +453,7 @@
           if (!same() || !aiMemoryDialog) return;
           if (!result.ok) { toast(result.data.error || '清空失败，请重试', 'error'); return; }
           state.items = []; render(); toast('已清空全部记忆', 'success');
-        }).catch(function () { toast('网络异常，清空未完成', 'error'); });
+        }).catch(function () { if (!same() || !aiMemoryDialog) return; toast('网络异常，清空未完成', 'error'); });
       });
     });
     closeBtn.addEventListener('click', close);
@@ -640,11 +617,10 @@
     enhanceAnnouncement();
     patchChatSend();
     polishPhotoWall();
+    var activeObservers = [];
     try {
       // 2026-12-07（帖子 P1-2）：不再监听整个 document.body 的 class/style 变更。
-      //  morph 每帧写窗口 style、按压反馈写按钮 class，都会命中旧的全域观察者；
-      //  现在只观察照片墙自己的容器，多个 mutation 用一帧 rAF 合并处理一次。
-      var PHOTO_ITEM = '.photo-item, .pw-item, .photo-wall-item';
+      //  现在只观察照片墙容器的子节点增删（无需 attributes/style），多个 mutation 用一帧 rAF 合并处理一次。
       var PHOTO_ROOTS = '#photoWallContainer, #photoGrid, #photoWall, .photo-wall-grid, #photoWallGrid, .pw-grid';
       var roots = Array.prototype.filter.call(document.querySelectorAll(PHOTO_ROOTS), function (el) { return !!el; });
       var polishFrame = 0;
@@ -657,17 +633,18 @@
             polishPhotoWall();
           } finally {
             roots.forEach(function (root) {
-              if (root.isConnected) moBody.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+              if (root.isConnected) moBody.observe(root, { childList: true, subtree: true });
             });
             if (!roots.length && document.body) moBody.observe(document.body, { childList: true, subtree: true });
           }
         }, 16);
       });
       roots.forEach(function (root) {
-        moBody.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+        moBody.observe(root, { childList: true, subtree: true });
       });
       // 兜底：照片墙容器是异步插入时才出现，body 只听 childList（不听属性/style）。
       if (!roots.length && document.body) moBody.observe(document.body, { childList: true, subtree: true });
+      activeObservers.push(moBody);
     } catch (eObs) {}
 
     // observe feed mutations for new images
@@ -675,15 +652,17 @@
       var feed = document.getElementById('feed');
       if (feed && typeof MutationObserver === 'function') {
         var feedFrame = 0;
-        new MutationObserver(function () {
+        var feedMo = new MutationObserver(function () {
           if (feedFrame) return;
           feedFrame = (window.requestAnimationFrame || setTimeout)(function () { feedFrame = 0; polishImages(feed); }, 16);
-        }).observe(feed, { childList: true, subtree: true });
+        });
+        feedMo.observe(feed, { childList: true, subtree: true });
+        activeObservers.push(feedMo);
       }
       var chat = document.getElementById('dockChatMessages');
       if (chat && typeof MutationObserver === 'function') {
         var chatFrame = 0;
-        new MutationObserver(function () {
+        var chatMo = new MutationObserver(function () {
           if (chatFrame) return;
           chatFrame = (window.requestAnimationFrame || setTimeout)(function () {
             chatFrame = 0;
@@ -693,9 +672,17 @@
               });
             } catch (e2) {}
           }, 16);
-        }).observe(chat, { childList: true, subtree: true, characterData: true });
+        });
+        chatMo.observe(chat, { childList: true, subtree: true, characterData: true });
+        activeObservers.push(chatMo);
       }
     } catch (e) {}
+    if (activeObservers.length && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', function (ev) {
+        if (ev && ev.persisted) return;
+        activeObservers.forEach(function (mo) { try { mo.disconnect(); } catch (_) {} });
+      }, { once: true });
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

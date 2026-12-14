@@ -183,14 +183,6 @@ async function headObject(path, options) {
 const PRIVATE_BUCKETS = new Set(['dm-private', 'dm-flash']);
 const PUBLIC_BUCKETS = new Set(['uploads', 'photo-wall']);
 
-function bucketRouted(bucket) {
-  return PUBLIC_BUCKETS.has(String(bucket || ''));
-}
-
-function isPrivateBucket(bucket) {
-  return PRIVATE_BUCKETS.has(String(bucket || ''));
-}
-
 module.exports = {
   config,
   enabled,
@@ -200,8 +192,6 @@ module.exports = {
   putObject,
   deleteObject,
   headObject,
-  bucketRouted,
-  isPrivateBucket,
   PRIVATE_BUCKETS,
   PUBLIC_BUCKETS
 };

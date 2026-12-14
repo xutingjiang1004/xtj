@@ -3041,10 +3041,18 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             var kept = [];
             for (var li = 0; li < localStorage.length; li++) {
               var lk = localStorage.key(li);
-              if (lk && lk.indexOf(pfx) === 0 && lk !== key && lk !== latestKey && lk !== defaultAlias) kept.push(lk);
+              if (lk && lk.indexOf(pfx) === 0 && lk !== key && lk !== latestKey && lk !== defaultAlias) {
+                var ts = 0;
+                try {
+                  var rawEntry = localStorage.getItem(lk);
+                  if (rawEntry) ts = Number((JSON.parse(rawEntry) || {}).cached_at) || 0;
+                } catch (_) {}
+                kept.push({ k: lk, t: ts });
+              }
             }
-            if (kept.length > 3) {
-              kept.slice(0, kept.length - 3).forEach(function(oldKey) { try { localStorage.removeItem(oldKey); } catch (_) {} });
+            if (kept.length > 10) {
+              kept.sort(function(a, b) { return a.t - b.t; });
+              kept.slice(0, kept.length - 10).forEach(function(item) { try { localStorage.removeItem(item.k); } catch (_) {} });
             }
           }
         } catch (_) {}
@@ -3140,7 +3148,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (!un || pf.user !== un) return null;
       if (pf.epoch !== readAiAuthEpoch()) return null;
       if (pf.fetchRef !== window.fetch) return null;
-      if (Date.now() - (pf.createdAt || 0) > 45000) return null;
+      if (Date.now() - (pf.createdAt || 0) > 90000) return null;
       if (kind === 'history') {
         var pfCid = pf.convId || (pf.historyData && pf.historyData.conversation_id) || '';
         if (expectedCid) {
@@ -15919,6 +15927,31 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     return node;
   }
 
+  function aiHistoryFingerprint(list) {
+    if (!Array.isArray(list) || !list.length) return '';
+    var parts = [String(list.length)];
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i] || {};
+      var c = String(m.content || '');
+      var r = String(m.reasoning_content || m.thinking || '');
+      parts.push([
+        m.id || '',
+        m.role || '',
+        m.created_at || '',
+        c.length,
+        c.slice(0, 48),
+        c.slice(-48),
+        r.length,
+        Array.isArray(m.attachments) ? m.attachments.length : 0,
+        Array.isArray(m.vision_urls) ? m.vision_urls.length : 0,
+        Array.isArray(m.cards) ? m.cards.length : 0,
+        Array.isArray(m.tool_calls) ? m.tool_calls.length : 0,
+        m._pendingSync ? '1' : '0'
+      ].join('\x1f'));
+    }
+    return parts.join('\x1e');
+  }
+
   // 同步把本地缓存的会话画出来；打开页面时不必等鉴权和接口，先有内容可看。
   function paintCachedHistory(messagesEl, cachedMsgs) {
     S.messages = cachedMsgs;
@@ -15935,6 +15968,8 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     messagesEl.appendChild(frag);
     renderAiHistoryCards(messagesEl, cachedMsgs, cachedNodes, []);
     messagesEl.__xtjCachePainted = cachedMsgs;
+    messagesEl.__xtjRenderedFingerprint = aiHistoryFingerprint(cachedMsgs);
+    messagesEl.__xtjRenderedConvId = S.conversationId || '';
     S.autoScrollPinned = true;
     scrollToBottom(messagesEl, true);
   }
@@ -16069,9 +16104,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       if (S.conversationId) qs += '&conversation_id=' + encodeURIComponent(S.conversationId);
       if (before) qs += '&before=' + encodeURIComponent(before);
       qs += '&mode=normal';
-      // 历史接口偶发慢/弱网：Render 冷启动 + 后端串行两次 Supabase RPC，10s 常不够。
-      // 2026-12-01：放宽首次超时并做 2 次静默重试，减少「一直转圈 → 加载失败」误报。
-      // 2026-12-09：若首屏启动预拉取已就绪或在途，直接复用，避免点开小猫 AI 时重复冷请求。
+      // 复用启动预拉取，否则 16s 首次超时 + 2 次静默重试（18s）
       var r = null;
       if (!before) {
         var pfHist = matchBootPrefetch('history', S.conversationId);
@@ -16165,27 +16198,43 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           }
         } catch (eDetach) {}
 
+        var nextFp = aiHistoryFingerprint(msgs);
+        var existingDomMsgs = messagesEl.querySelectorAll('.ai-msg');
+        var sameAlreadyPainted = !_localPending.length && !_localNodes.length && msgs.length > 0
+          && existingDomMsgs.length === msgs.length
+          && !!nextFp && messagesEl.__xtjRenderedFingerprint === nextFp
+          && (!messagesEl.__xtjRenderedConvId || messagesEl.__xtjRenderedConvId === (S.conversationId || ''));
+
         S.messages = msgs.concat(_localPending);
-        messagesEl.innerHTML = '';
-        // The prior DOM is discarded below, so its card-id dedupe map must be
-        // discarded too or restored cards would be incorrectly suppressed.
-        messagesEl.__xtjAiCardIds = {};
-        var frag = document.createDocumentFragment();
-        var _historyNodes = [];
-        msgs.forEach(function(m,index) {
-          var _historyNode = historyTurn(m,messagesEl,index,S.messages.length);
-          _historyNodes.push(_historyNode);
-          frag.appendChild(_historyNode);
-        });
-        messagesEl.appendChild(frag);
-        renderAiHistoryCards(messagesEl, msgs, _historyNodes, []);
-        // 历史渲染完再把本地未同步的轮次放回末尾（节点原样复用，流式写入不中断）
-        for (var _li = 0; _li < _localNodes.length; _li++) {
-          try { messagesEl.appendChild(_localNodes[_li]); } catch (eReappend) {}
+        if (sameAlreadyPainted) {
+          for (var _ei = 0; _ei < existingDomMsgs.length; _ei++) {
+            existingDomMsgs[_ei]._msgRef = msgs[_ei];
+          }
+          messagesEl.__xtjRenderedConvId = S.conversationId || '';
+        } else {
+          messagesEl.innerHTML = '';
+          // The prior DOM is discarded below, so its card-id dedupe map must be
+          // discarded too or restored cards would be incorrectly suppressed.
+          messagesEl.__xtjAiCardIds = {};
+          var frag = document.createDocumentFragment();
+          var _historyNodes = [];
+          msgs.forEach(function(m,index) {
+            var _historyNode = historyTurn(m,messagesEl,index,S.messages.length);
+            _historyNodes.push(_historyNode);
+            frag.appendChild(_historyNode);
+          });
+          messagesEl.appendChild(frag);
+          renderAiHistoryCards(messagesEl, msgs, _historyNodes, []);
+          // 历史渲染完再把本地未同步的轮次放回末尾（节点原样复用，流式写入不中断）
+          for (var _li = 0; _li < _localNodes.length; _li++) {
+            try { messagesEl.appendChild(_localNodes[_li]); } catch (eReappend) {}
+          }
+          if (!S.messages.length && !_localNodes.length) appendEmptyState(messagesEl);
+          messagesEl.__xtjRenderedFingerprint = _localPending.length || _localNodes.length ? '' : nextFp;
+          messagesEl.__xtjRenderedConvId = S.conversationId || '';
+          S.autoScrollPinned = true;
+          scrollToBottom(messagesEl, true);
         }
-        if (!S.messages.length && !_localNodes.length) appendEmptyState(messagesEl);
-        S.autoScrollPinned = true;
-        scrollToBottom(messagesEl, true);
         var restoredReader=aiReading(messagesEl,false);if(restoredReader&&!_localNodes.length)restoredReader.restore().then(function(restored){if(restored)S.autoScrollPinned=false;});
         if(S._updateContextCapacity)S._updateContextCapacity();
         try {
@@ -16306,13 +16355,23 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   function hydrateConversationsFromCache() {
     if (S.conversations && S.conversations.length) return true;
     var cached = readConversationListCache();
-    if (!cached || !cached.conversations.length) return false;
-    S.conversations = cached.conversations;
-    S.conversationHasMore = cached.hasMore;
-    S.conversationCursor = cached.cursor;
-    // 缓存只用于立即渲染，绝不冒充「新鲜」——后台仍会静默刷新
-    S._conversationsFreshUntil = 0;
-    return true;
+    if (cached && cached.conversations.length) {
+      S.conversations = cached.conversations;
+      S.conversationHasMore = cached.hasMore;
+      S.conversationCursor = cached.cursor;
+      // 缓存只用于立即渲染，绝不冒充「新鲜」——后台仍会静默刷新
+      S._conversationsFreshUntil = 0;
+      return true;
+    }
+    var pfConv = matchBootPrefetch('conversations');
+    if (pfConv && pfConv.conversationsData && Array.isArray(pfConv.conversationsData.conversations) && pfConv.conversationsData.conversations.length) {
+      S.conversations = pfConv.conversationsData.conversations.slice();
+      S.conversationHasMore = !!pfConv.conversationsData.has_more;
+      S.conversationCursor = pfConv.conversationsData.next_cursor || null;
+      S._conversationsFreshUntil = 0;
+      return true;
+    }
+    return false;
   }
   function invalidateConversationListCache() {
     S._conversationsFreshUntil = 0;
@@ -19405,7 +19464,12 @@ function showChatMessages() {
       function refreshModelCandidates() {
         var p = currentProvider();
         var arr = (p && p.models) || [];
-        modelList.innerHTML = arr.map(function(mm) { return '<option value="' + mm + '"></option>'; }).join('');
+        modelList.textContent = '';
+        arr.forEach(function(mm) {
+          var opt = document.createElement('option');
+          opt.value = String(mm == null ? '' : mm);
+          modelList.appendChild(opt);
+        });
       }
       function syncProviderUI() {
         var p = currentProvider();

@@ -5269,10 +5269,12 @@
                     var cacheLikes = (feedAllLikes || []).filter(function(like) {
                         return like && firstPageIds.has(String(like.post_id || ''));
                     });
+                    var cacheOwner = String(window.currentUser || '');
+                    var nowTs = Date.now();
                     localStorage.setItem(CACHE_KEY, JSON.stringify({
                         version: 8,
                         // FIX POSTB-05: 快照带上归属账号，失败回退时才能拒绝上一账号的私密帖。
-                        owner: String(window.currentUser || ''),
+                        owner: cacheOwner,
                         data: {
                             posts: cachePosts,
                             comments: cacheComments,
@@ -5290,11 +5292,43 @@
                             endReached: !!feedEndReached && cachePosts.length === (feedAllPosts || []).length && cachePosts.length >= FEED_PAGE_SIZE,
                             pageSize: FEED_PAGE_SIZE
                         },
-                        timestamp: Date.now()
+                        timestamp: nowTs
                     }));
+                    // 同步写一份同账号首屏快照到 xtj_feed_cache_v1，供 early-feed.js 下次冷启动秒绘。
+                    try {
+                        if (cachePosts.length) {
+                            var v1Raw = JSON.stringify({
+                                t: nowTs,
+                                user: cacheOwner,
+                                data: {
+                                    ok: true,
+                                    viewer_id: cacheOwner,
+                                    posts: cachePosts,
+                                    comments: cacheComments,
+                                    likes: cacheLikes,
+                                    total_post_count: typeof window._xtjTotalPostCount === 'number' ? window._xtjTotalPostCount : undefined
+                                }
+                            });
+                            if (v1Raw.length <= 700000) localStorage.setItem('xtj_feed_cache_v1', v1Raw);
+                        }
+                    } catch (_) {}
                 } catch (e) {
                     console.warn('[feed-cache] failed to persist feed cache', e);
                 }
+            }
+
+            function flushPendingFeedCacheWrite() {
+                if (!feedCacheWriteTimer) return;
+                clearTimeout(feedCacheWriteTimer);
+                feedCacheWriteTimer = null;
+                persistFeedCacheSnapshotNow();
+            }
+            if (!window.__xtjFeedCacheFlushBound && typeof window.addEventListener === 'function') {
+                window.__xtjFeedCacheFlushBound = true;
+                window.addEventListener('pagehide', flushPendingFeedCacheWrite);
+                document.addEventListener('visibilitychange', function() {
+                    if (document.visibilityState === 'hidden') flushPendingFeedCacheWrite();
+                });
             }
 
             function writeFeedCacheSnapshot() {
@@ -5561,7 +5595,7 @@
                         serverNextOffset = early.next_offset != null ? Number(early.next_offset) : null;
                         serverNextCursor = early.next_cursor || null;
                         usedApi = true;
-                    } else if (page === 0 && mayReuseEarlyFeed && start === 0 && !usedApi && window.__xtjEarlyFeedPromise && !(window.__xtjEarlyFeed && window.__xtjEarlyFeed.stale)) {
+                    } else if (page === 0 && mayReuseEarlyFeed && !knownUser && start === 0 && !usedApi && window.__xtjEarlyFeedPromise && !(window.__xtjEarlyFeed && window.__xtjEarlyFeed.stale)) {
                         try {
                             var early2 = await (typeof window.xtjWithTimeout === 'function'
                                 ? window.xtjWithTimeout(window.__xtjEarlyFeedPromise, Math.min(FEED_NET_TIMEOUT_MS, 12000), 'early-feed')

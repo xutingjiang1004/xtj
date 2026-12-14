@@ -131,7 +131,7 @@
         } else input.value = settings[input.name] || "";
       });
   }
-  async function load() {
+  async function load(opts) {
     if (current(state) && state.ready) saveSignature();
     var id = identity(),
       number = ++sequence;
@@ -143,7 +143,8 @@
     )
       return;
     clearTimeout(signatureTimer);
-    byId("profileImageMenu").close();
+    var imgMenu = byId("profileImageMenu");
+    if (imgMenu && typeof imgMenu.close === "function") imgMenu.close();
     if (!id.owner) {
       state = null;
       apply({});
@@ -170,6 +171,7 @@
       var response = await window.xtjProtectedFetch("/api/profile/settings", {
         authOwner: s.owner,
         authEpoch: s.epoch,
+        background: !!(opts && opts.background),
         timeoutMs: 12000,
       });
       var data = await response.json();
@@ -381,12 +383,15 @@
       saveSignature();
       if (window.openProfileBlocks) window.openProfileBlocks();
     });
-    window.addEventListener("auth-ready", load);
+    window.addEventListener("auth-ready", function () {
+      void load({ background: true });
+    });
     window.addEventListener("online", function () {
       if (current(state) && state.ready) void drain(state);
     });
     window.addEventListener("focus", function () {
-      if (byId("panelProfile").classList.contains("active")) void load();
+      var panel = byId("panelProfile");
+      if (panel && panel.classList.contains("active")) void load({ background: true });
     });
     new MutationObserver(function () {
       if (applying || !current(state) || !state.ready) return;
@@ -396,18 +401,24 @@
       attributes: true,
       attributeFilter: ["data-theme-mode"],
     });
-    var wasActive = byId("panelProfile").classList.contains("active");
-    new MutationObserver(function () {
-      var active = byId("panelProfile").classList.contains("active");
-      if (active && !wasActive) void load();
-      if (!active && wasActive) saveSignature();
-      wasActive = active;
-    }).observe(byId("panelProfile"), {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
+    var profilePanel = byId("panelProfile");
+    var wasActive = !!(profilePanel && profilePanel.classList.contains("active"));
+    if (profilePanel) {
+      new MutationObserver(function () {
+        var active = profilePanel.classList.contains("active");
+        if (active && !wasActive) void load();
+        if (!active && wasActive) saveSignature();
+        wasActive = active;
+      }).observe(profilePanel, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+    }
     window.__xtjReloadProfileSettings = load;
-    void load();
+    // 启动阶段若仍在 auth_pending 且用户不在个人页，等待 auth-ready 再静默拉取，避免冷启动多发重复请求。
+    if (wasActive || window._xtjAuthState !== "auth_pending") {
+      void load({ background: true });
+    }
   }
   if (document.readyState === "loading")
     document.addEventListener("DOMContentLoaded", init, { once: true });

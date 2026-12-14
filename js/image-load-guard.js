@@ -19,18 +19,19 @@
       if (done(entry[0])) return false;
       return entry[1].visible && entry[0].isConnected && activePanel(entry[0]) && entry[0].getAttribute('data-post-src') && !entry[0].getAttribute('src');
     });
-    waiting.sort(function (a, b) {
-      var ar = a[0].getBoundingClientRect(), br = b[0].getBoundingClientRect();
-      return Math.max(0, ar.top, -ar.bottom) - Math.max(0, br.top, -br.bottom);
+    // Pre-measure every rect once before sorting to avoid O(N log N) forced layouts.
+    var measured = waiting.map(function (entry) {
+      var r = entry[0].getBoundingClientRect();
+      return { entry: entry, rect: r, dist: Math.max(0, r.top, -r.bottom) };
     });
+    measured.sort(function (a, b) { return a.dist - b.dist; });
     // 并发从 4 提到 6：深列表里每个图片都要走一次鉴权 + Storage 签名，
     // 4 个并发时快速滚动会明显排队，用户看到的就是「下面的图一直不出来」。
     // Read every rectangle first, then write: reading after each src write forced a layout per image.
     var batch = [];
-    while (running + batch.length < 6 && waiting.length) batch.push(waiting.shift());
-    var rects = batch.map(function (entry) { return entry[0].getBoundingClientRect(); });
-    batch.forEach(function (entry, index) {
-      var img = entry[0], state = entry[1], source = img.getAttribute('data-post-src'), rect = rects[index];
+    while (running + batch.length < 6 && measured.length) batch.push(measured.shift());
+    batch.forEach(function (item) {
+      var img = item.entry[0], state = item.entry[1], source = img.getAttribute('data-post-src'), rect = item.rect;
       state.loading = true; running++;
       img.loading = 'eager';
       img.fetchPriority = rect.top < innerHeight && rect.bottom > 0 ? 'high' : 'low';
@@ -107,30 +108,61 @@
     else arm(img, state);
   }
   function scan(node) {
-    if (node.nodeType !== 1) return;
-    if (node.matches(selector)) register(node);
-    node.querySelectorAll(selector).forEach(register);
+    if (!node || node.nodeType !== 1) return false;
+    var found = false;
+    if (node.matches && node.matches(selector)) { register(node); found = true; }
+    if (node.firstElementChild && node.querySelectorAll) {
+      var list = node.querySelectorAll(selector);
+      if (list && list.length) {
+        list.forEach(register);
+        found = true;
+      }
+    }
+    return found;
+  }
+  function isUnrelatedAiMutation(target) {
+    return !!(target && target.closest && target.closest('#panelAiChat, #panelDeepThink'));
   }
   var mutations = new MutationObserver(function (records) {
-    records.forEach(function (record) {
+    var needsSweep = false;
+    var needsPump = false;
+    for (var ri = 0; ri < records.length; ri++) {
+      var record = records[ri];
       if (record.type === 'attributes') {
         var state = tracked.get(record.target);
         if (state) {
           if (record.target.getAttribute('src')) record.target.dispatchEvent(new Event('xtj:image-request'));
           arm(record.target, state);
+          needsPump = true;
         }
-      } else record.addedNodes.forEach(scan);
-    });
-    tracked.forEach(function (state, img) {
-      if (img.isConnected) return;
-      stop(state);
-      if (observer) observer.unobserve(img);
-      img.removeEventListener('load', state.load);
-      img.removeEventListener('error', state.error);
-      tracked.delete(img);
-      release(state);
-    });
-    pump();
+      } else {
+        if (isUnrelatedAiMutation(record.target)) continue;
+        if (record.addedNodes && record.addedNodes.length) {
+          for (var ai = 0; ai < record.addedNodes.length; ai++) {
+            if (scan(record.addedNodes[ai])) needsPump = true;
+          }
+        }
+        if (record.removedNodes && record.removedNodes.length && tracked.size > 0) {
+          for (var di = 0; di < record.removedNodes.length; di++) {
+            var rem = record.removedNodes[di];
+            if (rem && rem.nodeType === 1) { needsSweep = true; break; }
+          }
+        }
+      }
+    }
+    if (needsSweep) {
+      tracked.forEach(function (state, img) {
+        if (img.isConnected) return;
+        stop(state);
+        if (observer) observer.unobserve(img);
+        img.removeEventListener('load', state.load);
+        img.removeEventListener('error', state.error);
+        tracked.delete(img);
+        release(state);
+        needsPump = true;
+      });
+    }
+    if (needsPump) pump();
   });
   // IntersectionObserver 在键盘弹出、程序化滚动（回复框把评论顶进视野）时会滞后，图片就停在空白。
   // 滚动/窗口变化后按位置再核对一遍：在视野附近、但还被记成「不可见」的图，补上加载。

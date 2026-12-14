@@ -53,7 +53,10 @@ async function request(fetchImpl, url, options) {
 }
 async function getJson(fetchImpl, url, options) {
   const res = await request(fetchImpl, url, options);
-  if (!res.ok) throw new Error('upstream_' + res.status);
+  if (!res.ok) {
+    if (res.body && typeof res.body.cancel === 'function') { try { await res.body.cancel(); } catch (_) {} }
+    throw new Error('upstream_' + res.status);
+  }
   return JSON.parse(await readBody(res));
 }
 // 短链接（163cn.tv、c6.y.qq.com/.../u?__=）：手动跟随重定向，每一跳都要还在允许的主机上。
@@ -98,7 +101,8 @@ async function resolveNetease(fetchImpl, link) {
     const data = await getJson(fetchImpl, 'https://music.163.com/api/album/' + id, { headers: { 'User-Agent': UA, Referer: 'https://music.163.com/' } });
     const album = data && data.album;
     if (!album) return null;
-    return { platform: 'netease', platformName: PLATFORMS.netease.name, type: 'album', title: album.name, artist: (album.artist && album.artist.name) || '', album: '', cover: album.picUrl ? album.picUrl + '?param=300y300' : '', previewUrl: '', url: 'https://music.163.com/album?id=' + id };
+    const albumPic = String(album.picUrl || '').replace(/^http:\/\//i, 'https://');
+    return { platform: 'netease', platformName: PLATFORMS.netease.name, type: 'album', title: album.name, artist: (album.artist && album.artist.name) || '', album: '', cover: albumPic ? albumPic + '?param=300y300' : '', previewUrl: '', url: 'https://music.163.com/album?id=' + id };
   }
   if (/\/(playlist|program|djradio|mv|video)/i.test(where)) return null;
   const data = await getJson(fetchImpl, 'https://music.163.com/api/song/detail/?id=' + id + '&ids=%5B' + id + '%5D', { headers: { 'User-Agent': UA, Referer: 'https://music.163.com/' } });
@@ -106,7 +110,7 @@ async function resolveNetease(fetchImpl, link) {
   if (!song) return null;
   const album = song.album || song.al || {};
   const artists = song.artists || song.ar || [];
-  const pic = album.picUrl || '';
+  const pic = String(album.picUrl || '').replace(/^http:\/\//i, 'https://');
   return { platform: 'netease', platformName: PLATFORMS.netease.name, type: 'song', title: song.name, artist: artists.map(a => a.name).filter(Boolean).join(' / '), album: album.name || '', cover: pic ? pic + '?param=300y300' : '', previewUrl: '', url: 'https://music.163.com/song?id=' + id };
 }
 async function resolveQq(fetchImpl, link) {

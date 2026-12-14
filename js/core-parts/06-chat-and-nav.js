@@ -9482,26 +9482,7 @@
                 // No-op: spring loader removed
             };
 
-            // Disabled on purpose: this global loader patch was replacing live content areas
-            // after render, which could cause feed/chat content loss and persistent jank.
-            if (false && typeof loadFeed === 'function' && !loadFeed.__xtjMagicLoaderV4) {
-                var orig = loadFeed;
-                loadFeed = window.loadFeed = function(forceRefresh) {
-                    var r = orig.apply(this, arguments);
-                    var feed = document.getElementById('feed');
-                    if (feed && /loading-spinner|loading-text|内容加载中/.test(feed.innerHTML || '')) {
-                        feed.innerHTML = magicHtml();
-                        if (window.initAllSpringLoaders) {
-                            window.initAllSpringLoaders(feed);
-                        }
-                    }
-                    return r;
-                };
-                loadFeed.__xtjMagicLoaderV4 = true;
-            }
-
-            // ★ 2026-09-25 清理（审计 L-3）：此处原有一段 `if (false && ...)` 包裹的
-            //   openChat 覆盖实现（永久不可达），已删除以免误导后续维护。
+            // ★ 已清理两段不可达的 `if (false && ...)` 旧版 loadFeed / openChat 覆盖死代码。
 
 
         })();

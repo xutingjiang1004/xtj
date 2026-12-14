@@ -114,14 +114,16 @@ function createStaticCompressor(rootDir, options) {
       const etag = 'W/"' + stats.size.toString(16) + '-' + Math.floor(stats.mtimeMs).toString(16) + '-' + encoding + '"';
       appendVary(res, 'Accept-Encoding');
       res.setHeader('ETag', etag);
-      if (absPath.endsWith('.html') || absPath.endsWith('chat-notifications-sw.js')) {
+      if (absPath.endsWith('.html') || absPath.endsWith('chat-notifications-sw.js') || absPath.endsWith('media-originals-sw.js')) {
         res.setHeader('Cache-Control', 'no-cache');
       } else if (/\.(?:css|js)\?v=[a-f0-9]{10}(?:&|$)/i.test(String(req.originalUrl || ''))) {
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       } else {
         res.setHeader('Cache-Control', 'public, max-age=3600');
       }
-      if (req.headers['if-none-match'] === etag) {
+      const inm = String(req.headers['if-none-match'] || '');
+      const cleanEtag = etag.replace(/^W\//i, '').trim();
+      if (inm && inm.split(',').some(function (t) { const s = t.trim(); return s === '*' || s.replace(/^W\//i, '').trim() === cleanEtag; })) {
         return res.status(304).end();
       }
 

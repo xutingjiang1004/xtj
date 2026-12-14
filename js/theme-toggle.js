@@ -157,7 +157,8 @@
       if (palette.composited) {
         applyThemeMode(palette.finalMode || resolveThemeMode());
         palette.transition.skipTransition();
-        if (themeBtn) themeBtn.querySelector('.theme-toggle-orb').style.removeProperty('view-transition-name');
+        var orbClear = themeBtn && themeBtn.querySelector('.theme-toggle-orb');
+        if (orbClear) orbClear.style.removeProperty('view-transition-name');
         htmlEl.classList.remove('theme-composited');
       } else { palette.style.remove(); if (palette.background) palette.background.remove(); }
       palette.animations.forEach(function(animation){ animation.cancel(); });
@@ -189,7 +190,8 @@
       var capture = {composited:true,ready:false,origin:origin,nodes:[],animations:[],finalMode:resolveThemeMode()};
       palette=capture; currentProgress=origin;
       htmlEl.classList.add('theme-composited');
-      if (themeBtn) themeBtn.querySelector('.theme-toggle-orb').style.viewTransitionName='xtj-theme-orb';
+      var orbStart = themeBtn && themeBtn.querySelector('.theme-toggle-orb');
+      if (orbStart) orbStart.style.viewTransitionName='xtj-theme-orb';
       capture.transition=document.startViewTransition(function(){
         if (palette!==capture) return;
         htmlEl.setAttribute('data-theme',origin ? 'light' : 'dark');
@@ -224,7 +226,8 @@
         capture.transition.skipTransition();
         capture.animations.forEach(function(animation){animation.cancel();});
         htmlEl.classList.remove('theme-composited');
-        if (themeBtn) themeBtn.querySelector('.theme-toggle-orb').style.removeProperty('view-transition-name');
+        var orbFallback = themeBtn && themeBtn.querySelector('.theme-toggle-orb');
+        if (orbFallback) orbFallback.style.removeProperty('view-transition-name');
         palette=null; currentProgress=null;
         if (!motionEnabled()) { applyThemeMode(mode); clearThemeSwitching(); if (resume) resume(); return; }
         htmlEl.setAttribute('data-theme',original);
@@ -418,7 +421,8 @@
         suppressPointerClick = false;
         clearTimeout(suppressPointerClickTimer);
         stopPaletteAnimation();
-        var orb = themeBtn.querySelector('.theme-toggle-orb');
+        var orb = themeBtn && themeBtn.querySelector('.theme-toggle-orb');
+        if (!orb) return;
         var box = themeBtn.getBoundingClientRect();
         var style = window.getComputedStyle(themeBtn);
         var travel = box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) -

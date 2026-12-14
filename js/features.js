@@ -135,7 +135,23 @@
       });
     }
     collectElement(node);
-    if (node.querySelectorAll) node.querySelectorAll('*').forEach(collectElement);
+    if (node.querySelectorAll) {
+      var hasChildEl = false;
+      if ('firstElementChild' in node) {
+        hasChildEl = !!node.firstElementChild;
+      } else if (node.childNodes && node.childNodes.length) {
+        for (var ci = 0; ci < node.childNodes.length; ci++) {
+          if (node.childNodes[ci] && node.childNodes[ci].nodeType === 1) { hasChildEl = true; break; }
+        }
+      }
+      if (hasChildEl) {
+        if (typeof node.closest === 'function') {
+          node.querySelectorAll('[' + LEGACY_MARKER + ']').forEach(collectElement);
+        } else {
+          node.querySelectorAll('*').forEach(collectElement);
+        }
+      }
+    }
   }
 
   function patchToast() {

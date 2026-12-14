@@ -1676,29 +1676,6 @@ function detectDocType(url, contentType) {
   return '';
 }
 
-// 解析 Excel 工作簿为文本（每个 sheet 输出前若干行）
-function formatXlsxAsText(wb, maxRows) {
-  var XLSX = getXlsxParser();
-  if (!XLSX) throw new Error('Excel 解析器不可用');
-  var out = [];
-  var names = wb.SheetNames || [];
-  var rowCap = Math.min(Math.max(parseInt(maxRows, 10) || 100, 1), 500);
-  for (var si = 0; si < names.length; si++) {
-    var sheetName = names[si];
-    var sheet = wb.Sheets[sheetName];
-    if (!sheet) continue;
-    var rows = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false, raw: false });
-    out.push('【工作表：' + sheetName + '】（共 ' + rows.length + ' 行）');
-    for (var ri = 0; ri < Math.min(rows.length, rowCap); ri++) {
-      var row = rows[ri] || [];
-      out.push(row.map(function(c) { return c === null || c === undefined ? '' : String(c); }).join(' | '));
-    }
-    if (rows.length > rowCap) out.push('...（还有 ' + (rows.length - rowCap) + ' 行未显示）');
-    out.push('');
-  }
-  return out.join('\n');
-}
-
 // 生成 CSV 文本（含转义）
 function buildCsvText(headers, rows) {
   function esc(v) {
@@ -1719,18 +1696,6 @@ function buildCsvText(headers, rows) {
 }
 
 // ===================== Responses API（内置 web_search）辅助函数 =====================
-// ★ 网页搜索改造：Responses API 的 function 工具格式与 OpenAI Chat 不同
-//   （无 function 嵌套），且内置 web_search 是独立 tool type、服务端执行。
-function toResponsesFunctionTool(openaiTool) {
-  var fn = openaiTool && openaiTool.function ? openaiTool.function : {};
-  return {
-    type: 'function',
-    name: fn.name || '',
-    description: fn.description || '',
-    parameters: fn.parameters || { type: 'object', properties: {} }
-  };
-}
-
 // 网页工具统一使用可执行的函数工具，兼容 Flash / Pro，并在服务端校验配额。
 // 官方现有 Pro Responses web_search；此处使用 Search/Fetch REST，保持取消和费用口径一致。
 
@@ -5178,25 +5143,32 @@ function getRealIp(req) {
 //   同一浏览器多标签仍共享同一个 key（符合“每用户”语义），Cookie 缺失时才回落 IP。
 var GUEST_CONCURRENCY_COOKIE = 'xtj_guest_id';
 function guestSessionId(req) {
+  if (req && typeof req._verifiedGuestId === 'string' && req._verifiedGuestId) return req._verifiedGuestId;
   var raw = req && req.cookies && req.cookies[GUEST_CONCURRENCY_COOKIE];
-  return (typeof raw === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(raw)) ? raw : '';
+  if (!raw && req && req.headers && req.headers.cookie) {
+    raw = parseCookieMap(req.headers.cookie)[GUEST_CONCURRENCY_COOKIE];
+  }
+  var verified = verifyGuestCookie(raw);
+  if (verified && req && typeof req === 'object') req._verifiedGuestId = verified;
+  return verified || '';
 }
 function ensureGuestSessionId(req, res) {
   var existing = guestSessionId(req);
   if (existing) return existing;
   var id = '';
-  try { id = require('crypto').randomBytes(12).toString('base64url'); } catch (e) {}
+  try { id = crypto.randomBytes(16).toString('hex'); } catch (e) {}
   if (!id) return '';
+  var signed = signGuestId(id);
   try {
-    res.cookie(GUEST_CONCURRENCY_COOKIE, id, {
-      httpOnly: true,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 24 * 60 * 60 * 1000,
-      secure: !!(req && req.secure)
-    });
+    if (res && !res.headersSent) {
+      var isHttps = !!(req && (req.secure || String((req.headers && req.headers['x-forwarded-proto']) || '').split(',')[0].trim() === 'https'));
+      var cv = GUEST_CONCURRENCY_COOKIE + '=' + encodeURIComponent(signed) + '; Path=/; Max-Age=2592000; HttpOnly; ' + (isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax');
+      if (typeof res.append === 'function') res.append('Set-Cookie', cv);
+      else if (typeof res.setHeader === 'function') res.setHeader('Set-Cookie', cv);
+    }
   } catch (e) {}
-  try { req.cookies[GUEST_CONCURRENCY_COOKIE] = id; } catch (e) {}
+  try { if (req && req.cookies) req.cookies[GUEST_CONCURRENCY_COOKIE] = signed; } catch (e) {}
+  if (req && typeof req === 'object') req._verifiedGuestId = id;
   return id;
 }
 function guestResearchKey(req) {
@@ -5685,6 +5657,7 @@ async function aiSiteSearch(source, query, userName, limit, isAdmin, searchPlan)
       return aiSiteResult('photos', p.id, p.user_name + ' 的照片', aiSiteSnippet(p.content, q), p.created_at, { type: 'photo', post_id: p.id, image_url: photoMediaUrl(p.id), user_name: p.user_name }, q, score);
     });
   } else if (source === 'dm') {
+    if (!userName) return { results: [], error: null };
     var dmRes;
     try { dmRes = { data: await readVisibleDmPosts(userName, { p_limit: take, p_pattern: pattern }) }; }
     catch (_) { return { results: [], error: { code: 'dm_query_failed', message: '聊天搜索暂时不可用' } }; }
@@ -5695,6 +5668,7 @@ async function aiSiteSearch(source, query, userName, limit, isAdmin, searchPlan)
       return aiSiteResult('dm', m.id, '与 ' + peer + ' 的聊天', aiSiteSnippet(m.content, q), m.created_at, { type: 'dm', user: peer, message_id: m.id }, q, score);
     });
   } else if (source === 'ai_history') {
+    if (!userName) return { results: [], error: null };
     var aiRes = await supabase.from('posts').select('id,content,media_url,created_at').eq('user_name', userName).eq('media_type', AI_AGENT_MESSAGE_MARKER).ilike('content', pattern).order('created_at', { ascending: false }).limit(take * 3);
     if (aiRes.error) { console.error('[aiSiteSearch] ai_history query error:', aiRes.error); return { results: [], error: { code: 'ai_history_query_failed', message: '小猫历史搜索暂时不可用' } }; }
     // 用户删除的对话只是软删除（meta.deleted），不能再被检索出来；多取一些再过滤，免得被它们挤掉有效结果。
@@ -5705,6 +5679,7 @@ async function aiSiteSearch(source, query, userName, limit, isAdmin, searchPlan)
       return aiSiteResult('ai_history', m.id, meta.chat_mode === 'deep_think' ? '深度研究' : '小猫对话', aiSiteSnippet(m.content, q), m.created_at, { type: 'ai_history', conversation_id: meta.convId || '', mode: meta.chat_mode === 'deep_think' ? 'deep_think' : 'normal' }, q, score);
     });
   } else if (source === 'users') {
+    if (!userName) return { results: [], error: null };
     var userRes = await supabase.from('posts').select('user_name,created_at').eq('media_type', AUTH_MARKER).ilike('user_name', pattern).order('created_at', { ascending: false }).limit(take);
     if (userRes.error) { console.error('[aiSiteSearch] users query error:', userRes.error); return { results: [], error: { code: 'users_query_failed', message: '用户搜索暂时不可用' } }; }
     rows = (userRes.data || []).map(function(u) {
@@ -5767,18 +5742,24 @@ app.get('/api/post/detail/:id', optionalAuth, async (req, res) => {
     if (postRes.error) return res.status(500).json({ ok: false, error: 'query_failed', message: '查询失败' });
     if (!postRes.data) return res.status(404).json({ ok: false, error: 'post_not_found', message: '该帖子不存在、已删除或不可查看。' });
     var post = postRes.data;
-    if (!isNormalPost(post)) return res.status(422).json({ ok: false, error: 'not_normal_post', message: '该帖子不存在、已删除或不可查看。' });
-    if (post.is_deleted === true) return res.status(404).json({ ok: false, error: 'post_not_found', message: '该帖子不存在、已删除或不可查看。' });
-    if (!canUserViewPost(post, req.userName)) {
-      // ★ 2026-09-26（审计 P3-3）：无权查看的帖子统一返回 404，避免用 403/404 差异遍历 UUID。
+    if (!isNormalPost(post) || post.is_deleted === true || !canUserViewPost(post, req.userName)) {
+      // 统一返回 404，避免通过 422/403/404 差异探测内部 marker 行或私密帖 UUID。
       return res.status(404).json({ ok: false, error: 'post_not_found', message: '该帖子不存在、已删除或不可查看。' });
     }
-    try { post = (await loadPostAttachments(supabase, [post]))[0]; }
-    catch (error) { return res.status(503).json({ ok: false, error: error.code || 'attachments_unavailable', message: '帖子图片加载失败，请重试。', retryable: true }); }
-    post = stripPostVisibilityAudience(post, req.userName);
-    var likesRes = await readRelationPage(supabase, postId, 'likes', { limit: 50 });
-    var commentsRes = await readPostDetailComments(supabase, postId);
-    var myLikeRes = req.userName ? await supabase.from('likes').select('id::text').eq('post_id', postId).eq('user_name', req.userName).limit(1) : { data: [] };
+    var _detailBatch = await Promise.all([
+      loadPostAttachments(supabase, [post]).then(function(v) { return { ok: true, value: v }; }, function(e) { return { ok: false, error: e }; }),
+      readRelationPage(supabase, postId, 'likes', { limit: 50 }),
+      readPostDetailComments(supabase, postId),
+      req.userName ? supabase.from('likes').select('id::text').eq('post_id', postId).eq('user_name', req.userName).limit(1) : Promise.resolve({ data: [] })
+    ]);
+    if (!_detailBatch[0].ok) {
+      var attErr = _detailBatch[0].error || {};
+      return res.status(503).json({ ok: false, error: attErr.code || 'attachments_unavailable', message: '帖子图片加载失败，请重试。', retryable: true });
+    }
+    post = stripPostVisibilityAudience(_detailBatch[0].value[0], req.userName);
+    var likesRes = _detailBatch[1];
+    var commentsRes = _detailBatch[2];
+    var myLikeRes = _detailBatch[3];
     if (likesRes.error || commentsRes.error || myLikeRes.error) {
       return res.status(503).json({ ok: false, error: 'detail_relations_failed', message: '互动数据加载失败，请重试。' });
     }
@@ -5926,36 +5907,6 @@ function onlineLocationText(location) {
   return String(location.text || [location.country, location.region, location.city].filter(Boolean).join(' ') || '');
 }
 
-
-// 根据屏幕参数推测 iPhone 疑似型号（iOS/Safari 不稳定暴露具体型号，非精确识别）
-function getPossibleDeviceModel(info) {
-  info = info || {};
-  var ua = String(info.user_agent || '');
-  var platform = String(info.platform || '');
-  var maxTouchPoints = Number(info.max_touch_points || 0);
-  var sw = Number(info.screen_width || info.visual_viewport_width || info.inner_width || (info.screen && String(info.screen).split('x')[0])) || 0;
-  var sh = Number(info.screen_height || info.visual_viewport_height || info.inner_height || (info.screen && String(info.screen).split('x')[1])) || 0;
-  var dpr = Number(info.device_pixel_ratio || info.dpr) || 0;
-  var isIPhone = /iPhone/i.test(ua) || (/Mac/i.test(platform) && maxTouchPoints > 1 && Math.min(sw, sh) < 600);
-  if (!isIPhone) return '';
-  if (!sw || !sh) return '';
-  var key = Math.min(sw, sh) + 'x' + Math.max(sw, sh) + '@' + (dpr || '');
-  var modelMap = {
-    '440x956@3': '疑似 iPhone 16 Pro Max / iPhone 17 Pro Max',
-    '402x874@3': '疑似 iPhone 16 Pro / iPhone 17 / iPhone 17 Pro',
-    '393x852@3': '疑似 iPhone 14 Pro / iPhone 15 / iPhone 15 Pro / iPhone 16',
-    '430x932@3': '疑似 iPhone 14 Pro Max / iPhone 15 Plus / iPhone 15 Pro Max / iPhone 16 Plus',
-    '428x926@3': '疑似 iPhone 12 Pro Max / iPhone 13 Pro Max / iPhone 14 Plus',
-    '390x844@3': '疑似 iPhone 12 / iPhone 12 Pro / iPhone 13 / iPhone 13 Pro / iPhone 14',
-    '375x812@3': '疑似 iPhone X / iPhone XS / iPhone 11 Pro / iPhone 12 mini / iPhone 13 mini',
-    '414x896@3': '疑似 iPhone XS Max / iPhone 11 Pro Max',
-    '414x896@2': '疑似 iPhone XR / iPhone 11',
-    '414x736@3': '疑似 iPhone 6 Plus / 6s Plus / 7 Plus / 8 Plus',
-    '375x667@2': '疑似 iPhone 6 / 6s / 7 / 8 / SE（第 2/3 代）',
-    '320x568@2': '疑似 iPhone 5 / 5s / SE（第 1 代）'
-  };
-  return modelMap[key] || '';
-}
 
 // 记录管理员登录事件（静默，不影响登录流程）
 async function logAdminLoginEvent(req) {
@@ -6822,13 +6773,14 @@ function releaseAiChatSlot(userName, slotId) {
   else aiChatActiveByUser.set(key, next);
 }
 function aiChatConcurrencyGate(req, res, next) {
-  var slotId = tryAcquireAiChatSlot(req.userName);
+  var gateKey = (req && req.userName) ? req.userName : ('guest:' + (guestSessionId(req) || getRealIp(req)));
+  var slotId = tryAcquireAiChatSlot(gateKey);
   if (!slotId) {
     res.setHeader('Retry-After', '5');
     return res.status(429).json({ error: '已有进行中的 AI 请求，请等它完成后再发下一条', code: 'ai_concurrent_limit', retry_after: 5 });
   }
   var released = false;
-  var release = function() { if (released) return; released = true; releaseAiChatSlot(req.userName, slotId); };
+  var release = function() { if (released) return; released = true; releaseAiChatSlot(gateKey, slotId); };
   if (req && typeof req === 'object') req._releaseAiChatSlot = release;
   res.on('close', release);
   res.on('finish', release);
@@ -11989,15 +11941,18 @@ function resolveQuotaContext(req, res) {
     return userCtx;
   }
   var cookies = parseCookieMap(req && req.headers && req.headers.cookie);
-  var guestId = verifyGuestCookie(cookies.xtj_guest_id);
+  var guestId = (req && req._verifiedGuestId) || verifyGuestCookie(cookies.xtj_guest_id);
   if (!guestId) {
     guestId = crypto.randomBytes(16).toString('hex');
+    var signedGuestCookie = signGuestId(guestId);
     if (res && !res.headersSent) {
       var isHttps = !!(req && (req.secure || String((req.headers && req.headers['x-forwarded-proto']) || '').split(',')[0].trim() === 'https'));
-      var cv = 'xtj_guest_id=' + encodeURIComponent(signGuestId(guestId)) + '; Path=/; Max-Age=2592000; HttpOnly; ' + (isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax');
+      var cv = 'xtj_guest_id=' + encodeURIComponent(signedGuestCookie) + '; Path=/; Max-Age=2592000; HttpOnly; ' + (isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax');
       if (typeof res.append === 'function') res.append('Set-Cookie', cv); else res.setHeader('Set-Cookie', cv);
     }
+    if (req && req.cookies) { try { req.cookies.xtj_guest_id = signedGuestCookie; } catch (_) {} }
   }
+  if (req && typeof req === 'object') req._verifiedGuestId = guestId;
   var ipHash = crypto.createHmac('sha256', getGuestCookieSecret()).update(String(getClientIp(req) || 'unknown')).digest('hex').slice(0, 24);
   var guestCtx = { isGuest: true, userName: '', primarySubject: 'guest:' + guestId, ipSubject: 'ip:' + ipHash };
   if (req && typeof req === 'object') req._quotaCtx = guestCtx;
@@ -12572,6 +12527,7 @@ async function revokeAllUserRefreshTokens(userName) {
       .limit(1);
     if (!verification || verification.error) throw (verification && verification.error) || new Error('Refresh token revoke verification failed');
     if (verification.data && verification.data.length) throw new Error('Refresh token rows remain after revoke');
+    invalidateActiveSessionCacheForUser(userName);
     return true;
   } catch(e) {
     console.warn('[RefreshToken] revokeAll failed:', e && e.message);
@@ -12947,6 +12903,7 @@ function clearAuthCacheAroundAdminWrite(req, res, next) {
       var code = res.statusCode;
       if (code === 401 || code === 403 || code === 429) return;
       authCache.clear();
+      if (typeof invalidateActiveSessionCacheForUser === 'function') invalidateActiveSessionCacheForUser();
     };
     res.once('finish', done);
     res.once('close', done);
@@ -13135,6 +13092,52 @@ function applyAuthenticatedWriteRestrictions(req, res) {
   return res.status(ban.status || 403).json({ error: ban.message, code: ban.code });
 }
 
+const ACTIVE_SESSION_CACHE_TTL_MS = 15000;
+const ACTIVE_SESSION_CACHE_MAX = 2000;
+const activeSessionCache = new Map();
+const activeSessionInflight = new Map();
+let activeSessionCacheGen = 0;
+function invalidateActiveSessionCacheForUser(userName, sessionId) {
+  activeSessionCacheGen++;
+  if (!userName) {
+    activeSessionCache.clear();
+    return;
+  }
+  var prefix = String(userName) + '\0';
+  if (sessionId) {
+    activeSessionCache.delete(prefix + String(sessionId));
+    return;
+  }
+  activeSessionCache.forEach(function(_, k) {
+    if (k.indexOf(prefix) === 0) activeSessionCache.delete(k);
+  });
+}
+async function isActiveMediaSession(id, actor) {
+  var sessionId = String(id || '').trim();
+  var userName = String(actor || '').trim();
+  if (!sessionId || !userName) return false;
+  var cacheKey = userName + '\0' + sessionId;
+  var hit = activeSessionCache.get(cacheKey);
+  if (hit && Date.now() < hit.expiresAt) return hit.active;
+  if (activeSessionInflight.has(cacheKey)) return activeSessionInflight.get(cacheKey);
+  var genAtStart = activeSessionCacheGen;
+  var work = (async function() {
+    var result = await supabase.from('posts').select('id').eq('media_type', REFRESH_TOKEN_MARKER).eq('media_url', sessionId).eq('user_name', userName).maybeSingle();
+    if (!result || result.error) throw new Error('media_session_unavailable');
+    var active = !!result.data;
+    if (genAtStart === activeSessionCacheGen) {
+      if (activeSessionCache.size >= ACTIVE_SESSION_CACHE_MAX && !activeSessionCache.has(cacheKey)) {
+        var oldestKey = activeSessionCache.keys().next().value;
+        if (oldestKey !== undefined) activeSessionCache.delete(oldestKey);
+      }
+      activeSessionCache.set(cacheKey, { active: active, expiresAt: Date.now() + ACTIVE_SESSION_CACHE_TTL_MS });
+    }
+    return active;
+  })().finally(function() { activeSessionInflight.delete(cacheKey); });
+  activeSessionInflight.set(cacheKey, work);
+  return work;
+}
+
 async function authenticateUser(req, res, next) {
   if (!(await waitForRevocationState(res))) return;
   // 1. 验证 Authorization header 中的 access token（短期）
@@ -13143,23 +13146,51 @@ async function authenticateUser(req, res, next) {
     // 先尝试新 access token
     var payload = verifyUserAccessToken(token);
     if (payload && payload.user_name && !isTokenRevoked(token)) {
-      try {
-        var userExists = await authCache.identity(payload.user_name, function() { return readAccountIdentity(supabase, payload.user_name, ADMIN_USERNAME); });
+      var reqMethod = String(req.method || 'GET').toUpperCase();
+      var isReadOnlyMethod = reqMethod === 'GET' || reqMethod === 'HEAD' || reqMethod === 'OPTIONS';
+      var userExists;
+      var restrictionsResult = { is_banned: false, is_blacklisted: false, is_muted: false };
+      if (isReadOnlyMethod) {
+        try {
+          userExists = await authCache.identity(payload.user_name, function() { return readAccountIdentity(supabase, payload.user_name, ADMIN_USERNAME); });
+          if (!matchesAccount(payload, userExists, USER_ACCESS_TOKEN_EXPIRY_MS)) {
+            return res.status(401).json({ error: '用户不存在或已注销', code: 'auth_expired' });
+          }
+        } catch(e) {
+          console.error('[auth] account lookup unavailable:', e && e.code || 'database_error');
+          return res.status(503).json({ error: '认证服务暂不可用，请稍后重试', code: 'auth_unavailable', retryable: true });
+        }
+      } else {
+        req.userName = payload.user_name;
+        var _authPair = await Promise.all([
+          authCache.identity(payload.user_name, function() { return readAccountIdentity(supabase, payload.user_name, ADMIN_USERNAME); }).then(
+            function(v) { return { ok: true, value: v }; },
+            function(e) { return { ok: false, error: e }; }
+          ),
+          authCache.restrictions(req.userName, function() { return loadUserRestrictions(req.userName); }).then(
+            function(v) { return { ok: true, value: v }; },
+            function() { return { ok: false }; }
+          )
+        ]);
+        if (!_authPair[0].ok) {
+          delete req.userName;
+          var idErr = _authPair[0].error;
+          console.error('[auth] account lookup unavailable:', idErr && idErr.code || 'database_error');
+          return res.status(503).json({ error: '认证服务暂不可用，请稍后重试', code: 'auth_unavailable', retryable: true });
+        }
+        userExists = _authPair[0].value;
         if (!matchesAccount(payload, userExists, USER_ACCESS_TOKEN_EXPIRY_MS)) {
+          delete req.userName;
           return res.status(401).json({ error: '用户不存在或已注销', code: 'auth_expired' });
         }
-      } catch(e) {
-        console.error('[auth] account lookup unavailable:', e && e.code || 'database_error');
-        return res.status(503).json({ error: '认证服务暂不可用，请稍后重试', code: 'auth_unavailable', retryable: true });
+        // 返回副本：缓存里的对象被多个请求共用，不能让某个请求改到它。
+        restrictionsResult = _authPair[1].ok
+          ? Object.assign({}, _authPair[1].value)
+          : { is_banned: false, is_blacklisted: false, is_muted: false, unavailable: true };
       }
       req.userName = payload.user_name;
       req.accountId = String(userExists.id);
-      try {
-        // 返回副本：缓存里的对象被多个请求共用，不能让某个请求改到它。
-        req.userRestrictions = Object.assign({}, await authCache.restrictions(req.userName, function() { return loadUserRestrictions(req.userName); }));
-      } catch (_) {
-        req.userRestrictions = { is_banned: false, is_blacklisted: false, is_muted: false, unavailable: true };
-      }
+      req.userRestrictions = restrictionsResult;
       // 写路径统一封禁/禁言/状态不可用拦截（含 AI / 改删帖等此前遗漏路由）
       if (applyAuthenticatedWriteRestrictions(req, res)) return;
       return require('./ai-private-data').runAsAccount(req, next);
@@ -13180,11 +13211,7 @@ app.get('/admin/media-traffic', verifyToken, rateLimit(60000, 20), (req, res) =>
 const photoAccess = createPhotoAccess({ app, supabase, supabaseUrl:SUPABASE_URL, secret:API_SECRET, previews:mediaPreviews,
   authenticateUser, verifyToken, optionalAuth, rateLimit, adminName:ADMIN_USERNAME,
   normalPostAllowed: row => isNormalPost(row) && !looksLikeSystemTelemetry(row.content),
-  activeSession: async function(id,actor) {
-    var result = await supabase.from('posts').select('id').eq('media_type',REFRESH_TOKEN_MARKER).eq('media_url',id).eq('user_name',actor).maybeSingle();
-    if (!result || result.error) throw new Error('media_session_unavailable');
-    return !!result.data;
-  } });
+  activeSession: isActiveMediaSession });
 const flashPhotos=require('./flash-photos').createFlashPhotos({express,supabase,sharp,authenticateUser,verifyToken,rateLimit,
  canSend:(actor,peer)=>assertCanSendDirectMessage(supabase,actor,peer,ADMIN_USERNAME),
  onSent:(actor,peer)=>recordAutoFriendOnMessage(supabase,actor,peer,publishChatEvent),banError:userBanError,
@@ -13202,8 +13229,7 @@ require('./upload-access').installUploadAccess(app, {supabase,supabaseUrl:SUPABA
     if (cookieSession && req.userName) {
       try {
         var sessionId=String(cookieSession).split('~')[1];
-        var active=await supabase.from('posts').select('id').eq('media_type',REFRESH_TOKEN_MARKER).eq('media_url',sessionId).eq('user_name',req.userName).maybeSingle();
-        if (!active || active.error || !active.data) req.userName=undefined;
+        if (!(await isActiveMediaSession(sessionId, req.userName))) req.userName=undefined;
       } catch (_) { req.userName=undefined; }
     }
     next();
@@ -13598,8 +13624,21 @@ app.post('/api/user/refresh', securityRateLimit(60000, 30), async (req, res) => 
       res.clearCookie('xtj_user_refresh', { path: '/api/user' });
       return res.status(401).json({ error: 'refresh token 无效或已过期' });
     }
-    // ★ 封禁强制：被封禁用户即使持有有效 refresh token 也不得续期
-    var refreshRestrictions = await loadUserRestrictions(payload.user_name);
+    var requestId = req.body && req.body.refresh_request_id;
+    if (requestId != null && (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) return res.status(400).json({ error:'刷新请求标识无效' });
+    var refreshRequestHash = requestId ? crypto.createHash('sha256').update(requestId.toLowerCase()).digest('hex') : null;
+    // ★ 封禁强制 + 撤销校验 + 账号身份并行查询（省去 2 次串行 DB RTT，加速登录态冷启动）
+    var _refreshChecks = await Promise.all([
+      loadUserRestrictions(payload.user_name),
+      checkRefreshTokenRevoked(refreshToken),
+      readAccountIdentity(supabase, payload.user_name, ADMIN_USERNAME).then(
+        function(v) { return { ok: true, value: v }; },
+        function(e) { return { ok: false, error: e }; }
+      )
+    ]);
+    var refreshRestrictions = _refreshChecks[0];
+    var revokeVerdict = _refreshChecks[1];
+    var accountLookup = _refreshChecks[2];
     // ★ M15：限制查询失败时 fail-closed（503 拒绝续期，不清理 cookie，用户可稍后重试），
     //   仅当明确返回"无限制/未封禁"才放行
     if (refreshRestrictions.unavailable) {
@@ -13609,11 +13648,6 @@ app.post('/api/user/refresh', securityRateLimit(60000, 30), async (req, res) => 
       res.clearCookie('xtj_user_refresh', { path: '/api/user' });
       return res.status(403).json({ error: '该账号已被封禁，无法继续使用', code: 'account_banned' });
     }
-    var requestId = req.body && req.body.refresh_request_id;
-    if (requestId != null && (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) return res.status(400).json({ error:'刷新请求标识无效' });
-    var refreshRequestHash = requestId ? crypto.createHash('sha256').update(requestId.toLowerCase()).digest('hex') : null;
-    // 检查是否已撤销：必须区分「确证撤销」与「查询不可用」
-    var revokeVerdict = await checkRefreshTokenRevoked(refreshToken);
     if (revokeVerdict.revoked) {
       // An opaque receipt nonce permits only the exact lost-response retry.
       // Late ordinary predecessors never clear the newer browser Cookie.
@@ -13652,7 +13686,8 @@ app.post('/api/user/refresh', securityRateLimit(60000, 30), async (req, res) => 
     refreshTokenInUse.add(payload.jti);
     try {
       // 签发新的 access token + rotating refresh token（滑动 90 天）
-      var account = await readAccountIdentity(supabase, payload.user_name, ADMIN_USERNAME);
+      if (!accountLookup.ok) throw accountLookup.error;
+      var account = accountLookup.value;
       if (!matchesAccount(payload, account, USER_REFRESH_TOKEN_EXPIRY_MS)) {
         return res.status(401).json({ error: '账号身份已失效', code: 'auth_expired' });
       }
@@ -13674,6 +13709,7 @@ app.post('/api/user/refresh', securityRateLimit(60000, 30), async (req, res) => 
       }
       if (!rotation.data || rotation.data.ok !== true) return res.status(409).json({ error: '会话已更新，请重试', code: 'token_reused', retryable: true });
 
+      invalidateActiveSessionCacheForUser(payload.user_name, payload.jti);
       if (refreshRequestHash) {
         var confirmed = rotation.data.successor;
         if (!confirmed || confirmed.type !== 'user_refresh' || confirmed.user_name !== payload.user_name || confirmed.account_id !== String(account.id) || typeof confirmed.jti !== 'string' || !Number.isFinite(confirmed.exp) || confirmed.exp <= Date.now()) {
@@ -13751,6 +13787,7 @@ app.post('/api/user/logout', rateLimit(60000, 30), async (req, res) => {
           // 不返回 200：保留 Cookie 让客户端可重试，避免"假登出"
           return res.status(503).json({ error: '退出状态同步失败，请重试', code: 'logout_sync_failed' });
         }
+        invalidateActiveSessionCacheForUser(payload.user_name, payload.jti);
       }
     }
     res.clearCookie('xtj_user_refresh', { path: '/api/user' });
@@ -13885,8 +13922,10 @@ async function createAnnouncementHandler(req, res) {
 
 async function deleteAnnouncementHandler(req, res) {
   try {
-    const { id } = req.params;
-    const { data: post } = await supabase.from('posts').select('actor_key, media_type').eq('id', id).maybeSingle();
+    const id = normalizePostId(req.params.id);
+    if (!id) return res.status(400).json({ error: '公告 ID 无效', code: 'invalid_post_id' });
+    const { data: post, error: lookupError } = await supabase.from('posts').select('actor_key, media_type').eq('id', id).maybeSingle();
+    if (lookupError) return sendAdminDbFailure(res, lookupError);
     if (!post) return res.status(404).json({ error: '公告不存在', code: 'not_found' });
     if (post.media_type !== '__ann__') {
       return res.status(400).json({ error: '目标不是公告', code: 'not_announcement' });
@@ -13935,7 +13974,9 @@ app.get('/api/announcements/read', authenticateUser, async (req, res) => {
       .from('posts')
       .select('media_url, created_at')
       .eq('media_type', ANN_READ_MARKER)
-      .eq('user_name', userName);
+      .eq('user_name', userName)
+      .order('created_at', { ascending: false })
+      .limit(200);
     if (error) {
       console.error('[ann_read_get]', error);
       return res.status(500).json({ error: '查询已读记录失败' });
@@ -14049,24 +14090,36 @@ app.delete('/admin/post/:id', verifyToken, rateLimit(1000, 30), async (req, res)
   try {
     // ★ M25 审计修复：auditUser 取自 verifyToken 已验签的 req.adminName，不再裸解析 JWT payload
     var auditUser = req.adminName || 'admin';
-    const { id } = req.params;
-    const { data: post } = await supabase.from('posts').select('actor_key').eq('id', id).maybeSingle();
+    var postId = normalizePostId(req.params.id);
+    if (!postId) return res.status(400).json({ error: '帖子参数无效', code: 'invalid_post_id' });
+    var lookup = await supabase.from('posts').select('user_name, actor_key, media_type, media_url, content').eq('id', postId).maybeSingle();
+    if (lookup.error) return sendAdminDbFailure(res, lookup.error);
+    var post = lookup.data;
     if (!post) return res.status(404).json({ error: '帖子不存在', code: 'not_found' });
-    const actorKey = post.actor_key;
-    if (!actorKey) return res.status(500).json({ error: '记录缺少 actor_key' });
-
-    const { data: rpcData, error } = await supabase.rpc('delete_post_with_actor', {
-      p_post_id: id,
-      p_actor_key: actorKey
+    if (post.media_type === '__photo_wall__') return res.status(400).json({ error: '请使用照片删除功能', code: 'use_photo_delete' });
+    if (!isNormalPost(post)) return res.status(400).json({ error: '目标不是普通帖子，不可通过本接口删除', code: 'content_type_not_deletable' });
+    var actorKey = post.actor_key || 'post_' + postId + '_' + Date.now();
+    var postCleanupPaths = await readPostCleanupPaths(supabase, post, postId, { supabaseUrl: SUPABASE_URL });
+    var ossPathsToClean = postCleanupPaths.oss;
+    var hardDelete = await hardDeleteContent({
+      postId: postId,
+      actorUser: auditUser,
+      isAdmin: true,
+      expectPhoto: false,
+      actorKey: actorKey,
+      storagePaths: (function () { var p = parsePostMediaUrl(post.media_url, SUPABASE_URL); return (p && !isOssMediaUrl(post.media_url) ? [p] : []).concat(postCleanupPaths.storage); })()
     });
-    if (error) return sendAdminDbFailure(res,error);
-    if (!rpcData || rpcData.ok !== true) {
-      var code = (rpcData && rpcData.code) || 'delete_failed';
+    if (hardDelete.error) return sendAdminDbFailure(res, hardDelete.error);
+    var result = hardDelete.result || {};
+    if (!result.ok) {
+      var code = result.code || 'delete_failed';
       var status = code === 'not_found' ? 404 : code === 'forbidden' ? 403 : 500;
-      return res.status(status).json({ error: (rpcData && rpcData.error) || '删除失败', code: code });
+      return res.status(status).json({ error: result.error || '删除失败', code: code });
     }
-    await logAdminAudit('delete_post', auditUser, 'post_id:' + id);
-    return res.json({ ok: true });
+    if (result.deleted === true && ossPathsToClean.length) deleteOssObjects(ossPathsToClean).catch(function() {});
+    invalidateAnonFeedCache();
+    await logAdminAudit('delete_post', auditUser, 'post_id:' + postId);
+    return res.json({ ok: true, deleted: result.deleted === true, already_deleted: result.already_deleted === true, post_id: postId });
   } catch (e) {
     console.error('[admin] delete_post exception:', e && e.message);
     return res.status(500).json({ error: '服务器内部错误' });
@@ -14088,17 +14141,13 @@ app.delete('/admin/comment/:id', verifyToken, securityRateLimit(60000, 30), asyn
     return res.status(code === 'not_found' ? 404 : code === 'forbidden' ? 403 : 503)
       .json({ ok: false, code, error: '评论删除未完成', retryable: code !== 'not_found' && code !== 'forbidden' });
   }
+  invalidateAnonFeedCache();
   await logAdminAudit('delete_comment', req.adminName || ADMIN_USERNAME, 'comment_id:' + id);
   return res.json({ ok: true, data });
   } catch (e) {
     console.error('Unhandled route error:', e.message);
     return res.status(500).json({ error: '服务器内部错误' });
   }});
-
-// ===================== 举报通知辅助函数 ======================
-async function addReportNotification(reportId, action, message) {
-  return patchReport(supabase, reportId, {}, reportNotification(action,message));
-}
 
 // ===================== 举报通知查询 API ======================
 app.get('/api/report/notifications', authenticateUser, async (req, res) => {
@@ -14134,11 +14183,20 @@ app.post('/api/report/notifications/mark-read', authenticateUser, async (req, re
       .select('id, content')
       .eq('user_name', userName)
       .eq('media_type', '__report__')
+      .order('created_at', { ascending: false })
       .limit(160);
     if (error) return res.status(400).json({ error: sanitizeError(error) });
     var marked = 0;
     var failed = 0;
     for (var i=0; i<(data || []).length; i++) {
+      var hasUnread = false;
+      try {
+        var parsedReport = JSON.parse(data[i].content || '{}');
+        if (Array.isArray(parsedReport.notifications)) {
+          hasUnread = parsedReport.notifications.some(function(n) { return n && !n.is_read; });
+        }
+      } catch (_) { hasUnread = true; }
+      if (!hasUnread) continue;
       try {
         var result = await checkedRpc(supabase,'mutate_report_record',{
           p_report_id:data[i].id,p_patch:{},p_notification:null,p_reader:userName,p_read_before:readBefore
@@ -15151,23 +15209,6 @@ function normalizePostId(value) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? id : '';
 }
 
-function normalizeFallbackIpLocation(value) {
-  if (!value) return null;
-  if (typeof value === 'string') {
-    var text = String(value).trim().replace(/[\x00-\x1f\x7f]/g, '');
-    if (!text) return null;
-    return { province: '', city: '', text: text, status: 'resolved' };
-  }
-  if (typeof value !== 'object' || Array.isArray(value)) return null;
-  var province = String(value.province || value.region || '').trim();
-  var city = String(value.city || '').trim();
-  var textValue = String(value.text || value.label || '').trim();
-  if (!textValue) textValue = [province, city].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-  if (!textValue) return null;
-  return { province: province, city: city, text: textValue, status: 'resolved' };
-}
-
-
 installPostMedia(app, { supabase, authenticateUser, rateLimit, userBanError }).start();
 // ★ 2026-11-02：帖子媒体改为浏览器直传阿里云 OSS（签名由服务端下发）。
 //   未配置 OSS 环境变量时接口返回 oss_disabled，前端自动回退 Supabase 老链路。
@@ -15389,6 +15430,7 @@ app.post('/api/post/create', authenticateUser, rateLimit(60000, 20), async (req,
     // 这条帖子用到的缩略图/封面标记为已使用，清理任务才不会把它们当成放弃的上传。不阻塞响应。
     markAuxAttached(supabase, req.userName, inserted.data && inserted.data.id, payload.content).catch(function() {});
 
+    invalidateAnonFeedCache();
     return res.status(201).json({
       ok: true,
       data: inserted.data,
@@ -15573,6 +15615,7 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
     var { data: updatedPost, error } = await supabase.from('posts').update(updates).eq('id', postId).select('*').maybeSingle();
     if (error) return res.status(400).json({ error: sanitizeError(error) });
     if (!updatedPost) return res.status(500).json({ error: '更新失败：未返回数据' });
+    invalidateAnonFeedCache();
     return res.json({ ok: true, data: updatedPost });
   } catch (e) { console.error('[API] post update:', e.message); return res.status(500).json({ error: '更新失败' }); }
 });
@@ -15647,6 +15690,7 @@ app.post('/api/post/visibility', authenticateUser, rateLimit(60000, 30), async (
     if (!updateRes.data) {
       return res.status(500).json({ ok: false, error: '权限更新失败：未返回数据', code: 'visibility_update_empty' });
     }
+    invalidateAnonFeedCache();
     return res.json({
       ok: true,
       data: updateRes.data,
@@ -15758,11 +15802,13 @@ app.post('/api/post/pin', authenticateUser, rateLimit(60000, 30), async (req, re
           if (clearResult.error) {
             console.warn('[API] post pin clear-others failed:', clearResult.error.message);
           }
+          invalidateAnonFeedCache();
           return res.json({ ok: true, data: pinResult.data, unpinned_post_ids: (clearResult.data || []).map(function(row) { return row.id; }), degraded: true });
         }
         var unpinResult = await supabase.from('posts').update({ is_pinned: false, pinned_at: null })
           .eq('id', postId).select('*').single();
         if (unpinResult.error) return res.status(500).json({ error: sanitizeError(unpinResult.error), code: 'pin_failed' });
+        invalidateAnonFeedCache();
         return res.json({ ok: true, data: unpinResult.data, unpinned_post_ids: [], degraded: true });
       }
       var rpcStatus = rpcError.code === '23505' ? 409 : 500;
@@ -15774,6 +15820,7 @@ app.post('/api/post/pin', authenticateUser, rateLimit(60000, 30), async (req, re
       return res.status(resultStatus).json({ error: rpcResult && rpcResult.error || 'Pin operation failed', code: resultCode });
     }
 
+    invalidateAnonFeedCache();
     return res.json({
       ok: true,
       data: rpcResult.post,
@@ -15824,6 +15871,7 @@ app.post('/api/post/delete', authenticateUser, rateLimit(60000, 20), async (req,
     }
     // 删帖已确认：清掉它在 OSS 上的原图、缩略图、封面。尽力而为，失败不影响删帖结果。
     if (result.deleted === true && ossPathsToClean.length) deleteOssObjects(ossPathsToClean).catch(function() {});
+    invalidateAnonFeedCache();
     return res.json({ ok: true, deleted: result.deleted === true, already_deleted: result.already_deleted === true, post_id: postId });
   } catch (e) { console.error('[API] post delete:', e.message); return res.status(500).json({ error: '删除失败' }); }
 });
@@ -15851,6 +15899,8 @@ app.get('/api/likes/user/:userName', authenticateUser, async (req, res) => {
 // DELETE /api/likes/user/:userName/post/:postId - 取消点赞
 app.delete('/api/likes/user/:userName/post/:postId', authenticateUser, async (req, res) => {
   try {
+    var banCheck = userBanError(req);
+    if (banCheck) return res.status(banCheck.status || 403).json({ error: banCheck.message, code: banCheck.code });
     const targetUser = String(req.params.userName || '').trim();
     const postId = normalizePostId(req.params.postId);
     if (!targetUser || !postId) return res.status(400).json({ error: '参数无效', code: 'invalid_post_id' });
@@ -15860,6 +15910,7 @@ app.delete('/api/likes/user/:userName/post/:postId', authenticateUser, async (re
       .eq('post_id', postId)
       .eq('user_name', targetUser);
     if (error) return res.status(400).json({ error: sanitizeError(error) });
+    invalidateAnonFeedCache();
     return res.json({ ok: true });
   } catch (e) { console.error('[API] unlike:', e.message); return res.status(500).json({ error: '取消点赞失败' }); }
 });
@@ -15940,6 +15991,7 @@ app.post('/api/post/comment', authenticateUser, rateLimit(60000, 30), async (req
     // Replaying an acknowledged/uncertain submit returns the same comment and
     // never reserves another AI quota or schedules a duplicate reply.
     if (!inserted.created) return res.json({ ok: true, data: inserted.data, comment_count: inserted.comment_count, replayed: true });
+    invalidateAnonFeedCache();
 
     // 小猫 AI 自动回复触发
     // Use the same complete trigger validator as worker/reconciliation paths;
@@ -16052,6 +16104,7 @@ app.delete('/api/post/comment/:commentId', authenticateUser, rateLimit(60000, 30
       // Job cleanup is best-effort — comment delete already succeeded.
       console.warn('[CAT_AI] job cleanup after comment delete failed:', jobCleanupErr && jobCleanupErr.message);
     }
+    invalidateAnonFeedCache();
     return res.json(Object.assign({ ok: true, deleted_comment_id: commentId }, deleted.data));
   } catch (e) {
     console.error('[API] comment delete:', e && e.message ? e.message : e);
@@ -16088,6 +16141,7 @@ app.post('/api/post/like', authenticateUser, rateLimit(60000, 60), async (req, r
     var likeWrite = await supabase.rpc('xtj_set_post_like', { p_post_id: postId, p_owner: req.userName, p_liked: liked });
     if (likeWrite.error || !likeWrite.data) return res.status(503).json({ error: '点赞暂未确认，请重试', code: 'like_failed' });
     if (!likeWrite.data.ok) return res.status(404).json({ error: 'Post not found', code: 'not_found' });
+    invalidateAnonFeedCache();
     return res.json(likeWrite.data);
   } catch (e) {
     console.error('[API] post like:', e && e.message ? e.message : e);
@@ -16232,6 +16286,19 @@ app.post('/api/post/media/batch', optionalAuth, rateLimit(60000, 120), async (re
   }
 });
 
+const ANON_FEED_CACHE_TTL_MS = 6000;
+const anonFeedPage0Cache = new Map();
+const anonFeedPage0Inflight = new Map();
+let anonFeedCacheGen = 0;
+function invalidateAnonFeedCache() {
+  anonFeedCacheGen++;
+  anonFeedPage0Cache.clear();
+  if (typeof anonAuthorsCache === 'object' && anonAuthorsCache) {
+    anonAuthorsCache.data = null;
+    anonAuthorsCache.expiresAt = 0;
+  }
+}
+
 app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
   try {
     var page = Math.max(0, parseInt(req.query.page, 10) || 0);
@@ -16258,22 +16325,21 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
     }
 
     var isLoggedIn = !!req.userName;
+    var canUseAnonFeedCache = guestLimited && !req.query.q && page === 0 && !cursorMode;
+    if (canUseAnonFeedCache) {
+      var cachedFeedEntry = anonFeedPage0Cache.get(limit);
+      if (cachedFeedEntry && Date.now() < cachedFeedEntry.expiresAt) {
+        return res.json(cachedFeedEntry.payload);
+      }
+      if (anonFeedPage0Inflight.has(limit)) {
+        var sharedOutcome = await anonFeedPage0Inflight.get(limit);
+        if (sharedOutcome && sharedOutcome.ok) return res.json(sharedOutcome.payload);
+        if (sharedOutcome && sharedOutcome.status) return res.status(sharedOutcome.status).json(sharedOutcome.body);
+      }
+    }
 
-    // Kept as a documented marker inventory; the normal media type allowlist below is authoritative.
-    var SYSTEM_MARKERS = [
-      '__auth__', '__auth_admin__', '__admin_meta__', '__dm__', '__report__',
-      '__avatar__', '__user_info__', '__photo_wall__', '__visit__',
-      '__attack__', '__user_visit__', '__post_view__', '__ann__', '__ann_read__',
-      '__vip__', '__vip_order__', '__vip_plan__', '__user_style__',
-      '__pro_gift__', '__pro_gift_claim__',
-      '__login_event__', '__user_behavior__', '__security_alert__', '__admin_audit__', '__client_error__',
-      '__email_sent__', '__email_recipient_history__',
-      '__refresh_token__', '__revoked_token__',
-      '__ai_agent_profile__', '__ai_agent_msg__', '__ai_agent_memory__', '__ai_agent_config__',
-      '**ai_agent_memory_box**', '**ai_agent_conv_summary**', '**ai_agent_memory_log**',
-      '__ai_english_learning__', '__location_task__', '__group_avatar__'
-    ];
-
+    var computeFeedOutcome = async function() {
+    // Normal post media types are enforced by the SQL allowlist and isNormalPost(); retired system markers (including __ai_english_learning__) are excluded.
     var selectFields = 'id, user_name, media_type, media_url, content, actor_key, created_at, updated_at, visibility, is_deleted, views, is_pinned, pinned_at, location_name, location_province, location_city, location_district, location_level, ip_province, ip_city, ip_region_text, ip_region_status, ip_lookup_started_at';
     function buildFeedQuery(after, includeCount) {
       var query = includeCount
@@ -16344,7 +16410,7 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
       res.set('Cache-Control','no-store');
     } else if (!cursorMode) {
       var firstResult = await buildFeedQuery(null, true).range(from, from + limit - 1);
-      if (firstResult.error) return res.status(500).json({ error: '获取帖子失败', code: 'feed_query_failed' });
+      if (firstResult.error) return { ok: false, status: 500, body: { error: '获取帖子失败', code: 'feed_query_failed' } };
       var rawPosts = firstResult.data || [];
       totalCount = firstResult.count;
       scannedCount = rawPosts.length;
@@ -16356,7 +16422,7 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
       // with the same stable keyset cursor used by every later request.
       for (var firstScan = 0; posts.length < limit && rawPosts.length === limit && firstPageAfter && firstScan < 19; firstScan++) {
         var fillResult = await buildFeedQuery(firstPageAfter, false).limit(limit);
-        if (fillResult.error) return res.status(500).json({ error: '获取帖子失败', code: 'feed_query_failed' });
+        if (fillResult.error) return { ok: false, status: 500, body: { error: '获取帖子失败', code: 'feed_query_failed' } };
         var fillBatch = fillResult.data || [];
         if (!fillBatch.length) {
           endReached = true;
@@ -16388,7 +16454,7 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
       var stop = false;
       for (var scan = 0; scan < maxScans && !stop; scan++) {
         var pageResult = await buildFeedQuery(after, false).limit(limit);
-        if (pageResult.error) return res.status(500).json({ error: '获取帖子失败', code: 'feed_query_failed' });
+        if (pageResult.error) return { ok: false, status: 500, body: { error: '获取帖子失败', code: 'feed_query_failed' } };
         var batch = pageResult.data || [];
         if (!batch.length) {
           endReached = true;
@@ -16431,11 +16497,11 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
     _attachResult = _both[0]; _engagementResult = _both[1];
     if (!_attachResult.ok) {
       var error = _attachResult.error || {};
-      return res.status(503).json({ error: '帖子图片加载失败，请重试', code: error.code || 'attachments_unavailable', retryable: true });
+      return { ok: false, status: 503, body: { error: '帖子图片加载失败，请重试', code: error.code || 'attachments_unavailable', retryable: true } };
     }
     if (!_engagementResult.ok) {
       console.error('[API] feed relations failed:', _engagementResult.error && _engagementResult.error.message);
-      return res.status(503).json({ error: '互动数据加载失败，请重试', code: 'feed_relations_failed', retryable: true });
+      return { ok: false, status: 503, body: { error: '互动数据加载失败，请重试', code: 'feed_relations_failed', retryable: true } };
     }
     // Counts and the user's like are independent of a bounded comment preview.
     var comments = [], likes = [];
@@ -16449,25 +16515,50 @@ app.get('/api/feed', optionalAuth, rateLimit(60000, 60), async (req, res) => {
     });
     comments = engagement.comments; likes = engagement.likes;
 
-    return res.json({
+    return {
       ok: true,
-      viewer_id: req.userName || '',
-      posts: posts,
-      comments: comments,
-      likes: likes,
-      page: page,
-      limit: limit,
-      // `from`/`to` paginate the unfiltered database result. Content
-      // filtering can make `posts.length` smaller than the page width; using
-      // that filtered count would move the next request backwards and repeat
-      // rows forever. Advance by the number actually consumed from storage.
-      next_offset: requestedOffset + scannedCount,
-      next_cursor: guestLimited ? null : nextCursor,
-      endReached: guestLimited ? true : endReached,
-      guest_limited: guestLimited,
-      login_required: guestLimited,
-      total_post_count: cursorMode ? null : totalCount
-    });
+      payload: {
+        ok: true,
+        viewer_id: req.userName || '',
+        posts: posts,
+        comments: comments,
+        likes: likes,
+        page: page,
+        limit: limit,
+        // `from`/`to` paginate the unfiltered database result. Content
+        // filtering can make `posts.length` smaller than the page width; using
+        // that filtered count would move the next request backwards and repeat
+        // rows forever. Advance by the number actually consumed from storage.
+        next_offset: requestedOffset + scannedCount,
+        next_cursor: guestLimited ? null : nextCursor,
+        endReached: guestLimited ? true : endReached,
+        guest_limited: guestLimited,
+        login_required: guestLimited,
+        total_post_count: cursorMode ? null : totalCount
+      }
+    };
+    };
+
+    var feedOutcome;
+    if (canUseAnonFeedCache) {
+      var feedGenAtStart = anonFeedCacheGen;
+      var inflightWork = computeFeedOutcome().then(function(outcome) {
+        if (outcome && outcome.ok && feedGenAtStart === anonFeedCacheGen) {
+          if (anonFeedPage0Cache.size >= 16 && !anonFeedPage0Cache.has(limit)) anonFeedPage0Cache.clear();
+          anonFeedPage0Cache.set(limit, { payload: outcome.payload, expiresAt: Date.now() + ANON_FEED_CACHE_TTL_MS });
+        }
+        return outcome;
+      }).finally(function() {
+        if (anonFeedPage0Inflight.get(limit) === inflightWork) anonFeedPage0Inflight.delete(limit);
+      });
+      anonFeedPage0Inflight.set(limit, inflightWork);
+      feedOutcome = await inflightWork;
+    } else {
+      feedOutcome = await computeFeedOutcome();
+    }
+
+    if (!feedOutcome.ok) return res.status(feedOutcome.status || 500).json(feedOutcome.body || { error: '获取帖子失败' });
+    return res.json(feedOutcome.payload);
   } catch (e) {
     console.error('[API] feed:', e && e.message);
     return res.status(e.status || 500).json({ ok:false,error:e.status?e.message:'获取帖子列表失败',code:e.code||'feed_failed',retryable:e.retryable });
@@ -16519,48 +16610,78 @@ app.get('/api/photos/public', authenticateUser, rateLimit(60000, 120), async (re
 });
 
 // ===================== 头像接口（修复 RLS 权限问题） ======================
+const AVATAR_META_CACHE_TTL_MS = 60000;
+const AVATAR_META_CACHE_MAX = 2000;
+const avatarMetaCache = new Map();
+const avatarMetaInflight = new Map();
+let avatarMetaGen = 0;
+function invalidateAvatarMetaCache(userName) {
+  avatarMetaGen++;
+  if (userName) avatarMetaCache.delete(String(userName).trim());
+  else avatarMetaCache.clear();
+}
+function storeAvatarMetaCache(userName, mediaUrl, genAtStart) {
+  if (genAtStart !== avatarMetaGen) return;
+  if (avatarMetaCache.size >= AVATAR_META_CACHE_MAX && !avatarMetaCache.has(userName)) {
+    var oldestKey = avatarMetaCache.keys().next().value;
+    if (oldestKey !== undefined) avatarMetaCache.delete(oldestKey);
+  }
+  avatarMetaCache.set(userName, { mediaUrl: mediaUrl || null, expiresAt: Date.now() + AVATAR_META_CACHE_TTL_MS });
+}
+async function readCachedAvatarMediaUrl(userName) {
+  var key = String(userName || '').trim();
+  if (!key) return null;
+  var hit = avatarMetaCache.get(key);
+  if (hit && Date.now() < hit.expiresAt) return hit.mediaUrl;
+  if (avatarMetaInflight.has(key)) return avatarMetaInflight.get(key);
+  var gen = avatarMetaGen;
+  var work = (async function() {
+    var r = await supabase.from('posts')
+      .select('media_url')
+      .eq('user_name', key)
+      .eq('media_type', '__avatar__')
+      .eq('actor_key', '__avatar__')
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (r.error) throw Object.assign(new Error(r.error.message || 'avatar_query_failed'), { supabaseError: r.error });
+    var mediaUrl = (r.data && r.data[0] && r.data[0].media_url) || null;
+    storeAvatarMetaCache(key, mediaUrl, gen);
+    return mediaUrl;
+  })().finally(function() { avatarMetaInflight.delete(key); });
+  avatarMetaInflight.set(key, work);
+  return work;
+}
+
 // GET /api/avatar/:userName - 获取用户最新头像（需登录）
 app.get('/api/avatar/:userName', authenticateUser, async (req, res) => {
   try {
     const targetUser = String(req.params.userName || '').trim();
     if (!targetUser) return res.status(400).json({ error: '缺少用户名' });
-    const { data, error } = await supabase.from('posts')
-      .select('media_url')
-      .eq('user_name', targetUser)
-      .eq('media_type', '__avatar__')
-      .eq('actor_key', '__avatar__')
-      .order('created_at', { ascending: false })
-      .limit(1);
-    if (error) return res.status(400).json({ error: sanitizeError(error) });
-    if (!data || data.length === 0) {
-      return res.json({ ok: true, avatar_url: null });
-    }
-    return res.json({ ok: true, avatar_url: avatarImageUrl(targetUser, data[0].media_url) || null });
-  } catch (e) { console.error('[API] avatar get:', e.message); return res.status(500).json({ error: '查询失败' }); }
+    const mediaUrl = await readCachedAvatarMediaUrl(targetUser);
+    if (!mediaUrl) return res.json({ ok: true, avatar_url: null });
+    return res.json({ ok: true, avatar_url: avatarImageUrl(targetUser, mediaUrl) || null });
+  } catch (e) {
+    if (e && e.supabaseError) return res.status(400).json({ error: sanitizeError(e.supabaseError) });
+    console.error('[API] avatar get:', e.message); return res.status(500).json({ error: '查询失败' });
+  }
 });
 
 // 头像统一缩成 192px 小图并按版本长缓存（见 avatar-image.js）；接口只返回这个地址，不再回传 base64 原图。
 const { avatarImageUrl, registerAvatarImage } = require('./avatar-image');
-registerAvatarImage(app, { supabase: supabase, supabaseUrl: SUPABASE_URL, sharp: sharp, rateLimit: rateLimit });
+registerAvatarImage(app, { supabase: supabase, supabaseUrl: SUPABASE_URL, sharp: sharp, rateLimit: rateLimit, readAvatarMediaUrl: readCachedAvatarMediaUrl });
 
 // GET /api/avatar/public/:userName - 公开头像（无需登录，限流）
 app.get('/api/avatar/public/:userName', rateLimit(60000, 300), async (req, res) => {
   try {
     const targetUser = String(req.params.userName || '').trim();
     if (!targetUser) return res.status(400).json({ error: '缺少用户名' });
-    const { data, error } = await supabase.from('posts')
-      .select('media_url')
-      .eq('user_name', targetUser)
-      .eq('media_type', '__avatar__')
-      .eq('actor_key', '__avatar__')
-      .order('created_at', { ascending: false })
-      .limit(1);
-    if (error) return res.status(400).json({ error: sanitizeError(error) });
-    if (!data || data.length === 0) {
-      return res.json({ ok: true, avatar_url: null });
-    }
-    return res.json({ ok: true, avatar_url: avatarImageUrl(targetUser, data[0].media_url) || null });
-  } catch (e) { console.error('[API] public avatar get:', e.message); return res.status(500).json({ error: '查询失败' }); }
+    const mediaUrl = await readCachedAvatarMediaUrl(targetUser);
+    if (!mediaUrl) return res.json({ ok: true, avatar_url: null });
+    return res.json({ ok: true, avatar_url: avatarImageUrl(targetUser, mediaUrl) || null });
+  } catch (e) {
+    if (e && e.supabaseError) return res.status(400).json({ error: sanitizeError(e.supabaseError) });
+    console.error('[API] public avatar get:', e.message); return res.status(500).json({ error: '查询失败' });
+  }
 });
 
 // POST /api/avatar/batch - 批量获取头像（公开）
@@ -16570,21 +16691,43 @@ app.post('/api/avatar/batch', rateLimit(60000, 60), async (req, res) => {
     if (!Array.isArray(names) || names.length === 0) return res.status(400).json({ error: '缺少用户列表' });
     names = names.slice(0, 100).map(function(n) { return String(n || '').trim(); }).filter(Boolean);
     if (names.length === 0) return res.json({ ok: true, avatars: {} });
-    const { data, error } = await supabase.from('posts')
-      .select('user_name, media_url')
-      .eq('media_type', '__avatar__')
-      .eq('actor_key', '__avatar__')
-      .in('user_name', names)
-      .order('created_at', { ascending: false });
-    if (error) return res.status(400).json({ error: sanitizeError(error) });
     var result = {};
-    var seen = {};
-    (data || []).forEach(function(row) {
-      if (row.media_url && !seen[row.user_name]) {
-        seen[row.user_name] = true;
-        result[row.user_name] = avatarImageUrl(row.user_name, row.media_url);
+    var missing = [];
+    var nowAv = Date.now();
+    var uniqueMissing = Object.create(null);
+    names.forEach(function(name) {
+      var hit = avatarMetaCache.get(name);
+      if (hit && nowAv < hit.expiresAt) {
+        result[name] = hit.mediaUrl ? (avatarImageUrl(name, hit.mediaUrl) || null) : null;
+      } else if (!uniqueMissing[name]) {
+        uniqueMissing[name] = true;
+        missing.push(name);
       }
     });
+    if (missing.length > 0) {
+      var genAtStart = avatarMetaGen;
+      const { data, error } = await supabase.from('posts')
+        .select('user_name, media_url')
+        .eq('media_type', '__avatar__')
+        .eq('actor_key', '__avatar__')
+        .in('user_name', missing)
+        .order('created_at', { ascending: false });
+      if (error) return res.status(400).json({ error: sanitizeError(error) });
+      var seen = Object.create(null);
+      (data || []).forEach(function(row) {
+        if (row.media_url && !seen[row.user_name]) {
+          seen[row.user_name] = row.media_url;
+          result[row.user_name] = avatarImageUrl(row.user_name, row.media_url);
+        }
+      });
+      missing.forEach(function(name) {
+        var foundMedia = seen[name] || null;
+        storeAvatarMetaCache(name, foundMedia, genAtStart);
+        if (!Object.prototype.hasOwnProperty.call(result, name)) {
+          result[name] = null;
+        }
+      });
+    }
     // P6: 对请求中但无头像的用户返回 null，与单用户接口行为一致。
     // 之前这些用户在 result 中没有键，前端无法区分"无头像"和"请求失败"，
     // 也无法触发缓存清理（见 hydrateDockChatAvatars 中的 null 处理）。
@@ -16802,6 +16945,7 @@ app.post('/api/avatar', authenticateUser, rateLimit(60000, 10), async (req, res)
       return { status: 200, avatar_url: mediaUrl };
     });
     if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+    invalidateAvatarMetaCache(userName);
     return res.json({ ok: true, avatar_url: outcome.avatar_url });
   } catch (e) {
     if (e && e.avatarBusy) return res.status(429).json({ error: e.message, code: 'avatar_update_busy' });
@@ -16942,8 +17086,6 @@ app.post('/api/dm/deleted', authenticateUser, rateLimit(60000, 30), async (req, 
 // GET /api/dm/list - 获取当前用户的对话列表
 app.get('/api/dm/list', authenticateUser, rateLimit(60000, 120), async (req, res) => {
   try {
-    const conversations = await listChatConversations(supabase, req.userName);
-    const states = new Map(conversations.map(function(c) { return [c.peer_name, c]; }));
     // ★ 2026-09-25 性能修复（"聊天联系人加载有点慢"）：
     //   此前两个方向各自硬编码 .limit(500)，等于每次最多把 **1000 条完整消息**
     //   （含 content JSON）搬到前端；而前端 mergeDockChatRowsById(..., 180) 只保留最近 180 条 ——
@@ -16951,7 +17093,10 @@ app.get('/api/dm/list', authenticateUser, rateLimit(60000, 120), async (req, res
     //   现在允许客户端传 limit（夹在 1..500），默认 200；200 ≥ 前端 180 的窗口，
     //   因此界面结果不变，单次载荷约降到 1/5。
     const listLimit = Math.min(Math.max(parseInt(req.query.limit || '200', 10) || 200, 1), 500);
-    var rows = await readVisibleDmPosts(req.userName, { p_limit: listLimit });
+    const [conversations, rows] = await Promise.all([
+      listChatConversations(supabase, req.userName),
+      readVisibleDmPosts(req.userName, { p_limit: listLimit })
+    ]);
     return res.json({ ok: true, data: rows, conversations: conversations });
   } catch (e) { console.error('[API] dm list get:', e.message); return res.status(503).json({ error: '会话列表暂不可用', code: 'dm_list_unavailable', retryable: true }); }
 });
@@ -17576,8 +17721,8 @@ app.post('/api/dm/upload/abort', authenticateUser, rateLimit(60000, 60), async (
     if (!ownResult.ok) return res.status(400).json({ error: ownResult.error, code: ownResult.code });
     const storagePath = ownResult.storagePath;
 
-    // 已挂到某条真实消息上的对象不允许删除——否则 abort 会变成"撤回他人已收到的图"。
-    const actorCandidates = [ALLOWED_KINDS.image + storagePath, ALLOWED_KINDS.video + storagePath, ALLOWED_KINDS.audio + storagePath];
+    // 已挂到某条真实消息上的对象不允许删除——否则 abort 会变成"撤回他人已收到的图/文件"。
+    const actorCandidates = DM_MEDIA_ACTOR_PREFIXES.map(function(prefix) { return prefix + storagePath; });
     try {
       const attached = await supabase.from('posts')
         .select('id')
@@ -17726,6 +17871,7 @@ app.post('/api/dm/send', authenticateUser, rateLimit(60000, 30), async (req, res
     // 纯文字消息的幂等：客户端重发（响应丢失/超时）带同一个 client_message_id，
     // 命中已落库的那条就直接返回它，而不是再插一条重复消息。
     var textIdempotencyKey = '';
+    var acquiredTextInflightKey = '';
     if (!storagePath) {
       textIdempotencyKey = dmTextActorKey(sender, targetUser, req.body && req.body.client_message_id);
       if (textIdempotencyKey) {
@@ -17736,8 +17882,8 @@ app.post('/api/dm/send', authenticateUser, rateLimit(60000, 30), async (req, res
         if (priorText.error) return res.status(503).json({ error: '消息发送状态暂时无法确认，请稍后重试', code: 'dm_send_lookup_retry', retryable: true });
         if (priorText.data) return res.json({ ok: true, message: priorText.data, idempotent: true });
         actorKey = textIdempotencyKey;
-        dmTextSendInflight.add(textIdempotencyKey);
-        res.on('close', function() { dmTextSendInflight.delete(textIdempotencyKey); });
+        acquiredTextInflightKey = textIdempotencyKey;
+        dmTextSendInflight.add(acquiredTextInflightKey);
       }
     }
     if (storagePath) {
@@ -18007,6 +18153,8 @@ app.post('/api/dm/send', authenticateUser, rateLimit(60000, 30), async (req, res
   } catch (e) {
     console.error('[API] dm send:', e && e.message);
     return res.status(500).json({ error: '消息发送失败', code: 'dm_send_error' });
+  } finally {
+    if (acquiredTextInflightKey) dmTextSendInflight.delete(acquiredTextInflightKey);
   }
 });
 
@@ -18080,9 +18228,11 @@ function publishChatEvent(targetUser,event,payload) {
         apikey: SUPABASE_SERVICE_KEY,
         Authorization: 'Bearer ' + SUPABASE_SERVICE_KEY
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(5000) : undefined
     }).then(function (r) {
       if (!r || !r.ok) console.warn('[dm-realtime] broadcast rejected:', r && r.status);
+      if (r && r.body && typeof r.body.cancel === 'function') r.body.cancel().catch(function() {});
     }).catch(function (err) {
       console.warn('[dm-realtime] broadcast failed:', err && err.message);
     });
@@ -18108,9 +18258,11 @@ function publishChatEventMany(targetUsers, event, payload) {
       fetch(SUPABASE_URL.replace(/\/$/, '') + '/realtime/v1/api/broadcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', apikey: SUPABASE_SERVICE_KEY, Authorization: 'Bearer ' + SUPABASE_SERVICE_KEY },
-        body: JSON.stringify({ messages: messages.slice(offset, offset + 100) })
+        body: JSON.stringify({ messages: messages.slice(offset, offset + 100) }),
+        signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(5000) : undefined
       }).then(function(r) {
         if (!r || !r.ok) console.warn('[group-realtime] broadcast rejected:', r && r.status);
+        if (r && r.body && typeof r.body.cancel === 'function') r.body.cancel().catch(function() {});
       }).catch(function(err) {
         console.warn('[group-realtime] broadcast failed:', err && err.message);
       });
@@ -18578,7 +18730,7 @@ async function deactivateAccount(userName, actor) {
           media_type: AUTH_DELETED_MARKER,
           media_url: 'deleted',
           actor_key: AUTH_DELETED_MARKER,
-          content: JSON.stringify({ deleted_at: new Date().toISOString(), deleted_by: ADMIN_USERNAME })
+          content: JSON.stringify({ deleted_at: new Date().toISOString(), deleted_by: actor || ADMIN_USERNAME })
         }]);
         if (!reserve || reserve.error) {
           console.error('[admin] 注销账号：写入昵称墓碑失败:', reserve && reserve.error && reserve.error.message);
@@ -18597,6 +18749,8 @@ async function deactivateAccount(userName, actor) {
     var revokeOk = true;
     try { revokeOk = await revokeAllUserRefreshTokens(userName); }
     catch (eRevoke) { revokeOk = false; console.error('[admin] 注销账号：撤销 refresh token 失败:', eRevoke && eRevoke.message); }
+    invalidateActiveSessionCacheForUser(userName);
+    invalidateAvatarMetaCache(userName);
 
     // 3) 个人资料与遥测、自定义模型密钥。
     var delPrivate = await supabase.from('posts').delete({ count: 'exact' }).eq('user_name', userName).in('media_type', PRIVATE_POST_TYPES);
@@ -20194,40 +20348,6 @@ app.post('/api/user/behavior', rateLimit(60000,30), authenticateUser, (req,res)=
 });
 
 // ===================== 登录设备/IP 记录（前端调用） =====================
-// ★ S3 审计修复辅助：该路由零校验落库 device_meta 等嵌套字段（注册即可灌库）。
-//   以下做字段白名单清洗：只保留 {A-Za-z0-9_} 键名、字符串/有限数字/布尔、
-//   数组最多 10 项、字符串最长 200、对象键最多 40 个。
-function isPlainLoginObject(v) {
-  return v && typeof v === 'object' && !Array.isArray(v);
-}
-function cleanLoginValue(value, depth) {
-  depth = depth || 0;
-  if (depth > 3) return null;
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'string') return value.length > 200 ? value.slice(0, 200) : value;
-  if (typeof value === 'number') return isFinite(value) ? value : null;
-  if (typeof value === 'boolean') return value;
-  if (Array.isArray(value)) {
-    var outArr = [];
-    for (var ai2 = 0; ai2 < value.length && outArr.length < 10; ai2++) {
-      var cleanedItem = cleanLoginValue(value[ai2], depth + 1);
-      if (cleanedItem !== null) outArr.push(cleanedItem);
-    }
-    return outArr;
-  }
-  if (isPlainLoginObject(value)) {
-    var outObj = {};
-    var objKeys = Object.keys(value);
-    for (var ki = 0; ki < objKeys.length && Object.keys(outObj).length < 40; ki++) {
-      var keyName = objKeys[ki];
-      if (typeof keyName !== 'string' || !/^[A-Za-z0-9_]{1,64}$/.test(keyName)) continue;
-      var cleanedVal = cleanLoginValue(value[keyName], depth + 1);
-      if (cleanedVal !== null) outObj[keyName] = cleanedVal;
-    }
-    return outObj;
-  }
-  return null;
-}
 // Retired client telemetry is never authentication evidence. Keep an authenticated
 // terminal response for old clients without reading settings or collecting facts.
 app.post('/api/log-login-event', authenticateUser, rateLimit(60000, 30), (req, res) => {
@@ -20881,26 +21001,6 @@ function maskEmailSendError(e) {
 }
 // ★ M32：每日发送总量上限（可配），防止管理后台被当垃圾邮件中继/刷爆配额
 var ADMIN_EMAIL_DAILY_MAX = Math.max(100, parseInt(process.env.ADMIN_EMAIL_DAILY_MAX || '500', 10) || 500);
-async function countEmailSentToday() {
-  try {
-    var dayStart = new Date();
-    dayStart.setHours(0, 0, 0, 0);
-    var { data, error } = await supabase.from('posts')
-      .select('content')
-      .eq('media_type', EMAIL_SENT_MARKER)
-      .eq('user_name', ADMIN_USERNAME)
-      .gte('created_at', dayStart.toISOString());
-    if (error) return -1; // 查询失败 → 调用方保守拒绝（fail-closed）
-    var total = 0;
-    (data || []).forEach(function(row) {
-      try { var info = JSON.parse(row.content || '{}'); total += Math.max(0, Number(info.sent_count) || 0); } catch (e) {}
-    });
-    return total;
-  } catch (e) {
-    console.error('[Email] 今日发送量统计失败:', e && e.message);
-    return -1;
-  }
-}
 
 // Channel fallback is safe only after an explicit rejection or a proven
 // pre-connect failure. Timeouts / invalid successful responses stay unknown.
@@ -21547,25 +21647,34 @@ async function runScheduledTask(task) {
   var stSearchMeta = { count: stItems.length, query: stQueries[0], queries: stQueries, results: stItems, expires_at: Date.now() + 86400000 };
   var stNowTs = Date.now();
   var stReportFull = stSummary + (stItems.length ? '\n\n---\n来源：\n' + stItems.slice(0, 10).map(function(it, i) { return (i + 1) + '. ' + (it.title || it.url); }).join('\n') : '');
-  var stIns = await supabase.from('posts').insert([
-    {
-      user_name: stOwner,
-      content: ('【定时任务 · ' + (task.title || '自动执行') + '】' + stPrompt).slice(0, 4000),
-      media_type: AI_AGENT_MESSAGE_MARKER,
-      media_url: buildMsgMeta('user', stConvId, null, null, 1, null, null, { scheduled_task_id: task.id }),
-      actor_key: 'ai_msg_conv_' + stConvId + '_user_' + stOwner + '_' + stNowTs,
-      created_at: new Date(stNowTs).toISOString()
-    },
-    {
-      user_name: stOwner,
-      content: stReportFull,
-      media_type: AI_AGENT_MESSAGE_MARKER,
-      media_url: buildMsgMeta('assistant', stConvId, null, null, 2, stSearchMeta, null, { scheduled_task_id: task.id, scheduled_title: task.title || '' }),
-      actor_key: 'ai_msg_conv_' + stConvId + '_' + stNowTs,
-      created_at: new Date(stNowTs + 1).toISOString()
-    }
-  ]);
-  if (stIns && stIns.error) console.warn('[SCHEDULER] 写回会话失败:', stIns.error.message);
+  var stAccount = null;
+  try { stAccount = await readAccountIdentity(supabase, stOwner, ADMIN_USERNAME); } catch (_) { stAccount = null; }
+  if (stAccount && stAccount.id) {
+    var stAccountId = String(stAccount.id);
+    var stIns = await supabase.from('posts').insert([
+      {
+        user_name: stOwner,
+        ai_account_id: stAccountId,
+        content: ('【定时任务 · ' + (task.title || '自动执行') + '】' + stPrompt).slice(0, 4000),
+        media_type: AI_AGENT_MESSAGE_MARKER,
+        media_url: buildMsgMeta('user', stConvId, null, null, 1, null, null, { scheduled_task_id: task.id }),
+        actor_key: 'ai_msg_conv_' + stConvId + '_user_' + stOwner + '_' + stNowTs,
+        created_at: new Date(stNowTs).toISOString()
+      },
+      {
+        user_name: stOwner,
+        ai_account_id: stAccountId,
+        content: stReportFull,
+        media_type: AI_AGENT_MESSAGE_MARKER,
+        media_url: buildMsgMeta('assistant', stConvId, null, null, 2, stSearchMeta, null, { scheduled_task_id: task.id, scheduled_title: task.title || '' }),
+        actor_key: 'ai_msg_conv_' + stConvId + '_' + stNowTs,
+        created_at: new Date(stNowTs + 1).toISOString()
+      }
+    ]);
+    if (stIns && stIns.error) console.warn('[SCHEDULER] 写回会话失败:', stIns.error.message);
+  } else {
+    console.warn('[SCHEDULER] 跳过写回会话：账号已不存在', stOwner);
+  }
   return { summary: stSummary.slice(0, 1800), conversation_id: stConvId };
 }
 
@@ -21660,6 +21769,10 @@ function buildMsgMeta(role, convId, usage, reasoning, seq, searchMeta, thinkingE
     if (extra.complete === false) obj.complete = false;
     if (extra.finish_reason) obj.finish_reason = String(extra.finish_reason).slice(0, 40);
     if (extra.client_request_id) obj.client_request_id = String(extra.client_request_id).slice(0, 80);
+    if (extra.autonomous === true) obj.autonomous = true;
+    if (extra.proactive_trigger) obj.proactive_trigger = String(extra.proactive_trigger).slice(0, 40);
+    if (extra.scheduled_task_id) obj.scheduled_task_id = String(extra.scheduled_task_id).slice(0, 80);
+    if (extra.scheduled_title) obj.scheduled_title = String(extra.scheduled_title).slice(0, 120);
     if (Array.isArray(extra.followups) && extra.followups.length) obj.followups = assistantOutput.normalizeFollowups(extra.followups);
     if (extra.context_memory) obj.context_memory = require('./ai-context-window').validMemory(extra.context_memory,convId);
     if (extra.context_budget && typeof extra.context_budget==='object') obj.context_budget=extra.context_budget;
@@ -22358,20 +22471,33 @@ app.get('/admin/ai-agent/daily-usage', verifyToken, securityRateLimit(60000, 60,
       return res.status(500).json({ ok: false, error: '查询失败' });
     }
     var rows = daily.data || [];
-    var list = [];
-    await Promise.all(rows.map(async function(row) {
-      var name = String(row.user_name || '').trim().toLowerCase();
-      if (!name) return;
-      var quota = null;
-      try { quota = await aiQuota.getQuota(name); } catch (e0) {
-        quota = aiQuota.normalizeQuotaPayload({
-          ok: true,
-          user_name: name,
-          day_key: dayKey,
-          tokens_used: row.tokens_used,
-          search_used: row.search_used
-        });
+    var nameSet = Object.create(null);
+    rows.forEach(function(row) {
+      var n = String((row && row.user_name) || '').trim().toLowerCase();
+      if (n) nameSet[n] = true;
+    });
+    var names = Object.keys(nameSet);
+    var quotaByUser = Object.create(null);
+    if (names.length) {
+      if (typeof aiQuota.getQuotaBatch === 'function') {
+        try { quotaByUser = await aiQuota.getQuotaBatch(names); } catch (_) { quotaByUser = Object.create(null); }
+      } else {
+        await Promise.all(names.map(async function(name) {
+          try { quotaByUser[name] = await aiQuota.getQuota(name); } catch (_) {}
+        }));
       }
+    }
+    var list = [];
+    rows.forEach(function(row) {
+      var name = String((row && row.user_name) || '').trim().toLowerCase();
+      if (!name) return;
+      var quota = quotaByUser[name] || aiQuota.normalizeQuotaPayload({
+        ok: true,
+        user_name: name,
+        day_key: dayKey,
+        tokens_used: row.tokens_used,
+        search_used: row.search_used
+      });
       list.push({
         user_name: name,
         day_key: dayKey,
@@ -22380,7 +22506,7 @@ app.get('/admin/ai-agent/daily-usage', verifyToken, securityRateLimit(60000, 60,
         updated_at: row.updated_at || null,
         quota: quota
       });
-    }));
+    });
     list.sort(function(a, b) {
       var ta = (a.quota && a.quota.tokens_used) || 0;
       var tb = (b.quota && b.quota.tokens_used) || 0;
@@ -22769,14 +22895,12 @@ async function getAiConfig() {
           aiConfigCache = normalizedCfg;
           aiConfigFetchedAt = now;
           if (JSON.stringify(cfg) !== JSON.stringify(normalizedCfg) && row.id) {
-            try {
-              await supabase.from('posts').update({
-                content: normalizedCfg.name || row.content || '',
-                media_url: JSON.stringify(normalizedCfg)
-              }).eq('id', row.id);
-            } catch (persistErr) {
+            Promise.resolve(supabase.from('posts').update({
+              content: normalizedCfg.name || row.content || '',
+              media_url: JSON.stringify(normalizedCfg)
+            }).eq('id', row.id)).catch(function(persistErr) {
               console.warn('[AI-CONFIG] migration persist failed:', persistErr && persistErr.message);
-            }
+            });
           }
           return aiConfigCache;
         }
@@ -22917,48 +23041,52 @@ async function loadAiContext(userName, convId, clientHistory, historyOptions) {
   //   修复：让内置链路也接受前端传入的历史（clientHistory），优先使用它；
   //   前端未传时才回退到查库。语义与第三方链路对齐，彻底摆脱对 convId 的
   //   强依赖，同时也省掉一次数据库往返（更快）。
-  if (Array.isArray(clientHistory) && clientHistory.length > 0) {
-    try {
-      var clientRows = clientHistory.slice();
-      // Legacy clients sent the active user turn in `messages`; newer clients
-      // explicitly send only prior turns with messages_include_current=false.
-      // The current message is added separately when the prompt is assembled.
-      if (!(historyOptions && historyOptions.messagesIncludeCurrent === false)) {
-        for (var chLast = clientRows.length - 1; chLast >= 0; chLast--) {
-          if (clientRows[chLast] && String(clientRows[chLast].role || '') === 'user') {
-            clientRows.splice(chLast, 1);
-            break;
+  if (Array.isArray(clientHistory)) {
+    if (clientHistory.length === 0) {
+      if (historyOptions && historyOptions.messagesIncludeCurrent === false) return ctx;
+    } else {
+      try {
+        var clientRows = clientHistory.slice();
+        // Legacy clients sent the active user turn in `messages`; newer clients
+        // explicitly send only prior turns with messages_include_current=false.
+        // The current message is added separately when the prompt is assembled.
+        if (!(historyOptions && historyOptions.messagesIncludeCurrent === false)) {
+          for (var chLast = clientRows.length - 1; chLast >= 0; chLast--) {
+            if (clientRows[chLast] && String(clientRows[chLast].role || '') === 'user') {
+              clientRows.splice(chLast, 1);
+              break;
+            }
           }
         }
+        clientRows = clientRows.slice(historyOptions && historyOptions.contextManagement ? -256 : -AI_CHAT_HISTORY_FETCH_BUFFER);
+        var attachmentBudget = createAiHistoryAttachmentBudget(historyOptions && historyOptions.currentAttachments);
+        var preparedHistory = [];
+        for (var chi = clientRows.length - 1; chi >= 0; chi--) {
+          var ch = clientRows[chi];
+          if (!ch) continue;
+          var chRole = String(ch.role || '');
+          if (chRole !== 'user' && chRole !== 'assistant') continue;
+          var chContent = String(ch.content == null ? '' : ch.content);
+          if (!chContent.trim() && !(chRole === 'user' && Array.isArray(ch.attachments) && ch.attachments.length)) continue;
+          var prepared = await prepareAiHistoryMessage(
+            { role: chRole, content: chContent, attachments: ch.attachments, vision_urls: ch.vision_urls },
+            attachmentBudget,
+            historyOptions && historyOptions.contextManagement ? 32000 : AI_CHAT_HISTORY_MSG_MAX_CHARS,
+            historyOptions ? historyOptions.allowVision : true
+          );
+          if(historyOptions&&historyOptions.contextManagement){prepared.context_id=String(ch.context_id||ch.client_request_id||ch.id||'');prepared.context_truncated=prepared.context_truncated===true||ch.context_truncated===true||chContent.length>32000;}
+          if (prepared.content.trim() || prepared.vision_urls) preparedHistory.push(prepared);
+        }
+        ctx.history = preparedHistory.reverse();
+        try {
+          console.log('[AGENT-CHAT] ctx from client: user=%s conv=%s history=%d',
+            userName || '?', convId || '-', ctx.history.length);
+        } catch (_) {}
+        return ctx;
+      } catch (eClientHist) {
+        try { console.error('[AGENT-CHAT] client history parse error:', eClientHist && eClientHist.message); } catch (_) {}
+        ctx.history = [];
       }
-      clientRows = clientRows.slice(historyOptions && historyOptions.contextManagement ? -256 : -AI_CHAT_HISTORY_FETCH_BUFFER);
-      var attachmentBudget = createAiHistoryAttachmentBudget(historyOptions && historyOptions.currentAttachments);
-      var preparedHistory = [];
-      for (var chi = clientRows.length - 1; chi >= 0; chi--) {
-        var ch = clientRows[chi];
-        if (!ch) continue;
-        var chRole = String(ch.role || '');
-        if (chRole !== 'user' && chRole !== 'assistant') continue;
-        var chContent = String(ch.content == null ? '' : ch.content);
-        if (!chContent.trim() && !(chRole === 'user' && Array.isArray(ch.attachments) && ch.attachments.length)) continue;
-        var prepared = await prepareAiHistoryMessage(
-          { role: chRole, content: chContent, attachments: ch.attachments, vision_urls: ch.vision_urls },
-          attachmentBudget,
-          historyOptions && historyOptions.contextManagement ? 32000 : AI_CHAT_HISTORY_MSG_MAX_CHARS,
-          historyOptions ? historyOptions.allowVision : true
-        );
-        if(historyOptions&&historyOptions.contextManagement){prepared.context_id=String(ch.context_id||ch.client_request_id||ch.id||'');prepared.context_truncated=prepared.context_truncated===true||ch.context_truncated===true||chContent.length>32000;}
-        if (prepared.content.trim() || prepared.vision_urls) preparedHistory.push(prepared);
-      }
-      ctx.history = preparedHistory.reverse();
-      try {
-        console.log('[AGENT-CHAT] ctx from client: user=%s conv=%s history=%d',
-          userName || '?', convId || '-', ctx.history.length);
-      } catch (_) {}
-      if (ctx.history.length > 0) return ctx;
-    } catch (eClientHist) {
-      try { console.error('[AGENT-CHAT] client history parse error:', eClientHist && eClientHist.message); } catch (_) {}
-      ctx.history = [];
     }
   }
 
@@ -23617,7 +23745,7 @@ require('./ai-conversation-features').install(app,{db:supabase,authenticateUser,
 // AI 接口的大请求体解析（附件走 base64，上限 80MB）：先过全局内存预算，避免多账号并发把实例内存打满。
 const aiLargeJson = require('./body-budget').withBodyBudget(express.json({ limit: '80mb' }));
 // ★ 2026-11-14：附件复用上传/清空路由同步支持游客（窗口外 guestAiAuth 自动回落登录）
-const aiRequestMiddleware = aiRequestFeatures.install(app,{ authenticateUser, guestAiAuth, rateLimit, writeSse, getAiConfig, getRealIp, jsonMiddleware:aiLargeJson });
+const aiRequestMiddleware = aiRequestFeatures.install(app,{ authenticateUser, guestAiAuth, rateLimit, writeSse, getAiConfig, getRealIp, verifyGuestCookie, jsonMiddleware:aiLargeJson });
 
 // ★ 2026-11-13 限时开放 15 天：游客改用 guestAiAuth（窗口外自动回落登录鉴权），到期自动失效
 app.post('/api/agent/chat/cancel', guestAiAuth, async (req, res) => {
@@ -23731,13 +23859,19 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
     if (!/^[A-Z0-9\-]{6,}$/i.test(convId)) convId = genConvId();
     req._aiConvId = convId;
 
-    // 4. 读取全局 AI 配置
-    var config = await getAiConfig();
-
-    // 5. 读取上下文（按 conversation_id 过滤）
+    // 4-5. 并行读取全局 AI 配置、对话上下文、记忆注入与第三方搜索可用性（少等 3 次串行 DB RTT）
     // ★ 2026-11-22 修复：游客窗口内必须跳过查库读历史，否则数据库受限(402 exceed_egress_quota)
     // 时深研回退链路会抛出裸错误码。与 /chat/stream(24488) 保持一致：传 skipDb。
-    var ctx = await loadAiContext(userName, convId, undefined, { skipDb: !!req.guestAi });
+    var _chatPreload = await Promise.all([
+      getAiConfig(),
+      loadAiContext(userName, convId, undefined, { skipDb: !!req.guestAi }),
+      aiMemoryContextMessage(requestSearchCtx(req, req.userName || '')).catch(function() { return null; }),
+      guestWindow ? Promise.resolve(true) : canUseThirdPartySearch(userName)
+    ]);
+    var config = _chatPreload[0];
+    var ctx = _chatPreload[1];
+    var _memMsg1 = _chatPreload[2];
+    var thirdPartySearchOk = _chatPreload[3];
 
     // 5b. 当前时间
     var _now = new Date();
@@ -23757,7 +23891,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
       { role: 'system', content: corePrompt },
       { role: 'system', content: '【当前时间】现在是北京时间：' + _currentDateCN + '。ISO 时间：' + _currentDateISO + '。回答"今天、现在、最新、刚刚、当前"等问题时，必须以这个时间为准。不能编造其他日期。如果搜索结果与当前日期不一致，要明确指出可能是旧内容。' }
     ];
-    try { var _memMsg1 = await aiMemoryContextMessage(requestSearchCtx(req, req.userName || '')); if (_memMsg1) messages.splice(1, 0, _memMsg1); } catch (_) {}
+    if (_memMsg1) messages.splice(1, 0, _memMsg1);
     var _ctxMaxSite1 = !!(req.body && req.body.thinking_max === true) || !!(req.body && req.body.work_mode === true);
     var histSlice = aiChatHistoryBudget(ctx, _ctxMaxSite1);
     for (var h = 0; h < histSlice.length; h++) {
@@ -23785,8 +23919,6 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
     //   web_search 明确为 true 或 false → 走 Responses API 启用内置 web_search；
     //   true 时再叠加 Tavily 第三方集群搜索；未传 → 走原标准路径（向后兼容）。
     var webSearchPref = req.body && req.body.web_search;
-    // ★ 2026-11-13 限时开放 15 天：窗口内游客直接放行第三方搜索，跳过会拒绝空用户名（no_user）的 canUseThirdPartySearch/measureSearchQuota 查库；到期自动失效
-    var thirdPartySearchOk = guestWindow ? true : await canUseThirdPartySearch(userName);
     // ★ 修正：只有用户明确打开网页搜索时才走 Responses API（它需要内置 web_search 工具）。
     //   web_search === false 时回退标准 Chat Completions 路径，该路径能显式禁用 reasoning，
     //   避免 Responses API 省略 reasoning 参数导致推理模型仍默认思考，同时响应更快。
@@ -24936,10 +25068,12 @@ app.post('/api/agent/custom-chat/deep-stream', guestOpenRouterAuth, aiChatConcur
   async function callCustomChat(msgs, options) {
     var upstream = await buildFetch(msgs, options);
     if (upstream && (upstream.type === 'opaqueredirect' || (upstream.status >= 300 && upstream.status < 400))) {
+      try { if (upstream.body && typeof upstream.body.cancel === 'function') await upstream.body.cancel(); } catch (_) {}
       throw new Error('redirect_not_allowed');
     }
     if (!upstream.ok) {
-      if (provider === 'openrouter') { try { await upstream.body?.cancel(); } catch (_) {} throw openRouter.upstreamError(upstream.status, upstream.headers?.get('retry-after')); }
+      try { if (upstream.body && typeof upstream.body.cancel === 'function') await upstream.body.cancel(); } catch (_) {}
+      if (provider === 'openrouter') { throw openRouter.upstreamError(upstream.status, upstream.headers?.get('retry-after')); }
       // ★ 修复：不回显上游错误体（此前把前 200 字节拼进异常消息，
       // 经 worker 失败文案流回客户端，构成 SSRF 响应外带通道）。
       throw new Error('HTTP ' + upstream.status);
@@ -24952,8 +25086,13 @@ app.post('/api/agent/custom-chat/deep-stream', guestOpenRouterAuth, aiChatConcur
   }
   async function callCustomChatStream(msgs, onChunk, options) {
     var upstream = await buildFetch(msgs, Object.assign({}, options, { stream: true }));
+    if (upstream && (upstream.type === 'opaqueredirect' || (upstream.status >= 300 && upstream.status < 400))) {
+      try { if (upstream.body && typeof upstream.body.cancel === 'function') await upstream.body.cancel(); } catch (_) {}
+      throw new Error('redirect_not_allowed');
+    }
     if (!upstream.ok) {
-      if (provider === 'openrouter') { try { await upstream.body?.cancel(); } catch (_) {} throw openRouter.upstreamError(upstream.status, upstream.headers?.get('retry-after')); }
+      try { if (upstream.body && typeof upstream.body.cancel === 'function') await upstream.body.cancel(); } catch (_) {}
+      if (provider === 'openrouter') { throw openRouter.upstreamError(upstream.status, upstream.headers?.get('retry-after')); }
       throw new Error('HTTP ' + upstream.status);
     }
     if (!upstream.body) throw new Error('empty stream');
@@ -25294,7 +25433,9 @@ function cleanAiPrefs(input) {
 }
 // 取该账号最新一行快照（不合并历史行）
 async function fetchLatestAiModelsSnapshot(userName, expectedAccountId) {
-  var identity = await readAccountIdentity(supabase, userName, ADMIN_USERNAME);
+  var identity = await authCache.identity(userName, function() {
+    return readAccountIdentity(supabase, userName, ADMIN_USERNAME);
+  });
   if (!identity) throw Error('account_missing');
   if(expectedAccountId&&String(identity.id)!==String(expectedAccountId))throw Object.assign(Error('账号状态已变化，请重新登录'),{status:401,code:'account_changed'});
   var lookup = await supabase.from('posts').select('content,created_at')
@@ -26269,7 +26410,12 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     async function deriveSearchQueryForDeepSearch(text) {
       var base = String(text || '').trim().slice(0, 400);
       if (base.length < 2) return '';
+      if (requestAbortCtrl && requestAbortCtrl.signal && requestAbortCtrl.signal.aborted) return '';
       var dqCtrl = new AbortController();
+      var onReqAbort = function() { try { dqCtrl.abort(); } catch (_) {} };
+      if (requestAbortCtrl && requestAbortCtrl.signal) {
+        requestAbortCtrl.signal.addEventListener('abort', onReqAbort, { once: true });
+      }
       var dqTimer = setTimeout(function() { try { dqCtrl.abort(); } catch (_) {} }, 10000);
       try {
         var dqResp = await fetch(DEEPSEEK_API_URL, {
@@ -26287,7 +26433,10 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
             ]
           })
         });
-        if (!dqResp.ok) return '';
+        if (!dqResp.ok) {
+          try { if (dqResp.body && typeof dqResp.body.cancel === 'function') dqResp.body.cancel().catch(function() {}); } catch (_) {}
+          return '';
+        }
         var dqJson = await dqResp.json();
         var dqText = String((dqJson && dqJson.choices && dqJson.choices[0] && dqJson.choices[0].message && dqJson.choices[0].message.content) || '').trim();
         dqText = dqText.split('\n')[0].replace(/^["'“”「『]+|["'“”」』]+$/g, '').trim().slice(0, 120);
@@ -26297,6 +26446,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
         return '';
       } finally {
         clearTimeout(dqTimer);
+        if (requestAbortCtrl && requestAbortCtrl.signal) {
+          try { requestAbortCtrl.signal.removeEventListener('abort', onReqAbort); } catch (_) {}
+        }
       }
     }
     // ★ 2026-12-02 修复（工作模式断搜）：nativeWebActive 必须与实际下发 web_tools 的条件保持一致，
@@ -26452,17 +26604,6 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
           try {
             if (!aborted) {
               var _okName = (tcResult && tcResult.tool_name) || (toolCall && toolCall.function && toolCall.function.name) || 'tool';
-              var _cnt = 0;
-              if (tcResult) {
-                if (typeof tcResult.results_count === 'number') _cnt = tcResult.results_count;
-                else if (Array.isArray(tcResult.cards)) _cnt = tcResult.cards.length;
-              }
-              // ★ 审计修复：Responses 路径的 tool_result 此前缺 items/items_total/items_truncated，
-              //   与 FC(:23447)/标准流/DSML 三条已统一走 normalizeToolResultItems 的路径
-              //   契约不一致——工作模式（主走 Responses）的结果列表拿不到条目明细。
-              var _rItems = null;
-              try { _rItems = JSON.parse((tcResult && tcResult.content) || '[]'); } catch (_re) { _rItems = null; }
-              var _n2 = normalizeToolResultItems(_rItems, 12);
               writeSse(res, toolFeedback(tcResult, toolCall && toolCall.id, normalizeToolResultItems, _okName));
               // ★ 修复（A 档工具卡片在工作模式里从不显示）：
               //   图表/PDF/二维码/表格等新工具的结果全部靠 cards 承载，
@@ -29711,14 +29852,45 @@ app.get('/api/music/resolve', rateLimit(60000, 60), async (req, res) => {
   }
 });
 
+var anonAuthorsCache = { data: null, expiresAt: 0, inflight: null };
 app.get('/api/feed/authors', optionalAuth, rateLimit(60000, 60), async (req, res) => {
   try {
-    var isAdmin = req.userName === ADMIN_USERNAME;
+    var isAnon = !req.userName;
+    if (isAnon) {
+      var nowAnon = Date.now();
+      if (anonAuthorsCache.data && nowAnon < anonAuthorsCache.expiresAt) {
+        return res.json({ ok: true, authors: anonAuthorsCache.data });
+      }
+      if (!anonAuthorsCache.inflight) {
+        anonAuthorsCache.inflight = (async function() {
+          var anonResult = await supabase.from('posts').select('user_name,created_at,visibility')
+            .or('media_type.is.null,media_type.eq."",media_type.in.(text,image,video,audio,photo,album)')
+            .eq('visibility', 'public')
+            .not('is_deleted', 'is', true)
+            .order('created_at', { ascending: false }).limit(1000);
+          if (anonResult.error) throw anonResult.error;
+          var anonSeen = new Set();
+          var anonAuthors = (anonResult.data || []).map(function(row) {
+            return String(row && row.user_name || '').trim();
+          }).filter(function(name) {
+            if (!name || anonSeen.has(name)) return false;
+            anonSeen.add(name);
+            return true;
+          }).sort(function(a, b) { return a.localeCompare(b, 'zh-Hans-CN'); });
+          anonAuthorsCache.data = anonAuthors;
+          anonAuthorsCache.expiresAt = Date.now() + 30000;
+          return anonAuthors;
+        })().finally(function() { anonAuthorsCache.inflight = null; });
+      }
+      var cachedAuthors = await anonAuthorsCache.inflight;
+      return res.json({ ok: true, authors: cachedAuthors });
+    }
     // ★ 修复：不再对已登录用户连续追加 .or('visibility...')——PostgREST 连续 .or()
     // 可能互相覆盖（post-query.js 自注），白名单一旦丢失即扩大作者枚举范围。
     // 改为 JS 侧可见性过滤，语义与 /api/feed 一致且无 .or() 覆盖风险。
     var query = supabase.from('posts').select('user_name,created_at,visibility,content,is_deleted')
-      .or('media_type.is.null,media_type.eq."",media_type.in.(text,image,video,audio,photo,album)');
+      .or('media_type.is.null,media_type.eq."",media_type.in.(text,image,video,audio,photo,album)')
+      .not('is_deleted', 'is', true);
     var result = await query.order('created_at', { ascending: false }).limit(1000);
     if (result.error) return res.status(500).json({ error: 'authors_query_failed' });
     var seen = new Set();
@@ -30128,7 +30300,7 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
     var body = req.body || {};
     var userName = String(req.userName || '').trim();
     var isGuest = !!req.guestAi;
-    var ownerKey = userName || (isGuest ? ('guest:' + String(req.ip || 'unknown')) : '');
+    var ownerKey = userName || (isGuest ? ('guest:' + String(getRealIp(req) || 'unknown')) : '');
     if (!ownerKey) return res.json({ ok: true, should_reply: false, reason: 'unauthenticated' });
 
     var convId = String(body.conversation_id || '').trim();
@@ -30171,9 +30343,9 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
       });
     }
 
-    // 额度校验：不足时静默跳过，绝不报错打扰用户
+    // 额度校验：不足时静默跳过，绝不报错打扰用户（游客在非公开窗口内同样受额度和 IP 约束）
     var quotaCtx = resolveQuotaContext(req, res);
-    if (!isGuest && userName && userName !== ADMIN_USERNAME) {
+    if (isGuest || (userName && userName !== ADMIN_USERNAME)) {
       var gate = await enforceAiChatAccessForContext(quotaCtx, { needSearch: false, promptChars: 400 });
       if (!gate || !gate.allowed) {
         return res.json({ ok: true, should_reply: false, reason: 'quota' });
@@ -30224,6 +30396,17 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
     var shouldReply = !!(decision && decision.should_reply === true);
     var rawReply = shouldReply ? String(decision.reply || '').trim() : '';
     var cleanReply = rawReply ? sanitizeAssistantVisibleText(rawReply, { skipActionCleanup: false }).trim().slice(0, 240) : '';
+    if (isGuest || (userName && userName !== ADMIN_USERNAME)) {
+      recordAiTurnUsageForContext(quotaCtx, {}, {
+        model: DEEPSEEK_MODEL_FLASH,
+        source: shouldReply && cleanReply ? 'proactive_reply' : 'proactive_check',
+        conversation_id: convId || null,
+        message: dialogueSummary.slice(0, 1200),
+        content: cleanReply || '{"should_reply":false}',
+        search_count: 0,
+        did_search: false
+      }).catch(function() {});
+    }
     if (!shouldReply || !cleanReply) {
       return res.json({ ok: true, should_reply: false, reason: 'model_declined' });
     }
@@ -30248,17 +30431,6 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
         if (ins && !ins.error && ins.data && ins.data[0]) savedId = ins.data[0].id;
       } catch (eSavePro) {
         console.warn('[PROACTIVE] 落库失败:', eSavePro && eSavePro.message);
-      }
-      if (userName !== ADMIN_USERNAME) {
-        recordAiTurnUsage(userName, {}, {
-          model: DEEPSEEK_MODEL_FLASH,
-          source: 'proactive_reply',
-          conversation_id: convId,
-          message: '[proactive:' + trigger + ']',
-          content: cleanReply,
-          search_count: 0,
-          did_search: false
-        }).catch(function() {});
       }
     }
 
@@ -30290,16 +30462,28 @@ app.get('/api/agent/maintenance-tasks', authenticateUser, async (req, res) => {
   } catch (e) { return res.status(500).json({ error: '查询失败' }); }
 });
 
-async function executeAiConfirmedAction(ownerName, actionName, args) {
+async function executeAiConfirmedAction(ownerName, actionName, args, req) {
   args = args || {};
   if (actionName === 'send_site_message') {
+    if (req) {
+      var banCheck = userBanError(req);
+      if (banCheck) throw new Error(banCheck.message || '账号当前不可发送私信');
+    }
     var target = aiSiteText(args.target_user, MAX_USERNAME_LEN);
     var content = aiSiteText(args.content, MAX_CONTENT_LEN);
     if (!target || !content || target === ownerName) throw new Error('私信参数无效');
     var exists = await supabase.from('posts').select('id').eq('user_name', target).eq('media_type', AUTH_MARKER).maybeSingle();
     if (!exists.data && target !== ADMIN_USERNAME) throw new Error('收件人不存在');
+    var dmPermission = await assertCanSendDirectMessage(supabase, ownerName, target, ADMIN_USERNAME);
+    if (!dmPermission || !dmPermission.ok) {
+      throw new Error(dmPermission && dmPermission.code === 'chat_blocked' ? '你们暂时无法互相发送消息' : '当前无法向该用户发送消息');
+    }
     var insertDm = await supabase.from('posts').insert([{ user_name: ownerName, content: JSON.stringify({ text: content, read_at: null }), media_type: DM_MARKER, media_url: target, actor_key: 'ai_dm_' + Date.now() }]).select('id,created_at').single();
     if (insertDm.error) throw new Error('发送失败');
+    try {
+      publishDmRealtime(target, { id: insertDm.data.id, user_name: ownerName });
+      publishChatEvent(ownerName, 'chat-state', { kind: 'sent', peer: target });
+    } catch (_) {}
     return { type: 'message', message: insertDm.data };
   }
   if (actionName === 'create_draft') {
@@ -30348,7 +30532,7 @@ app.post('/api/agent/actions/:id/confirm', authenticateUser, rateLimit(60000, 30
     var claim = await supabase.from('ai_action_confirmations').update({ status: 'executed', executed_at: now }).eq('id', id).eq('owner_name', req.userName).eq('status', 'pending').gt('expires_at', now).select('*').maybeSingle();
     if (claim.error) return res.status(503).json({ error: 'AI 工具数据表尚未迁移' });
     if (!claim.data) return res.status(409).json({ error: '确认单已处理或已过期' });
-    var result = await executeAiConfirmedAction(req.userName, claim.data.action_name, claim.data.payload && claim.data.payload.args);
+    var result = await executeAiConfirmedAction(req.userName, claim.data.action_name, claim.data.payload && claim.data.payload.args, req);
     return res.json({ ok: true, result: result, card: aiSiteCard('tool_result', '操作已完成', result) });
   } catch (e) { console.error('[agent-actions] confirm exception:', e && e.message); return res.status(400).json({ error: sanitizeError(e) }); }
 });
@@ -30392,63 +30576,109 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
     //   该 RPC 只用于「没传会话 ID 时找最近会话」；带了 ID 时直接查这一条会话，
     //   用户归属仍由 queryAiHistoryPage 的 user_name 过滤保证，模式则由本轮消息的
     //   chat_mode / tavily_research 标记校验，保持深度研究隔离。
+    var metaCache = new WeakMap();
+    function getMeta(row) {
+      if (!row || typeof row !== 'object') return { role: 'user' };
+      var cached = metaCache.get(row);
+      if (cached) return cached;
+      var parsed = parseMsgMeta(row);
+      metaCache.set(row, parsed);
+      return parsed;
+    }
     var historyPage;
     var resolvedConvId = convId;
     if (convId) {
       historyPage = await queryAiHistoryPage(supabase, { userName, marker: AI_AGENT_MESSAGE_MARKER,
-        convId, cursor: before, limit, parseMeta: parseMsgMeta });
+        convId, cursor: before, limit, parseMeta: getMeta });
       var hasDeep = (historyPage.rows || []).some(function(row) {
-        var meta = parseMsgMeta(row);
+        var meta = getMeta(row);
         return !!(meta && (meta.chat_mode === 'deep_think' || (meta.role === 'assistant' && meta.type === 'tavily_research')));
       });
       if (mode && (hasDeep ? 'deep_think' : 'normal') !== mode) {
         return res.json({ ok: true, conversation_id: convId, messages: [], has_more: false, oldest: null, oldest_id: null, next_cursor: null });
       }
     } else {
-      var lookup = await runListAiConversationsRpc({ p_user_name: userName, p_mode: mode || null,
-        p_limit: 1, p_conversation_id: null });
-      if (!lookup || lookup.error || !lookup.data || lookup.data.ok !== true) throw new Error('history_unavailable');
-      var candidate = lookup.data.conversations && lookup.data.conversations[0];
-      if (!candidate) return res.json({ ok: true, conversation_id: null, messages: [], has_more: false });
-      resolvedConvId = candidate.conversation_id;
+      // ★ 快速路径：按 (user_name, media_type, created_at DESC) 索引只读最近 20 条元数据（不含 content），
+      //   避免每次无 conversation_id 打开小猫 AI 都触发 list_ai_conversations 全量扫描与安全转 JSON 子事务回滚。
+      var fastConvId = '';
+      var fastNeedFallback = false;
+      try {
+        var recentRes = await supabase.from('posts')
+          .select('id,actor_key,media_url,created_at')
+          .eq('user_name', userName)
+          .eq('media_type', AI_AGENT_MESSAGE_MARKER)
+          .or('media_url.is.null,media_url.not.like.%"deleted":true%')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .limit(20);
+        if (recentRes && !recentRes.error && Array.isArray(recentRes.data)) {
+          var seenConvOrder = [];
+          var convIsDeep = Object.create(null);
+          for (var ri = 0; ri < recentRes.data.length; ri++) {
+            var rr = recentRes.data[ri];
+            var rm = getMeta(rr);
+            if (rm && rm.deleted) continue;
+            var cid = (rm && rm.convId) ? String(rm.convId) : getConvIdFromActorKey(rr.actor_key);
+            if (!cid || !/^[A-Za-z0-9-]{6,128}$/.test(cid)) continue;
+            if (!Object.prototype.hasOwnProperty.call(convIsDeep, cid)) {
+              convIsDeep[cid] = false;
+              seenConvOrder.push(cid);
+            }
+            if (rm && (rm.chat_mode === 'deep_think' || (rm.role === 'assistant' && rm.type === 'tavily_research'))) {
+              convIsDeep[cid] = true;
+            }
+          }
+          for (var ci = 0; ci < seenConvOrder.length; ci++) {
+            var candidateCid = seenConvOrder[ci];
+            var candidateMode = convIsDeep[candidateCid] ? 'deep_think' : 'normal';
+            if (!mode || candidateMode === mode) {
+              fastConvId = candidateCid;
+              break;
+            }
+          }
+          if (!fastConvId && recentRes.data.length >= 20) fastNeedFallback = true;
+        } else {
+          fastNeedFallback = true;
+        }
+      } catch (_) {
+        fastNeedFallback = true;
+      }
+
+      if (fastConvId) {
+        resolvedConvId = fastConvId;
+      } else if (fastNeedFallback) {
+        var lookup = await runListAiConversationsRpc({ p_user_name: userName, p_mode: mode || null,
+          p_limit: 1, p_conversation_id: null });
+        if (!lookup || lookup.error || !lookup.data || lookup.data.ok !== true) throw new Error('history_unavailable');
+        var candidate = lookup.data.conversations && lookup.data.conversations[0];
+        if (!candidate) return res.json({ ok: true, conversation_id: null, messages: [], has_more: false });
+        resolvedConvId = candidate.conversation_id;
+      } else {
+        return res.json({ ok: true, conversation_id: null, messages: [], has_more: false });
+      }
       historyPage = await queryAiHistoryPage(supabase, { userName, marker: AI_AGENT_MESSAGE_MARKER,
-        convId: resolvedConvId, cursor: before, limit, parseMeta: parseMsgMeta });
+        convId: resolvedConvId, cursor: before, limit, parseMeta: getMeta });
     }
     convId = resolvedConvId;
-    var rows = historyPage.rows;
-
-    // Filter only deleted rows. Mode is resolved once for the complete conversation above.
-    var filteredRows = [];
-    for (var i = 0; i < (rows || []).length; i++) {
-      var r2 = rows[i];
-      var meta = parseMsgMeta(r2);
-      if (!(meta && meta.deleted)) {
-        filteredRows.push(r2);
-        if (filteredRows.length > limit) break;
-      }
-    }
-
-    // 判断是否还有更多（filteredRows 超过 limit 表示有下一页）
+    var pageRows = Array.isArray(historyPage.rows) ? historyPage.rows : [];
     var hasMore = historyPage.hasMore;
-    var pageRows = filteredRows;
 
-    // 内存中稳定排序（created_at > seq > roleWeight）
-    function getMsgSortKey(row) {
-      var meta = parseMsgMeta(row);
-      var created = new Date(row.created_at || 0).getTime() || 0;
+    // 内存中稳定排序（created_at > seq > roleWeight），预计算排序键避免 O(N log N) 重复解析 JSON
+    var decorated = pageRows.map(function(row) {
+      var meta = getMeta(row);
+      var created = Date.parse(row.created_at || 0) || 0;
       var seq = typeof meta.seq === 'number' ? meta.seq : 0;
       var roleWeight = meta.role === 'user' ? 1 : 2;
-      return { created: created, seq: seq, roleWeight: roleWeight };
-    }
-    var sortedRows = pageRows.slice().sort(function(a, b) {
-      var A = getMsgSortKey(a);
-      var B = getMsgSortKey(b);
+      return { row: row, meta: meta, created: created, seq: seq, roleWeight: roleWeight };
+    });
+    decorated.sort(function(A, B) {
       if (A.created !== B.created) return A.created - B.created;
       if (A.seq !== B.seq) return A.seq - B.seq;
       return A.roleWeight - B.roleWeight;
     });
 
     var oldestRow = pageRows.length ? pageRows[pageRows.length - 1] : null;
+    var nowMs = Date.now();
     return res.json({
       ok: true,
       conversation_id: convId,
@@ -30456,21 +30686,19 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
       oldest: oldestRow ? oldestRow.created_at : null,
       oldest_id: oldestRow ? oldestRow.id : null,
       next_cursor: (hasMore && oldestRow && oldestRow.created_at) ? JSON.stringify({ at: oldestRow.created_at, id: oldestRow.id }) : null,
-      messages: sortedRows.map(function(r) {
-        var m = parseMsgMeta(r);
+      messages: decorated.map(function(entry) {
+        var r = entry.row;
+        var m = entry.meta;
         var content = r.content || '';
         var reasoning = m.reasoning || '';
         // 深度研究记录的来源与原问题（tavily_research 类型还原用）
         var researchQuery = '';
         var researchSources = [];
-        // 兼容旧格式：assistant 消息 content 可能为 JSON { reply, reasoning }
-        if (m.role === 'assistant' && !reasoning) {
+        // 兼容旧格式：仅当 content 以 '{' 开头时尝试 JSON 解析，避免每条纯 Markdown 消息抛出 SyntaxError
+        if (m.role === 'assistant' && !reasoning && typeof content === 'string' && content.charCodeAt(0) === 123) {
           try {
-            var c = JSON.parse(r.content || '{}');
+            var c = JSON.parse(content);
             if (c && c.type === 'tavily_research' && typeof c.answer === 'string') {
-              // ★ 修复：深度研究记录 content 为 { type, query, answer, sources }。
-              //   此前未映射成 answer，历史卡片会显示原始 JSON；这里还原正文章节，
-              //   并把研究来源数量/原问题带出，供前端历史卡片展示。
               content = c.answer;
               researchQuery = typeof c.query === 'string' ? c.query : '';
               researchSources = Array.isArray(c.sources) ? c.sources : [];
@@ -30479,10 +30707,10 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
               reasoning = c.reasoning || '';
               content = c.reply;
             }
-          } catch(e) {
-            try { console.warn('[AI-HIST] parse msg meta error:', e && e.message); } catch(ee) {}
-          }
+          } catch (e) {}
         }
+        var searchExpiresAt = typeof m.search_expires_at === 'number' ? m.search_expires_at : 0;
+        var searchExpired = !!(searchExpiresAt > 0 && nowMs > searchExpiresAt);
         return {
           id: r.id,
           role: m.role || 'user',
@@ -30498,29 +30726,22 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
           usage: m.usage || null,
           search_count: m.search_count || 0,
           search_query: m.search_query || '',
-          // ★ P1 关键修复：返回完整 search_results + expires_at
-          //   前端 1 天内可展开看标题列表
-          //   1 天后只显示徽章，内容标记过期
-          search_results: Array.isArray(m.search_results) ? m.search_results : [],
-          search_expires_at: typeof m.search_expires_at === 'number' ? m.search_expires_at : 0,
+          // ★ 1 天内返回完整 search_results；超过 1 天已过期时不下发旧结果明细以减少流量，前端仍据 search_count/search_expires_at 显示徽章
+          search_results: (!searchExpired && Array.isArray(m.search_results)) ? m.search_results : [],
+          search_expires_at: searchExpiresAt,
           site_cards: Array.isArray(m.site_cards) ? m.site_cards : [],
           tool_retry_updated_at: m.tool_retry_updated_at || null,
           tool_retry_revision: Number.isSafeInteger(m.tool_retry_revision) ? m.tool_retry_revision : 0,
           thinking_elapsed_ms: typeof m.thinking_elapsed_ms === 'number' && Number.isFinite(m.thinking_elapsed_ms) && m.thinking_elapsed_ms >= 0 ? m.thinking_elapsed_ms : null,
-          // ★ 多模态：把用户消息里保存的图片 data URL 带回，前端用于
-          //   历史图片消息的「重新生成」时复用原图。
           vision_urls: (m.role === 'user' && Array.isArray(m.vision_urls)) ? m.vision_urls : [],
-          // ★ 深度思考消息恢复所需字段
           deep_think: m.deep_think === true,
           agent_count: m.agent_count || 0,
           thinking_log: Array.isArray(m.thinking_log) ? m.thinking_log : [],
           worker_results: Array.isArray(m.worker_results) ? m.worker_results : [],
           think_duration_ms: typeof m.think_duration_ms === 'number' ? m.think_duration_ms : 0,
-          // ★ 深度研究历史：还原出的原问题与来源列表（tavily_research 记录）
           research_query: researchQuery,
           research_sources: researchSources,
           is_research: !!researchQuery || (m.type === 'tavily_research'),
-          // ★ 2026-12-06：Muse 自主回复与自动跟踪任务来源标记
           autonomous: m.autonomous === true,
           proactive_trigger: m.proactive_trigger || '',
           scheduled_task_id: m.scheduled_task_id || null,
@@ -31287,7 +31508,8 @@ async function autoCleanupAiMessages() {
 }
 setInterval(autoCleanupAiMessages, 24 * 60 * 60 * 1000).unref(); // ★ 审计修复：AI 消息清理不应阻止进程退出
 // 服务启动 30s 后执行首次清理
-setTimeout(function() { autoCleanupAiMessages().catch(function() {}); }, 30000);
+var _aiCleanupBootTimer = setTimeout(function() { autoCleanupAiMessages().catch(function() {}); }, 30000);
+if (_aiCleanupBootTimer && typeof _aiCleanupBootTimer.unref === 'function') _aiCleanupBootTimer.unref();
 
 // Persistent photo object cleanup. Database deletion is authoritative; failed
 // Storage removals remain queued and are retried after restarts.
@@ -31295,7 +31517,8 @@ var _storageCleanupTimer = setInterval(function() {
   processStorageCleanupJobs().catch(function() {});
 }, 60 * 1000);
 if (_storageCleanupTimer && typeof _storageCleanupTimer.unref === 'function') _storageCleanupTimer.unref();
-setTimeout(function() { processStorageCleanupJobs().catch(function() {}); }, 15000);
+var _storageCleanupBootTimer = setTimeout(function() { processStorageCleanupJobs().catch(function() {}); }, 15000);
+if (_storageCleanupBootTimer && typeof _storageCleanupBootTimer.unref === 'function') _storageCleanupBootTimer.unref();
 
 // ===================== 全局错误处理 =====================
 // 崩溃-重启防护：
@@ -31437,8 +31660,8 @@ async function checkUnreadDmForAdminOnce() {
     //   → DM 未读提醒永不发送。本通知只走 Gmail SMTP，故按凭据判断是否可用。
     if (!GMAIL_USER || !GMAIL_APP_PASSWORD) return; // 邮件服务未配置
     if (!getMailTransporter()) return;
-    // ★ 与 M42 注释对齐：收件邮箱未配置时视为未启用，不做无意义的每分钟轮询查询
-    if (!ADMIN_DM_NOTIFY_EMAIL) return;
+    // ★ 与 M42 注释对齐：收件邮箱或目标用户名未配置时视为未启用，不做无意义的每分钟轮询查询
+    if (!ADMIN_DM_NOTIFY_EMAIL || !ADMIN_DM_NOTIFY_USER) return;
     var cutoff = new Date(Date.now() - DM_UNREAD_NOTIFY_TIMEOUT).toISOString();
     // 查询未读且未通知的 DM（发给 xxz）
     // 只取「未读且还没提醒过」的行：已读（views>0，read_at 与 views 同时写入）和已提醒的消息
@@ -31528,6 +31751,7 @@ async function checkUnreadDmForAdminOnce() {
 function startDmUnreadNotifier() {
   if (dmUnreadNotifyTimer) clearInterval(dmUnreadNotifyTimer);
   dmUnreadNotifyTimer = setInterval(checkUnreadDmForAdmin, DM_UNREAD_NOTIFY_INTERVAL);
+  if (dmUnreadNotifyTimer && typeof dmUnreadNotifyTimer.unref === 'function') dmUnreadNotifyTimer.unref();
   checkUnreadDmForAdmin(); // 立即执行一次
 }
 
@@ -31571,11 +31795,12 @@ _httpServer = app.listen(port, () => {
   }).catch(function(err) {
     console.warn('[AI-CONFIG] /models probe failed:', err && err.message ? err.message : err);
   });
-  setInterval(function() {
+  var _modelsRefreshTimer = setInterval(function() {
     refreshDeepSeekModelCatalog(false).catch(function(err) {
       console.warn('[AI-CONFIG] /models refresh failed:', err && err.message ? err.message : err);
     });
   }, 6 * 60 * 60 * 1000);
+  if (_modelsRefreshTimer && typeof _modelsRefreshTimer.unref === 'function') _modelsRefreshTimer.unref();
   startDmUnreadNotifier();
   // ★ 2026-11-14（用户要求：定时任务 / 自动化）：启动常驻调度器。
   //   每 30s 扫描 ai_scheduled_tasks 里到点的任务；未执行迁移时只会打一条告警，不影响主服务。

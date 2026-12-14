@@ -1,0 +1,230 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+test('1. Frontend instant site open: early-feed paints verified cache on DOMContentLoaded & logged-in boot skips guest early promise', () => {
+  const indexHtml = read('index.html');
+  assert.equal((indexHtml.match(/<meta\s+name="theme-color"/gi) || []).length, 2, 'only light/dark prefers-color-scheme theme-color metas remain');
+  assert.doesNotMatch(indexHtml, /<meta\s+name="theme-color"\s+content="#059669"/i, 'duplicate unmedia theme-color meta removed');
+  assert.match(indexHtml, /profile-settings\.min\.css[\s\S]*media="print"\s+onload="this\.media='all'"/, 'profile-settings CSS non-blocking');
+  assert.match(indexHtml, /author-posts\.min\.css[\s\S]*media="print"\s+onload="this\.media='all'"/, 'author-posts CSS non-blocking');
+  assert.match(indexHtml, /chat-groups\.min\.css[\s\S]*media="print"\s+onload="this\.media='all'"/, 'chat-groups CSS non-blocking');
+  assert.match(indexHtml, /rel="prefetch"[^>]*ai-agent\.min\.js/, 'low-priority prefetch for ai-agent.min.js');
+
+  const earlyFeed = read('js/early-feed.js');
+  assert.match(earlyFeed, /xtj_feed_cache_v8/, 'early-feed falls back to owner-verified v8 feed snapshot');
+  assert.match(earlyFeed, /xtj_avatars_v2/, 'early-feed paints cached avatars on cold paint');
+  assert.doesNotMatch(earlyFeed, /function applyToCoreIfReady\b/, 'dead applyToCoreIfReady removed');
+
+  const postsCore = read('js/core-parts/04-posts-interactions.js');
+  assert.match(postsCore, /page === 0 && mayReuseEarlyFeed && !knownUser && start === 0 && !usedApi && window\.__xtjEarlyFeedPromise/, 'logged-in boot skips guest early feed promise');
+  assert.match(postsCore, /xtj_feed_cache_v1/, 'persistFeedCacheSnapshotNow syncs v1 cache');
+  assert.match(postsCore, /pagehide/, 'flushes pending feed cache snapshot on pagehide');
+
+  const finalOverrides = read('js/core-parts/07-final-overrides.js');
+  assert.match(finalOverrides, /allowStale:\s*true/, 'initialLoad uses stale-while-revalidate feed cache');
+});
+
+test('2. Cat AI instant open & history load: non-blocking launcher, event-driven auth wait, LRU cache & fingerprint dedupe', () => {
+  const bootstrap = read('js/core-parts/01-bootstrap.js');
+  assert.match(bootstrap, /function notifyStartupAuthSettled\b/, 'event-driven startup auth notification');
+  assert.match(bootstrap, /prefetchAiDataOnBoot\(\)/, 'boot prefetches AI data upon auth');
+  assert.match(bootstrap, /proceedToOpen\(\);/, 'Cat AI launcher opens shell immediately without blocking on token refresh');
+
+  const aiAgent = read('js/ai-agent.js');
+  assert.match(aiAgent, /function aiHistoryFingerprint\b/, 'aiHistoryFingerprint deduplicates identical cache vs server history renders');
+  assert.match(aiAgent, /matchBootPrefetch\('conversations'\)/, 'hydrateConversationsFromCache reuses boot prefetched conversations');
+  assert.doesNotMatch(aiAgent, /modelList\.innerHTML\s*=\s*opts\.map/, 'refreshModelCandidates uses safe DOM nodes instead of innerHTML');
+
+  const ux = read('js/ux-features.js');
+  assert.match(ux, /__xtjEnsureAiAgentLoaded/, 'desktop sidebar AI tab hover prefetches AI module');
+  assert.doesNotMatch(ux, /function ensureTypingEl\b/, 'dead ensureTypingEl removed');
+});
+
+test('3. Backend ai-private-data: allows pre-stamped ai_account_id rows outside ALS context without TypeError', () => {
+  const { bindPrivateAiData } = require('../render-api/ai-private-data');
+  let captured = null;
+  const fakeClient = {
+    from() {
+      return {
+        insert(rows) {
+          captured = rows;
+          return Promise.resolve({ data: rows, error: null });
+        }
+      };
+    }
+  };
+  const db = bindPrivateAiData(fakeClient);
+  db.from('posts').insert([{ user_name: 'alice', ai_account_id: 'acc-1', media_type: '__ai_agent_msg__', content: 'hi' }]);
+  assert.equal(captured[0].ai_account_id, 'acc-1');
+  assert.throws(() => {
+    db.from('posts').insert([{ user_name: 'alice', media_type: '__ai_agent_msg__', content: 'missing account id' }]);
+  }, /ai_account_required/);
+});
+
+test('4. Backend avatar-image: returns 304 before calling sharp/storage render and uses readAvatarMediaUrl cache hook', async () => {
+  const { registerAvatarImage, version } = require('../render-api/avatar-image');
+  let routeHandler = null;
+  let storageCalled = 0;
+  let sharpCalled = 0;
+  const mediaUrl = 'https://example.supabase.co/storage/v1/object/public/uploads/avatars/alice.png';
+  const expectedEtag = '"' + version(mediaUrl) + '"';
+
+  const app = { get(_path, _rl, handler) { routeHandler = handler; } };
+  registerAvatarImage(app, {
+    supabase: {
+      from() { throw new Error('should use readAvatarMediaUrl hook instead of direct DB query'); },
+      storage: { from() { storageCalled++; return { createSignedUrl: async () => ({ data: { signedUrl: 'https://x' } }) }; } }
+    },
+    supabaseUrl: 'https://example.supabase.co',
+    sharp() { sharpCalled++; throw new Error('sharp must not run on 304'); },
+    rateLimit: () => (_req, _res, next) => next(),
+    readAvatarMediaUrl: async (u) => (u === 'alice' ? mediaUrl : null)
+  });
+
+  let statusCode = 200;
+  const headers = {};
+  const res = {
+    set(h) { Object.assign(headers, h); return res; },
+    status(c) { statusCode = c; return res; },
+    end() { return res; },
+    json() { return res; },
+    send() { return res; }
+  };
+  await routeHandler({
+    params: { userName: 'alice' },
+    query: { v: version(mediaUrl) },
+    headers: { 'if-none-match': 'W/' + expectedEtag }
+  }, res);
+
+  assert.equal(statusCode, 304);
+  assert.equal(headers.ETag, expectedEtag);
+  assert.equal(storageCalled, 0);
+  assert.equal(sharpCalled, 0);
+});
+
+test('5. Backend deepseek-balance: maps upstream 401/403 to HTTP 400 invalid_key instead of 401', async () => {
+  const { createDeepSeekBalance } = require('../render-api/deepseek-balance');
+  let postHandler = null;
+  const fakeExpress = {
+    json: () => (_req, _res, next) => next(),
+    Router() {
+      return {
+        get() {},
+        post(_path, ...handlers) { postHandler = handlers[handlers.length - 1]; }
+      };
+    }
+  };
+  createDeepSeekBalance({
+    express: fakeExpress,
+    authenticateUser: (_req, _res, next) => next(),
+    adminAuth: (_req, _res, next) => next(),
+    rateLimit: () => (_req, _res, next) => next(),
+    fetchImpl: async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: 'invalid' }),
+      body: { cancel: async () => {} }
+    })
+  });
+  let statusCode = 200;
+  let body = null;
+  const res = {
+    setHeader() {},
+    status(c) { statusCode = c; return res; },
+    json(j) { body = j; return res; }
+  };
+  await new Promise((resolve) => {
+    const origJson = res.json;
+    res.json = (j) => { origJson(j); resolve(); return res; };
+    postHandler({ body: { api_key: 'sk-invalid-key-1234567890' } }, res);
+  });
+  assert.equal(statusCode, 400);
+  assert.equal(body.code, 'invalid_key');
+});
+
+test('6. Backend ai-history: trims page-0 over-fetch to safeLimit + 2 while keeping +24 on page > 0', async () => {
+  const { queryAiHistoryPage } = require('../render-api/ai-history');
+  const limits = [];
+  let callIndex = 0;
+  const makeClient = () => ({
+    from() {
+      let currentLimit = 0;
+      const q = {
+        select() { return q; },
+        eq() { return q; },
+        filter() { return q; },
+        or() { return q; },
+        lt() { return q; },
+        order() { return q; },
+        limit(n) {
+          currentLimit = n;
+          limits.push(n);
+          return q;
+        },
+        then(resolve, reject) {
+          const idx = callIndex++;
+          const payload = idx === 0
+            ? {
+                data: Array.from({ length: currentLimit }, (_, i) => ({
+                  id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+                  created_at: '2026-12-13T00:00:00Z',
+                  media_url: JSON.stringify({ role: 'user', deleted: true })
+                })),
+                error: null
+              }
+            : { data: [], error: null };
+          return Promise.resolve(payload).then(resolve, reject);
+        }
+      };
+      return q;
+    }
+  });
+  await queryAiHistoryPage(makeClient(), {
+    userName: 'alice',
+    marker: '__ai_agent_msg__',
+    convId: 'CONV-123456',
+    limit: 20,
+    parseMeta: (r) => JSON.parse(r.media_url || '{}')
+  });
+  assert.equal(limits[0], 22, 'page 0 should fetch safeLimit + 2');
+  assert.equal(limits[1], 44, 'page 1 should fetch safeLimit + 24');
+});
+
+test('7. Backend server.js speed, security & dead-code contracts', () => {
+  const server = read('render-api/server.js');
+  // Speed optimizations
+  assert.match(server, /const anonFeedPage0Cache = new Map\(\);/, 'anonymous page-0 feed cache present');
+  assert.match(server, /const avatarMetaCache = new Map\(\);/, 'avatar metadata cache present');
+  assert.match(server, /const activeSessionCache = new Map\(\);/, 'active media session cache present');
+  assert.match(server, /var isReadOnlyMethod = reqMethod === 'GET' \|\| reqMethod === 'HEAD' \|\| reqMethod === 'OPTIONS';/, 'authenticateUser skips restrictions on read-only methods');
+  assert.match(server, /var _refreshChecks = await Promise\.all\(\[/, '/api/user/refresh parallelizes DB checks');
+  assert.match(server, /var _detailBatch = await Promise\.all\(\[/, 'GET /api/post/detail/:id parallelizes attachments & relations');
+  assert.match(server, /var _chatPreload = await Promise\.all\(\[/, 'POST /api/agent/chat parallelizes preloads');
+  assert.match(server, /var anonAuthorsCache = \{/, 'GET /api/feed/authors caches anonymous results');
+  assert.match(server, /quotaByUser = await aiQuota\.getQuotaBatch\(names\)/, 'daily-usage uses batched getQuotaBatch');
+  assert.match(server, /function getMeta\(row\)/, 'AI history memoizes media_url JSON parsing');
+  // Security & correctness
+  assert.match(server, /var verified = verifyGuestCookie\(raw\);/, 'guestSessionId validates signed cookie');
+  assert.match(server, /var gateKey = \(req && req\.userName\) \? req\.userName : \('guest:' \+ \(guestSessionId\(req\) \|\| getRealIp\(req\)\)\);/, 'aiChatConcurrencyGate enforces per-guest concurrency');
+  assert.match(server, /ai_account_id: stAccountId,/, 'scheduled tasks stamp ai_account_id on inserted messages');
+  assert.match(server, /if \(extra\.autonomous === true\) obj\.autonomous = true;/, 'buildMsgMeta persists autonomous flag');
+  assert.match(server, /const actorCandidates = DM_MEDIA_ACTOR_PREFIXES\.map/, 'dm/upload/abort checks all DM media prefixes including files');
+  assert.match(server, /if \(acquiredTextInflightKey\) dmTextSendInflight\.delete\(acquiredTextInflightKey\);/, 'dm/send releases inflight lock in finally');
+  assert.match(server, /deleted_by: actor \|\| ADMIN_USERNAME/, 'deactivateAccount records actual actor on tombstone');
+  // Dead code cleanup
+  assert.doesNotMatch(server, /function formatXlsxAsText\b/);
+  assert.doesNotMatch(server, /function toResponsesFunctionTool\b/);
+  assert.doesNotMatch(server, /function getPossibleDeviceModel\b/);
+  assert.doesNotMatch(server, /async function addReportNotification\b/);
+  assert.doesNotMatch(server, /function normalizeFallbackIpLocation\b/);
+  assert.doesNotMatch(server, /function isPlainLoginObject\b/);
+  assert.doesNotMatch(server, /function cleanLoginValue\b/);
+  assert.doesNotMatch(server, /async function countEmailSentToday\b/);
+});

@@ -35,7 +35,11 @@ function bindPrivateAiData(client) {
             if (['insert','upsert'].includes(method) && (table === 'posts' || table === 'ai_search_results')) {
               const stamp = row => {
                 if (table === 'posts' && !PRIVATE_MARKERS.has(row.media_type)) return row;
-                if (!owner) { if (!(table === 'posts' && row.ai_account_id)) throw Error('ai_account_required'); } else if ((table === 'posts' ? row.user_name : row.owner_name) !== owner.userName) { throw Error('ai_account_required'); }
+                if (!owner) {
+                  if (table === 'posts' && row.ai_account_id) return row;
+                  throw Error('ai_account_required');
+                }
+                if ((table === 'posts' ? row.user_name : row.owner_name) !== owner.userName) { throw Error('ai_account_required'); }
                 return { ...row, ai_account_id: owner.id };
               };
               args[0] = Array.isArray(args[0]) ? args[0].map(stamp) : stamp(args[0]);

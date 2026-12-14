@@ -402,12 +402,20 @@ function runInSandboxAsync(code, input, opts) {
   const startTask = () => new Promise((resolve, reject) => {
     _activeSandboxWorkers++;
     let settled = false;
-    const worker = new Worker(path.join(__dirname, 'sandbox-worker.js'), {
-      workerData: { code: src, input: input, opts: runOpts },
-      resourceLimits: {
-        maxOldGenerationSizeMb: Math.max(96, (runOpts.memoryLimitMb || DEFAULT_MEMORY_MB) * 3)
-      }
-    });
+    let worker;
+    try {
+      worker = new Worker(path.join(__dirname, 'sandbox-worker.js'), {
+        workerData: { code: src, input: input, opts: runOpts },
+        resourceLimits: {
+          maxOldGenerationSizeMb: Math.max(96, (runOpts.memoryLimitMb || DEFAULT_MEMORY_MB) * 3)
+        }
+      });
+    } catch (spawnErr) {
+      _activeSandboxWorkers = Math.max(0, _activeSandboxWorkers - 1);
+      const next = _sandboxWaitQueue.shift();
+      if (next) next();
+      return reject(spawnErr);
+    }
     const wallTimeoutMs = Math.max(
       10000,
       (runOpts.timeout || DEFAULT_TIMEOUT_MS) + LIB_BOOTSTRAP_TIMEOUT_MS + 2000
