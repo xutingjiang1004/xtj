@@ -6070,17 +6070,30 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     return node && node.nodeType === 3 ? node : null;
   }
   var STREAM_BLOCK_TAGS = { P: 1, LI: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, BLOCKQUOTE: 1, PRE: 1, TABLE: 1, HR: 1 };
+  // 2026-12-16：和帖子「•••」菜单同一套自上而下依次展开的节奏（6px 上浮 + 淡入，210ms，
+  //   cubic-bezier(.22,1,.36,1)，每项错峰 24ms）。同一小段时间内（一次到达多个块，如多条列表项/
+  //   多段落）按到达顺序错峰，最多 6 级，保证长回复不会拖沓；单块到达时无延迟。
+  var streamBlockBurstAt = 0, streamBlockBurstIndex = 0;
   function animateStreamBlock(el) {
+    if (el && el.nodeType === 1 && (el.tagName === 'UL' || el.tagName === 'OL')) {
+      Array.prototype.forEach.call(el.children, function(li) { if (li.tagName === 'LI') animateStreamBlock(li); });
+      return;
+    }
     if (!el || el.nodeType !== 1 || !STREAM_BLOCK_TAGS[el.tagName]) return;
     if (typeof el.animate !== 'function') return;
     try {
       if (document.hidden || prefersReducedMotion() || document.documentElement.getAttribute('data-xtj-motion') === 'weak') return;
+      var now = window.performance && performance.now ? performance.now() : Date.now();
+      if (now - streamBlockBurstAt > 80) streamBlockBurstIndex = 0;
+      streamBlockBurstAt = now;
+      var delay = Math.min(streamBlockBurstIndex, 5) * 24;
+      streamBlockBurstIndex++;
       el.animate(
         [
           { opacity: 0, transform: 'translate3d(0, 6px, 0)' },
           { opacity: 1, transform: 'translate3d(0, 0, 0)' }
         ],
-        { duration: 260, easing: 'cubic-bezier(.16, 1, .3, 1)', fill: 'none' }
+        { duration: 210, delay: delay, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' }
       );
     } catch (_) {}
   }
