@@ -1991,6 +1991,38 @@ function normalizeMarketSymbol(raw) {
   return sym;
 }
 
+// 统一的北京时间快照：日期、时间、星期、ISO(+08:00) 全部来自同一个 Asia/Shanghai 时区。
+// 旧实现同时给出「北京时间 12/20 02:29」和「ISO 2026-12-19T18:29Z」，凌晨 0–8 点两者
+// 日期差一天，模型会据此答错今天几号/星期几，搜索查询也会带上昨天的日期。
+function beijingTimeStamp(at) {
+  var now = at instanceof Date ? at : new Date();
+  var parts = {};
+  try {
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    }).formatToParts(now).forEach(function(p) { parts[p.type] = p.value; });
+  } catch (_) {}
+  if (!parts.year) {
+    var cn = new Date(now.getTime() + 8 * 3600000);
+    function two(n) { return (n < 10 ? '0' : '') + n; }
+    parts = { year: String(cn.getUTCFullYear()), month: two(cn.getUTCMonth() + 1), day: two(cn.getUTCDate()),
+      hour: two(cn.getUTCHours()), minute: two(cn.getUTCMinutes()), second: two(cn.getUTCSeconds()) };
+  }
+  var weekday = '';
+  try {
+    weekday = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', weekday: 'long' }).format(now);
+  } catch (_) { weekday = ''; }
+  var date = parts.year + '-' + parts.month + '-' + parts.day;
+  var time = parts.hour + ':' + parts.minute + ':' + parts.second;
+  var cnText = parts.year + '/' + parts.month + '/' + parts.day + ' ' + time + (weekday ? ' ' + weekday : '');
+  return {
+    year: parts.year, date: date, time: time, weekday: weekday,
+    text: cnText,
+    iso: date + 'T' + time + '+08:00'
+  };
+}
+
 // Function Calling 工具执行器
 // Build the model-facing tool message. `cards` / `data_url` are UI-only and can
 // contain multi-MB base64 (make_file/generate_pdf/image_process); sending them
@@ -2209,7 +2241,17 @@ async function executeToolCallInner(toolCall, context) {
       var tq = String(args.query || '').trim().slice(0, 200);
       var tMax = Math.min(Math.max(parseInt(args.max_results, 10) || 5, 1), 10);
       if (!tq) return { tool_name: name, error: '搜索关键词为空' };
-      if (!process.env.TAVILY_API_KEY) return { tool_name: name, query: tq, error: 'Tavily 未配置（缺少 TAVILY_API_KEY 环境变量）' };
+      if (!process.env.TAVILY_API_KEY) {
+        // 未配置 Tavily 时不再直接把工具判失败：改走 search_web（DeepSeek/免费源兜底），
+        // 模型仍能拿到真实搜索结果，不会回复「Tavily 未配置/工具调用失败」。
+        try {
+          var tfArgs = { query: tq, max_results: args.max_results || 5 };
+          var tfRes = await executeToolCall({ function: { name: 'search_web', arguments: JSON.stringify(tfArgs) } }, context);
+          return Object.assign({}, tfRes, { tool_name: name });
+        } catch (eTf) {
+          return { tool_name: name, query: tq, error: 'Tavily 搜索服务暂时不可用' };
+        }
+      }
       // ★ 搜索配额下沉：tavily_search 同样受用户搜索额度约束（含请求内已用计数）
       // ★ P1-9：同 search_web，乐观预占避免并发超发。
       var tsGate = await claimSearchSlot(context);
@@ -2905,7 +2947,7 @@ async function executeToolCallInner(toolCall, context) {
         };
       }
       try {
-        var erSignal = context && context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
+        var erSignal = (context.signal && typeof context.signal.addEventListener === 'function' && typeof context.signal.aborted === 'boolean') ? AbortSignal.any([context.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
         var erResp = await fetch('https://open.er-api.com/v6/latest/' + encodeURIComponent(fromCur), { signal: erSignal });
         if (!erResp.ok) return { tool_name: name, from: fromCur, to: toCur, error: '汇率服务暂不可用' };
         var erData = await erResp.json();
@@ -2957,7 +2999,7 @@ async function executeToolCallInner(toolCall, context) {
         var cryptoId = CRYPTO_IDS[lowerSym] || CRYPTO_IDS[sym] || CRYPTO_IDS[lowerSym.split('/')[0]] || null;
         if (cryptoId || /^[a-z]{2,10}\/usdt$/i.test(sym) || /^(btc|eth|sol|doge|xrp|bnb)$/i.test(sym)) {
           var cgId = cryptoId || String(lowerSym.split('/')[0] || lowerSym);
-          var cgSignal = context && context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
+          var cgSignal = (context.signal && typeof context.signal.addEventListener === 'function' && typeof context.signal.aborted === 'boolean') ? AbortSignal.any([context.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
           var cgResp = await fetch(
             'https://api.coingecko.com/api/v3/simple/price?ids=' + encodeURIComponent(cgId) +
             '&vs_currencies=usd,cny&include_24hr_change=true',
@@ -3013,7 +3055,7 @@ async function executeToolCallInner(toolCall, context) {
           // 美股裸代码 AAPL / TSLA
           tencentSym = 'us' + sym.toUpperCase();
         }
-        var sqSignal = context && context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
+        var sqSignal = (context.signal && typeof context.signal.addEventListener === 'function' && typeof context.signal.aborted === 'boolean') ? AbortSignal.any([context.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
         var sqResp = await fetch('https://qt.gtimg.cn/q=' + encodeURIComponent(tencentSym), { signal: sqSignal });
         if (!sqResp.ok) return { tool_name: name, symbol: sym, error: '行情服务暂不可用（HTTP ' + sqResp.status + '）' };
         var sqBuf = await sqResp.arrayBuffer();
@@ -3165,7 +3207,7 @@ async function executeToolCallInner(toolCall, context) {
         if (!context.freeOnly && deepseekWeb.credentials({deepseekKey:context.deepseekKey})) {
           var fetchGate = await claimSearchSlot(context);
           if (fetchGate.allowed) {
-            var dsFetchSig = context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(4500)]) : AbortSignal.timeout(4500);
+            var dsFetchSig = (context.signal && typeof context.signal.addEventListener === 'function' && typeof context.signal.aborted === 'boolean') ? AbortSignal.any([context.signal, AbortSignal.timeout(4500)]) : AbortSignal.timeout(4500);
             try { page = await deepseekWeb.fetchPage(pageUrl,{signal:dsFetchSig,context:context,deepseekKey:context.deepseekKey,freeOnly:context.freeOnly}); }
             catch (nativeFetchError) { if(context.signal && context.signal.aborted) throw nativeFetchError; }
           }
@@ -8683,8 +8725,18 @@ async function callDeepSeek(messages, options) {
   //   构造请求级共享 context：userName + searchConsumed，同一请求内多轮工具调用共享计数。
   var toolCallCtx = { userName: (options && options._userName) || '', searchConsumed: 0 };
   var toolExecutor = (options && typeof options.tool_executor === 'function') ? options.tool_executor : function(toolCall, signal) {
-    toolCallCtx.signal = signal;
-    return executeToolCall(toolCall, toolCallCtx);
+    // 每次调用使用独立 context（signal 互不覆盖）。旧写法把 signal 写进共享 toolCallCtx：
+    // 模型同一轮并行多个工具时，一个工具超时/取消会把它的已中止 signal 泄漏给其他仍在
+    // 进行的搜索，让本来正常的 search_web 直接报「搜索服务暂时不可用」。
+    // searchConsumed 仍通过访问器写回共享对象，保留配额预占的原子性。
+    var callCtx = Object.assign({}, toolCallCtx);
+    Object.defineProperty(callCtx, 'searchConsumed', {
+      enumerable: true, configurable: true,
+      get: function() { return Number(toolCallCtx.searchConsumed) || 0; },
+      set: function(v) { toolCallCtx.searchConsumed = Number(v) || 0; }
+    });
+    callCtx.signal = (signal && typeof signal.addEventListener === 'function' && typeof signal.aborted === 'boolean') ? signal : null;
+    return executeToolCall(toolCall, callCtx);
   };
   // Default callers use four rounds; ordinary chat explicitly shares the ten-round cap.
   var maxToolRounds = Math.min(Math.max(parseInt(options && options.max_tool_rounds) || 4, 1), aiTaskPolicy.MAX_TOOL_ROUNDS);
@@ -24477,8 +24529,9 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
 
     // 5b. 当前时间
     var _now = new Date();
-    var _currentDateISO = _now.toISOString();
-    var _currentDateCN = _now.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+    var _beijingNow = beijingTimeStamp(_now);
+    var _currentDateISO = _beijingNow.iso;
+    var _currentDateCN = _beijingNow.text;
 
     // 6. 组装 system prompt
     var corePrompt = buildAiCorePrompt(config);
@@ -24500,7 +24553,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
     }
     messages.push({ role: 'user', content: message });
     // 时间上下文放在用户消息之后，避免动态时间戳位于历史之前破坏 DeepSeek 前缀缓存。
-    messages.push({ role: 'system', content: '【当前时间】现在是北京时间：' + _currentDateCN + '。ISO 时间：' + _currentDateISO + '。回答"今天、现在、最新、刚刚、当前"等问题时，必须以这个时间为准。不能编造其他日期。如果搜索结果与当前日期不一致，要明确指出可能是旧内容。' });
+    messages.push({ role: 'system', content: '【当前时间】北京时间：' + _currentDateCN + '（UTC+8，ISO：' + _currentDateISO + '）。今天（北京时间）是 ' + _beijingNow.date + ( _beijingNow.weekday ? ' ' + _beijingNow.weekday : '' ) + '。回答"今天、现在、最新、刚刚、当前"等问题时，必须以这个时间为准，日期和星期都按北京时间。不能编造其他日期。如果搜索结果与当前日期不一致，要明确指出可能是旧内容。' });
 
     // ★ 网页搜索改造：当 web_search 参数存在时，走 Responses API 路径
     var reply = '';
@@ -26557,12 +26610,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     
     // 当前时间上下文
     var _now = new Date();
-    var _currentDateISO = _now.toISOString();
-    var _currentDateCN = _now.toLocaleString('zh-CN', {
-      timeZone: 'Asia/Shanghai',
-      year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'long',
-      hour: '2-digit', minute: '2-digit', hour12: false
-    });
+    var _beijingNow2 = beijingTimeStamp(_now);
+    var _currentDateISO = _beijingNow2.iso;
+    var _currentDateCN = _beijingNow2.text;
 
     // 组装 system prompt — 缓存优化：corePrompt 必须完全固定且放在最前
     var corePrompt = buildAiCorePrompt(config);
@@ -26798,7 +26848,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // ★ 2026-10-31：每次请求都带上当前日期。以前只有问题里出现「今天/最新/现在」等少数几个词才注入，
     //   问「某某最近的消息」时模型不知道今天几号：既要多花一轮去调 get_current_time，
     //   还会拿旧年份去搜（实测搜了「… latest news 2025」）。时间放在 user 消息之后，只改动缓存的尾部。
-    var timeContext = '\n\n【当前时间】北京时间：' + _currentDateCN + ' (ISO: ' + _currentDateISO + ')。今天就是这一天：回答「今天、现在、最新、最近」等问题以此为准，不能编造其他日期，也不必再调用工具查时间；搜索「最新/最近」的内容时，查询里需要年份就用这一年，不要用旧年份。';
+    var timeContext = '\n\n【当前时间】北京时间：' + _currentDateCN + '（UTC+8，ISO：' + _currentDateISO + '）。今天（北京时间）是 ' + _beijingNow2.date + (_beijingNow2.weekday ? ' ' + _beijingNow2.weekday : '') + '。回答「今天、现在、最新、最近」等问题以此为准（日期和星期都按北京时间），不能编造其他日期，也不必再调用工具查时间；搜索「最新/最近」的内容时，查询里需要年份就用 ' + _beijingNow2.year + ' 年，不要用旧年份。';
 
     // ★ 修复模型切换 bug：此前固定用 DEEPSEEK_MODEL_REASONER（默认 flash），
     // 导致用户切到 V4 Pro 后实际请求仍用 flash。改用 validatedModel（用户选择）。

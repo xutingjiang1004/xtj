@@ -24,7 +24,7 @@ test('tavily_search tool is declared in AI_TOOLS with Tavily-specific params', (
 test('executeToolCall dispatches tavily_search and guards missing API key', () => {
   assert.match(server, /case 'tavily_search': \{/);
   assert.match(server, /if \(!tq\) return \{ tool_name: name, error: '搜索关键词为空' \};/);
-  assert.match(server, /if \(!process\.env\.TAVILY_API_KEY\) return \{ tool_name: name, query: tq, error: 'Tavily 未配置（缺少 TAVILY_API_KEY 环境变量）' \};/);
+  assert.match(server, /if \(!process\.env\.TAVILY_API_KEY\) \{[\s\S]{0,600}?name: 'search_web'/);
   assert.match(server, /var tavilyResult = await searchTavily\(tq, tMax, \{/);
   assert.match(server, /results_count: tArr\.length,/);
 });

@@ -21,6 +21,21 @@ function providerSignal(options, ms) {
   return ext ? AbortSignal.any([ext, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
 }
 
+// 北京时间日期标签（服务器时区是 UTC，凌晨 00:00–08:00 用本地日期会错一天）
+function shanghaiDateLabel(at) {
+  var d = at instanceof Date ? at : new Date();
+  try {
+    var parts = {};
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric' })
+      .formatToParts(d).forEach(function(p) { parts[p.type] = p.value; });
+    if (parts.year && parts.month && parts.day) {
+      return parts.year + '年' + Number(parts.month) + '月' + Number(parts.day) + '日';
+    }
+  } catch (_) {}
+  var cn = new Date(d.getTime() + 8 * 3600000);
+  return cn.getUTCFullYear() + '年' + (cn.getUTCMonth() + 1) + '月' + cn.getUTCDate() + '日';
+}
+
 function buildSearchQuery(message) {
   var q = String(message || '').trim();
   var hasTimeWord = /今天|现在|当前|实时|最新/i.test(q);
@@ -31,9 +46,7 @@ function buildSearchQuery(message) {
   // ★ U3: 避免重复追加 (如"最新的XX"已经有"最新", 不再追加)
   if (hasTimeWord) {
     if (!/(?:19|20)\d{2}/.test(q)) {
-      var now = new Date();
-      var dateStr = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日';
-      cleaned = cleaned + ' ' + dateStr;
+      cleaned = cleaned + ' ' + shanghaiDateLabel(new Date());
     }
     if (!hasNewest) cleaned = cleaned + ' 最新';
   }
@@ -280,7 +293,8 @@ async function searchCustomApi(query, maxResults, options) {
 // Provider 5: SearXNG 公共实例
 async function searchSearxng(query, maxResults, options) {
   var losers = new AbortController();
-  options = {signal:options && options.signal ? AbortSignal.any([options.signal,losers.signal]) : losers.signal};
+  var searxExt = options && isAbortSignalLike(options.signal) ? options.signal : null;
+  options = {signal:searxExt ? AbortSignal.any([searxExt,losers.signal]) : losers.signal};
   var instances = [
     'https://searx.work', 'https://search.leptons.xyz', 'https://searx.si',
     'https://search.sapti.me', 'https://searx.be', 'https://search.projectsegfau.lt',
@@ -754,7 +768,7 @@ function parseYahooHtmlItems(html, maxResults) {
     var href = unwrapYahooRedirectUrl(rawHref);
     if (!href || /(^|\.)yahoo\.com$/i.test(function() { try { return new URL(href).hostname; } catch (_) { return ''; } }())) return;
     var title = decodeBasicSearchEntities(String(rawTitle || '').replace(/<[^>]+>/g, '')).slice(0, 200);
-    if (!title || seen.has(href.toLowerCase())) return;
+    if (!title || SOGOU_JUNK_TITLE_RE.test(title.trim()) || seen.has(href.toLowerCase())) return;
     var pM = String(tailHtml || '').match(/<p[^>]*>([\s\S]*?)<\/p>/i)
       || String(tailHtml || '').match(/class="[^"]*\bcompText\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
     var snippet = pM ? decodeBasicSearchEntities(pM[1].replace(/<[^>]+>/g, '')).slice(0, 500) : '';
@@ -801,29 +815,57 @@ async function searchYahooWeb(query, maxResults, options) {
   }
 }
 
+var SOGOU_JUNK_TITLE_RE = /^(?:QQ浏览器内打开|打开APP|打开App|打开应用|下载APP|下载客户端|微信扫一扫|查看更多|查看详情|点击查看|立即下载|登录|注册|首页|下一页)$/i;
 function parseSogouMobileItems(html, maxResults) {
   var raw = String(html || '');
   if (!raw || /antispider|请输入验证码|seccode/i.test(raw)) return [];
+  var limit = maxResults || 5;
   var out = [];
   var seen = new Set();
+  function pushSogouItem(href, rawTitle, rawSnippet, publishedAt) {
+    href = decodeBasicSearchEntities(String(href || '').trim());
+    if (!/^https?:\/\//i.test(href)) return;
+    var host = '';
+    try { host = new URL(href).hostname.toLowerCase(); } catch (_) { return; }
+    if (/(^|\.)sogou\.com$/i.test(host) || /(^|\.)sogoucdn\.com$/i.test(host)) return;
+    var title = decodeBasicSearchEntities(String(rawTitle || '').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!title || title.length < 4 || SOGOU_JUNK_TITLE_RE.test(title) || seen.has(href.toLowerCase())) return;
+    var snippet = decodeBasicSearchEntities(String(rawSnippet || '').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim().slice(0, 500);
+    seen.add(href.toLowerCase());
+    out.push({ title: title, url: href, snippet: snippet, source: 'sogou', published_at: String(publishedAt || '').slice(0, 40) });
+  }
+  // 新版移动结果页把每条结果以 JSON 内嵌在 <script type="application/json"> 中，
+  // 直接取 url/title/content/time，比从满屏装饰性 <a> 里正则抠链接准确得多。
+  var jsonRe = /<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  var jm;
+  while ((jm = jsonRe.exec(raw)) && out.length < limit) {
+    var blob = jm[1];
+    if (blob.indexOf('"url"') < 0 || blob.indexOf('"title"') < 0) continue;
+    var obj = null;
+    try { obj = JSON.parse(blob); } catch (_) { continue; }
+    if (!obj || typeof obj !== 'object') continue;
+    var rows = Array.isArray(obj) ? obj : [obj];
+    for (var ri = 0; ri < rows.length && out.length < limit; ri++) {
+      var row = rows[ri];
+      if (!row || typeof row !== 'object' || !row.url || !row.title) continue;
+      var site = row.showSiteAndDate && typeof row.showSiteAndDate === 'object' ? row.showSiteAndDate : null;
+      pushSogouItem(row.url, row.title, row.content || row.snippet || '', site && site.time || '');
+    }
+  }
   var aRe = /<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
   var m;
-  while ((m = aRe.exec(raw)) && out.length < (maxResults || 5)) {
-    var href = decodeBasicSearchEntities(m[1]);
-    if (!href || /(^|\.)sogou\.com$/i.test(function() { try { return new URL(href).hostname; } catch (_) { return ''; } }())) continue;
+  while ((m = aRe.exec(raw)) && out.length < limit) {
+    var href = m[1];
     var title = decodeBasicSearchEntities(m[2].replace(/<[^>]+>/g, '')).slice(0, 200);
-    if (title.length < 6 || seen.has(href.toLowerCase())) continue;
+    if (SOGOU_JUNK_TITLE_RE.test(title.trim())) continue;
     var tail = raw.slice(m.index, m.index + 900);
     var pM = tail.match(/<(?:p|div)[^>]*class="[^"]*(?:clamp|abs|summary|space-txt|str-text)[^"]*"[^>]*>([\s\S]*?)<\/(?:p|div)>/i);
-    var snippet = pM ? decodeBasicSearchEntities(pM[1].replace(/<[^>]+>/g, '')).slice(0, 500) : '';
-    seen.add(href.toLowerCase());
-    out.push({ title: title, url: href, snippet: snippet, source: 'sogou', published_at: '' });
+    pushSogouItem(href, title, pM ? pM[1] : '', '');
   }
   return out;
 }
 
 async function searchSogouWeb(query, maxResults, options) {
-  if (!/[\u3400-\u9fff]/.test(String(query || ''))) return { results: [], error: null };
   try {
     var url = 'https://m.sogou.com/web/searchList.jsp?keyword=' + encodeURIComponent(query);
     var resp = await fetch(url, {
@@ -882,7 +924,7 @@ function parseSogouPcItems(html, maxResults) {
     // 绝不把「零关键词命中」当假页判据（长查询切 2 字前后缀后正常页几乎必然零命中）。
     if (/baike\.baidu\.com|zhidao\.baidu\.com/i.test(href)) return;
     var title = decodeBasicSearchEntities(String(rawTitle || '').replace(/<[^>]+>/g, '')).slice(0, 200);
-    if (!title || seen.has(href.toLowerCase())) return;
+    if (!title || SOGOU_JUNK_TITLE_RE.test(title.trim()) || seen.has(href.toLowerCase())) return;
     var tail = String(tailHtml || '');
     var snipM = tail.match(/<p[^>]*>([\s\S]*?)<\/p>/i)
       || tail.match(/class="[^"]*(?:str_info|res-desc|text-layout|fz-mid|space-txt|summary|str-text)[^"]*"[^>]*>([\s\S]*?)<\/(?:p|div|span)>/i);
@@ -1055,9 +1097,11 @@ async function searchBingHtml(query, maxResults, options) {
   }
   var fallbackResponded = false;
   if (!(options && options.signal && options.signal.aborted)) {
+    // 只有真的拿到条目才算「兜底源有响应」。DDG/Yahoo 返回 0 条（error='... returned 0 results'）
+    // 不能当作成功响应，否则会把整条链路的全源失败伪装成「正常 0 结果」并缓存 3 分钟。
     var trackFallback = function(promise) {
       return Promise.resolve(promise).then(function(res) {
-        if (res && (!res.error || /returned 0 results/i.test(String(res.error)))) fallbackResponded = true;
+        if (res && Array.isArray(res.results) && res.results.length > 0) fallbackResponded = true;
         return res;
       });
     };
@@ -1073,16 +1117,18 @@ async function searchBingHtml(query, maxResults, options) {
         return { results: rssList, error: rssList.length ? null : 'RSS returned 0 results' };
       })
     ];
-    if (hasCjk) {
-      var cnUrl = 'https://cn.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5) + '&setlang=zh-Hans&cc=CN';
-      fallbackJobs.push(fetchBingHost(cnUrl).then(function(list) {
-        var cnItems = (list && !bingHtmlLooksLikeCjkDecoy(query, list)) ? list : [];
-        if (cnItems.length > 0) fallbackResponded = true;
-        return { results: cnItems, error: cnItems.length ? null : 'cnBing returned 0 results' };
-      }).catch(function() { return { results: [], error: 'cnBing error' }; }));
-      fallbackJobs.push(trackFallback(searchSogouWeb(query, maxResults, options)));
-      fallbackJobs.push(trackFallback(searchSogouPcWeb(query, maxResults, options)));
-    }
+    // cn.bing.com 作为独立兜底源对中英文查询都尝试：www.bing.com 对云机房 IP 返回假页时，
+    // cn.bing.com 往往仍能返回真实结果（此前只对中文查询启用，英文查询直接少一层兜底）。
+    var cnUrl = 'https://cn.bing.com/search?q=' + encodeURIComponent(query) + '&count=' + (maxResults || 5)
+      + (hasCjk ? '&setlang=zh-Hans&cc=CN' : '&setlang=en-US&cc=US');
+    fallbackJobs.push(fetchBingHost(cnUrl).then(function(list) {
+      var cnItems = (list && !bingHtmlLooksLikeCjkDecoy(query, list)) ? list : [];
+      if (cnItems.length > 0) fallbackResponded = true;
+      return { results: cnItems, error: cnItems.length ? null : 'cnBing returned 0 results' };
+    }).catch(function() { return { results: [], error: 'cnBing error' }; }));
+    // 搜狗移动端对中英文查询都能返回真实结果，作为独立于 Bing 的兜底源始终参与。
+    fallbackJobs.push(trackFallback(searchSogouWeb(query, maxResults, options)));
+    if (hasCjk) fallbackJobs.push(trackFallback(searchSogouPcWeb(query, maxResults, options)));
     var fbPool = await settleWithEarlyExit(fallbackJobs, query, { minGood: 3, windowMs: 350 });
     if (fbPool.length > 0) {
       fbPool.sort(function(a, b) { return (b._rel || 0) - (a._rel || 0); });
@@ -1378,8 +1424,13 @@ async function searchWeb(query, maxResults, options) {
     finalResult.code = 'official_search_unavailable';
   }
 
-  var isProviderOutage = mergedResults.length === 0 && diagnostics.provider_errors.length > 0 && !diagnostics.provider_results.length;
-  if (!isProviderOutage) {
+  // 任一 provider 成功返回（哪怕是 0 条）才算「有效空结果」；只有所有已启用 provider 都抛错
+  // （provider_results 为空）才是服务故障。混合场景（部分失败 + 部分 0 条）也不写负缓存：
+  // 目录/外网抖动时把一次失败缓存 3 分钟，会让用户随后的重试全部直接命中空缓存。
+  var anyProviderResponded = diagnostics.provider_results.length > 0;
+  var isProviderOutage = mergedResults.length === 0 && diagnostics.provider_errors.length > 0 && !anyProviderResponded;
+  var shouldCacheEmpty = mergedResults.length === 0 && diagnostics.provider_errors.length === 0;
+  if (!isProviderOutage && (mergedResults.length > 0 || shouldCacheEmpty)) {
     var cacheTtl = mergedResults.length > 0 ? SEARCH_CACHE_TTL_MS : SEARCH_EMPTY_CACHE_TTL_MS;
     searchCache.set(cacheKey, { ts: Date.now(), results: finalResult, expiresAt: Date.now() + cacheTtl });
     limitSearchCacheSize();
