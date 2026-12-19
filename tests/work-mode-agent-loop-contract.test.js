@@ -168,7 +168,7 @@ test('体验：工具调用进度通过 tool_calls 事件下发（与既有协�
 // 另有旧 chat/completions 路径的 tool_executor 不做 SSE 下发，需要区分开）
 function findResponsesToolExecutor() {
   let idx = -1;
-  while ((idx = serverSrc.indexOf('tool_executor: async function(toolCall)', idx + 1)) > -1) {
+  while ((idx = serverSrc.indexOf('tool_executor: async function(toolCall', idx + 1)) > -1) {
     const seg = serverSrc.slice(idx, idx + 5000);
     if (seg.includes('writeSse')) return { start: idx, seg };
   }

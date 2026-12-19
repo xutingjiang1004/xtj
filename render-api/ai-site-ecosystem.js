@@ -139,10 +139,10 @@ function createAiSiteEcosystem(deps) {
   };
   const getSupabaseUrl = () => (typeof d.getSupabaseUrl === 'function' ? d.getSupabaseUrl() : (d.supabaseUrl || ''));
 
-  async function describeImagesWithVision(imageParts, question, contextText) {
+  async function describeImagesWithVision(imageParts, question, contextText, ctx) {
     if (!imageParts || !imageParts.length || typeof d.describeImages !== 'function') return '';
     try {
-      return String(await d.describeImages(imageParts, question, contextText) || '').trim();
+      return String(await d.describeImages(imageParts, question, contextText, ctx) || '').trim();
     } catch (_) {
       return '';
     }
@@ -303,7 +303,7 @@ function createAiSiteEcosystem(deps) {
         });
         if (loaded.dataUrls.length) {
           const parts = loaded.dataUrls.map(u => ({ type: 'image_url', image_url: { url: u, detail: 'high' } }));
-          const desc = await describeImagesWithVision(parts, question || '请准确描述照片画面中的主体、人物（若是公众人物请准确识别）、环境与细节', lines.join('\n'));
+          const desc = await describeImagesWithVision(parts, question || '请准确描述照片画面中的主体、人物（若是公众人物请准确识别）、环境与细节', lines.join('\n'), ctx);
           if (desc) lines.push('\n【图片画面识别】\n' + desc);
         }
         const results = rows.slice(0, 6).map(r => {
@@ -338,7 +338,7 @@ function createAiSiteEcosystem(deps) {
         });
       }
       if (loaded.imageParts.length) {
-        const desc = await describeImagesWithVision(loaded.imageParts, question || '请准确描述帖子图片内容、关键细节与可辨识公众人物', lines.join('\n'));
+        const desc = await describeImagesWithVision(loaded.imageParts, question || '请准确描述帖子图片内容、关键细节与可辨识公众人物', lines.join('\n'), ctx);
         if (desc) lines.push('\n【帖子图片识别】\n' + desc);
       }
       return {
@@ -370,7 +370,7 @@ function createAiSiteEcosystem(deps) {
       ];
       const dataUrl = await downloadPhotoAsDataUrl({ row, supabase, supabaseUrl: getSupabaseUrl(), sharp });
       if (dataUrl) {
-        const desc = await describeImagesWithVision([{ type: 'image_url', image_url: { url: dataUrl, detail: 'high' } }], question || '请准确描述照片画面内容与细节', lines.join('\n'));
+        const desc = await describeImagesWithVision([{ type: 'image_url', image_url: { url: dataUrl, detail: 'high' } }], question || '请准确描述照片画面内容与细节', lines.join('\n'), ctx);
         if (desc) lines.push('\n【照片画面识别】\n' + desc);
       }
       return {

@@ -4380,8 +4380,10 @@ async function finishStream(res, opt) {
         });
         var seqUser = (opt.streamSeq || 0) + 1;
         var seqAssistant = (opt.streamSeq || 0) + 2;
-        var userCreatedAt = new Date(nowSave).toISOString();
-        var assistantCreatedAt = new Date(nowSave + 1).toISOString();
+        var _turnSentRaw = Number(opt.clientSentAt || res._aiClientSentAt);
+        var turnStamp = (Number.isFinite(_turnSentRaw) && _turnSentRaw > nowSave - 86400000 && _turnSentRaw <= nowSave + 60000) ? Math.floor(_turnSentRaw) : nowSave;
+        var userCreatedAt = new Date(turnStamp).toISOString();
+        var assistantCreatedAt = new Date(turnStamp + 1).toISOString();
         // ★ A-M2：内部续写请求（continuation）不把模板句存为用户轮次，只存
         //   续写的助手回复；否则刷新历史会凭空多出一条模板“用户消息”。
         var isContinuation = opt.continuation === true || res._aiContinuation === true;
@@ -4399,7 +4401,7 @@ async function finishStream(res, opt) {
           user_name: opt.userName,
           content: res._aiVisionUrls && res._aiVisionUrls.length ? res._aiVisionRawText : opt.message,
           media_type: AI_AGENT_MESSAGE_MARKER,
-          media_url: buildMsgMeta('user', opt.convId, null, null, seqUser, null, null, { client_request_id: res._aiClientRequestId, vision_urls: res._aiVisionUrls || opt.visionUrls }),
+          media_url: buildMsgMeta('user', opt.convId, null, null, seqUser, null, null, { client_request_id: res._aiClientRequestId, vision_urls: res._aiVisionUrls || opt.visionUrls, attachment_context: res._aiAttachmentContext || undefined }),
           actor_key: 'ai_msg_conv_' + opt.convId + '_user_' + opt.userName + '_' + nowSave,
           created_at: userCreatedAt
         });
@@ -4422,7 +4424,7 @@ async function finishStream(res, opt) {
       processEvents: getProcessEvents(res), cards: opt.siteCards, buildMeta: buildMsgMeta,
       marker: AI_AGENT_MESSAGE_MARKER, thinkingElapsedMs, visionUrls: res._aiVisionUrls || opt.visionUrls,
       contextMemory:res._aiContextMemory,contextBudget:res._aiContextBudget,
-      startedAt: res._aiStartedAt || opt.startTime, requestId: res._aiClientRequestId,
+      startedAt: res._aiClientSentAt || res._aiStartedAt || opt.startTime, requestId: res._aiClientRequestId,
       continuation: opt.continuation === true || res._aiContinuation === true,
       finishReason });
   }
@@ -4484,6 +4486,7 @@ async function finishStream(res, opt) {
     // 流式响应也回传真实 usage（DeepSeek 流式末尾带 usage 字段），
     // 否则管理后台对普通聊天（走 stream 的对话）永远统计不到 token/cost，用量报表失真
     usage: doneUsage,
+    attachment_context: res._aiAttachmentContext || undefined,
     model: usedModel,
     thinking_mode: thinkingMode,
     requested_thinking_mode: thinkingMode,
@@ -5445,16 +5448,36 @@ const aiSiteEcosystem = require('./ai-site-ecosystem').createAiSiteEcosystem({
   siteResult: function(source, id, title, snippet, createdAt, target) { return aiSiteResult(source, id, title, snippet, createdAt, target); },
   aiMsgMarker: AI_AGENT_MESSAGE_MARKER,
   parseMsgMeta: function(row) { return parseMsgMeta(row); },
-  describeImages: async function(imageParts, question, contextText) {
+  describeImages: async function(imageParts, question, contextText, ctx) {
     var content = [{ type: 'text', text: (question || '请准确描述画面内容') + (contextText ? '\n\n背景信息：\n' + contextText : '') }].concat(imageParts.slice(0, 3));
+    var describeUsage = null;
     var r = await callDeepSeekAI({
       model: DEEPSEEK_MODEL_VISION,
       system: '你是高精度看图助手。准确、客观地描述照片或帖子图片中的人物、文字、场景和关键细节。如果是明显可辨识的公众人物、明星、知名角色或地标，直接准确说出名字；看不清或不确定的细节如实说明，不要编造。中文简明回答。',
       messages: [{ role: 'user', content: content }],
       thinking_mode: 'low',
       max_tokens: 1024,
-      temperature: 0.4
+      temperature: 0.4,
+      onUsage: function(u) { if (u && typeof u === 'object') describeUsage = mergeAiUsageTotals(describeUsage, u); }
     });
+    if (describeUsage) {
+      var describeOwner = (ctx && ctx.userName) || '';
+      try {
+        await recordHiddenAiUsage('describe_images', describeUsage, {
+          userName: describeOwner || CAT_AI_USERNAME,
+          extra: { conversation_id: (ctx && (ctx.conversationId || ctx.conversation_id)) || null }
+        });
+      } catch (_) {}
+      if (describeOwner && !(ctx && ctx.guest)) {
+        try {
+          await recordAiTurnUsage(describeOwner, describeUsage, {
+            source: 'describe_images', model: DEEPSEEK_MODEL_VISION,
+            conversation_id: (ctx && (ctx.conversationId || ctx.conversation_id)) || null,
+            message: '', content: '', reasoning: '', search_count: 0, did_search: false
+          });
+        } catch (_) {}
+      }
+    }
     return r && (r.content || r.text || '');
   }
 });
@@ -5486,7 +5509,19 @@ const aiAgentTools = require('./ai-agent-tools').createAgentTools({
   runCritic: function(input, context) { return runAiCritic(input, context); },
   recordUsage: function(userName, usage, meta) {
     var model = normalizeDeepSeekUsageModel(meta.model || DEEPSEEK_MODEL_FLASH, DEEPSEEK_MODEL_FLASH);
-    return recordAiTurnUsage(userName, usage, { conversation_id: meta.conversationId || null, model: model, source: meta.source, message: '', content: '', reasoning: '', search_count: 0, did_search: false });
+    var convId = meta.conversationId || meta.conversation_id || null;
+    try {
+      var hiddenUsage = usage;
+      if (hiddenUsage && typeof hiddenUsage === 'object' && typeof hiddenUsage.cost !== 'number') {
+        try { hiddenUsage = deepSeekPricing.estimate(hiddenUsage, model); } catch (_) {}
+      }
+      recordHiddenAiUsage(meta.source || 'agent_tool', hiddenUsage, {
+        userName: userName || CAT_AI_USERNAME,
+        ref: (meta && meta.source ? meta.source : 'tool') + '-' + Date.now(),
+        extra: { conversation_id: convId, model: model }
+      });
+    } catch (_) {}
+    return recordAiTurnUsage(userName, usage, { conversation_id: convId, model: model, source: meta.source, message: '', content: '', reasoning: '', search_count: 0, did_search: false });
   }
 });
 AI_TOOLS.push.apply(AI_TOOLS, require('./ai-knowledge-tools').TOOL_DEFS);
@@ -6875,7 +6910,8 @@ function rateLimitPathKey(req) {
 //   释放挂在 res 的 close/finish 上：SSE 正常结束或客户端断开都会触发，且只释放
 //   一次，避免异常路径漏放导致用户被永久 429。
 var AI_CHAT_MAX_CONCURRENT_PER_USER = Math.max(1, parseInt(process.env.AI_CHAT_MAX_CONCURRENT_PER_USER || '6', 10) || 6);
-var AI_CHAT_SLOT_STALE_MS = 45000;
+// 请求总超时为 30 分钟，stale 清理必须覆盖最长请求时长，否则长请求会被误判过期而绕过并发上限。
+var AI_CHAT_SLOT_STALE_MS = 35 * 60 * 1000;
 var aiChatActiveByUser = new Map(); // userName -> Array<{ id, at }>
 var _aiChatSlotSeq = 0;
 function pruneStaleAiChatSlots(list, now) {
@@ -8106,6 +8142,7 @@ async function processCatReplyJob(job) {
 
     // 调用 DeepSeek
     var result;
+    var catUsageList = [];
     try {
       var catCallOptions = function(withImages, thinkingModeOverride) {
         var useLowThinking = thinkingModeOverride !== undefined ? thinkingModeOverride : (withImages ? 'low' : 'off');
@@ -8119,7 +8156,8 @@ async function processCatReplyJob(job) {
         thinking_mode: useLowThinking,
         max_tokens: useLowThinking !== 'off' ? 2048 : 600,
         temperature: withImages ? 0.5 : 0.8,
-        signal: abortController.signal
+        signal: abortController.signal,
+        onUsage: function(u) { if (u && typeof u === 'object') catUsageList.push(u); }
         };
       };
       result = await callDeepSeekAI(catCallOptions(hasCatImages, hasCatImages ? 'low' : 'off'));
@@ -8140,6 +8178,17 @@ async function processCatReplyJob(job) {
       return;
     } finally {
       clearTimeout(abortTimer);
+      try {
+        if (catUsageList.length) {
+          var catUsage = null;
+          catUsageList.forEach(function(u) { catUsage = mergeAiUsageTotals(catUsage, u); });
+          recordHiddenAiUsage('comment_auto_reply', catUsage, {
+            userName: CAT_AI_USERNAME,
+            ref: (workingJob && workingJob.id) || Date.now(),
+            extra: { post_id: (workingJob && workingJob.post_id) || null, job_id: (workingJob && workingJob.id) || null }
+          });
+        }
+      } catch (_) {}
     }
 
     if (!result) {
@@ -10214,19 +10263,75 @@ async function callDeepSeekViaResponses(messages, options) {
   var maxToolRounds = Math.min(Math.max(parseInt(options && options.max_tool_rounds) || 4, 1), aiTaskPolicy.MAX_TOOL_ROUNDS);
   var externalSignal = options && options.signal ? options.signal : null;
 
-  // 分离 instructions（system 消息）和 input（非 system 消息）
+  // 2026-12-20 缓存修复：只把首条核心 system 放进 instructions；其余 system（记忆/时间/学习等）
+  // 按原顺序留在 input 中，避免动态时间戳拼进提示词最前端导致 DeepSeek 前缀缓存整体失效。
+  // 兼容降级：若上游拒绝 input 中的 system 角色或 input_image 内容块，会在 400 分支重建并重试。
+  var systemInInputOff = false;
+  var inputImageOff = false;
   var instructions = '';
   var inputItems = [];
-  for (var i = 0; i < messages.length; i++) {
-    var m = messages[i];
-    if (!m || !m.role) continue;
-    if (m.role === 'system') {
-      if (m.content) instructions += (instructions ? '\n\n' : '') + String(m.content);
-    } else {
-      if (m.content === null || m.content === undefined || m.content === '') continue;
-      inputItems.push({ type: 'message', role: m.role, content: String(m.content) });
+
+  function responseTextFromContent(content) {
+    if (content === null || content === undefined) return '';
+    if (typeof content === 'string') return content;
+    if (typeof content === 'number' || typeof content === 'boolean') return String(content);
+    if (Array.isArray(content)) {
+      return content.map(function(part) {
+        if (typeof part === 'string') return part;
+        if (part && typeof part.text === 'string') return part.text;
+        if (part && (part.type === 'image_url' || part.type === 'input_image')) return '[历史图片]';
+        return '';
+      }).filter(Boolean).join('\n');
+    }
+    return String(content);
+  }
+  function responseContentFromMessage(msg) {
+    var content = msg && msg.content;
+    if (content === null || content === undefined || content === '') return null;
+    if (!Array.isArray(content)) return responseTextFromContent(content);
+    if (inputImageOff || msg.role !== 'user') return responseTextFromContent(content);
+    var parts = [];
+    for (var pi = 0; pi < content.length; pi++) {
+      var part = content[pi];
+      if (typeof part === 'string') { if (part) parts.push({ type: 'input_text', text: part }); continue; }
+      if (!part) continue;
+      if (part.type === 'text' || part.type === 'input_text') {
+        var txt = typeof part.text === 'string' ? part.text : '';
+        if (txt) parts.push({ type: 'input_text', text: txt });
+      } else if (part.type === 'image_url' || part.type === 'input_image') {
+        var rawUrl = part.image_url;
+        var url = typeof rawUrl === 'string' ? rawUrl : (rawUrl && typeof rawUrl.url === 'string' ? rawUrl.url : '');
+        if (url) parts.push({ type: 'input_image', image_url: url });
+        else parts.push({ type: 'input_text', text: '[历史图片]' });
+      }
+    }
+    if (!parts.length) return null;
+    if (parts.every(function(p) { return p.type === 'input_text'; })) {
+      return parts.map(function(p) { return p.text; }).join('\n');
+    }
+    return parts;
+  }
+  function rebuildResponsesInput() {
+    instructions = '';
+    inputItems = [];
+    var usedFirstSystem = false;
+    for (var mi = 0; mi < messages.length; mi++) {
+      var mm = messages[mi];
+      if (!mm || !mm.role) continue;
+      if (mm.role === 'system') {
+        var sysText = responseTextFromContent(mm.content);
+        if (!sysText) continue;
+        if (!usedFirstSystem) { instructions = sysText; usedFirstSystem = true; }
+        else if (systemInInputOff) instructions += (instructions ? '\n\n' : '') + sysText;
+        else inputItems.push({ type: 'message', role: 'system', content: sysText });
+      } else {
+        var itemContent = responseContentFromMessage(mm);
+        if (itemContent === null || itemContent === '') continue;
+        inputItems.push({ type: 'message', role: mm.role, content: itemContent });
+      }
     }
   }
+  rebuildResponsesInput();
 
   // ★ 2026-11-14（用户要求接入 DeepSeek 文件解析）：把已上传到官方 Files API 的
   //   文档以 input_file 引用。Responses API 要求它出现在 user message 的 content
@@ -10240,16 +10345,25 @@ async function callDeepSeekViaResponses(messages, options) {
       if (/^file-api-[A-Za-z0-9_-]+$/.test(nfId) && nativeFileIds.indexOf(nfId) < 0) nativeFileIds.push(nfId);
     }
   }
-  if (nativeFileIds.length) {
+  function applyNativeFileInputs() {
+    if (!nativeFileIds.length) return;
     for (var nfi2 = inputItems.length - 1; nfi2 >= 0; nfi2--) {
       if (inputItems[nfi2].type === 'message' && inputItems[nfi2].role === 'user') {
-        var nativeFileParts = [{ type: 'input_text', text: String(inputItems[nfi2].content) }];
-        nativeFileIds.forEach(function(fid) { nativeFileParts.push({ type: 'input_file', file_id: fid }); });
-        inputItems[nfi2].content = nativeFileParts;
+        if (Array.isArray(inputItems[nfi2].content)) {
+          var nativeFileParts = inputItems[nfi2].content.slice();
+          if (!nativeFileParts.some(function(p) { return p && p.type === 'input_text'; })) nativeFileParts.unshift({ type: 'input_text', text: '' });
+          nativeFileIds.forEach(function(fid) { nativeFileParts.push({ type: 'input_file', file_id: fid }); });
+          inputItems[nfi2].content = nativeFileParts;
+        } else {
+          var nativeFileParts = [{ type: 'input_text', text: String(inputItems[nfi2].content) }];
+          nativeFileIds.forEach(function(fid) { nativeFileParts.push({ type: 'input_file', file_id: fid }); });
+          inputItems[nfi2].content = nativeFileParts;
+        }
         break;
       }
     }
   }
+  applyNativeFileInputs();
 
   // 构建 tools 数组。
   // ★ 2026-09-13 修复（工具不可用的隐藏诱因）：
@@ -10480,6 +10594,39 @@ async function callDeepSeekViaResponses(messages, options) {
                 delete apiBody.tools;
                 delete apiBody.tool_choice;
               }
+              continue;
+            }
+          }
+          // ★ 2026-12-20：若上游拒绝 input 中的 system 角色或 input_image 内容块，
+          //   自动降级为旧版 instructions 拼接 / 历史图片文字占位后重试，避免 400 打断聊天。
+          if (resp && resp.status === 400 && round === 0 && (!systemInInputOff || !inputImageOff)) {
+            var _envelopePeek = '';
+            try { _envelopePeek = await resp.clone().text(); } catch (_) {}
+            var _hasSystemInput = inputItems.some(function(it) { return it && it.type === 'message' && it.role === 'system'; });
+            var _hasImageInput = inputItems.some(function(it) {
+              return it && it.type === 'message' && Array.isArray(it.content) && it.content.some(function(p) { return p && p.type === 'input_image'; });
+            });
+            var _fileRejectedHint = /input_file|file_id|document/i.test(_envelopePeek);
+            if (!systemInInputOff && _hasSystemInput && !_fileRejectedHint && (/system|instructions|role/i.test(_envelopePeek) || !/reasoning|tool|safety_check|title/i.test(_envelopePeek))) {
+              systemInInputOff = true;
+              rebuildResponsesInput();
+              if (!nativeFilesOff) applyNativeFileInputs();
+              workingInstructions = instructions;
+              workingInput = inputItems.slice();
+              if (workingInstructions) apiBody.instructions = workingInstructions; else delete apiBody.instructions;
+              apiBody.input = workingInput;
+              console.warn('[RESPONSES] system message in input rejected, retrying with legacy instructions, round', round);
+              try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
+              continue;
+            }
+            if (!inputImageOff && _hasImageInput && !_fileRejectedHint && (/input_image|image_url|vision|image/i.test(_envelopePeek) || !/reasoning|tool|safety_check|title/i.test(_envelopePeek))) {
+              inputImageOff = true;
+              rebuildResponsesInput();
+              if (!nativeFilesOff) applyNativeFileInputs();
+              workingInput = inputItems.slice();
+              apiBody.input = workingInput;
+              console.warn('[RESPONSES] input_image rejected, retrying with text placeholder, round', round);
+              try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
               continue;
             }
           }
@@ -12305,6 +12452,63 @@ async function recordAiTurnUsage(userName, usage, options) {
   console.error('[AI-QUOTA] recordAiTurnUsage FAILED after 3 attempts — 本次扣减可能丢失，请核对/补扣:',
     'user=' + String(userName || ''), 'source=' + String((options && options.source) || ''), 'model=' + String((usage && usage.model) || ''));
   return null;
+}
+
+// 2026-12-20：合并多次模型调用的 usage（供定时任务、主动跟进、隐藏调用计费统计）。
+function mergeAiUsageTotals(target, usage) {
+  if (!usage || typeof usage !== 'object') return target;
+  var t = target && typeof target === 'object' ? target : {
+    prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reasoning_tokens: 0,
+    prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 0, reasoning_included_in_completion: true
+  };
+  var p = Math.max(0, Number(usage.prompt_tokens ?? usage.input_tokens) || 0);
+  var c = Math.max(0, Number(usage.completion_tokens ?? usage.output_tokens) || 0);
+  var total = Math.max(0, Number(usage.total_tokens) || 0);
+  var r = Math.max(0, Number(usage.reasoning_tokens ?? (usage.completion_tokens_details && usage.completion_tokens_details.reasoning_tokens) ?? (usage.output_tokens_details && usage.output_tokens_details.reasoning_tokens)) || 0);
+  var hit = Math.max(0, Number(usage.prompt_cache_hit_tokens ?? (usage.input_tokens_details && usage.input_tokens_details.cached_tokens)) || 0);
+  t.prompt_tokens += p;
+  t.completion_tokens += c;
+  t.total_tokens += total || (p + c);
+  t.reasoning_tokens += r;
+  t.prompt_cache_hit_tokens += hit;
+  t.prompt_cache_miss_tokens += Math.max(0, typeof usage.prompt_cache_miss_tokens === 'number' ? usage.prompt_cache_miss_tokens : (p - hit));
+  if (typeof usage.cost === 'number' && Number.isFinite(usage.cost)) {
+    t.cost = (Number(t.cost) || 0) + usage.cost;
+    t.cost_estimated = true;
+  }
+  if (usage.currency) t.currency = (t.currency && t.currency !== usage.currency) ? 'mixed' : usage.currency;
+  if (usage.pricing) {
+    if (!t.pricing) t.pricing = { price_version: usage.pricing.price_version || deepSeekPricing.PRICE_VERSION, aggregated: true, requests: 0, parts: [] };
+    t.pricing.requests = (Number(t.pricing.requests) || 0) + 1;
+    if (Array.isArray(t.pricing.parts) && t.pricing.parts.length < 64) t.pricing.parts.push(usage.pricing);
+  }
+  if (usage.web_usage && typeof usage.web_usage === 'object') {
+    t.web_usage = t.web_usage || { search: 0, fetch: 0, unknown: 0, successful: 0, estimated_cost: 0 };
+    ['search', 'fetch', 'unknown', 'successful'].forEach(function(k) { t.web_usage[k] = (Number(t.web_usage[k]) || 0) + (Number(usage.web_usage[k]) || 0); });
+    t.web_usage.estimated_cost = Math.round(((Number(t.web_usage.estimated_cost) || 0) + (Number(usage.web_usage.estimated_cost) || 0)) * 1e6) / 1e6;
+  }
+  return t;
+}
+
+// 隐藏调用（评论自动回复、describe_images、parallel_subtasks、self_check）写一条不进入用户会话的用量行，
+// 让管理后台的模型成本估算能统计到这些真实上游调用（actor_key 不匹配会话前缀，不会出现在聊天历史）。
+async function recordHiddenAiUsage(source, usage, opts) {
+  try {
+    if (!usage || typeof usage !== 'object') return;
+    var total = Number(usage.total_tokens) || ((Number(usage.prompt_tokens) || 0) + (Number(usage.completion_tokens) || 0));
+    if (!(total > 0)) return;
+    var stamp = Date.now();
+    var ref = String((opts && opts.ref) || stamp).replace(/[^A-Za-z0-9-]/g, '').slice(0, 40) || String(stamp);
+    var convId = 'HIDDEN-' + ref;
+    var extra = Object.assign({ system_hidden: true, hidden_source: String(source || 'hidden') }, (opts && opts.extra) || {});
+    await supabase.from('posts').insert({
+      user_name: String((opts && opts.userName) || CAT_AI_USERNAME || 'cat_ai'),
+      content: '',
+      media_type: AI_AGENT_MESSAGE_MARKER,
+      media_url: buildMsgMeta('assistant', convId, usage, '', 2, null, 0, extra),
+      actor_key: 'ai_hidden_' + String(source || 'hidden') + '_' + stamp + '_' + Math.random().toString(36).slice(2, 6)
+    });
+  } catch (_) {}
 }
 
 function getAiQuotaErrorMessage(reason, quota) { if ((reason === 'token_limit' || reason === 'token_limit_5h' || reason === 'token_limit_week' || reason === 'search_limit') && aiQuota && typeof aiQuota.getTokenQuotaErrorMessage === 'function') { return aiQuota.getTokenQuotaErrorMessage(reason, quota); }
@@ -21946,12 +22150,15 @@ async function runScheduledTask(task) {
   var stNowText = new Date().toLocaleString('zh-CN', { timeZone: stTz, hour12: false });
 
   // ① 规划搜索词（模型自选；失败则退回提示词前 80 字，保证任务不因规划失败而空转）
+  var stUsage = null;
+  function stCaptureUsage(u) { if (u && typeof u === 'object') stUsage = mergeAiUsageTotals(stUsage, u); }
   var stQueries = [];
   try {
     var stPlan = await callDeepSeekAI({
       system: '你是定时任务的检索规划器。根据任务要求输出 1-3 条最有效的搜索关键词，只输出 JSON：{"queries":["关键词1","关键词2"]}。关键词要具体、可直接检索，不要写「最新」「相关」这类空词，不要带引号或解释。',
       messages: [{ role: 'user', content: '任务：' + stPrompt + '\n当前时间：' + stNowText }],
-      jsonMode: true, max_tokens: 300, temperature: 0.2, thinking_mode: 'low', throwOnError: true
+      jsonMode: true, max_tokens: 300, temperature: 0.2, thinking_mode: 'low', throwOnError: true,
+      onUsage: stCaptureUsage
     });
     if (stPlan && Array.isArray(stPlan.queries)) {
       stQueries = stPlan.queries.map(function(q) { return String(q || '').trim(); }).filter(Boolean).slice(0, 3);
@@ -21994,13 +22201,14 @@ async function runScheduledTask(task) {
   var stReport = await callDeepSeekAI({
     system: '你是定时任务的执行者。基于给定的检索结果，按任务要求输出一份简洁的中文简报：结论先行、分点清晰、只保留与任务直接相关的信息，每条关键信息后标注来源序号（如 [3]）。检索结果为空或与任务无关时，直接说明「本次未检索到有效信息」，严禁编造。',
     messages: [{ role: 'user', content: '任务：' + stPrompt + '\n执行时间：' + stNowText + '\n\n检索结果：\n' + stSourceText }],
-    max_tokens: 1600, temperature: 0.3, thinking_mode: 'low', throwOnError: true
+    max_tokens: 1600, temperature: 0.3, thinking_mode: 'low', throwOnError: true,
+    onUsage: stCaptureUsage
   });
   var stSummary = String(stReport || '').trim();
   if (!stSummary) throw new Error('模型未返回内容');
   if (!stIsGuest && stOwner && stOwner !== ADMIN_USERNAME) {
     try {
-      await recordAiTurnUsage(stOwner, {}, {
+      await recordAiTurnUsage(stOwner, stUsage || {}, {
         model: DEEPSEEK_MODEL_REASONER,
         source: 'scheduled_task',
         conversation_id: task.conversation_id || null,
@@ -22016,6 +22224,9 @@ async function runScheduledTask(task) {
 
   // ④ 写回会话：游客不落库（只回写任务行摘要），登录用户写两条 posts 便于历史查看
   if (stIsGuest) {
+    try {
+      if (stUsage) await recordHiddenAiUsage('scheduled_task', stUsage, { userName: stOwner || CAT_AI_USERNAME, ref: task.id || ('st-' + Date.now()), extra: { scheduled_task_id: task.id || null, conversation_id: task.conversation_id || null, model: DEEPSEEK_MODEL_REASONER } });
+    } catch (_) {}
     return { summary: stSummary.slice(0, 1800), conversation_id: task.conversation_id || null };
   }
   var stConvId = String(task.conversation_id || '').trim() || genConvId();
@@ -22024,6 +22235,7 @@ async function runScheduledTask(task) {
   var stReportFull = stSummary + (stItems.length ? '\n\n---\n来源：\n' + stItems.slice(0, 10).map(function(it, i) { return (i + 1) + '. ' + (it.title || it.url); }).join('\n') : '');
   var stAccount = null;
   try { stAccount = await readAccountIdentity(supabase, stOwner, ADMIN_USERNAME); } catch (_) { stAccount = null; }
+  var stSaved = false;
   if (stAccount && stAccount.id) {
     var stAccountId = String(stAccount.id);
     var stIns = await supabase.from('posts').insert([
@@ -22041,14 +22253,18 @@ async function runScheduledTask(task) {
         ai_account_id: stAccountId,
         content: stReportFull,
         media_type: AI_AGENT_MESSAGE_MARKER,
-        media_url: buildMsgMeta('assistant', stConvId, null, null, 2, stSearchMeta, null, { scheduled_task_id: task.id, scheduled_title: task.title || '' }),
+        media_url: buildMsgMeta('assistant', stConvId, stUsage || null, null, 2, stSearchMeta, null, { scheduled_task_id: task.id, scheduled_title: task.title || '' }),
         actor_key: 'ai_msg_conv_' + stConvId + '_' + stNowTs,
         created_at: new Date(stNowTs + 1).toISOString()
       }
     ]);
     if (stIns && stIns.error) console.warn('[SCHEDULER] 写回会话失败:', stIns.error.message);
+    else stSaved = true;
   } else {
     console.warn('[SCHEDULER] 跳过写回会话：账号已不存在', stOwner);
+  }
+  if (!stSaved && stUsage) {
+    try { await recordHiddenAiUsage('scheduled_task', stUsage, { userName: stOwner || CAT_AI_USERNAME, ref: task.id || ('st-' + Date.now()), extra: { scheduled_task_id: task.id || null, conversation_id: stConvId, model: DEEPSEEK_MODEL_REASONER } }); } catch (_) {}
   }
   return { summary: stSummary.slice(0, 1800), conversation_id: stConvId };
 }
@@ -22145,6 +22361,11 @@ function buildMsgMeta(role, convId, usage, reasoning, seq, searchMeta, thinkingE
     if (extra.finish_reason) obj.finish_reason = String(extra.finish_reason).slice(0, 40);
     if (extra.client_request_id) obj.client_request_id = String(extra.client_request_id).slice(0, 80);
     if (extra.autonomous === true) obj.autonomous = true;
+    if (extra.system_hidden === true) obj.system_hidden = true;
+    if (extra.hidden_source) obj.hidden_source = String(extra.hidden_source).slice(0, 40);
+    if (extra.conversation_id) obj.conversation_id = String(extra.conversation_id).slice(0, 80);
+    if (extra.post_id) obj.post_id = String(extra.post_id).slice(0, 80);
+    if (extra.job_id) obj.job_id = String(extra.job_id).slice(0, 80);
     if (extra.proactive_trigger) obj.proactive_trigger = String(extra.proactive_trigger).slice(0, 40);
     if (extra.scheduled_task_id) obj.scheduled_task_id = String(extra.scheduled_task_id).slice(0, 80);
     if (extra.scheduled_title) obj.scheduled_title = String(extra.scheduled_title).slice(0, 120);
@@ -23010,6 +23231,11 @@ async function maybeUpdateConversationSummary(userName, convId, messages) {
   
   try {
     var summaryResp = await callDeepSeek([{ role: 'user', content: summaryPrompt }], { model: DEEPSEEK_MODEL_REASONER, temperature: 0.2 });
+    try {
+      if (summaryResp && summaryResp.usage) {
+        await recordHiddenAiUsage('conversation_summary', summaryResp.usage, { userName: userName, ref: convId, extra: { conversation_id: convId, model: DEEPSEEK_MODEL_REASONER } });
+      }
+    } catch (_) {}
     
     var summaryText = summaryResp.content || '';
     var summaryObj = (function() { try { return JSON.parse(summaryText); } catch(e) { return null; } })();
@@ -23313,6 +23539,10 @@ async function prepareAiHistoryMessage(message, budget, maxChars, allowVision) {
   var canForwardVision = allowVision !== false;
   var role = String(message && message.role || '');
   var content = String(!message || message.content == null ? '' : message.content);
+  // 2026-12-20 F3：历史文档不再重复上传原始 data URL，优先使用服务端/上一轮回传的提取文本。
+  if (role === 'user' && typeof (message && message.attachment_context) === 'string' && message.attachment_context.trim()) {
+    content = String(message.attachment_context);
+  }
   var attachments = role === 'user' && Array.isArray(message && message.attachments)
     ? message.attachments.slice(0, 10)
     : [];
@@ -23439,7 +23669,7 @@ async function loadAiContext(userName, convId, clientHistory, historyOptions) {
           var chContent = String(ch.content == null ? '' : ch.content);
           if (!chContent.trim() && !(chRole === 'user' && Array.isArray(ch.attachments) && ch.attachments.length)) continue;
           var prepared = await prepareAiHistoryMessage(
-            { role: chRole, content: chContent, attachments: ch.attachments, vision_urls: ch.vision_urls },
+            { role: chRole, content: chContent, attachments: ch.attachments, vision_urls: ch.vision_urls, attachment_context: ch.attachment_context },
             attachmentBudget,
             historyOptions && historyOptions.contextManagement ? 32000 : AI_CHAT_HISTORY_MSG_MAX_CHARS,
             historyOptions ? historyOptions.allowVision : true
@@ -24217,8 +24447,10 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
 
     // 3. 使用已校验消息继续（附件解析可能改写正文）
     var message = messageEarly;
+    var _rawJsonMessage = String(message || '');
     var _attachJson = unwrapAttachmentExtract(await extractChatAttachments(message, req.body && req.body.attachments));
     message = _attachJson.text;
+    res._aiAttachmentContext = (req.body && Array.isArray(req.body.attachments) && req.body.attachments.length && message !== _rawJsonMessage) ? String(message).slice(0, 60000) : '';
     // JSON 非流式路径：OCR 卡片随最终响应一并返回（无 SSE）
     var attachmentCardsJson = _attachJson.cards || [];
 
@@ -24250,16 +24482,15 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
 
     // 6. 组装 system prompt
     var corePrompt = buildAiCorePrompt(config);
-    // 普通聊天默认开放工具；旧 work_mode 字段仅作协议兼容。
-    var workModeEnabled = true; // Ordinary chat always has autonomous tools.
+    // 任务模式开关：默认开启（兼容旧客户端）；用户显式关闭时走普通聊天预算与既有非工作模式分支。
+    var workModeEnabled = !(req.body && req.body.work_mode === false);
     // 保留旧响应字段，兼容已有客户端；界面不再区分工作模式。
     req._workMode = workModeEnabled;
     // The shared core includes task execution and tool capabilities for every provider.
 
     // 7. 组装 messages
     var messages = [
-      { role: 'system', content: corePrompt },
-      { role: 'system', content: '【当前时间】现在是北京时间：' + _currentDateCN + '。ISO 时间：' + _currentDateISO + '。回答"今天、现在、最新、刚刚、当前"等问题时，必须以这个时间为准。不能编造其他日期。如果搜索结果与当前日期不一致，要明确指出可能是旧内容。' }
+      { role: 'system', content: corePrompt }
     ];
     if (_memMsg1) messages.splice(1, 0, _memMsg1);
     var _ctxMaxSite1 = !!(req.body && req.body.thinking_max === true) || !!(req.body && req.body.work_mode === true);
@@ -24268,6 +24499,8 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
       messages.push({ role: histSlice[h].role, content: histSlice[h].content });
     }
     messages.push({ role: 'user', content: message });
+    // 时间上下文放在用户消息之后，避免动态时间戳位于历史之前破坏 DeepSeek 前缀缓存。
+    messages.push({ role: 'system', content: '【当前时间】现在是北京时间：' + _currentDateCN + '。ISO 时间：' + _currentDateISO + '。回答"今天、现在、最新、刚刚、当前"等问题时，必须以这个时间为准。不能编造其他日期。如果搜索结果与当前日期不一致，要明确指出可能是旧内容。' });
 
     // ★ 网页搜索改造：当 web_search 参数存在时，走 Responses API 路径
     var reply = '';
@@ -24337,9 +24570,9 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
         _userName: userName,
         tool_executor: async function(toolCall) {
           var res = await executeToolCall(toolCall, requestSearchCtx(req, userName));
-          // F-1: 模型驱动 tavily_search 计入请求级搜索调用计数器
-          if (res && res.tool_name === 'tavily_search' && !res.error && req._searchApiCalls) req._searchApiCalls.n = (req._searchApiCalls.n || 0) + 1;
-          if (res && (res.tool_name === 'tavily_search' || res.tool_name === 'get_weather' || res.tool_name === 'get_current_time')) {
+          // F-1: 模型驱动 search_web / tavily_search 计入请求级搜索调用计数器
+          if (res && (res.tool_name === 'search_web' || res.tool_name === 'tavily_search') && !res.error && req._searchApiCalls) req._searchApiCalls.n = (req._searchApiCalls.n || 0) + 1;
+          if (res && (res.tool_name === 'search_web' || res.tool_name === 'tavily_search' || res.tool_name === 'get_weather' || res.tool_name === 'get_current_time')) {
             if (res.content) {
               try {
                 var parsedResults = JSON.parse(res.content);
@@ -24447,10 +24680,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
       latest_reminder: chatExtras.buildLatestReminder({ language: '中文', platform: 'Web' }),
       title_enabled: req.body && req.body.title_enabled === true,
       // ★ 搜索配额：额度用尽时过滤掉 search_web / tavily_search，避免模型调用第三方 API
-      tools: thirdPartySearchOk ? aiToolsForWorkMode() : aiToolsForWorkMode().filter(function(t) {
-        var name = t && t.function ? t.function.name : '';
-        return name !== 'search_web' && name !== 'tavily_search';
-      }),
+      tools: workModeEnabled ? aiToolsForWorkMode() : aiToolsForSearch(useTavilyCluster),
       tool_choice: 'auto',
       max_tool_rounds: 8,
       signal: requestAbortCtrl.signal,
@@ -24517,6 +24747,8 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
     // 9. 保存消息（含 conversation_id，不物理删除旧数据）
     // ★ S2：即使调用成功但客户端已断开，也继续保存消息并记账（防断开免单）
     var nowTs = Date.now();
+    var _chatSentRaw = Number(req.body && req.body.client_sent_at);
+    var chatSaveStamp = (Number.isFinite(_chatSentRaw) && _chatSentRaw > nowTs - 86400000 && _chatSentRaw <= nowTs + 60000) ? Math.floor(_chatSentRaw) : nowTs;
     var usedModel = normalizeDeepSeekUsageModel((result && result.model) || DEEPSEEK_MODEL_REASONER, (result && result.model) || DEEPSEEK_MODEL_REASONER);
     var usageToStore = Object.assign({}, usage || {}, {
       thinking_mode: thinkingMode,
@@ -24541,15 +24773,17 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
           user_name: userName,
           content: message,
           media_type: AI_AGENT_MESSAGE_MARKER,
-          media_url: buildMsgMeta('user', convId, null, null, 1, null, 0, { chat_mode: 'normal', web_search: webSearchEnabled }),
-          actor_key: 'ai_msg_conv_' + convId + '_user_' + userName + '_' + nowTs
+          media_url: buildMsgMeta('user', convId, null, null, 1, null, 0, { chat_mode: 'normal', web_search: webSearchEnabled, attachment_context: res._aiAttachmentContext || undefined }),
+          actor_key: 'ai_msg_conv_' + convId + '_user_' + userName + '_' + nowTs,
+          created_at: new Date(chatSaveStamp).toISOString()
         },
         {
           user_name: userName,
           content: reply,
           media_type: AI_AGENT_MESSAGE_MARKER,
           media_url: buildMsgMeta('assistant', convId, usageToStore, reasoning, 2, searchMetaToStore, res._aiThinkingElapsedMs || 0, { chat_mode: 'normal', web_search: webSearchEnabled, process_events: getProcessEvents(res) }),
-          actor_key: 'ai_msg_conv_' + convId + '_agent_' + userName + '_' + (nowTs + 1)
+          actor_key: 'ai_msg_conv_' + convId + '_agent_' + userName + '_' + (nowTs + 1),
+          created_at: new Date(chatSaveStamp + 1).toISOString()
         }
       ]);
     } catch (e) {
@@ -24576,6 +24810,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
       ok: true,
       reply: reply,
       reasoning: reasoning,
+      attachment_context: res._aiAttachmentContext || undefined,
       conversation_id: convId,
       usage: usage,
       model: usedModel,
@@ -24791,6 +25026,7 @@ app.post('/api/agent/custom-chat/stream', guestOpenRouterAuth, aiChatConcurrency
     var customExtract = await extractChatAttachments(text, customAttachments, { skipImageOcr: customVisionUrls.length > 0 });
     customFinalText = (customExtract && customExtract.text) || text;
   }
+  res._aiAttachmentContext = (customAttachments.length && customFinalText !== text) ? String(customFinalText).slice(0, 60000) : '';
   var customFinalContent = customFinalText;
   if (customVisionUrls.length) {
     var custContentArr = [{ type: 'text', text: String(customFinalText || '').slice(0, 60000) }];
@@ -24821,7 +25057,7 @@ app.post('/api/agent/custom-chat/stream', guestOpenRouterAuth, aiChatConcurrency
       if (_role !== 'user' && _role !== 'assistant') continue;
       var _c = body.context_management===true?_m.content:_m.content.trim();
       if (!_c.trim() && !(_role === 'user' && Array.isArray(_m.attachments) && _m.attachments.length)) continue;
-      var _historyEntry = await prepareAiHistoryMessage({ role: _role, content: _c, attachments: _m.attachments, vision_urls: _m.vision_urls }, historyAttachmentBudget, body.context_management===true?32000:8000, true);
+      var _historyEntry = await prepareAiHistoryMessage({ role: _role, content: _c, attachments: _m.attachments, vision_urls: _m.vision_urls, attachment_context: _m.attachment_context }, historyAttachmentBudget, body.context_management===true?32000:8000, true);
       var _historyContent = _historyEntry.content;
       if (_role === 'user' && Array.isArray(_historyEntry.vision_urls) && _historyEntry.vision_urls.length) {
         var _historyParts = [{ type: 'text', text: String(_historyContent || '').slice(0, 60000) }];
@@ -25203,6 +25439,8 @@ app.post('/api/agent/custom-chat/stream', guestOpenRouterAuth, aiChatConcurrency
         message: customFinalText, content: finalAssistantContent, reasoning: reasoningText, model: chosenModel,
         thinkingMode: _thinkMode, webSearch: _webSearch, processEvents: getProcessEvents(res), cards: customSiteCards,
         visionUrls: customVisionUrls, requestId: reqId, usage:customUsageReported?Object.assign({},customUsage):null,followups: _customParts.followups,contextMemory:res._aiContextMemory,contextBudget:res._aiContextBudget, buildMeta: buildMsgMeta, marker: AI_AGENT_MESSAGE_MARKER, thinkingElapsedMs: res._aiThinkingElapsedMs || 0,
+        clientSentAt: (function(){var n=Number(req.body&&req.body.client_sent_at);var now=Date.now();return (Number.isFinite(n)&&n>now-86400000&&n<=now+60000)?Math.floor(n):now;})(),
+        attachmentContext: res._aiAttachmentContext || undefined,
         // ★ A-M2：内部续写请求不把模板句存为用户轮次，只存续写的助手回复。
         continuation: req.body && req.body.continuation === true });
       }
@@ -25213,6 +25451,7 @@ app.post('/api/agent/custom-chat/stream', guestOpenRouterAuth, aiChatConcurrency
         conversation_id: customConvId,
         content: finalAssistantContent,
         context_memory:res._aiContextMemory,context_budget:res._aiContextBudget,
+        attachment_context: res._aiAttachmentContext || undefined,
         followups: _customParts.followups,usage:customUsageReported?Object.assign({},customUsage):null,
         model: chosenModel,
         provider: provider,
@@ -26026,6 +26265,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
   res._aiFollowupEnabled = !!(req.body && req.body.followup_suggestions === true);
   res._aiFollowupQuestion = String(req.body && req.body.message || '').slice(0,1000);
   var T0 = Date.now();
+  var _clientSentRaw = Number(req.body && req.body.client_sent_at);
+  var clientSentAt = (Number.isFinite(_clientSentRaw) && _clientSentRaw > T0 - 86400000 && _clientSentRaw <= T0 + 60000) ? Math.floor(_clientSentRaw) : T0;
+  res._aiClientSentAt = clientSentAt;
   var T_stage = {};
   function logAiTiming(phase) {
     try {
@@ -26104,7 +26346,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       cards: siteToolCards, visionUrls: _visionImageUrls, buildMeta: buildMsgMeta,
       contextMemory:res._aiContextMemory,contextBudget:res._aiContextBudget,
       marker: AI_AGENT_MESSAGE_MARKER, thinkingElapsedMs: res._aiThinkingElapsedMs || 0,
-      startedAt: T0, requestId: clientReqId || ('server_' + T0),
+      startedAt: res._aiClientSentAt || T0, requestId: clientReqId || ('server_' + T0),
       continuation: res._aiContinuation === true,
       finishReason: aborted ? 'cancelled' : 'upstream_error' });
     interruptedSave.then(function(saved) { if (!saved) console.warn('[AGENT-STREAM] interrupted history save failed'); }).catch(function(saveError) { console.warn('[AGENT-STREAM] interrupted history save rejected:', saveError && saveError.message); });
@@ -26300,6 +26542,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     var _attachStream = unwrapAttachmentExtract(_parallelPrep[0]);
     message = _attachStream.text;
     var attachmentCardsStream = _attachStream.cards || [];
+    res._aiAttachmentContext = (req.body && Array.isArray(req.body.attachments) && req.body.attachments.length && message !== _visionRawText) ? String(message).slice(0, 60000) : '';
     var config = _parallelPrep[1];
     var ctx = _parallelPrep[2];
     var _memMsg2 = _parallelPrep[3] || null;
@@ -26324,8 +26567,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // 组装 system prompt — 缓存优化：corePrompt 必须完全固定且放在最前
     var corePrompt = buildAiCorePrompt(config);
     if (res._aiFollowupEnabled) corePrompt += assistantOutput.FOLLOWUP_INSTRUCTION;
-    // 普通聊天默认开放工具；能力说明保留在固定 prompt 前缀中。
-    var workModeEnabled = true; // Ordinary chat always has autonomous tools.
+    // 任务模式开关：默认开启（兼容旧客户端）；用户显式关闭时走普通聊天预算与既有非工作模式分支。
+    var workModeEnabled = !(req.body && req.body.work_mode === false);
     // 保留旧响应字段，兼容已有客户端；界面不再区分工作模式。
     req._workMode = workModeEnabled;
     // The shared core includes task execution and tool capabilities for every provider.
@@ -26702,6 +26945,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     followups: _customFollowups, contextMemory: res._aiContextMemory, contextBudget: res._aiContextBudget,
     buildMeta: buildMsgMeta, marker: AI_AGENT_MESSAGE_MARKER,
     thinkingElapsedMs: res._aiThinkingElapsedMs || 0,
+    clientSentAt: (Number.isFinite(Number(res._aiClientSentAt)) && Number(res._aiClientSentAt) > 0) ? Number(res._aiClientSentAt) : Date.now(),
+    attachmentContext: res._aiAttachmentContext || undefined,
     continuation: res._aiContinuation === true
     });
     } catch (eCustomSave) {
@@ -26725,6 +26970,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     type: 'done',
     complete: true,
     context_memory: res._aiContextMemory, context_budget: res._aiContextBudget,
+    attachment_context: res._aiAttachmentContext || undefined,
     interrupted: false,
     saved: _customSaved,
     finish_reason: 'stop',
@@ -26993,9 +27239,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
               }
             }
           } catch (e) {}
-          // F-1: 模型驱动 tavily_search 计入请求级搜索调用计数器
-          if (tcResult && tcResult.tool_name === 'tavily_search' && !tcResult.error && req._searchApiCalls) req._searchApiCalls.n = (req._searchApiCalls.n || 0) + 1;
-          if (tcResult && (tcResult.tool_name === 'tavily_search' || tcResult.tool_name === 'get_weather' || tcResult.tool_name === 'get_current_time')) {
+          // F-1: 模型驱动 search_web / tavily_search 计入请求级搜索调用计数器
+          if (tcResult && (tcResult.tool_name === 'search_web' || tcResult.tool_name === 'tavily_search') && !tcResult.error && req._searchApiCalls) req._searchApiCalls.n = (req._searchApiCalls.n || 0) + 1;
+          if (tcResult && (tcResult.tool_name === 'search_web' || tcResult.tool_name === 'tavily_search' || tcResult.tool_name === 'get_weather' || tcResult.tool_name === 'get_current_time')) {
             try {
               if (tcResult.content) {
                 var parsed = JSON.parse(tcResult.content);
@@ -27188,6 +27434,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       }
 
       var nowTs = Date.now();
+      var _respSentRaw = Number(res._aiClientSentAt);
+      var responsesSaveStamp = (Number.isFinite(_respSentRaw) && _respSentRaw > nowTs - 86400000 && _respSentRaw <= nowTs + 60000) ? Math.floor(_respSentRaw) : nowTs;
       var usedModel = validatedModel;
       var usageToStore = Object.assign({}, responsesUsage || {}, {
         thinking_mode: thinkingMode,
@@ -27209,7 +27457,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       var _responsesSaved = false;
       // ★ 多模态连续追问：把本条用户消息内联的图片 data URL 存进会话历史，
       //   后续轮次可把图重新发回视觉模型，实现「图片连续追问」。
-      var _userSaveExtra = { chat_mode: 'normal', web_search: webSearchEnabled, client_request_id: res._aiClientRequestId };
+      var _userSaveExtra = { chat_mode: 'normal', web_search: webSearchEnabled, client_request_id: res._aiClientRequestId, attachment_context: res._aiAttachmentContext || undefined };
       if (_visionImageUrls.length) {
         _userSaveExtra.vision_urls = _visionImageUrls.slice(0, 10);
       }
@@ -27224,7 +27472,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
                 content: responsesContent,
                 media_type: AI_AGENT_MESSAGE_MARKER,
                 media_url: buildMsgMeta('assistant', convId, usageToStore, responsesReasoning, 2, searchMetaToStore, res._aiThinkingElapsedMs || 0, { chat_mode: 'normal', web_search: webSearchEnabled, process_events: getProcessEvents(res), site_cards: responsesSiteCards,client_request_id:res._aiClientRequestId,followups:responsesParts.followups,context_memory:res._aiContextMemory,context_budget:res._aiContextBudget }),
-                actor_key: 'ai_msg_conv_' + convId + '_agent_' + userName + '_' + (nowTs + 1)
+                actor_key: 'ai_msg_conv_' + convId + '_agent_' + userName + '_' + (nowTs + 1),
+                created_at: new Date(responsesSaveStamp + 1).toISOString()
               }
             ];
             if (res._aiContinuation !== true) _responsesSaveRows.unshift({
@@ -27232,7 +27481,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
               content: message,
               media_type: AI_AGENT_MESSAGE_MARKER,
               media_url: buildMsgMeta('user', convId, null, null, 1, null, 0, _userSaveExtra),
-              actor_key: 'ai_msg_conv_' + convId + '_user_' + userName + '_' + nowTs
+              actor_key: 'ai_msg_conv_' + convId + '_user_' + userName + '_' + nowTs,
+              created_at: new Date(responsesSaveStamp).toISOString()
             });
             var _responsesSaveResult = await supabase.from('posts').insert(_responsesSaveRows);
             if (_responsesSaveResult && _responsesSaveResult.error) {
@@ -27277,6 +27527,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
         conversation_id: convId,
         model: usedModel,
         usage: responsesUsage,
+        attachment_context: res._aiAttachmentContext || undefined,
         thinking_mode: thinkingMode,
         requested_thinking_mode: thinkingMode,
         applied_thinking_mode: useThinking ? thinkingMode : 'off',
@@ -27731,7 +27982,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // 调用 DeepSeek（流式）
     if (aborted) return safeEnd();
 
-    var MAX_TOOL_ROUNDS = aiTaskPolicy.MAX_TOOL_ROUNDS;
+    var MAX_TOOL_ROUNDS = workModeEnabled ? aiTaskPolicy.MAX_TOOL_ROUNDS : aiTaskPolicy.NORMAL_CHAT_MAX_TOOL_ROUNDS;
     var toolRound = 0;
     var roundMessages = messages;
     // 跨轮次保留的推理内容（第一次流产生的，第二次流不会重复）
@@ -27877,7 +28128,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       // DeepSeek API reasoning_effort 仅接受 low/medium/high，max 映射为 high
       apiBody.reasoning_effort = thinkingMode === 'max' ? 'high' : thinkingMode;
     }
-    apiBody.tools = aiToolsForWorkMode();
+    apiBody.tools = workModeEnabled ? aiToolsForWorkMode() : aiToolsForSearch(!!useTavilyCluster && thirdPartySearchOk);
     apiBody.tool_choice = 'auto';
 
     // ★ H-3 修复（真正生效）：contentBuffer 必须在 while 循环外初始化。
@@ -28583,12 +28834,41 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     }
 
 
-    // toolRound 超限兜底：若前序轮次已累积有正文回复，优先交还用户，避免整条作废
+    // toolRound 超限兜底：若前序轮次已累积有正文回复，按正常结束路径落库、发 done 并记账；
+    // 若没有任何正文，也先补记本轮上游 usage 再返回错误（不能漏记）。
     if (!aborted) {
       if (contentBuffer && contentBuffer.trim().length > 0) {
-        try { await recordAiTurnUsageForContext(quotaCtx, usageInStream || null, { conversation_id: convId, model: usedModel, source: 'chat_stream_max_rounds', message, content: contentBuffer, reasoning: persistentReasoning || reasoningBuffer, search_count: (req._searchApiCalls && req._searchApiCalls.n) || 0, did_search: ((req._searchApiCalls && req._searchApiCalls.n) || 0) > 0 }); } catch (eMaxRoundsBill) {}
-      return safeEnd();
+        await finishStream(res, {
+          reqWorkMode: req._workMode === true,
+          contentBuffer: contentBuffer,
+          reasoningBuffer: persistentReasoning || reasoningBuffer,
+          thinkingMode: thinkingMode,
+          useThinking: useThinking,
+          usedModel: usedModel,
+          usage: usageInStream || null,
+          searchMeta: _toolSearchMeta || _sharedSearchMeta,
+          searchApiCount: req._searchApiCalls ? req._searchApiCalls.n : 0,
+          siteCards: siteToolCards,
+          finishReason: 'partial_content',
+          userName: userName,
+          convId: convId,
+          message: message,
+          streamSeq: streamSeq,
+          ctx: ctx,
+          reasoningStartedAt: reasoningStartedAt,
+          roleplayEnabled: roleplayEnabled,
+          startTime: T0, quotaCtx: quotaCtx
+        });
+        return safeEnd();
       }
+      try {
+        await recordAiTurnUsageForContext(quotaCtx, usageInStream || null, {
+          conversation_id: convId, model: usedModel, source: 'chat_stream_max_rounds',
+          message: message, content: contentBuffer, reasoning: persistentReasoning || reasoningBuffer,
+          search_count: (req._searchApiCalls && req._searchApiCalls.n) || 0,
+          did_search: ((req._searchApiCalls && req._searchApiCalls.n) || 0) > 0
+        });
+      } catch (eMaxRoundsBill) {}
       return terminateWithError({ type: 'error', error: 'AI 工具调用次数过多，请简化后重试' });
     }
     return safeEnd();
@@ -31069,6 +31349,7 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
       ? '用户隔了一段时间重新打开了这个对话，看看是否适合自然打个招呼或跟进上次聊到一半的事。'
       : '用户停留在聊天页但暂时没回复，判断刚聊的话题里有没有值得自然补充的一小句跟进/提醒/关心。';
 
+    var proUsage = null;
     var decision = await callDeepSeekAI({
       model: DEEPSEEK_MODEL_FLASH,
       thinking_mode: 'off',
@@ -31076,6 +31357,7 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
       max_tokens: 260,
       temperature: 0.68,
       timeoutMs: 12000,
+      onUsage: function(u) { if (u && typeof u === 'object') proUsage = mergeAiUsageTotals(proUsage, u); },
       system: '你是「小猫」，一个聪明、温暖、有分寸感的 AI 伙伴（类似 Muse）。' +
         '只输出严格 JSON：{"should_reply":true或false,"reply":"简短自然的一两句话"}。' +
         '判断原则：① 只有当对话里确实有未完的念头、值得顺嘴补充的小提醒、刚提到待办/情绪/追踪事项，或回到对话时有自然的承接点时才设 should_reply=true；' +
@@ -31091,7 +31373,7 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
     var rawReply = shouldReply ? String(decision.reply || '').trim() : '';
     var cleanReply = rawReply ? sanitizeAssistantVisibleText(rawReply, { skipActionCleanup: false }).trim().slice(0, 240) : '';
     if (isGuest || (userName && userName !== ADMIN_USERNAME)) {
-      recordAiTurnUsageForContext(quotaCtx, {}, {
+      recordAiTurnUsageForContext(quotaCtx, proUsage || {}, {
         model: DEEPSEEK_MODEL_FLASH,
         source: shouldReply && cleanReply ? 'proactive_reply' : 'proactive_check',
         conversation_id: convId || null,
@@ -31102,6 +31384,9 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
       }).catch(function() {});
     }
     if (!shouldReply || !cleanReply) {
+      try {
+        if (proUsage) await recordHiddenAiUsage('proactive_check', proUsage, { userName: userName || CAT_AI_USERNAME, ref: convId || ('pro-' + Date.now()), extra: { conversation_id: convId || null, model: DEEPSEEK_MODEL_FLASH } });
+      } catch (_) {}
       return res.json({ ok: true, should_reply: false, reason: 'model_declined' });
     }
 
@@ -31113,7 +31398,7 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
           user_name: userName,
           content: cleanReply,
           media_type: AI_AGENT_MESSAGE_MARKER,
-          media_url: buildMsgMeta('assistant', convId, null, null, 2, null, null, {
+          media_url: buildMsgMeta('assistant', convId, proUsage || null, null, 2, null, null, {
             autonomous: true,
             proactive_trigger: trigger,
             model: DEEPSEEK_MODEL_FLASH,
@@ -31126,6 +31411,9 @@ app.post('/api/agent/chat/proactive', guestAiAuth, guestAwareRateLimit(rateLimit
       } catch (eSavePro) {
         console.warn('[PROACTIVE] 落库失败:', eSavePro && eSavePro.message);
       }
+    }
+    if (!savedId && proUsage) {
+      try { await recordHiddenAiUsage('proactive_reply', proUsage, { userName: userName || CAT_AI_USERNAME, ref: convId || ('pro-' + Date.now()), extra: { conversation_id: convId || null, model: DEEPSEEK_MODEL_FLASH } }); } catch (_) {}
     }
 
     return res.json({
@@ -31471,6 +31759,7 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
           process_events: Array.isArray(m.process_events) ? m.process_events : [],
           followups:Array.isArray(m.followups)?m.followups:[],research_board:m.research_board?Object.assign({},m.research_board,{stage:m.interrupted?'interrupted':m.research_board.cached?'cached':'done',save:Object.assign({},m.research_board.save,{report:'saved'})}):null,documents:Array.isArray(m.documents)?m.documents:[],
           context_memory:m.context_memory?require('./ai-context-window').validMemory(m.context_memory,finalConvId):null,context_budget:m.context_budget||null,
+          attachment_context: (m.role === 'user' && typeof m.attachment_context === 'string' && m.attachment_context.trim()) ? m.attachment_context.slice(0, 60000) : undefined,
           created_at: r.created_at,
           conversation_id: m.convId || finalConvId,
           usage: m.usage || null,

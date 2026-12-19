@@ -72,9 +72,10 @@ test('actual third-party route automatically compacts a long history, saves its 
  assert.ok(result.payloads[0].messages.length<history.length);assert.match(result.payloads[0].messages[1].content,/较早对话的提取摘要/);assert.equal(result.payloads[0].messages.at(-1).content,'福州天气');
  const stored=JSON.parse(result.stored[1].media_url);assert.equal(stored.context_memory.summary,meta.context_memory.summary);assert.equal(stored.context_memory.conversation_id,'ABCDEF-SHARED');assert.doesNotMatch(JSON.stringify(stored),/private-key/);
 });
-test('third-party usage-only SSE packets reach quota accounting without character estimates replacing them',async()=>{
+test('third-party usage-only SSE packets reach persisted usage without character estimates replacing them',async()=>{
  const f=await routeFixture({usage:{prompt_tokens:1000,completion_tokens:25000,total_tokens:26000}});
- assert.equal(f.usageRecords[0].total_tokens,26000);assert.equal(f.usageRecords[0].prompt_tokens,1000);assert.ok(f.payloads.every(p=>p.stream_options.include_usage));
+ const storedUsage=JSON.parse(f.stored[1].media_url).usage;
+ assert.equal(storedUsage.total_tokens,26000);assert.equal(storedUsage.prompt_tokens,1000);assert.ok(f.payloads.every(p=>p.stream_options.include_usage));
 });
 test('durable third-party history retains long answers, actual reasoning and all ten accepted images',async()=>{
  let rows;await saveCustomChatTurn({...args,content:'a'.repeat(40000),reasoning:'r'.repeat(100000),visionUrls:Array.from({length:10},(_,i)=>'image-'+i),db:{from:()=>({insert:async value=>{rows=value;return{error:null};}})}});
@@ -112,6 +113,7 @@ for(const requestId of ['new-send',''])test('built-in chat preserves a disconnec
  req.userName='A';req.body={message:'还没回答完的问题',conversation_id:'ABCDEF-SHARED',client_request_id:requestId,thinking_mode:'high'};
  res.writableEnded=false;res.setHeader=()=>{};res.flushHeaders=()=>{};res.end=()=>{res.writableEnded=true;};
  const c={require:name=>require('../render-api/'+name.replace('./','')),endSse:require('../render-api/sse-write').endSse,app:{post(...args){handler=args.at(-1);}},global:{},aiLargeJson(){},authenticateUser(){},guestAiAuth(){},guestAwareChatRateLimit(req,res,next){next();},guestAwareRateLimit(l){return l||function(_q,_s,n){if(n)n();};},guestAiAdmission(){},aiChatConcurrencyGate(){},aiRequestMiddleware(){},resolveAiModelReference(){},rateLimit:()=>null,express:{json:()=>null},AI_CHAT_HOURLY_IP_LIMIT:100,AI_CHAT_MESSAGE_MAX_LEN:12000,AI_AGENT_MESSAGE_MARKER:'ai-message',AbortController,setTimeout,clearTimeout,setInterval,clearInterval,console:{log(){},warn(){},error(){}},
+  resolveQuotaContext:req=>({isGuest:false,userName:req.userName,primarySubject:'user:'+String(req.userName).toLowerCase(),ipSubject:null}),getEffectiveQuotaForContext:async()=>({can_chat:true}),enforceAiChatAccessForContext:async()=>({allowed:true}),guestAiPublicWindowOpen:()=>false,recordAiTurnUsage:async()=>null,recordAiTurnUsageForContext:async()=>null,recordAbortedStreamUsage:async()=>null,requestSearchCtx:()=>({userName:'A'}),aiMemoryContextMessage:async()=>null,aiQuota:require('../render-api/ai-quota'),deepseekWeb:require('../render-api/deepseek-web'),deepSeekPricing:require('../render-api/deepseek-pricing'),
   validateString:v=>v,extractVisionImageUrls:()=>[],genConvId:()=>'ABCDEF-NEW',writeSse:()=>true,enforceAiChatAccess:async()=>({allowed:true}),normalizeDeepSeekModelName:()=>null,DEEPSEEK_MODEL_FLASH:'flash',DEEPSEEK_MODEL_PRO:'pro',DEEPSEEK_MODEL_REASONER:'reasoner',DEEPSEEK_MODEL_VISION:'vision',
   extractChatAttachments:async message=>({text:message,cards:[]}),unwrapAttachmentExtract:value=>value,loadAiContext:async()=>[],getAiConfig:async()=>{res.emit('close');return{};},
   saveInterruptedChatTurn,buildMsgMeta:buildMeta,getProcessEvents,sanitizeAssistantVisibleText:text=>text,supabase:{from(){return{async insert(rows){stored.push(...rows);return{error:null}}}}}};

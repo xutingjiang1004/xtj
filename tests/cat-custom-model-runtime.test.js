@@ -235,9 +235,10 @@ test('熔断：失败后不再选中自定义模型，成功后恢复', async ()
 test('服务端时间/天气资料必须以 system 追加，不能伪装成新的 user 提问', () => {
   const server = fs.readFileSync('render-api/server.js', 'utf8');
   assert.match(server, /messages\.push\(\{ role: 'system', content: timeContext \}\)/);
-  assert.match(server, /messages\.push\(\{ role: 'system', content: weatherResult \}\)/);
+  assert.match(server, /messages\.push\(\{ role: 'system', content: '【天气网页搜索指引】/);
+  assert.match(server, /messages\.push\(\{ role: 'system', content: '【实时天气数据缺失·本轮强制约束】/);
   assert.doesNotMatch(server, /messages\.push\(\{ role: 'user', content: timeContext \}\)/);
-  assert.doesNotMatch(server, /messages\.push\(\{ role: 'user', content: weatherResult \}\)/);
+  assert.doesNotMatch(server, /messages\.push\(\{ role: 'user', content: '【天气网页搜索指引】/);
   assert.match(server, /catCustomModel\.buildCatCustomMessages\(/);
 });
 

@@ -101,7 +101,10 @@ function buildLatestReminder(opts) {
   const shanghaiNow = new Date(Date.now() + 8 * 3600000);
   const WEEKDAYS_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const WEEKDAYS_CN = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : shanghaiNow.toISOString().slice(0, 10);
+  const explicitDate = /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : '';
+  const explicitDateObj = explicitDate ? new Date(explicitDate + 'T00:00:00Z') : null;
+  const hasExplicitDate = !!(explicitDateObj && !isNaN(explicitDateObj.getTime()));
+  const date = hasExplicitDate ? explicitDate : shanghaiNow.toISOString().slice(0, 10);
   const location = String(opts.location || '').replace(/,/g, '，').slice(0, 60);
   const platform = opts.platform === 'App' ? 'App' : 'Web';
   const language = String(opts.language || '中文').slice(0, 20);
@@ -109,7 +112,7 @@ function buildLatestReminder(opts) {
   //   language=中文 却写英文 'Saturday' 会被拒（400: weekday 'Saturday' does not match ... expected '星期六'）。
   //   按语言选择对应星期名，且显式 weekday 也跟随语言（传入英文时中文场景转中文）。
   const isChinese = /中文|zh|chinese/i.test(language);
-  const idx = shanghaiNow.getUTCDay();
+  const idx = hasExplicitDate ? explicitDateObj.getUTCDay() : shanghaiNow.getUTCDay();
   let weekday = String(opts.weekday || '').trim().slice(0, 20);
   if (weekday) {
     // 显式传入时：判断是不是英文星期，按语言归一化。

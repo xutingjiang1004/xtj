@@ -36,7 +36,7 @@ test('A-H2/点-3: 补齐函数按 oldestCursor 分页拉取，非托管最多 2 
   assert.ok(/maxPages = contextManaged \? 25 : 2/.test(body), '非托管最多补 2 页，托管才保留 25 页');
   assert.ok(/targetCount = contextManaged \? CONTEXT_LIMIT_NORMAL : 25/.test(body), '非托管补到 25 条即饱和');
   assert.ok(body.includes('deadline'), '应有总时间预算，超时即发不阻塞发送');
-  assert.ok(/budgetMs = contextManaged \? 5000 : 1500/.test(body), '非托管预算 1500ms，托管 5000ms');
+  assert.ok(/budgetMs = contextManaged \? 1200 : 800/.test(body), '非托管预算 800ms，托管 1200ms');
 });
 
 test('A-H2: 补齐失败不阻塞发送', () => {

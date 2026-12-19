@@ -2922,6 +2922,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var totalCharsUsed = 0;
     var historyDropped = 0;
 
+    // 2026-12-20 F3：历史附件不再每轮全量重发。
+    // - 文档历史不再重复携带原始 data URL（服务端已存/已回传提取后的 attachment_context 文本）；
+    // - 历史图片只保留最近 2 张用于视觉连续追问；
+    // - 仅最近一条带附件的用户消息在没有 attachment_context 时允许补发 1 份文档（覆盖并发发送中尚未回传提取文本的情况）。
+    var HISTORY_VISION_FORWARD_MAX = 2;
+    var historyVisionCount = 0;
+    var historyDocCount = 0;
+    var seenHistoryAttachedUser = false;
     for (var hi = candidates.length - 1; hi >= 0; hi--) {
       var item = candidates[hi];
       var itemRole = String(item.role || '');
@@ -2929,21 +2937,34 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var itemAttachments = Array.isArray(item.attachments) ? item.attachments : [];
       var forwarded = [];
       var omittedNames = [];
-      for (var ai = 0; ai < itemAttachments.length; ai++) {
-        var attachment = itemAttachments[ai];
-        if (!attachment || typeof attachment !== 'object') continue;
-        var name = String(attachment.name || '附件').slice(0, 120);
-        var type = String(attachment.type || 'application/octet-stream').slice(0, 120);
-        var dataUrl = String(attachment.data_url || attachment.dataUrl || '');
-        if (dataUrl.indexOf('data:') === 0 && attachmentCount < 10 && historyDataUsed + dataUrl.length <= historyDataBudget) {
-          forwarded.push({ name: name, type: type, data_url: dataUrl });
-          historyDataUsed += dataUrl.length;
-          attachmentCount++;
-        } else {
-          omittedNames.push(name);
+      var itemHasAttachments = itemAttachments.length > 0;
+      var isNewestAttachedUser = false;
+      if (itemRole === 'user' && itemHasAttachments) {
+        isNewestAttachedUser = !seenHistoryAttachedUser;
+        seenHistoryAttachedUser = true;
+        for (var ai = 0; ai < itemAttachments.length; ai++) {
+          var attachment = itemAttachments[ai];
+          if (!attachment || typeof attachment !== 'object') continue;
+          var name = String(attachment.name || '附件').slice(0, 120);
+          var type = String(attachment.type || 'application/octet-stream').slice(0, 120);
+          var dataUrl = String(attachment.data_url || attachment.dataUrl || '');
+          var isImage = /^image\//i.test(type) || /^data:image\//i.test(dataUrl);
+          var canForward = false;
+          if (dataUrl.indexOf('data:') === 0 && attachmentCount < 10 && historyDataUsed + dataUrl.length <= historyDataBudget) {
+            if (isImage) canForward = historyVisionCount < HISTORY_VISION_FORWARD_MAX;
+            else canForward = isNewestAttachedUser && !item.attachment_context && historyDocCount < 1;
+          }
+          if (canForward) {
+            forwarded.push({ name: name, type: type, data_url: dataUrl });
+            historyDataUsed += dataUrl.length;
+            attachmentCount++;
+            if (isImage) historyVisionCount++; else historyDocCount++;
+          } else if (isImage || !item.attachment_context) {
+            omittedNames.push(name);
+          }
         }
       }
-      if (itemAttachments.length) {
+      if (itemHasAttachments) {
         var attachmentNote = itemAttachments.map(function(a) { return String((a && a.name) || '附件').slice(0, 120); }).join('、');
         if (attachmentNote) itemContent = (itemContent ? itemContent + ' ' : '') + '[此前上传附件: ' + attachmentNote + ']';
       }
@@ -2952,21 +2973,26 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
       var contextFeatures = managed ? assistantFeatures() : null;
       var entry = { role: itemRole, content: contextFeatures && contextFeatures.historyExcerpt ? contextFeatures.historyExcerpt(itemContent,charCap) : itemContent.slice(0,charCap) };
+      if (itemRole === 'user' && typeof item.attachment_context === 'string' && item.attachment_context.trim()) {
+        entry.attachment_context = String(item.attachment_context).slice(0, 60000);
+      }
       if(managed){entry.context_id=String(item.client_request_id||item.id||'local-'+hi);if(itemContent.length>charCap)entry.context_truncated=true;}
       // ★ D-H2：超总预算时丢弃本条及更旧的轮次（循环由新到旧，丢的都是最旧的）。
       var entryChars = String(entry.content || '').length;
       if (totalCharsUsed + entryChars > totalCharsBudget) { historyDropped += (hi + 1); break; }
       totalCharsUsed += entryChars;
       if (forwarded.length) entry.attachments = forwarded;
-      if (Array.isArray(item.vision_urls) && item.vision_urls.length && !forwarded.length) {
+      if (itemRole === 'user' && Array.isArray(item.vision_urls) && item.vision_urls.length && !forwarded.length) {
         entry.vision_urls = [];
-        for (var vi = 0; vi < item.vision_urls.length && attachmentCount < 10; vi++) {
+        for (var vi = 0; vi < item.vision_urls.length && attachmentCount < 10 && historyVisionCount < HISTORY_VISION_FORWARD_MAX; vi++) {
           var visionUrl = item.vision_urls[vi];
           if (typeof visionUrl !== 'string' || visionUrl.indexOf('data:') !== 0 || historyDataUsed + visionUrl.length > historyDataBudget) continue;
           entry.vision_urls.push(visionUrl);
           historyDataUsed += visionUrl.length;
           attachmentCount++;
+          historyVisionCount++;
         }
+        if (!entry.vision_urls.length) delete entry.vision_urls;
       }
       result.push(entry);
     }
@@ -12627,6 +12653,13 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     });
   }
 
+  // 并发发送时给每轮一个严格递增的毫秒发送时间，服务端据此写 created_at，避免慢请求后完成把历史顺序写乱。
+  function nextClientSentAt() {
+    var next = Math.max(Date.now(), (S._lastClientSentAt || 0) + 2);
+    S._lastClientSentAt = next;
+    return next;
+  }
+
   async function handleSendMessage(input, sendBtn, messagesEl, fileData, onAccepted, options) {
     // ★ A-M2：继续生成是内部续写请求，模板句不是真实用户轮次——文本走
     //   options.continuationText，不读/不写输入框，失败回填也不写模板句。
@@ -12695,6 +12728,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     S.lastSendFingerprint = sendFingerprint;
     S.lastSendAt = Date.now();
     var sendToken = (S.sendSeq = (S.sendSeq || 0) + 1);
+    var _clientSentAt = nextClientSentAt();
     var sendLifecycleId = S.lifecycleId;
     var sendIdentity = customModelIdentity();
     var _sendThinkingMode = (ALLOWED_THINKING_MODES.indexOf(S.thinkingMode) >= 0)
@@ -13156,6 +13190,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         study: sendSettings.study,
         attachments: attachmentPayload || undefined,
         client_request_id: reqId,
+        client_sent_at: _clientSentAt,
         continuation: isContinuation || undefined,
         timeout_ms: 1800000
       });
@@ -13172,6 +13207,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         messages_include_current: false,followup_suggestions:false,context_estimate:true,
         context_management:sendSettings.contextManaged||undefined,context_window_tokens:sendSettings.contextManaged?sendSettings.contextWindowTokens:undefined,context_memory:sendSettings.contextManaged?sendSettings.contextMemory:undefined,
         client_request_id: reqId,
+        client_sent_at: _clientSentAt,
         continuation: isContinuation || undefined,
         thinking_mode: _sendThinkingMode,
         thinking_max: sendSettings.thinkMax === true,
@@ -15714,6 +15750,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               if (typeof evt.reasoning === 'string' && (!aiReasoning.trim() || evt.reasoning.indexOf(aiReasoning) === 0)) {
                 aiReasoning = evt.reasoning.slice(0,200000);
               }
+              if (evt.attachment_context && userMsg) {
+                userMsg.attachment_context = String(evt.attachment_context).slice(0, 60000);
+              }
               if (evt.quota) { applyQuota(evt.quota); quotaAppliedInTurn = true; }
               else { fetchAiQuota(true); quotaAppliedInTurn = true; }
             } catch (e) {}
@@ -16047,20 +16086,47 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     scrollToBottom(messagesEl, true);
   }
 
+  // 2026-12-20 F4：托管模式不再在发送前阻塞最多 5 秒补历史。
+  // 首屏渲染后由 startHistoryBackfill() 在空闲时后台分页补齐；发送时只短暂等待。
+  function startHistoryBackfill() {
+    if (!S.active || !S.conversationId || !S.hasMore || !S.oldestCursor || !S.messagesEl) return;
+    if (!S._contextManaged) return;
+    var convId = S.conversationId;
+    if (S._historyBackfillRunning && S._historyBackfillConv === convId) return;
+    var pages = 0;
+    S._historyBackfillRunning = true;
+    S._historyBackfillConv = convId;
+    (function step() {
+      if (S._historyBackfillConv !== convId) return;
+      if (!S.active || S.conversationId !== convId || S.sending || !S.hasMore || !S.oldestCursor || S.messages.length >= CONTEXT_LIMIT_NORMAL || pages >= 25) {
+        S._historyBackfillRunning = false;
+        return;
+      }
+      if (S.loading || S.loadingMore) { setTimeout(step, 200); return; }
+      var beforeCount = S.messages.length;
+      Promise.resolve(loadHistory(S.messagesEl, S.oldestCursor)).then(function() {
+        if (S._historyBackfillConv !== convId) return;
+        pages++;
+        if (S.messages.length <= beforeCount) { S._historyBackfillRunning = false; return; }
+        setTimeout(step, 150);
+      }).catch(function() { if (S._historyBackfillConv === convId) S._historyBackfillRunning = false; });
+    })();
+  }
+
   // ★ A-H2 修复：发送前把未加载的更早历史分页补齐，避免只带最近 10 条。
   //   首屏只拉 HISTORY_PAGE_SIZE(10) 条就直接发送时，服务端优先用前端传的
   //   历史，不会补全，长会话的上下文会被静默截断。
   //   ★ 第二轮修复（点-3）：服务端只用最近 24 条前端历史
   //   （render-api/server.js 的 AI_CHAT_HISTORY_FETCH_BUFFER=24），补到
-  //   256 条纯属浪费；上一轮最多串行拉 25 页，每页一次往返 + DOM 前插，
-  //   首 token 被拖慢。非托管模式最多补 2 页（首屏 10 + 20 = 30 条，
-  //   覆盖 24 条历史 + 当前一条）；托管模式服务端用到 256 条，保留
-  //   25 页上限，但全程加时间预算，超时即发，不阻塞发送。
+  //   256 条纯属浪费；非托管模式最多补 2 页（首屏 10 + 20 = 30 条，
+  //   覆盖 24 条历史 + 当前一条）。
+  //   ★ 2026-12-20（F4）：托管模式改为后台静默预热 + 发送时只短暂等待（1200ms），
+  //   不再阻塞发送最多 5 秒。
   async function ensureHistoryLoadedForSend(contextManaged) {
     if (!S.conversationId || !S.hasMore || !S.messagesEl || !S.oldestCursor) return;
     var convId = S.conversationId;
     var maxPages = contextManaged ? 25 : 2;
-    var budgetMs = contextManaged ? 5000 : 1500;
+    var budgetMs = contextManaged ? 1200 : 800;
     var deadline = Date.now() + budgetMs;
     // S.messages 已含当前一条用户消息；服务端去当前条后只取最近 24 条，
     // 非托管模式补到 25 条即饱和，多了服务端也会丢掉。
@@ -16377,7 +16443,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             && messagesEl.scrollTop < 60 && S.hasMore && S.oldestCursor
             && (_pagePending || (typeof msgs !== 'undefined' && msgs && msgs.length))) {
           loadHistory(messagesEl, S.oldestCursor);
-        } else if (!before && S.active && !S.sending && S.hasMore && S.oldestCursor && S.messages.length < 25) {
+        } else if (!before && S.active && !S.sending && S.hasMore && S.oldestCursor && (S._contextManaged ? S.messages.length < CONTEXT_LIMIT_NORMAL : S.messages.length < 25)) {
           // ★ 2026-12-05 发送提速：首屏渲染完毕后趁用户输入间隙静默预热第 2 页历史，
           //   真正点发送时 ensureHistoryLoadedForSend 0ms 放行，消除发送前 500-1500ms 卡顿。
           var _warmCid = S.conversationId;
@@ -16386,9 +16452,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           setTimeout(function() {
             if (!S.active || S.sending || S.loading || S.loadingMore) return;
             if (S.conversationId !== _warmCid || S.historyRequestId !== _warmReq) return;
-            if (!S.hasMore || !S.oldestCursor || S.oldestCursor !== _warmCursor || S.messages.length >= 25) return;
+            if (!S.hasMore || !S.oldestCursor || S.oldestCursor !== _warmCursor) return;
             if (!messagesEl || !messagesEl.isConnected) return;
-            loadHistory(messagesEl, S.oldestCursor);
+            if (S._contextManaged) {
+              if (S.messages.length >= CONTEXT_LIMIT_NORMAL) return;
+              startHistoryBackfill();
+            } else {
+              if (S.messages.length >= 25) return;
+              loadHistory(messagesEl, S.oldestCursor);
+            }
           }, 700);
         }
       }
@@ -18191,8 +18263,7 @@ function showChatMessages() {
       }
     } catch (e) {}
 
-    // Legacy off switches cannot disable the tools now built into ordinary chat.
-    S.workMode = true;
+    // 思考Max 控制上下文窗口默认值（用户仍可在容量面板选择）；任务模式开关以用户当前选择为准，不再每次配置刷新强制重置。
     S.thinkMax = true;
 
     // + 菜单：额度/Pro/上传/搜索 + 系统级 select 选模型/思考
@@ -20486,7 +20557,7 @@ function showChatMessages() {
     function featureCurrent(){return S.active && input.isConnected && voiceLifecycle===S.lifecycleId && customModelIdentityCurrent(featureIdentity);}
     var menuGroup=panelShell.querySelector('.ai-dm-group--secondary') || panelShell.querySelector('.ai-panel-menu-list .ai-panel-group:last-child');
     function addFeatureEntry(label,action){var button=el('button',{type:'button',class:'ai-panel-row'});var icon=el('span',{class:'ai-panel-row-icon','aria-hidden':'true'});icon.innerHTML=ICO.compare;button.appendChild(icon);var copy=el('span',{class:'ai-panel-row-copy'});copy.appendChild(el('span',{class:'ai-panel-row-title',text:label}));button.appendChild(copy);var end=el('span',{class:'ai-panel-row-end'});end.innerHTML='<span class="ai-panel-row-trail" aria-hidden="true">'+ICO.chev+'</span>';button.appendChild(end);button.addEventListener('click',function(){closePanel(true);action();});if(menuGroup){var proRow=menuGroup.querySelector('#aiProOpenBtn');if(proRow&&proRow.parentNode===menuGroup)menuGroup.insertBefore(button,proRow);else menuGroup.appendChild(button);}return button;}
-    addFeatureEntry('双模型对比',function(){var features=assistantFeatures();if(!features)return;if(S.sending){notify('当前回复完成或停止后，可以开始双模型对比');return;}var models=[{id:'deepseek-flash',label:'DeepSeek-V4.1-Flash-1017'},{id:'deepseek-v4-pro',label:'V4 Pro'}];loadCustomModels().forEach(function(config){if((config.key_configured||config.server_managed)&&config.model)models.push({id:'custom:'+config.uid,label:config.label||config.model,config:Object.assign({},config)});});var latestUser=S.messages.slice().reverse().find(function(m){return m.role==='user';});if(S._modelCompare)S._modelCompare.dispose();S._modelCompare=features.openCompare({models:models,thinkingMode:S.thinkingMode,question:input.value.trim() || latestUser&&latestUser.content || '',current:featureCurrent,notify:notify,renderMarkdown:renderMarkdown,context:function(){return buildAiConversationHistory(CONTEXT_LIMIT_NORMAL,MSG_MAX_CHARS_NORMAL,null,null);},run:runModelComparison});});
+    addFeatureEntry('双模型对比',function(){var features=assistantFeatures();if(!features)return;if(S.sending){notify('当前回复完成或停止后，可以开始双模型对比');return;}var models=[{id:'deepseek-flash',label:'DeepSeek-V4.1-Flash-1017'},{id:'deepseek-v4-pro',label:'V4 Pro'}];loadCustomModels().forEach(function(config){if((config.key_configured||config.server_managed)&&config.model)models.push({id:'custom:'+config.uid,label:config.label||config.model,config:Object.assign({},config)});});var latestUser=S.messages.slice().reverse().find(function(m){return m.role==='user';});var draftQuestion=input.value.trim();var compareQuestion=draftQuestion || (latestUser&&latestUser.content) || '';var compareExclude=draftQuestion ? null : (latestUser || null);if(S._modelCompare)S._modelCompare.dispose();S._modelCompare=features.openCompare({models:models,thinkingMode:S.thinkingMode,question:compareQuestion,current:featureCurrent,notify:notify,renderMarkdown:renderMarkdown,context:function(){return buildAiConversationHistory(CONTEXT_LIMIT_NORMAL,MSG_MAX_CHARS_NORMAL,compareExclude,null);},run:runModelComparison});});
     var capacity=el('div',{class:'ai-context-capacity',id:'aiContextCapacity'}),capacityWidget=null,lastContextBudget=null,capacityModel='',capacityConversation='';
     function contextMemory(){for(var i=S.messages.length-1;i>=0;i--){var memory=S.messages[i]&&S.messages[i].context_memory;if(memory&&memory.v===1&&memory.conversation_id===S.conversationId&&typeof memory.summary==='string'&&memory.summary.trim()&&memory.summary.length<=8000)return memory;}return null;}
     // ★ 2026-12-10 修复「用户改工作窗口不生效」：thinkMax 现为永久强制开启，旧逻辑一进来就
@@ -20527,7 +20598,7 @@ function showChatMessages() {
       }, 0);
     });
     async function runModelComparison(model,text,history,signal,onEvent){
-      var config=model.config,body={message:text,messages:history,messages_include_current:false,context_management:true,context_window_tokens:contextWindowTokens(),model:model.id,thinking_mode:model.thinkingMode,client_request_id:'compare_'+Date.now()+'_'+Math.random().toString(36).slice(2),web_search:false,network_mode:networkSettings().networkMode,followup_suggestions:false};
+      var config=model.config,body={message:text,messages:history,messages_include_current:false,context_management:true,context_window_tokens:contextWindowTokens(),model:model.id,thinking_mode:model.thinkingMode,client_request_id:'compare_'+Date.now()+'_'+Math.random().toString(36).slice(2),client_sent_at:nextClientSentAt(),web_search:false,network_mode:networkSettings().networkMode,followup_suggestions:false};
       if(config)Object.assign(body,{provider:config.provider,api_key:undefined,model_uid:config.uid,model:config.model,base_url:config.base_url,reasoning_effort_supported:config.reasoning_effort_supported===true});
       var auth=await getUserAuthPayload({forceNoToken:false});if(!featureCurrent()||signal.aborted)throw Error('对比已取消');
       var timeout=setTimeout(function(){if(S._modelCompare)S._modelCompare.dispose();},300000),reader=null,content='',done=false,usage=null;

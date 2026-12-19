@@ -321,7 +321,7 @@ function createAgentTools(deps) {
       return text ? { title: tasks[i].title, ok: true, text: text.slice(0, 2500) } : { title: tasks[i].title, ok: false, text: '', error: '没有产出结果' };
     });
     // The subtasks ran extra model calls; bill them to the user's account like any other turn.
-    if (d.recordUsage && usage.total_tokens > 0) { try { await d.recordUsage(user(ctx), Object.assign({ model }, usage), { source: 'parallel_subtasks', model, conversation_id: ctx.conversationId || ctx.conversation_id || null }); } catch (_) { /* billing failures are logged by the recorder */ } }
+    if (d.recordUsage && usage.total_tokens > 0) { try { await d.recordUsage(user(ctx), Object.assign({ model }, usage), { source: 'parallel_subtasks', model, conversationId: ctx.conversationId || ctx.conversation_id || null }); } catch (_) { /* billing failures are logged by the recorder */ } }
     if (!done.some(t => t.ok)) return fail('parallel_subtasks', '所有子任务都没有产出结果，请直接用常规方式完成，或稍后再试');
     const content = '并行执行了 ' + tasks.length + ' 个子任务，成功 ' + done.filter(t => t.ok).length + ' 个。请你汇总，指出子任务之间的矛盾，不要把下面的内部格式念给用户：\n\n' +
       done.map((t, i) => '【子任务 ' + (i + 1) + '：' + t.title + '】' + (t.ok ? '\n' + t.text : '（失败：' + t.error + '）')).join('\n\n');

@@ -180,5 +180,5 @@ test('工作模式：工具轮数统一为 10 且保留硬上限', () => {
 test('工作模式：绕过关键词意图预判', () => {
   // ★ 2026-09-21：去掉 !useThinking 限制——工作模式 + 思考也不允许"零工具裸跑"，
   //   否则模型只能在正文里输出 DSML 协议文本假装调用（截图实证的 P0）。
-  assert.match(serverSrc, /apiBody\.tools = aiToolsForWorkMode\(\);/);
+  assert.match(serverSrc, /apiBody\.tools = workModeEnabled \? aiToolsForWorkMode\(\) : aiToolsForSearch\(/);
 });

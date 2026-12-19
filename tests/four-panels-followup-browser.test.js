@@ -161,24 +161,28 @@ test('a stale photo batch failure cannot replace the loading control of a newly 
   } finally {await f.close();}
 });
 
-test('photo batch navigation still advances when its own successful page refreshes the current view', {timeout:45000}, async()=>{
+test('successful next-page refresh keeps every loaded photo in the current view', {timeout:45000}, async()=>{
   const f=await postBrowserFixture({counts:[1]});
   try {
     const p=f.page;
     await p.evaluate(()=>{window.IntersectionObserver=undefined;});
     await p.addScriptTag({path:'js/photo-wall/render.js'});
-    await p.evaluate(image=>{
+    await p.evaluate(async image=>{
       photoWallData=Array.from({length:500},(_,i)=>({id:'wall-'+i,username:'alice',imageUrl:image,timestamp:1000000-i}));
-      window.pwSortKey='date_desc';window.hasMorePhotos=()=>true;
+      window.pwSortKey='date_desc';
+      let loaded=false;
+      window.hasMorePhotos=()=>!loaded;
       window.loadMorePhotos=async()=>{
+        if(loaded)return[];
+        loaded=true;
         const next={id:'wall-next',username:'alice',imageUrl:image,timestamp:1};
         photoWallData.push(next);renderPhotoWallWithoutReload({preserveBatch:true});return[next];
       };
       renderPhotoWallWithoutReload();
-      return showNextPhotoBatch();
+      await showNextPhotoBatch();
     },'data:image/png;base64,'+f.png.toString('base64'));
-    assert.equal(await p.locator('#photoGrid .photo-wall-item').count(),1);
-    assert.equal(await p.locator('#photoGrid .photo-wall-item').getAttribute('data-photo-id'),'wall-next');
+    assert.equal(await p.locator('#photoGrid .photo-wall-item').count(),501);
+    assert.equal(await p.locator('#photoGrid .photo-wall-item').last().getAttribute('data-photo-id'),'wall-next');
     assert.deepEqual(f.errors,[]);
   } finally {await f.close();}
 });
@@ -198,18 +202,25 @@ test('a same-view photo repaint still receives its pending page without forcing 
   } finally {await f.close();}
 });
 
-test('returning to a previous photo batch is not undone by an older pending next-batch request', {timeout:45000}, async()=>{
+test('a pending next-page request does not drop already-rendered photos when the view refreshes', {timeout:45000}, async()=>{
   const f=await postBrowserFixture({counts:[1]});
   try {
     const p=f.page;await p.evaluate(()=>{window.IntersectionObserver=undefined;});await p.addScriptTag({path:'js/photo-wall/render.js'});
     await p.evaluate(async image=>{
       photoWallData=Array.from({length:1000},(_,i)=>({id:'wall-'+i,username:'alice',imageUrl:image,timestamp:1000000-i}));
-      window.pwSortKey='date_desc';window.hasMorePhotos=()=>true;
-      window.loadMorePhotos=()=>new Promise(resolve=>{window.deliverNextBatch=()=>{const next={id:'later',username:'alice',imageUrl:image,timestamp:1};photoWallData.push(next);resolve([next]);};});
-      renderPhotoWallWithoutReload();await showNextPhotoBatch();window.waitingNextBatch=showNextPhotoBatch();showPreviousPhotoBatch();
-      deliverNextBatch();await waitingNextBatch;
+      window.pwSortKey='date_desc';
+      let delivered=false;
+      window.hasMorePhotos=()=>!delivered;
+      window.loadMorePhotos=()=>new Promise(resolve=>{window.deliverNextBatch=()=>{delivered=true;const next={id:'later',username:'alice',imageUrl:image,timestamp:1};photoWallData.push(next);resolve([next]);};});
+      renderPhotoWallWithoutReload();
+      window.waitingNextBatch=showNextPhotoBatch();
+      showPreviousPhotoBatch();
+      deliverNextBatch();
+      await window.waitingNextBatch;
     },'data:image/png;base64,'+f.png.toString('base64'));
+    assert.equal(await p.locator('#photoGrid .photo-wall-item').count(),1001);
     assert.equal(await p.locator('#photoGrid .photo-wall-item').first().getAttribute('data-photo-id'),'wall-0');
+    assert.equal(await p.locator('#photoGrid .photo-wall-item').last().getAttribute('data-photo-id'),'later');
     assert.deepEqual(f.errors,[]);
   } finally {await f.close();}
 });

@@ -32,12 +32,12 @@ test('automatic search remains the model choice, and cancelled/backpressured req
  assert.equal(await runRequiredSearch({...options,enabled:true,context:{},write:()=>false}),null);assert.equal(calls,0);
 });
 test('both built-in transports and third-party protocol adapters use the same server tool set and feedback',()=>{
- assert.equal((source.match(/var workModeEnabled = true;/g)||[]).length,2);
+ assert.equal((source.match(/var workModeEnabled = !\(req\.body && req\.body\.work_mode === false\);/g)||[]).length,2);
  const custom=source.slice(source.indexOf("app.post('/api/agent/custom-chat/stream'"),source.indexOf("app.post('/api/agent/custom-chat/deep-stream'"));
  assert.match(custom,/var customTools = aiToolsForWorkMode\(\)/);assert.doesNotMatch(custom,/CUSTOM_TOOL_NAMES/);
  assert.match(custom,/toolFeedback\(dRes/);assert.match(custom,/toolFeedback\(tRes/);assert.match(custom,/type: 'card', call_id:/);
  assert.match(custom,/runRequiredSearch\(\{ enabled: _webSearch/);
- const builtin=source.slice(source.indexOf("app.post('/api/agent/chat/stream'"));assert.match(builtin,/runRequiredSearch\(\{ enabled: forceInjectedSearch/);assert.match(builtin,/apiBody.tools = aiToolsForWorkMode\(\)/);
+ const builtin=source.slice(source.indexOf("app.post('/api/agent/chat/stream'"));assert.match(builtin,/runRequiredSearch\(\{ enabled: forceInjectedSearch/);assert.match(builtin,/apiBody\.tools = workModeEnabled \? aiToolsForWorkMode\(\) : aiToolsForSearch\(/);
  assert.doesNotMatch(builtin,/validatedModel = DEEPSEEK_RESPONSES_MODEL;/);
 });
 

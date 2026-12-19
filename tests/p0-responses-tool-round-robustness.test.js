@@ -50,7 +50,7 @@ test('P0：工具轮回传保持推理与调用顺序，不插入虚构的助手
 });
 
 test('P0：HTTP 5xx 与网络异常必须有一次自动重试', () => {
-  assert.match(body, /upstream 5xx/, '5xx 需自动重试一次');
+  assert.match(body, /\[RESPONSES\] upstream ' \+ resp\.status/, '5xx 需自动重试一次');
   assert.match(body, /network error/, '网络异常需自动重试一次');
 });
 

@@ -238,7 +238,7 @@ test('audit: tool timeout aborts underlying fetch (read_web_page signal)', () =>
   // 工具级 AbortController：超时/取消时 abort 底层请求（M1 修复）
   assert.match(serverSource, /var toolAbortCtrl = new AbortController\(\);/);
   assert.match(serverSource, /toolExecutor\(toolCall, toolAbortCtrl\.signal\)/);
-  assert.match(serverSource, /fetchSafeWebPage\(pageUrl, \{ signal: \(context && context\.signal\) \|\| null \}\)/);
+  assert.match(serverSource, /fetchSafeWebPage\(pageUrl, \{ signal: \(context && context\.signal\) \|\| null, timeoutMs: \d+ \}\)/);
   const webFetch = fs.readFileSync(path.join(ROOT, 'render-api/web-fetch.js'), 'utf8');
   assert.match(webFetch, /externalSignal\.addEventListener\('abort', onExternalAbort/);
   assert.match(webFetch, /request\.destroy\(new Error\('请求已取消'\)\)/);

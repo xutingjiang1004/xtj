@@ -29,7 +29,7 @@ test('点-3: 前端非托管补历史的目标与服务端取用量一致', () =
   assert.ok(/targetCount = contextManaged \? CONTEXT_LIMIT_NORMAL : 25/.test(body),
     '非托管目标应为 25 条（24 历史 + 当前一条）');
   assert.ok(/maxPages = contextManaged \? 25 : 2/.test(body), '非托管最多 2 页');
-  assert.ok(/budgetMs = contextManaged \? 5000 : 1500/.test(body), '应有时间预算');
+  assert.ok(/budgetMs = contextManaged \? 1200 : 800/.test(body), '应有时间预算');
   // 不得再有无预算的 25 页全量补齐
   assert.ok(!/var maxPages = 25;/.test(body), '不得再有无条件 25 页补齐');
 });

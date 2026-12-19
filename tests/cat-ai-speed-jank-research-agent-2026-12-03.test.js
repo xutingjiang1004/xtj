@@ -118,7 +118,7 @@ test('+ 菜单脱离毛玻璃输入栏挂载、保留输入栏常驻毛玻璃且
   assert.match(agentCss, /backdrop-filter:\s*blur\(32px\)\s*saturate\(190%\)/);
   const open = agentSrc.slice(agentSrc.indexOf('function openPanel()'), agentSrc.indexOf('function closePanel('));
   assert.match(open, /^\s*fetchAiQuota\(true\);/m);
-  assert.match(open, /cover:\s*false/);
+  assert.match(open, /panelShell\.classList\.add\('is-opening', 'open'\)/);
 });
 
 test('深入研究修复：子智能体采集 tool_executor 来源、gapRes 走 researchCallParams、游客历史返回 items[]', () => {

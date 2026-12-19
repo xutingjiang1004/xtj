@@ -211,10 +211,13 @@ function createScheduler(opts) {
           }).eq('id', task.id);
         } catch (e) {
           logger.warn('[scheduler] 任务执行失败', task.id, e && e.message);
-          await supabase.from('ai_scheduled_tasks').update({
+          var failPatch = {
             last_status: 'error', last_error: String((e && e.message) || e).slice(0, 500),
             updated_at: nowFn().toISOString()
-          }).eq('id', task.id);
+          };
+          // 单次任务抢占时 next_run_at 已被置空；失败后必须停用，否则永远无法再被扫描到。
+          if (task.schedule_kind === 'once') { failPatch.enabled = false; failPatch.next_run_at = null; }
+          await supabase.from('ai_scheduled_tasks').update(failPatch).eq('id', task.id);
         }
       }
       return { ran: ran };

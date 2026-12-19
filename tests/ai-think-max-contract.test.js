@@ -58,9 +58,10 @@ test('前端：请求体保留思考标记，新工作窗口管理优先，旧�
   assert.match(agentSource, /buildAiConversationHistory\(_ctxCap, _ctxChars, userMsg, attachmentPayload,sendSettings\.contextManaged\)/);
 });
 
-test('前端：旧工作模式开关不会关闭普通聊天工具能力', () => {
-  assert.match(agentSource, /S\.workMode = true;/);
-  assert.doesNotMatch(agentSource, /S\.workMode = !S\.workMode/);
+test('前端：任务模式开关按用户选择生效，不再每次配置刷新强制重置', () => {
+  assert.doesNotMatch(agentSource, /S\.workMode = true;/);
+  assert.match(agentSource, /S\.workMode = S\.workMode === false \? true : false;/);
+  assert.match(agentSource, /work_mode: sendSettings\.workMode === true/);
 });
 
 test('移动端：dock 小猫AI 可切换，并提供独立返回按钮', () => {

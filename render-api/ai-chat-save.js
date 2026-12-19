@@ -23,8 +23,11 @@ async function saveCustomChatTurn(options) {
     webSearch, processEvents, cards, visionUrls, buildMeta, marker, thinkingElapsedMs } = options;
   if (!userName || !convId || !content) return false;
   const now = Date.now();
+  const rawSentAt = Number(options.clientSentAt);
+  const turnStamp = Number.isFinite(rawSentAt) && rawSentAt > now - 86400000 && rawSentAt <= now + 60000 ? Math.floor(rawSentAt) : now;
   const identity = options.requestId ? { client_request_id: options.requestId } : {};
   const userExtra = { ...identity, chat_mode: 'normal', web_search: webSearch === true, vision_urls: visionUrls };
+  if (typeof options.attachmentContext === 'string' && options.attachmentContext.trim()) userExtra.attachment_context = options.attachmentContext.slice(0, 60000);
   const assistantExtra = { chat_mode: 'normal', web_search: webSearch === true,
     ...identity, followups: normalizeFollowups(options.followups, message),context_memory:options.contextMemory,context_budget:options.contextBudget, process_events: processEvents, site_cards: (cards || []).slice(0, 32) };
   // ★ A-M2：内部续写请求（continuation）不把模板句存为用户轮次，只存助手回复。
@@ -32,12 +35,14 @@ async function saveCustomChatTurn(options) {
     { user_name: userName, content: String(content).slice(0, 500000), media_type: marker,
       media_url: buildMeta('assistant', convId, {...options.usage,model, thinking_mode: thinkingMode},
         thinkingMode === 'off' ? '' : String(reasoning || '').slice(0, 400000), 2, null, thinkingElapsedMs, assistantExtra),
-      actor_key: 'ai_msg_conv_' + convId + '_agent_' + userName + '_' + (now + 1) }
+      actor_key: 'ai_msg_conv_' + convId + '_agent_' + userName + '_' + (now + 1),
+      created_at: new Date(turnStamp + 1).toISOString() }
   ];
   if (!options.continuation) rows.unshift(
     { user_name: userName, content: String(message).slice(0, 60000), media_type: marker,
       media_url: buildMeta('user', convId, null, null, 1, null, 0, userExtra),
-      actor_key: 'ai_msg_conv_' + convId + '_user_' + userName + '_' + now }
+      actor_key: 'ai_msg_conv_' + convId + '_user_' + userName + '_' + now,
+      created_at: new Date(turnStamp).toISOString() }
   );
   try {
     const result = await db.from('posts').insert(rows);

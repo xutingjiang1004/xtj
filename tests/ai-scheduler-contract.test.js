@@ -23,7 +23,7 @@ test('runScheduledTask 走「规划关键词 → 联网 → 生成简报」并�
   assert.match(server, /await searchWeb\(/);
   assert.match(server, /callDeepSeekAI\(\{/);
   // 游客任务不写 posts，只回写任务行摘要
-  assert.match(server, /if \(stIsGuest\) \{\s*\n\s*return \{ summary/);
+  assert.match(server, /if \(stIsGuest\) \{[\s\S]{0,400}?return \{ summary/);
   // 游客任务在窗口外自动停用
   assert.match(server, /stIsGuest && !guestAiPublicWindowOpen\(\)/);
 });

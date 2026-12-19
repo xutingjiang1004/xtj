@@ -20,8 +20,8 @@ test('Responses 路径按调用方声明追加官方 web 工具，且只写 type
 });
 
 test('安全审核与标题随常规对话下发，并可在上游拒绝时降级摘除', () => {
-  assert.match(server, /if \(options && options\.safety_check !== false\) apiBody\.safety_check = \{ level: 'high' \};/);
-  assert.match(server, /if \(options && options\.title_enabled\) apiBody\.title = \{ enabled: true \};/);
+  assert.match(server, /if \(!safetyTitleOff && options && options\.safety_check !== false\) apiBody\.safety_check = \{ level: 'high' \};/);
+  assert.match(server, /if \(!safetyTitleOff && round === 0 && !extractedTitle && options && options\.title_enabled\) apiBody\.title = \{ enabled: true \};/);
 });
 
 test('上游拒绝 web 工具或扩展字段时整体摘掉扩展字段重试一次，退回原 function 工具', () => {
@@ -30,8 +30,8 @@ test('上游拒绝 web 工具或扩展字段时整体摘掉扩展字段重试一
   assert.match(server, /delete apiBody\.safety_check;\s*\n\s*delete apiBody\.title;/);
   assert.match(server, /delete apiBody\.tools;\s*\n\s*delete apiBody\.tool_choice;/);
   // 降级不能变成无限重试
-  assert.match(server, /var nativeDown = false, retried5xx = false, retriedNet = false;/);
-  assert.match(server, /_fetchAttempt < 3/);
+  assert.match(server, /var nativeDown = false, retried5xx = 0, retriedNet = false;/);
+  assert.match(server, /_fetchAttempt < 5/);
   // 一旦降级，后续轮次不再尝试原生工具（避免每轮先吃一个 400）
   assert.match(server, /var nativeWebOff = false;/);
   assert.match(server, /nativeDown = true;\s*\n\s*if \(nativeToolList\) nativeWebOff = true;/);

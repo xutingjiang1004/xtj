@@ -49,7 +49,7 @@ test('automatic Flash chat starts its model with available search tools instead 
   let searches = 0;
   // ★ 2026-11-14：搜索开关打开时改走官方 web 工具，这段决策代码新增了
   //   nativeWebActive 判断。此夹具模拟的是"未启用原生联网"的旧链路，显式置 false。
-  const scope = {nativeWebActive:false,workModeEnabled:true,webSearchPref:false,thirdPartySearchOk:true,allowSearch:true,blockAutoSearchForOcr:false,
+  const scope = {nativeWebActive:false,workModeEnabled:true,networkMode:'auto',webSearchPref:false,thirdPartySearchOk:true,allowSearch:true,blockAutoSearchForOcr:false,
     useTavilyCluster:false,hasImageOcrMsg:false,useThinking:true,proactiveSearch:true,explicitSearchIntent:true,liveInfoIntent:true,
     _preloadedQuery:'',searchCleanMessage:'核对今天的原始公告',_preloadedSearchPromise:null,userName:'isolated',req:{_searchApiCalls:{}},
     searchWebForUser:async()=>{searches++;return{results:[]};},console:{error(){}}};

@@ -26,7 +26,7 @@ test('refresh reuse does not duplicate previously summarized turns or treat same
  assert.equal(next.memory.revision,first.memory.revision);assert.notEqual(context.messageKey({role:'user',context_id:'same'}),context.messageKey({role:'assistant',context_id:'same'}));
 });
 test('very many short messages compact before the history safety limit silently drops earlier context',()=>{
- const history=Array.from({length:224},(_,i)=>({role:i%2?'assistant':'user',context_id:'short-'+i,content:'很短的真实消息 '+i}));
+ const history=Array.from({length:250},(_,i)=>({role:i%2?'assistant':'user',context_id:'short-'+i,content:'很短的真实消息 '+i}));
  const result=context.prepareContext({history,fixed,conversationId:'CURRENT1'});assert.equal(result.budget.compaction_status,'compressed');assert.ok(result.memory.covered_ids.includes(context.messageKey(history[0])));assert.equal(result.messages.at(-1).content,history.at(-1).content);
 });
 test('another conversation or malformed memory is ignored and cannot replace its current context',()=>{
@@ -51,11 +51,12 @@ test('the real prompt adapter preserves the fixed system, active question and re
 test('native model prompt assembly keeps recent image context and reports history that was shortened before compaction',()=>{
  const source=fs.readFileSync('render-api/server.js','utf8'),route=source.indexOf("app.post('/api/agent/chat/stream'"),a=source.indexOf('    var requestedModel = req.body && req.body.model;',route),b=source.indexOf('    // 思考模式',a),history=longHistory(),frames=[];
  history[0].context_truncated=true;history.push({role:'user',context_id:'recent-picture',content:'刚刚上传的图片',vision_urls:['data:image/png;base64,YQ==']});
- const c={req:{body:{context_management:true,model:'flash'}},ctx:{history},messages:[fixed[0]],res:{},convId:'CURRENT1',requestAbortCtrl:new AbortController(),normalizeDeepSeekModelName:value=>value,DEEPSEEK_MODEL_FLASH:'flash',DEEPSEEK_MODEL_PRO:'pro',DEEPSEEK_MODEL_REASONER:'pro',DEEPSEEK_MODEL_VISION:'vision',stripAttachmentNoiseForSearch:value=>value,
+ const c={req:{body:{context_management:true,model:'flash'}},ctx:{history},messages:[fixed[0]],res:{},convId:'CURRENT1',requestAbortCtrl:new AbortController(),normalizeDeepSeekModelName:value=>value,DEEPSEEK_MODEL_FLASH:'flash',DEEPSEEK_MODEL_PRO:'pro',DEEPSEEK_MODEL_REASONER:'pro',DEEPSEEK_MODEL_VISION:'vision',stripAttachmentNoiseForSearch:value=>value,catCustomModel:{CAT_CUSTOM_MODEL_ID:'xtj-cat-qwen2.5-vl-7b'},
  require:createRequire(require.resolve('../render-api/server.js')),aiToolsForWorkMode:()=>[{name:'actual native tool'}],writeSse:(_res,event)=>frames.push(event)};
  const m=source.indexOf('function manageAiContextWindow('),n=source.indexOf('\nasync function loadAiContext',m);c.manageAiContextWindow=vm.runInNewContext('('+source.slice(m,n).trim()+')',c);
  vm.createContext(c);vm.runInContext(source.slice(a,b),c);c.messages.push(fixed[1]);
- const hook=source.slice(source.indexOf('    if(req.body.context_management===true){for(var managedIndex=',route)).split('\n')[0];vm.runInContext(hook,c);
+ const hookStart=source.indexOf('    if(req.body.context_management===true){',route);assert.ok(hookStart>route,'未找到上下文压缩 hook');
+ const hook=source.slice(hookStart).split('\n')[0];vm.runInContext(hook,c);
  const meta=frames.find(frame=>frame.context_budget);assert.equal(meta.context_budget.compaction_status,'compressed');assert.equal(meta.context_budget.history_truncated,1);assert.equal(meta.context_budget.image_count,1);
  assert.match(c.messages[1].content,/必须保留原图/);assert.equal(c.messages.at(-1).content,fixed[1].content);assert.equal(c.messages.at(-2).content[1].image_url.url,'data:image/png;base64,YQ==');assert.equal(meta.context_memory.conversation_id,'CURRENT1');
 });
@@ -68,9 +69,9 @@ test('saved assistant metadata carries the same bounded memory and budget while 
  assert.equal(JSON.parse(buildMeta('assistant','OTHER1',null,null,2,null,0,{context_memory:prepared.memory})).context_memory,null);
 });
 
-test('one or two long history entries compact at 80 percent before they overflow the window',()=>{
+test('one or two long history entries compact before they overflow the window',()=>{
  for(const count of [1,2]){
-  const history=Array.from({length:count},(_,i)=>({role:i?'assistant':'user',context_id:'large-'+i,content:(i?'真实分析：':'必须保留原图，预算200元。')+'甲'.repeat(Math.floor(15000/count))}));
+  const history=Array.from({length:count},(_,i)=>({role:i?'assistant':'user',context_id:'large-'+i,content:(i?'真实分析：':'必须保留原图，预算200元。')+'甲'.repeat(Math.floor(31000/count))}));
   const result=context.prepareContext({history,fixed,conversationId:'CURRENT1',windowTokens:32768});
   assert.equal(result.budget.compaction_status,'compressed');assert.ok(result.budget.compressed_this_request>0);assert.match(result.memory.summary,/预算200元/);
   assert.ok(result.budget.estimated_tokens+result.budget.reserved_output_tokens<32768*.8);
@@ -100,7 +101,7 @@ test('compaction receipts match the actual prompt reduction and survive reuse wi
  assert.deepEqual(context.validMemory(first.memory,'CURRENT1').last_compaction,first.memory.last_compaction);
 });
 test('many short turns reduce the real input rather than creating a longer summary and a fake success',()=>{
- const rows=Array.from({length:224},(_,i)=>({role:i%2?'assistant':'user',context_id:'small-'+i,content:'很短消息 '+i}));
+ const rows=Array.from({length:250},(_,i)=>({role:i%2?'assistant':'user',context_id:'small-'+i,content:'很短消息 '+i}));
  const result=context.prepareContext({history:rows,fixed,conversationId:'CURRENT1'});
  assert.equal(result.budget.compaction_status,'compressed');assert.ok(result.budget.saved_tokens>0);assert.ok(result.budget.estimated_tokens<result.budget.previous_estimated_tokens);
 });

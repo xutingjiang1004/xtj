@@ -213,7 +213,7 @@ test('[POST-P0-3] auto comment expand only observes expand buttons and never for
 
 test('[POST-P1-1..7] visibility badge patching, 4-mode labels, detail like count sync, Cat AI detail modal sync, server directory search, pin/report/delete fixes', () => {
   assert.match(CORE_04, /var oldBadges = card\.querySelector\('\.post-badge-stack'\);/);
-  assert.match(CORE_04, /syncPostInfoCache\(updatedNormalized\)/);
+  assert.match(CORE_04, /syncPostInfoCache\(visSyncRow\)/);
   assert.match(CORE_06, /visMode === 'allow_list'[\s\S]*?'部分可见'[\s\S]*?visMode === 'deny_list'[\s\S]*?'部分不可见'/);
   assert.match(AUTHOR_POSTS, /if \(visMode === 'allow_list'\) labels\.push\('部分可见'\);/);
   assert.match(AUTHOR_POSTS, /else if \(visMode === 'deny_list'\) labels\.push\('部分不可见'\);/);
@@ -231,7 +231,8 @@ test('[POST-P1-1..7] visibility badge patching, 4-mode labels, detail like count
   assert.match(CORE_03, /cancelCatAiTask\(commentId\)/);
   assert.match(CORE_04, /e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*insertMentionAtCursor/);
   assert.match(COMPOSER_MEDIA, /var timer = setTimeout\(function \(\) \{ finish\(null\); \}, 10000\);/);
-  assert.match(EARLY_FEED, /esc\(\(Array\.from\(String\(p\.user_name \|\| '用户'\)\)\[0\] \|\| '用'\)\.toUpperCase\(\)\)/);
+  assert.match(EARLY_FEED, /var rawUser = String\(p\.user_name \|\| '用户'\);/);
+  assert.match(EARLY_FEED, /esc\(\(Array\.from\(rawUser\)\[0\] \|\| '用'\)\.toUpperCase\(\)\)/);
 });
 
 test('[POST-P1-5] sanitizePostContent preserves up to 18 thumbnails matching MAX_POST_IMAGES', () => {

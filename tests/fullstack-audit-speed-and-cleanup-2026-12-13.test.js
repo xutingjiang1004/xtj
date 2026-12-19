@@ -332,7 +332,7 @@ test('11. Screenshot round-2 fixes: Bing English bot-decoy rejection, fast conve
 
   const server = read('render-api/server.js');
   assert.match(server, /async function listAiConversationsFast\(/);
-  assert.match(server, /var AI_CHAT_SLOT_STALE_MS = 45000;/);
+  assert.match(server, /var AI_CHAT_SLOT_STALE_MS = 35 \* 60 \* 1000;/);
 
   const ai = read('js/ai-agent.js');
   assert.match(ai, /for \(var _retry429 = 0; _retry429 < 3 && resp && resp\.status === 429; _retry429\+\+\)/);

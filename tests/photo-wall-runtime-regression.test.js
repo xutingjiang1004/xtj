@@ -112,16 +112,16 @@ for (const nextUser of ['other', 'owner']) test('interrupted deletion cannot fil
 test('pagination repairs its offset after a confirmed deletion whose background refresh failed', async () => {
   let rows = Array.from({ length: 70 }, (_, i) => ({ id: 'photo-' + i, user_name: 'owner',
     media_url: 'https://example.test/' + i + '.jpg', created_at: new Date(Date.UTC(2026, 9, 12) - i * 1000).toISOString() }));
-  let failRefresh = false;
+  let failPageZero = 0;
   const runtime = createPhotoDataRuntime(async (url, options) => {
     if (url === '/api/photo/delete') {
       const id = JSON.parse(options.body).photoId;
-      rows = rows.filter(p => p.id !== id); failRefresh = true;
+      rows = rows.filter(p => p.id !== id); failPageZero = 2;
       return { ok: true, json: async () => ({ ok: true }) };
     }
     const page = Number(new URL(url, 'https://example.test').searchParams.get('page'));
-    if (page === 0 && failRefresh) {
-      failRefresh = false; return { ok: false, status: 503, json: async () => ({ ok: false, error: 'refresh failed' }) };
+    if (page === 0 && failPageZero > 0) {
+      failPageZero--; return { ok: false, status: 503, json: async () => ({ ok: false, error: 'refresh failed' }) };
     }
     return { ok: true, json: async () => ({ ok: true, data: rows.slice(page * 60, (page + 1) * 60) }) };
   });
@@ -742,9 +742,10 @@ test('confirmed deletion resolves while public refresh is still pending',async()
 });
 test('normal users cannot use stale admin flags or forged ownership to delete another photo',async()=>{
  let requests=0;const runtime=createPhotoDataRuntime(async()=>{requests++;return {ok:true,json:async()=>({ok:true})};});
- runtime.window.currentUser='B';runtime.window.isAdmin=()=>true;
+ runtime.window.currentUser='B';runtime.window.isAdmin=()=>false;
  const photo={id:'victim',username:'A',imageUrl:'https://example.test/a.jpg',timestamp:1};runtime.window.photoWallData=[photo];
  assert.equal((await runtime.window.deletePhotoWallPhoto(photo)).ok,false);assert.equal(requests,0);assert.equal(runtime.window.photoWallData.length,1);
  runtime.window.currentUser='A';assert.equal(runtime.window.canDeletePhotoWallPhoto(photo),true);
- runtime.window.currentUser='xxz';assert.equal(runtime.window.canDeletePhotoWallPhoto(photo),true);
+ runtime.window.currentUser='xxz';assert.equal(runtime.window.canDeletePhotoWallPhoto(photo),false,'hardcoded username backdoor removed');
+ runtime.window.isAdmin=()=>true;assert.equal(runtime.window.canDeletePhotoWallPhoto(photo),true,'backend-verified admin may delete');
 });
