@@ -2894,6 +2894,23 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var role = String(msg.role || '');
       if (role !== 'user' && role !== 'assistant') continue;
       if (!String(msg.content || '').trim() && !(Array.isArray(msg.attachments) && msg.attachments.length)) continue;
+      if (role === 'user' && msg.interrupted === true) {
+        var curRetryText = currentUserMsg ? String(currentUserMsg.content || '').trim() : '';
+        var msgRetryText = String(msg.content || '').trim();
+        if (curRetryText && msgRetryText && curRetryText === msgRetryText) {
+          var hasFollowupAssistant = false;
+          for (var j = i + 1; j < source.length; j++) {
+            var nextMsg = source[j];
+            if (!nextMsg || nextMsg === currentUserMsg) continue;
+            var nextRole = String(nextMsg.role || '');
+            if (nextRole !== 'user' && nextRole !== 'assistant') continue;
+            if (!String(nextMsg.content || '').trim() && !(Array.isArray(nextMsg.attachments) && nextMsg.attachments.length)) continue;
+            hasFollowupAssistant = (nextRole === 'assistant');
+            break;
+          }
+          if (!hasFollowupAssistant) continue;
+        }
+      }
       candidates.push(msg);
     }
     var cap = Math.max(1, Number(maxMessages) || CONTEXT_LIMIT_NORMAL);
@@ -15417,6 +15434,15 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             hideAssistantTyping();
             if (evt.quota) { try { applyQuota(evt.quota); quotaAppliedInTurn = true; } catch (_) {} }
             var errMsg = evt.error || 'AI 调用失败';
+            try {
+              console.warn('[AI] stream error:', {
+                error: errMsg,
+                code: evt.code || '',
+                provider_status: evt.provider_status || evt.upstream_status || '',
+                provider_message: evt.provider_message || evt.upstream_message || '',
+                round: evt.round || ''
+              });
+            } catch (_) {}
             // ★★★ 2026-09-17 修复（P1「内置模型回复时误报 AI 连接中断」）：
             //   症状：内置模型调用失败时，用户有时看到"AI 连接中断，请稍后重试"
             //   而不是真实的失败原因。

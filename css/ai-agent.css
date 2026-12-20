@@ -4061,6 +4061,9 @@ html[data-xtj-motion="off"] .ai-chat-input-bar {
 /* 彻底去除思考按钮白色胶囊 */
 .ai-chat-root .ai-thinking .ai-thinking-toggle {
   all: unset;
+  position: relative !important;
+  align-self: flex-start !important;
+  width: auto !important;
   display: inline-flex !important;
   align-items: center !important;
   gap: 4px !important;

@@ -1019,7 +1019,11 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
   color: var(--dm-ink);
 }
 #panelAiChat #aiPlusPanelShell .ai-menu-heading .ai-menu-close {
-  position: static;
+  position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
   width: 28px;
   min-width: 28px;
   height: 28px;

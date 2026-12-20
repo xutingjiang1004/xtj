@@ -341,6 +341,17 @@
         return null;
     }
 
+    function ensureHapticHostPositioned(el) {
+        if (!el || !el.style || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return;
+        if (typeof el.closest === 'function' && el.closest('#dockBar, .dock-bar, .desktop-sidebar')) return;
+        try {
+            if (window.getComputedStyle(el).position === 'static') {
+                el.style.position = 'relative';
+                el.setAttribute('data-xtj-haptic-pos', '1');
+            }
+        } catch (_) {}
+    }
+
     function attach(el, options) {
         if (mode() !== 'ios-switch') return false;
         var alwaysOnIos = !!(options && options.alwaysOnIos);
@@ -351,6 +362,7 @@
         var existing = findDirectOverlay(el);
         if (existing) {
             if (alwaysOnIos) existing.setAttribute('data-xtj-haptic-always', '1');
+            ensureHapticHostPositioned(el);
             return true;
         }
         var ov = document.createElement('label');
@@ -360,6 +372,7 @@
         if (alwaysOnIos) ov.setAttribute('data-xtj-haptic-always', '1');
         if (el.classList) el.classList.add(HOST_CLASS);
         el.appendChild(ov);
+        ensureHapticHostPositioned(el);
         return true;
     }
 
@@ -407,7 +420,13 @@
             var host = ov.parentNode;
             if (host) {
                 host.removeChild(ov);
-                if (host.classList && !findDirectOverlay(host)) host.classList.remove(HOST_CLASS);
+                if (host.classList && !findDirectOverlay(host)) {
+                    host.classList.remove(HOST_CLASS);
+                    if (host.getAttribute && host.getAttribute('data-xtj-haptic-pos') === '1') {
+                        host.removeAttribute('data-xtj-haptic-pos');
+                        if (host.style) host.style.position = '';
+                    }
+                }
             }
         }
         if (!keepAlways) {

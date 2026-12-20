@@ -1273,7 +1273,7 @@ const AI_TOOLS = [
           format: { type: 'string', enum: ['xlsx', 'csv'], description: '文件格式：xlsx=Excel、csv=逗号分隔。默认 xlsx' },
           filename: { type: 'string', description: '文件名（不含扩展名），如"销售报表"' },
           headers: { type: 'array', items: { type: 'string' }, description: '表头，如 ["姓名","年龄","城市"]' },
-          rows: { type: 'array', items: { type: 'array' }, description: '数据行，每行是数组，如 [["张三",25,"成都"],["李四",30,"北京"]]' },
+          rows: { type: 'array', items: { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }] } }, description: '数据行，每行是数组，如 [["张三",25,"成都"],["李四",30,"北京"]]' },
           sheet_name: { type: 'string', description: '工作表名（仅 xlsx），默认 Sheet1' }
         },
         required: ['rows']
@@ -1412,7 +1412,7 @@ const AI_TOOLS = [
           type: { type: 'string', enum: ['bar', 'line', 'pie', 'scatter'], description: '图表类型：bar=柱状图、line=折线图、pie=饼图、scatter=散点图。默认 bar' },
           title: { type: 'string', description: '图表标题' },
           labels: { type: 'array', items: { type: 'string' }, description: 'X 轴或分类标签，如 ["一月","二月","三月"]' },
-          series: { type: 'array', items: { type: 'object' }, description: '数据系列，每项形如 {"name":"销售额","data":[120,200,150]}' },
+          series: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '数据系列，每项形如 {"name":"销售额","data":[120,200,150]}' },
           x_label: { type: 'string', description: 'X 轴名称（可选）' },
           y_label: { type: 'string', description: 'Y 轴名称（可选）' }
         },
@@ -1432,7 +1432,7 @@ const AI_TOOLS = [
           title: { type: 'string', description: '文档大标题' },
           blocks: {
             type: 'array',
-            items: { type: 'object' },
+            items: { type: 'object', additionalProperties: true },
             description: '内容块数组，每项形如：{"type":"h1|h2|p|ul|table","text":"段落文字","items":["列表项"],"headers":["表头"],"rows":[["单元格"]]}'
           }
         },
@@ -1510,7 +1510,7 @@ const AI_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          rows: { type: 'array', items: { type: 'object' }, description: '数据行，如 [{"名称":"A","销量":120},{"名称":"B","销量":80}]' },
+          rows: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '数据行，如 [{"名称":"A","销量":120},{"名称":"B","销量":80}]' },
           sort_by: { type: 'string', description: '排序字段名（可选）' },
           order: { type: 'string', enum: ['asc', 'desc'], description: '排序方向，默认 desc' },
           filter_field: { type: 'string', description: '筛选字段名（可选）' },
@@ -1532,7 +1532,7 @@ const AI_TOOLS = [
         type: 'object',
         properties: {
           headers: { type: 'array', items: { type: 'string' }, description: '表头' },
-          rows: { type: 'array', items: { type: 'array' }, description: '数据行' }
+          rows: { type: 'array', items: { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }] } }, description: '数据行' }
         },
         required: ['rows']
       }
@@ -1624,7 +1624,7 @@ const AI_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          rows: { type: 'array', items: { type: 'object' }, description: '数据行，如 [{"单价":100,"数量":3}]' },
+          rows: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '数据行，如 [{"单价":100,"数量":3}]' },
           formula: { type: 'string', description: '计算表达式，可用字段名与运算符，如 "单价 * 数量"' },
           result_field: { type: 'string', description: '计算结果写入的字段名，默认 result' }
         },
@@ -8816,7 +8816,29 @@ async function callDeepSeek(messages, options) {
     var finalContent = '';
     var finalReasoning = '';
     var finalModel = model;
-    var workingMessages = messages.slice();
+    var workingMessages = (function(rawList) {
+      var out = [];
+      for (var wm = 0; wm < rawList.length; wm++) {
+        var cur = rawList[wm];
+        if (!cur || !cur.role) continue;
+        var prev = out.length ? out[out.length - 1] : null;
+        if (prev && prev.role === cur.role && (cur.role === 'user' || cur.role === 'assistant') && !prev.tool_calls && !cur.tool_calls) {
+          if (typeof prev.content === 'string' && typeof cur.content === 'string') {
+            if (cur.role === 'user' && prev.content.trim() === cur.content.trim()) continue;
+            prev.content = prev.content + '\n\n' + cur.content;
+            continue;
+          }
+          if (Array.isArray(prev.content) || Array.isArray(cur.content)) {
+            var pArr = Array.isArray(prev.content) ? prev.content.slice() : (prev.content ? [{ type: 'text', text: String(prev.content) }] : []);
+            var cArr = Array.isArray(cur.content) ? cur.content.slice() : (cur.content ? [{ type: 'text', text: String(cur.content) }] : []);
+            prev.content = pArr.concat(cArr);
+            continue;
+          }
+        }
+        out.push(Object.assign({}, cur));
+      }
+      return out;
+    })(messages);
     var lastUsage = null;
     // ★ 2026-12-02：官方配套参数——Chat Completions 分支的标题/拒答/安全 token。
     //   兼容隔离 VM 单测沙箱（未注入 chatExtras / withLatestReminder 时安全兜底）。
@@ -10363,6 +10385,34 @@ async function callDeepSeekViaResponses(messages, options) {
     }
     return parts;
   }
+  function mergeResponsesMessageContent(prevContent, nextContent, role) {
+    if (typeof prevContent === 'string' && typeof nextContent === 'string') {
+      if (role === 'user' && prevContent.trim() === nextContent.trim()) return prevContent;
+      return prevContent + '\n\n' + nextContent;
+    }
+    var leftParts = Array.isArray(prevContent)
+      ? prevContent.slice()
+      : (prevContent ? [{ type: 'input_text', text: String(prevContent) }] : []);
+    var rightParts = Array.isArray(nextContent)
+      ? nextContent.slice()
+      : (nextContent ? [{ type: 'input_text', text: String(nextContent) }] : []);
+    for (var ri = 0; ri < rightParts.length; ri++) {
+      var rp = rightParts[ri];
+      if (!rp) continue;
+      if (role === 'user' && rp.type === 'input_text' && leftParts.length) {
+        var lastPart = leftParts[leftParts.length - 1];
+        if (lastPart && lastPart.type === 'input_text' && String(lastPart.text || '').trim() === String(rp.text || '').trim()) {
+          continue;
+        }
+      }
+      leftParts.push(rp);
+    }
+    if (!leftParts.length) return '';
+    if (leftParts.every(function(p) { return p && p.type === 'input_text'; })) {
+      return leftParts.map(function(p) { return p.text; }).join('\n\n');
+    }
+    return leftParts;
+  }
   function rebuildResponsesInput() {
     instructions = '';
     inputItems = [];
@@ -10379,7 +10429,31 @@ async function callDeepSeekViaResponses(messages, options) {
       } else {
         var itemContent = responseContentFromMessage(mm);
         if (itemContent === null || itemContent === '') continue;
-        inputItems.push({ type: 'message', role: mm.role, content: itemContent });
+        var prevItem = inputItems.length ? inputItems[inputItems.length - 1] : null;
+        if (prevItem && prevItem.type === 'message' && prevItem.role === mm.role && (mm.role === 'user' || mm.role === 'assistant')) {
+          prevItem.content = mergeResponsesMessageContent(prevItem.content, itemContent, mm.role);
+        } else {
+          inputItems.push({ type: 'message', role: mm.role, content: itemContent });
+        }
+      }
+    }
+    // DeepSeek Responses API 要求输入末尾不得停留在 system/assistant；
+    // 把追在最后一条 user 后面的本轮系统指引（如当前时间/天气指引）挪到该条 user 紧前方，
+    // 既维持前序 instructions + 记忆 + 历史的 KV 缓存前缀稳定，又保证 input 以 user 结尾。
+    if (!systemInInputOff && inputItems.length > 1) {
+      var lastUserIdx = -1;
+      for (var ui = inputItems.length - 1; ui >= 0; ui--) {
+        if (inputItems[ui] && inputItems[ui].role === 'user') { lastUserIdx = ui; break; }
+      }
+      if (lastUserIdx >= 0 && lastUserIdx < inputItems.length - 1) {
+        var allTrailingSystem = true;
+        for (var ti = lastUserIdx + 1; ti < inputItems.length; ti++) {
+          if (!inputItems[ti] || inputItems[ti].role !== 'system') { allTrailingSystem = false; break; }
+        }
+        if (allTrailingSystem) {
+          var trailingSystems = inputItems.splice(lastUserIdx + 1);
+          Array.prototype.splice.apply(inputItems, [lastUserIdx, 0].concat(trailingSystems));
+        }
       }
     }
   }
@@ -10593,7 +10667,8 @@ async function callDeepSeekViaResponses(messages, options) {
       // ★ 2026-12-02：会话标题由官方随答案一并生成（免费、不额外计费），仅首轮尚未获取标题时开启。
       if (!safetyTitleOff && round === 0 && !extractedTitle && options && options.title_enabled) apiBody.title = { enabled: true };
       if (workingInstructions) apiBody.instructions = workingInstructions;
-      if (useStream) apiBody.stream_options = { include_usage: true };
+      // DeepSeek /responses 官方文档明确标注 stream_options 不受支持（usage 始终随 response.completed 返回），
+      // 携带该字段可能在严格参数校验分支直接触发 HTTP 400。
       // Responses API：reasoning.effort 仅支持 none/low/high/max（无 medium）。
       // 关闭思考必须显式 effort:none（V4 默认常为开启）；未传时默认思考 + tools
       // 会 HTTP 400，前端误报「请关闭思考」——用户已是 off 仍失败。
@@ -10616,6 +10691,7 @@ async function callDeepSeekViaResponses(messages, options) {
       //   这里对「fetch 网络异常」与「HTTP 5xx」做一次短退避重试（仅每轮一次）。
       var resp = null;
       var nativeDown = false, retried5xx = 0, retriedNet = false;
+      var toolsDown = false, inputContentRiskRefused = false;
       for (var _fetchAttempt = 0; _fetchAttempt < 5; _fetchAttempt++) {
         try {
           resp = await fetch(DEEPSEEK_RESPONSES_URL, {
@@ -10627,12 +10703,28 @@ async function callDeepSeekViaResponses(messages, options) {
             body: JSON.stringify(apiBody),
             signal: controller.signal
           });
+          // DeepSeek safety_check=high 对输入触发审核时会直接返回 HTTP 400 Content Exists Risk，
+          // 应按合规拒答平滑收尾，避免误报「AI 请求参数被拒绝」。
+          if (resp && resp.status === 400) {
+            var _riskPeek = '';
+            try { _riskPeek = await resp.clone().text(); } catch (_) {}
+            if (/content\s+exists\s+risk|content_filter|content_policy|moderation_blocked/i.test(_riskPeek)) {
+              inputContentRiskRefused = true;
+              responseRefused = true;
+              try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
+              try { if (options && typeof options.onRefusal === 'function') options.onRefusal(_chatExtras.REFUSAL_TEXT); } catch (_) {}
+              break;
+            }
+          }
           // ★ 2026-11-14 / 2026-12-02：原生 web 工具 / safety_check / title 被拒时整体摘除扩展字段降级重试，
           //   解耦对 nativeToolList 的强依赖，并在无 function tools 时一并清除 tool_choice。
           if (resp && resp.status === 400 && (nativeToolList || apiBody.safety_check || apiBody.title) && !nativeDown) {
             var _peekTxt = '';
             try { _peekTxt = await resp.clone().text(); } catch (_) {}
-            if (/tool|safety_check|title/i.test(_peekTxt)) {
+            var _peekReasoningErr = /reasoning_text|passed back/i.test(_peekTxt);
+            var _peekTokenErr = /context.?length|max.?token|too long|exceed.*limit/i.test(_peekTxt);
+            var _peekFileErr = /input_file|file_id|document/i.test(_peekTxt);
+            if (/tool|safety_check|title/i.test(_peekTxt) || (round === 0 && !_peekReasoningErr && !_peekTokenErr && !_peekFileErr)) {
               nativeDown = true;
               if (nativeToolList) nativeWebOff = true;
               if (apiBody.safety_check || apiBody.title) safetyTitleOff = true;
@@ -10659,7 +10751,8 @@ async function callDeepSeekViaResponses(messages, options) {
               return it && it.type === 'message' && Array.isArray(it.content) && it.content.some(function(p) { return p && p.type === 'input_image'; });
             });
             var _fileRejectedHint = /input_file|file_id|document/i.test(_envelopePeek);
-            if (!systemInInputOff && _hasSystemInput && !_fileRejectedHint && (/system|instructions|role/i.test(_envelopePeek) || !/reasoning|tool|safety_check|title/i.test(_envelopePeek))) {
+            var _envHardErr = /reasoning_text|passed back|context.?length|max.?token|too long|exceed.*limit/i.test(_envelopePeek);
+            if (!systemInInputOff && _hasSystemInput && !_fileRejectedHint && !_envHardErr) {
               systemInInputOff = true;
               rebuildResponsesInput();
               if (!nativeFilesOff) applyNativeFileInputs();
@@ -10671,7 +10764,7 @@ async function callDeepSeekViaResponses(messages, options) {
               try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
               continue;
             }
-            if (!inputImageOff && _hasImageInput && !_fileRejectedHint && (/input_image|image_url|vision|image/i.test(_envelopePeek) || !/reasoning|tool|safety_check|title/i.test(_envelopePeek))) {
+            if (!inputImageOff && _hasImageInput && !_fileRejectedHint && !_envHardErr) {
               inputImageOff = true;
               rebuildResponsesInput();
               if (!nativeFilesOff) applyNativeFileInputs();
@@ -10701,6 +10794,21 @@ async function callDeepSeekViaResponses(messages, options) {
               continue;
             }
           }
+          // 首轮兜底：若剥离扩展字段、system-in-input 与多媒体/文件后仍 400，且请求带 function tools，
+          // 仅在 round === 0 且非协议/长度错误时摘除 tools 再试一次，优先保证用户能得到正常回复。
+          // 绝不在 round > 0 触发，保持工具续写协议错误原样暴露。
+          if (resp && resp.status === 400 && round === 0 && apiBody.tools && apiBody.tools.length && !toolsDown) {
+            var _toolsPeek = '';
+            try { _toolsPeek = await resp.clone().text(); } catch (_) {}
+            if (!/reasoning_text|passed back|context.?length|max.?token|too long|exceed.*limit/i.test(_toolsPeek)) {
+              toolsDown = true;
+              console.warn('[RESPONSES] tools rejected on round 0, retrying without tools:', String(_toolsPeek || '').slice(0, 200));
+              try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
+              delete apiBody.tools;
+              delete apiBody.tool_choice;
+              continue;
+            }
+          }
           var _maxUpRetries = (resp && resp.status === 429) ? 4 : 1;
           if (resp && (resp.status >= 500 || resp.status === 429) && retried5xx < _maxUpRetries) {
             retried5xx++;
@@ -10725,6 +10833,11 @@ async function callDeepSeekViaResponses(messages, options) {
           }
           throw _netErr;
         }
+      }
+
+      if (inputContentRiskRefused) {
+        finalContent = _chatExtras.REFUSAL_TEXT;
+        break;
       }
 
       if (!resp.ok) {
@@ -27393,14 +27506,17 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
           // 已关闭思考时不要再提示「请关闭思考」
           // ★ 遗留 2：优先用 provider 的具体错误说明判定原因，比猜状态码准得多。
           var _pm = String((e && e.providerMessage) || '');
-          if (/reasoning_text|passed back/i.test(_pm) || /tool|function/i.test(_pm) && /reason|think/i.test(_pm)) {
+          var _pmBrief = _pm.replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+          if (/content\s+exists\s+risk|content_filter|content_policy|moderation/i.test(_pm)) {
+            _friendly = '内容触发安全审核，请换个说法重试';
+          } else if (/reasoning_text|passed back/i.test(_pm) || /tool|function/i.test(_pm) && /reason|think/i.test(_pm)) {
             _friendly = '模型的工具续写请求被拒绝，请重试；若持续出现请联系管理员';
           } else if (/token|length|context/i.test(_pm)) {
             _friendly = '对话内容超过模型上限，请缩短问题或新开对话后重试';
           } else {
-            _friendly = _thinkingOn
+            _friendly = (_thinkingOn
               ? 'AI 请求参数被拒绝，请关闭思考后重试或换模型'
-              : 'AI 请求参数被拒绝，请换模型后重试，或稍后重试';
+              : 'AI 请求参数被拒绝，请换模型后重试，或稍后重试') + (_pmBrief ? '（上游：' + _pmBrief + '）' : '');
           }
         }
         // ★ 诊断透出：provider 详情随 error 事件下发（前端 console 可读），
@@ -28164,6 +28280,31 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       writeSse(res, { type: 'enhanced_stage', stage: 'answer', message: '正在组织回答…' });
     }
 
+    // 合并连续同角色 user/assistant 消息（如自主回复连发、失败重发），避免严格校验触发 HTTP 400
+    if (Array.isArray(roundMessages) && roundMessages.length > 1) {
+      var _normRoundMsgs = [];
+      for (var _rmi = 0; _rmi < roundMessages.length; _rmi++) {
+        var _rm = roundMessages[_rmi];
+        if (!_rm || !_rm.role) continue;
+        var _prevRm = _normRoundMsgs.length ? _normRoundMsgs[_normRoundMsgs.length - 1] : null;
+        if (_prevRm && _prevRm.role === _rm.role && (_rm.role === 'user' || _rm.role === 'assistant') && !_prevRm.tool_calls && !_rm.tool_calls) {
+          if (typeof _prevRm.content === 'string' && typeof _rm.content === 'string') {
+            if (_rm.role === 'user' && _prevRm.content.trim() === _rm.content.trim()) continue;
+            _prevRm.content = _prevRm.content + '\n\n' + _rm.content;
+            continue;
+          }
+          if (Array.isArray(_prevRm.content) || Array.isArray(_rm.content)) {
+            var _lArr = Array.isArray(_prevRm.content) ? _prevRm.content.slice() : (_prevRm.content ? [{ type: 'text', text: String(_prevRm.content) }] : []);
+            var _rArr = Array.isArray(_rm.content) ? _rm.content : (_rm.content ? [{ type: 'text', text: String(_rm.content) }] : []);
+            _prevRm.content = _lArr.concat(_rArr);
+            continue;
+          }
+        }
+        _normRoundMsgs.push(_rm);
+      }
+      roundMessages = _normRoundMsgs;
+    }
+
     var apiBody = {
       model: usedModel,
       messages: roundMessages,
@@ -28247,7 +28388,9 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
         // ★ 2026-09-17：把上游原始错误一并回传（截断），便于前端/用户看到真实原因，
         //   避免所有失败都被笼统归为"请求参数被拒绝"而无法定位。
         console.error('[AGENT-STREAM] API error', streamResp.status, errMsg, 'thinking=', thinkingMode, 'model=', validatedModel);
-        if (useThinking && (errMsg.indexOf('thinking') >= 0 || errMsg.indexOf('reasoning_effort') >= 0)) {
+        if (/content\s+exists\s+risk|content_filter|content_policy|moderation/i.test(errMsg)) {
+          return terminateWithError({ type: 'error', error: '内容触发安全审核，请换个说法重试' });
+        } else if (useThinking && (errMsg.indexOf('thinking') >= 0 || errMsg.indexOf('reasoning_effort') >= 0)) {
           return terminateWithError({ type: 'error', error: '当前模型不支持思考模式，请关闭思考模式后重试' });
         } else if (streamResp.status === 429) {
           return terminateWithError({ type: 'error', error: 'AI 上游模型当前繁忙，请稍后再试' });

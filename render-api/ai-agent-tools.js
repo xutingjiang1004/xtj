@@ -58,7 +58,7 @@ const TOOL_DEFS = [
     variant: str('卡片类型', { enum: ['compare', 'timeline', 'checklist', 'stats'] }), title: str('卡片标题'),
     columns: { type: 'array', items: { type: 'string' }, description: 'compare：列名，2 到 6 个' },
     rows: { type: 'array', items: { type: 'array', items: { type: 'string' } }, description: 'compare：每行与列对应，最多 12 行' },
-    items: { type: 'array', description: 'timeline: {time,title,detail}；checklist: {text,done}；stats: {label,value,note}', items: { type: 'object' } }
+    items: { type: 'array', description: 'timeline: {time,title,detail}；checklist: {text,done}；stats: {label,value,note}', items: { type: 'object', additionalProperties: true } }
   }, ['variant', 'title']),
   tool('render_artifact', '生成可实时预览与交互的画布作品（类似 Gemini Canvas / Muse）：支持自包含 HTML/CSS/JS 小应用、SVG 矢量图/架构图或 Markdown 文档。', {
     title: str('作品标题，最多 80 字'),
