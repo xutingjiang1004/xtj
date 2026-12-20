@@ -14121,20 +14121,15 @@ function renderProfileActivityList(kind) {
                 return hasText || hasMedia || hasLoc;
             }
 
-            function setComposerCompact(compact) {
+            function setComposerCompact() {
                 var box = document.getElementById('publishBox');
-                if (!box) return;
-                if (compact && isMobileCompactViewport() && !composerHasContent() && !postPublishFlight) {
-                    box.classList.add('is-compact');
-                } else {
-                    box.classList.remove('is-compact');
-                }
+                if (box) box.classList.remove('is-compact');
             }
 
             function syncComposerInputUi() {
                 var inp = document.getElementById('postInp');
+                var metaRow = document.getElementById('postComposeMetaRow');
                 var counter = document.getElementById('postCharCount');
-                var box = document.getElementById('publishBox');
                 if (inp) {
                     var len = inp.value.length;
                     if (counter) {
@@ -14142,12 +14137,15 @@ function renderProfileActivityList(kind) {
                         counter.classList.toggle('is-warn', len >= 1800 && len <= 2000);
                         counter.classList.toggle('is-over', len > 2000);
                     }
-                    if (!box || !box.classList.contains('is-compact')) {
+                    if (metaRow) metaRow.hidden = len === 0;
+                    if (len === 0) {
+                        inp.style.height = '';
+                    } else {
                         inp.style.height = 'auto';
-                        inp.style.height = Math.min(220, Math.max(82, inp.scrollHeight)) + 'px';
+                        inp.style.height = Math.min(220, Math.max(68, inp.scrollHeight)) + 'px';
                     }
                 }
-                if (composerHasContent()) setComposerCompact(false);
+                setComposerCompact(false);
             }
 
             function insertOptimisticPublishCard(owner, text, files) {
@@ -14734,19 +14732,7 @@ function renderProfileActivityList(kind) {
 
                 if (box && !box._xtjComposerBoxBound) {
                     box._xtjComposerBoxBound = true;
-                    setComposerCompact(true);
-                    box.addEventListener('focusin', function() { setComposerCompact(false); });
-                    box.addEventListener('click', function() {
-                        if (box.classList.contains('is-compact')) {
-                            setComposerCompact(false);
-                            if (inp) try { inp.focus(); } catch (_) {}
-                        }
-                    });
-                    box.addEventListener('focusout', function() {
-                        setTimeout(function() {
-                            if (!box.contains(document.activeElement)) setComposerCompact(true);
-                        }, 120);
-                    });
+                    box.classList.remove('is-compact');
                     box.addEventListener('dragover', function(e) {
                         if (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0) {
                             e.preventDefault();

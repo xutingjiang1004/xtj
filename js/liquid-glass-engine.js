@@ -947,6 +947,7 @@ uniform vec4 uFrostPass;
 // How many halvings smaller the picture of the page was painted (BACK_SKIP in the engine): its
 // mip levels are read that many lower.
 uniform float uBackSkip;
+uniform vec4 uBackUv;
 uniform float uCssPx;
 uniform sampler2D uAround;
 uniform vec4 uAroundBox;
@@ -978,7 +979,8 @@ vec2 toUv(vec2 d) {
   return clamp(vec2(q.x / uSize.x, 1.0 - q.y / uSize.y), vec2(0.0005), vec2(0.9995));
 }
 vec3 backdrop(vec2 st, float lod) {
-  vec4 c = textureLod(uBack, st, max(lod - uBackSkip, 0.0));
+  vec2 uv = clamp(st * uBackUv.xy + uBackUv.zw, vec2(0.0005), vec2(0.9995));
+  vec4 c = textureLod(uBack, uv, max(lod - uBackSkip, 0.0));
   return c.rgb + (1.0 - c.a) * uSurface;
 }
 // What surrounds the glass (GlassLens.reflection), at a point of the canvas in design units and
@@ -1609,6 +1611,7 @@ function createEngine()                     {
   const glCanvas = document.createElement('canvas')
   const gl = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })
   if (!gl) return null
+  const maxTexSize = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096, 4096)
   const compile = (type        , src        ) => {
     const s = gl.createShader(type)
     if (!s) return null
@@ -2415,10 +2418,11 @@ function createEngine()                     {
   const draw = (v           , refresh         , repaint         , read                   ) => {
     const m = read !== undefined ? read : v.lens(refresh)
     let on = shown.get(v)
-    if (!on) shown.set(v, (on = { sent: [], box: '' }))
+    if (!on) shown.set(v, (on = { sent: [], box: '', lastOnly: null }))
     if (!m || m.width < 2 || m.height < 2) {
       v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
       on.sent.length = 0
+      on.lastOnly = null
       return
     }
     // The canvas's box is written only when it changes.
@@ -2438,6 +2442,7 @@ function createEngine()                     {
       v.canvas.width = devW
       v.canvas.height = devH
       on.sent.length = 0
+      on.lastOnly = null
     }
 
     // Nothing is asked of the GPU until this frame is known to differ from the one on the canvas:
@@ -2449,42 +2454,64 @@ function createEngine()                     {
     let p                     
     /** The layers painted on this frame, to upload. */
     let layers                    
+    /** Optional direct source canvas (e.g. Dock tallSnap) uploaded once and panned via uBackUv on GPU. */
+    let directCanvas = null
     // A painter that takes only `back` has no front layer: none is cleared or uploaded.
-    const fronted = !!r && r.paint.length > 1
-    const skip = backSkipOf(m, dpr)
+    const direct = !!r && r.direct === true
+    const fronted = !!r && !direct && r.paint.length > 1
+    const skip = direct ? 0 : backSkipOf(m, dpr)
     /** What of the page's picture the glass reads (`refraction.part`): null = all of it. */
-    const part = r?.part ? partOf(v, m, dpr, devW, devH, skip) : null
+    const part = !direct && r?.part ? partOf(v, m, dpr, devW, devH, skip) : null
     if (r) {
       p = painted.get(v)
       if (!p) painted.set(v, (p = { back: { tex: null, w: 0, h: 0 }, front: { tex: null, w: 0, h: 0 }, w: 0, h: 0, skip: 0, at: 0, held: null }))
       const now = performance.now()
-      const sized = p.w === devW && p.h === devH && p.skip === skip
-      // (A texture that holds only a part of the picture is painted again once the glass reads past it.)
-      const held = holds(p.held, part)
-      fresh = !repaint && sized && held && now - p.at < REPAINT_EVERY
-      if (!fresh) {
-        // The page's picture, smaller where the frost never reads it at full size (BACK_SKIP),
-        // and fitted to its canvas, so that it covers the glass's canvas exactly as before.
-        const bw = skip ? Math.max(2, Math.ceil(devW / 2 ** skip)) : devW
-        const bh = skip ? Math.max(2, Math.ceil(devH / 2 ** skip)) : devH
-        const l = layersFor(bw, bh, fronted ? devW : 0, fronted ? devH : 0)
-        l.back.ctx .setTransform(1, 0, 0, 1, 0, 0)
-        l.back.ctx .clearRect(0, 0, bw, bh)
-        if (skip) l.back.ctx .setTransform(bw / m.width, 0, 0, bh / m.height, 0, 0)
-        else l.back.ctx .setTransform(dpr, 0, 0, dpr, 0, 0)
-        if (fronted && l.front) {
-          l.front.ctx .setTransform(1, 0, 0, 1, 0, 0)
-          l.front.ctx .clearRect(0, 0, devW, devH)
-          l.front.ctx .setTransform(dpr, 0, 0, dpr, 0, 0)
-        }
-        // A painter that says nothing changed keeps the textures it already has.
-        fresh = r.paint(l.back.ctx , (l.front ?? front).ctx ) === false && sized && held
+      if (direct) {
+        fresh = !repaint && !!p.back.tex && now - p.at < REPAINT_EVERY
         if (!fresh) {
-          layers = l
-          p.w = devW
-          p.h = devH
-          p.skip = skip
-          p.at = now
+          const backHint = p.back.tex ? { canvas: { width: p.back.w, height: p.back.h } } : null
+          const res = r.paint(backHint)
+          if (res && res.width && res.height) {
+            directCanvas = res
+            fresh = false
+            p.w = res.width
+            p.h = res.height
+            p.skip = 0
+            p.at = now
+          } else {
+            fresh = !!p.back.tex
+            if (fresh) p.at = now
+          }
+        }
+      } else {
+        const sized = p.w === devW && p.h === devH && p.skip === skip
+        // (A texture that holds only a part of the picture is painted again once the glass reads past it.)
+        const held = holds(p.held, part)
+        fresh = !repaint && sized && held && now - p.at < REPAINT_EVERY
+        if (!fresh) {
+          // The page's picture, smaller where the frost never reads it at full size (BACK_SKIP),
+          // and fitted to its canvas, so that it covers the glass's canvas exactly as before.
+          const bw = skip ? Math.max(2, Math.ceil(devW / 2 ** skip)) : devW
+          const bh = skip ? Math.max(2, Math.ceil(devH / 2 ** skip)) : devH
+          const l = layersFor(bw, bh, fronted ? devW : 0, fronted ? devH : 0)
+          l.back.ctx .setTransform(1, 0, 0, 1, 0, 0)
+          l.back.ctx .clearRect(0, 0, bw, bh)
+          if (skip) l.back.ctx .setTransform(bw / m.width, 0, 0, bh / m.height, 0, 0)
+          else l.back.ctx .setTransform(dpr, 0, 0, dpr, 0, 0)
+          if (fronted && l.front) {
+            l.front.ctx .setTransform(1, 0, 0, 1, 0, 0)
+            l.front.ctx .clearRect(0, 0, devW, devH)
+            l.front.ctx .setTransform(dpr, 0, 0, dpr, 0, 0)
+          }
+          // A painter that says nothing changed keeps the textures it already has.
+          fresh = r.paint(l.back.ctx , (l.front ?? front).ctx ) === false && sized && held
+          if (!fresh) {
+            layers = l
+            p.w = devW
+            p.h = devH
+            p.skip = skip
+            p.at = now
+          }
         }
       }
     }
@@ -2571,6 +2598,9 @@ function createEngine()                     {
     set('uBlurShift', Math.log2(Math.max((unit * dpr) / 2.27, 1e-3)))
     set('uFrost', r?.frost ?? 0)
     set('uBackSkip', skip)
+    const backUv = r?.backUv
+    if (backUv) set('uBackUv', backUv[0], backUv[1], backUv[2], backUv[3])
+    else set('uBackUv', 1, 1, 0, 0)
     set('uFrostBlur', Math.max(0, r?.blur ?? 0) / unit)
     set('uFrostMix', clamp(r?.blurMix ?? 1))
     // Radial bend: a share of the viewport per axis, as the SVG card's map was.
@@ -2719,7 +2749,8 @@ function createEngine()                     {
     // What lies beneath, what rides on top and what surrounds the glass: the pictures taken on
     // this frame are uploaded, the others are the ones this view already has.
     gl.activeTexture(gl.TEXTURE0)
-    if (p && layers) p.held = upload(p.back, layers.back.canvas, true, part)
+    if (p && directCanvas) p.held = upload(p.back, directCanvas, true, null)
+    else if (p && layers) p.held = upload(p.back, layers.back.canvas, true, part)
     else gl.bindTexture(gl.TEXTURE_2D, p?.back.tex ?? blank.back)
     gl.activeTexture(gl.TEXTURE1)
     if (p && layers?.front && fronted) upload(p.front, layers.front.canvas, false)
@@ -2762,11 +2793,24 @@ function createEngine()                     {
       gl.scissor(only.x, devH - only.y - only.h, only.w, only.h)
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    v.ctx.clearRect(0, 0, devW, devH)
     if (only) {
       gl.disable(gl.SCISSOR_TEST)
+      const prev = on.lastOnly
+      if (prev) {
+        v.ctx.clearRect(prev.x, prev.y, prev.w, prev.h)
+        if (prev.x !== only.x || prev.y !== only.y || prev.w !== only.w || prev.h !== only.h) {
+          v.ctx.clearRect(only.x, only.y, only.w, only.h)
+        }
+      } else {
+        v.ctx.clearRect(0, 0, devW, devH)
+      }
+      on.lastOnly = only
       v.ctx.drawImage(glCanvas, only.x, glCanvas.height - devH + only.y, only.w, only.h, only.x, only.y, only.w, only.h)
-    } else v.ctx.drawImage(glCanvas, 0, glCanvas.height - devH, devW, devH, 0, 0, devW, devH)
+    } else {
+      on.lastOnly = null
+      v.ctx.clearRect(0, 0, devW, devH)
+      v.ctx.drawImage(glCanvas, 0, glCanvas.height - devH, devW, devH, 0, 0, devW, devH)
+    }
     v.drawn?.()
   }
 
@@ -3191,6 +3235,7 @@ function createEngine()                     {
       return () => void drivers.delete(step)
     },
     resolveColor,
+    maxTexSize,
   }
 }
 
@@ -3905,7 +3950,8 @@ function drawDom(ctx                          , root         , options          
   const walk = (element         , parentOpacity        , isDeferred = false, style = getComputedStyle(element), measured          ) => {
     if (skip?.(element)) return
     if (style.display === 'none' || style.visibility === 'hidden') return
-    const opacity = parentOpacity * Number(style.opacity)
+    const pendingRevealImg = element instanceof HTMLImageElement && element.getAttribute('data-xtj-reveal') === 'pending' && element.complete && element.naturalWidth > 0
+    const opacity = pendingRevealImg ? parentOpacity : (parentOpacity * Number(style.opacity))
     if (opacity < 0.01) return
     if (!isDeferred && element !== root && (style.position === 'fixed' || style.position === 'sticky')) {
       deferred.push({ element, opacity: parentOpacity })
@@ -3920,6 +3966,7 @@ function drawDom(ctx                          , root         , options          
           children.push({ node, childStyle: null, layer: 1, z: 0 })
           continue
         }
+        if (skip?.(node)) continue
         const childStyle = getComputedStyle(node)
         // Most siblings on the way down to the region lie outside it, and nothing of such a box is
         // painted (see `walk`): it is left out here, before its place among its siblings is worked
@@ -4080,7 +4127,28 @@ function drawAround(
   })
 }
 
-    return { drawDom: drawDom, drawAround: drawAround };
+function drawImagePatch(ctx, img, box, dpr) {
+  if (!ctx || !img || !(img instanceof HTMLImageElement)) return false
+  const src = img.currentSrc || img.src
+  if (!src || !img.complete || !img.naturalWidth) return false
+  const image = isClean(img, src) ? img : imageCopy(src)
+  if (!image || !image.complete || !image.naturalWidth || !isClean(image, src)) return false
+  const style = getComputedStyle(img)
+  if (style.display === 'none' || style.visibility === 'hidden') return false
+  let radius = Math.min(parseFloat(style.borderTopLeftRadius) || 0, box.w / 2, box.h / 2)
+  if (!radius && img.parentElement) {
+    const pStyle = getComputedStyle(img.parentElement)
+    if (pStyle.overflow !== 'visible') radius = Math.min(parseFloat(pStyle.borderTopLeftRadius) || 0, box.w / 2, box.h / 2)
+  }
+  ctx.save()
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.globalAlpha = 1
+  drawFitted(ctx, image, image.naturalWidth, image.naturalHeight, box, radius, style)
+  ctx.restore()
+  return true
+}
+
+    return { drawDom: drawDom, drawAround: drawAround, drawImagePatch: drawImagePatch };
   })();
   var __tokens = (function () {
 // Theme colors shared by every canvas glass control; light/dark match the hero slider.
@@ -5279,6 +5347,7 @@ function getGlassRuntime() {
   var surfaceColorOf = __engine.surfaceColorOf;
   var drawDom = __snapshot.drawDom;
   var drawAround = __snapshot.drawAround;
+  var drawImagePatch = __snapshot.drawImagePatch;
   var getGlassRuntime = __runtime.getGlassRuntime;
   var drawTrack = __draw.drawTrack;
   var scaleOptics = __draw.scaleOptics;
@@ -5341,7 +5410,12 @@ function getGlassRuntime() {
       if (cl.contains('xtj-lg-surface-canvas') || cl.contains('xtj-lg-lens-canvas')) return true;
     }
     if (excludeHost && excludeHost.id === 'dockBar') {
-      if (el.id === 'panelDeepThink' || el.id === 'aiSiteSearchPanel' || el.id === 'aiArtifactModal' || el.id === 'aiAutomationModal' || el.id === 'aiStudySheet') return true;
+      if (el.id === 'panelDeepThink' || el.id === 'aiSiteSearchPanel' || el.id === 'aiArtifactModal' || el.id === 'aiAutomationModal' || el.id === 'aiStudySheet' || el.id === 'photoFileInput') return true;
+      if (el.id === 'imgViewer' && !(cl && cl.contains('active'))) return true;
+      if (el.id === 'ppConfirmOverlay' && !(cl && cl.contains('open'))) return true;
+      if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
+        if (el.id === 'postShareOverlay' || el.id === 'postVisibilityModal' || el.id === 'postComposerVisPickerModal' || el.id === 'postEditModal') return true;
+      }
       if (cl && (
         cl.contains('modal-overlay') ||
         cl.contains('report-modal-overlay') ||
@@ -5353,7 +5427,9 @@ function getGlassRuntime() {
         cl.contains('ai-study-sheet') ||
         cl.contains('ai-process-scrim') ||
         cl.contains('ai-process-sheet') ||
-        cl.contains('ai-conv-page-shell')
+        cl.contains('ai-conv-page-shell') ||
+        (cl.contains('img-viewer') && !cl.contains('active')) ||
+        (cl.contains('pp-confirm-overlay') && !cl.contains('open'))
       )) return true;
     }
     return false;
@@ -5484,7 +5560,7 @@ function getGlassRuntime() {
     // Strictly BEHIND tab buttons & icons (z-index: 0 for Dock behind nav buttons z-index:1;
     // z-index: 1 for inner rails behind buttons z-index:2) so icons, labels & button animations
     // are NEVER covered by the lens canvas!
-    canvas.style.cssText = 'position:absolute;pointer-events:none;opacity:0;z-index:' + (isDock ? '0' : '1') + ';';
+    canvas.style.cssText = 'position:absolute;pointer-events:none;opacity:0;z-index:' + (isDock ? '0;will-change:transform;transform:translateZ(0)' : '1') + ';';
     root.insertBefore(canvas, root.firstChild);
     var ctx = canvas.getContext('2d');
     if (!ctx) { canvas.remove(); return null; }
@@ -5506,13 +5582,22 @@ function getGlassRuntime() {
     var gestureGen = 0;
     var dockRefreshRaf = 0;
     var dockTransitionTimer = 0;
-    // 滚动窗口快照：滚动时不再重走 DOM。每次重绘只是从上一次拍好的"高快照"里取一个窗口
-    // （一次 drawImage），只有滚出快照覆盖范围、或内容变了，才重新走一遍 DOM 拍新的快照。
-    var tallSnap = { canvas: null, ctx: null, cssW: 0, cssH: 0, left: 0, top: 0, dpr: 1, scrollEl: null, scrollAt: 0, key: '', win: null, ok: false, stale: true, captures: 0, copies: 0, captureMs: 0 };
+    // 滚动窗口快照：滚动时不再重走 DOM，也不再每帧拷贝/上传纹理。
+    // 拍好的 tallSnap 直接常驻 WebGL 纹理，滚动每帧仅更新 uBackUv 偏移（与手指左右拖拽同级零上传开销），
+    // 只有滚出快照覆盖范围、或内容/页面变了，才重拍一次新的快照。
+    var tallSnap = { canvas: null, ctx: null, cssW: 0, cssH: 0, left: 0, top: 0, dpr: 1, scrollEl: null, scrollAt: 0, key: '', win: null, ok: false, stale: true, narrow: false, captures: 0, copies: 0, captureMs: 0 };
+    var dockBackUv = [1, 1, 0, 0];
     var lastScrollEl = null;
     var scrollSpeed = 0;
+    var scrollDir = 0;
     var lastScrollAt = 0;
     var lastScrollPos = 0;
+    var lastCaptureAt = 0;
+    var cachedScrollEl = null;
+    var cachedScrollAllowed = false;
+    var cachedScrollCheckAt = 0;
+    var lastViewportW = window.innerWidth || 0;
+    var lastViewportH = window.innerHeight || 0;
     if (isDock) window.__XTJ_GLASS_TALL = tallSnap;
     var scrollTopOf = function(el) {
       if (!el || el === window) return window.scrollY || window.pageYOffset || 0;
@@ -5548,9 +5633,9 @@ function getGlassRuntime() {
       if (m >= 0) return m;
       return scrollSpeed > 2400 ? 900 : scrollSpeed > 1200 ? 640 : scrollSpeed > 500 ? 460 : 320;
     };
-    var tallCovers = function(dl, dt, dw, dh, delta) {
+    var tallCovers = function(needL, dt, needW, dh, delta) {
       if (!tallSnap.ok || tallSnap.stale || !tallSnap.canvas || !tallSnap.cssH) return false;
-      if (dl < tallSnap.left - 0.5 || dl + dw > tallSnap.left + tallSnap.cssW + 0.5) return false;
+      if (needL < tallSnap.left - 0.5 || needL + needW > tallSnap.left + tallSnap.cssW + 0.5) return false;
       var srcY = (dt - tallSnap.top) + delta;
       return srcY >= -0.5 && srcY + dh <= tallSnap.cssH + 0.5;
     };
@@ -5562,7 +5647,7 @@ function getGlassRuntime() {
       var panel = document.querySelector('.dock-panel.active');
       var panelId = aiOpen ? 'panelAiChat' : (panel ? (panel.id || panel.className || '') : '');
       var activeTab = root.querySelector(selectedSelector);
-      var tabKey = activeTab ? String(Math.round(activeTab.offsetLeft || 0)) : '';
+      var tabKey = activeTab ? (activeTab.getAttribute('data-tab') || activeTab.id || '') : '';
       return panelId + ':' + tabKey;
     }
     function invalidateDockSnapshot() {
@@ -5783,24 +5868,75 @@ function getGlassRuntime() {
           surface: surface,
           edgeClear: isDock ? 0.65 : 0,
           refraction: {
+            direct: isDock,
+            backUv: isDock ? dockBackUv : null,
             paint: function(back) {
               var backSizeKey = (back && back.canvas) ? (back.canvas.width + 'x' + back.canvas.height) : '';
+              var hasBackTex = !!backSizeKey;
               var themeKey = (isDarkTheme() ? 'd' : 'l') + (document.documentElement && document.documentElement.classList.contains('theme-switching') ? '1' : '0');
               var posKey = isDock ? ('|' + Math.round(box.left) + ',' + Math.round(box.top)) : '';
-              var stamp = gestureGen + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + backSizeKey + '|' + themeKey + posKey + (isDock ? '|' + activeDockSceneKey() : '');
-              if (paintStamp === stamp) return false;
-              paintStamp = stamp;
+              var sceneKey = isDock ? activeDockSceneKey() : '';
+              var stamp = gestureGen + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + backSizeKey + '|' + themeKey + posKey + (isDock ? '|' + sceneKey : '');
               if (isDock) {
                 var dl = box.left - padX, dt = box.top - padTop;
                 var dw = root.offsetWidth + 2 * padX, dh = root.offsetHeight + padTop + padBottom;
+                var settledFolded = isFolded() && !root.classList.contains('is-scroll-expanding') && !dragging && !pressed && Math.abs(mx.x - target.x) < 2;
+                var needL = dl, needW = dw;
+                if (settledFolded) {
+                  var capReach = Math.ceil(hx + 64);
+                  var cLeft = Math.max(dl, Math.floor(box.left + mx.x - capReach));
+                  var cRight = Math.min(dl + dw, Math.ceil(box.left + mx.x + capReach));
+                  if (cRight - cLeft >= 80 && cRight - cLeft < dw - 40) {
+                    needL = cLeft;
+                    needW = cRight - cLeft;
+                  }
+                }
+                if (tallSnap.narrow && !settledFolded) paintStamp = '';
+                var scroller = activeDockScroller();
+                var curScrollTop = scrollTopOf(scroller);
+                var delta = (tallSnap.scrollEl && tallSnap.scrollEl === scroller) ? (curScrollTop - tallSnap.scrollAt) : 0;
+                if (paintStamp === stamp && hasBackTex && !tallSnap.dirtyUpload && tallSnap.canvas && tallSnap.scrollEl === scroller && Math.abs(delta - (tallSnap.lastDelta || 0)) < 0.25) {
+                  return false;
+                }
+                paintStamp = stamp;
                 var t0 = performance.now();
                 var dprNow = Math.min(window.devicePixelRatio || 1, 2);
-                var scroller = activeDockScroller();
-                var delta = (tallSnap.scrollEl && tallSnap.scrollEl === scroller) ? (scrollTopOf(scroller) - tallSnap.scrollAt) : 0;
-                if (tallSnap.key !== stamp || tallSnap.scrollEl !== scroller || !tallCovers(dl, dt, dw, dh, delta)) {
-                  // 拍一张高快照：Dock 区域上下各留余量，之后滚动只需移动窗口。
-                  var margin = tallMargin();
-                  var tl = dl, tt = dt - margin, tw = dw, th = dh + 2 * margin;
+                // tallSnap.key excludes posKey so iOS Safari address bar shifts pan within the existing snapshot without re-walking DOM.
+                var snapKey = gestureGen + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + themeKey + '|' + sceneKey;
+                var captured = false;
+                if (tallSnap.key !== snapKey || tallSnap.scrollEl !== scroller || !tallCovers(needL, dt, needW, dh, delta)) {
+                  // 滚动容器底边停在 Dock 上方（如小猫 AI #aiChatMessagesArea / 私聊 #dockChatMessages 下方有固定输入栏）：
+                  // 必须保留该容器的 overflow 裁切（noClip: null），否则滑出消息区底部的聊天图片与文字会穿过输入栏直接画进底部液态玻璃胶囊！
+                  // 注意：用 Dock 实际可见底边（不含屏幕外 padBottom 阴影余量）比较，避免全屏面板（如 #panelPosts）被误判！
+                  var scrollerStopsAboveDock = false;
+                  if (scroller && scroller !== window && scroller.nodeType === 1) {
+                    var srPre = scroller.getBoundingClientRect();
+                    var dockVisibleBottom = Math.min(box.bottom, window.innerHeight || box.bottom);
+                    if (srPre.height > 0 && srPre.bottom < dockVisibleBottom - 8) scrollerStopsAboveDock = true;
+                  }
+                  var margin = scrollerStopsAboveDock ? 0 : tallMargin();
+                  var maxCssH = Math.max(dh, Math.floor((engine.maxTexSize || 4096) / dprNow) - 64);
+                  var above = margin, below = margin;
+                  if (margin > 0) {
+                    if (scrollDir > 0 || (scrollDir === 0 && curScrollTop < 40)) {
+                      above = Math.min(180, Math.round(margin * 0.28));
+                      below = Math.min(1400, Math.round(margin * 1.72));
+                    } else if (scrollDir < 0) {
+                      above = Math.min(1400, Math.round(margin * 1.72));
+                      below = Math.min(180, Math.round(margin * 0.28));
+                    }
+                    if (dh + above + below > maxCssH) {
+                      var avail = Math.max(0, maxCssH - dh);
+                      var ratio = avail / Math.max(1, above + below);
+                      above = Math.floor(above * ratio);
+                      below = Math.floor(below * ratio);
+                    }
+                  }
+                  var tl = settledFolded ? needL : dl;
+                  var tw = settledFolded ? needW : dw;
+                  var rawTh = dh + above + below;
+                  var th = margin > 0 ? Math.min(maxCssH, Math.ceil(rawTh / 64) * 64) : rawTh;
+                  var tt = dt - above;
                   if (!tallSnap.canvas) {
                     tallSnap.canvas = document.createElement('canvas');
                     tallSnap.ctx = tallSnap.canvas.getContext('2d');
@@ -5811,25 +5947,29 @@ function getGlassRuntime() {
                   tallSnap.ctx.clearRect(0, 0, pw, ph);
                   tallSnap.ctx.setTransform(dprNow, 0, 0, dprNow, 0, 0);
                   var found = { pinned: [], loose: false, touched: false };
-                  // 滚动容器底边停在 Dock 上方（如小猫 AI #aiChatMessagesArea / 私聊 #dockChatMessages 下方有固定输入栏）：
-                  // 必须保留该容器的 overflow 裁切（noClip: null），否则滑出消息区底部的聊天图片与文字会穿过输入栏直接画进底部液态玻璃胶囊！
-                  var scrollerStopsAboveDock = false;
-                  if (scroller && scroller !== window && scroller.nodeType === 1) {
-                    var srPre = scroller.getBoundingClientRect();
-                    if (srPre.height > 0 && srPre.bottom < dt + dh - 8) scrollerStopsAboveDock = true;
-                  }
                   drawDom(tallSnap.ctx, document.body, {
                     origin: { left: tl, top: tt },
                     region: { left: tl, top: tt, right: tl + tw, bottom: tt + th },
                     skip: function(el) { return shouldSkipForSnapshot(el, root); },
-                    onStale: function() { paintStamp = ''; tallSnap.stale = true; view.dirty = true; engine.wake(); },
+                    onStale: function() {
+                      if (disposed || !active) return;
+                      if (performance.now() - lastScrollAt < 180) {
+                        queueDeferredDockRefresh();
+                        return;
+                      }
+                      paintStamp = '';
+                      tallSnap.stale = true;
+                      view.dirty = true;
+                      engine.wake();
+                    },
                     found: found,
                     noClip: (!scrollerStopsAboveDock && scroller && scroller.nodeType === 1) ? scroller : null
                   });
                   tallSnap.left = tl; tallSnap.top = tt; tallSnap.cssW = tw; tallSnap.cssH = th; tallSnap.dpr = dprNow;
+                  tallSnap.narrow = tw < dw - 20;
                   tallSnap.scrollEl = scroller;
-                  tallSnap.scrollAt = scrollTopOf(scroller);
-                  tallSnap.key = stamp;
+                  tallSnap.scrollAt = curScrollTop;
+                  tallSnap.key = snapKey;
                   // 区域内真的被画进去的固定/吸顶元素，会让"窗口平移"画错：这类页面退回逐次重拍。
                   // 例外：包着当前滚动容器的固定壳（iOS 下 .app-container 是整屏 fixed，里面内容跟着滚动走，不会画错），以及 toast / 通知这类非内容浮层，都不算。
                   var pinnedIn = scrollerStopsAboveDock;
@@ -5844,23 +5984,36 @@ function getGlassRuntime() {
                   }
                   tallSnap.ok = !pinnedIn;
                   tallSnap.stale = false;
+                  tallSnap.dirtyUpload = false;
                   tallSnap.captures++;
                   lastRepaintCost = performance.now() - t0;
+                  lastCaptureAt = performance.now();
                   tallSnap.captureMs = lastRepaintCost;
                   view.bgFromCopy = false;
                   delta = 0;
+                  captured = true;
                 } else {
                   tallSnap.copies++;
                   view.bgFromCopy = true;
                 }
-                tallSnap.win = { dl: dl, dt: dt, dw: dw, dh: dh };
+                tallSnap.lastDelta = delta;
+                tallSnap.win = { dl: dl, dt: dt, dw: dw, dh: dh, needL: needL, needW: needW };
                 var srcY = (dt - tallSnap.top) + delta;
-                back.save();
-                back.setTransform(1, 0, 0, 1, 0, 0);
-                back.globalAlpha = 1;
-                back.drawImage(tallSnap.canvas, (dl - tallSnap.left) * tallSnap.dpr, srcY * tallSnap.dpr, dw * tallSnap.dpr, dh * tallSnap.dpr, 0, 0, back.canvas.width, back.canvas.height);
-                back.restore();
+                var clampedSrcY = Math.max(0, Math.min(Math.max(0, tallSnap.cssH - dh), srcY));
+                var cW = tallSnap.canvas.width || 1;
+                var cH = tallSnap.canvas.height || 1;
+                dockBackUv[0] = (dw * tallSnap.dpr) / cW;
+                dockBackUv[1] = (dh * tallSnap.dpr) / cH;
+                dockBackUv[2] = ((dl - tallSnap.left) * tallSnap.dpr) / cW;
+                dockBackUv[3] = 1 - ((clampedSrcY + dh) * tallSnap.dpr) / cH;
+                if (captured || tallSnap.dirtyUpload || !hasBackTex) {
+                  tallSnap.dirtyUpload = false;
+                  return tallSnap.canvas;
+                }
+                return false;
               } else {
+                if (paintStamp === stamp) return false;
+                paintStamp = stamp;
                 back.translate(padX, padTop);
                 var rootSt = getComputedStyle(root);
                 if (isVisibleColorCss(rootSt.backgroundColor)) {
@@ -5928,8 +6081,9 @@ function getGlassRuntime() {
       var fold = readFoldGoal();
       if (fold) {
         // 折叠/展开中：胶囊就是折叠后的那颗，位置以 rail 写在指示器上的为准。
-        measure();
+        if (!target) measure();
         target = fold;
+        if (tallSnap.narrow && !isFolded()) paintStamp = '';
         if (!active) start();
         view.dirty = true;
         engine.wake();
@@ -6045,25 +6199,41 @@ function getGlassRuntime() {
     var dockContentMo = null;
     var dockPendingRefresh = false;
     var dockPendingTimer = 0;
+    function queueDeferredDockRefresh() {
+      dockPendingRefresh = true;
+      if (dockPendingTimer) return;
+      var flushPending = function() {
+        var elapsed = performance.now() - lastScrollAt;
+        if (elapsed < 180) {
+          dockPendingTimer = setTimeout(flushPending, Math.max(24, Math.ceil(180 - elapsed)));
+          return;
+        }
+        dockPendingTimer = 0;
+        if (disposed || !dockPendingRefresh || !active) return;
+        dockPendingRefresh = false;
+        tallSnap.stale = true;
+        if (pressed || dragging) { invalidateDockSnapshot(); return; }
+        scheduleRestRefresh(120);
+      };
+      dockPendingTimer = setTimeout(flushPending, 180);
+    }
+    var lastRepaintCost = 0;
+    function scheduleRestRefresh(delay) {
+      if (restRefreshTimer) return;
+      restRefreshTimer = setTimeout(function() {
+        restRefreshTimer = 0;
+        if (!disposed && active && !pressed && !dragging) invalidateDockSnapshot();
+      }, delay);
+    }
     if (isDock) {
       // The resting lens shows the page behind the Dock. Scrolling and late content (feed,
       // photos, lazy images) must refresh its snapshot; repainting it on every mutation or
       // scroll frame would walk the DOM needlessly, so refreshes are coalesced.
-      // The snapshot is a walk of the page, so its cost is the device's, not ours: a repaint that
-      // takes a good part of a frame costs the scroll its frame. The pause between refreshes while
-      // scrolling therefore follows what the last repaint cost: quick devices keep the 140 ms
-      // cadence, slower ones refresh less often, and the lens still follows the scroll throughout.
-      var lastRepaintCost = 0;
+      // With direct GPU UV panning, in-range scroll frames cost zero DOM walks and zero
+      // texture uploads; only boundary crossings trigger a recapture with short adaptive cooldown.
       function restRefreshDelay() {
-        var d = Math.round(lastRepaintCost * 25);
-        return d < 140 ? 140 : d > 360 ? 360 : d;
-      }
-      function scheduleRestRefresh(delay) {
-        if (restRefreshTimer) return;
-        restRefreshTimer = setTimeout(function() {
-          restRefreshTimer = 0;
-          if (!disposed && active && !pressed && !dragging) invalidateDockSnapshot();
-        }, delay);
+        var d = Math.round(lastRepaintCost * 6);
+        return d < 48 ? 48 : d > 140 ? 140 : d;
       }
       function watchDockContent() {
         if (dockContentMo) { dockContentMo.disconnect(); dockContentMo = null; }
@@ -6076,28 +6246,12 @@ function getGlassRuntime() {
           if (disposed || !active) return;
           // 滚动活跃期内（180ms 内有滚动）先攒着不作废快照，等滚停再一次重拍；滚动中帖子进屏、懒加载这类高频变更不再每次都触发全量重拍。
           if (performance.now() - lastScrollAt < 180) {
-            dockPendingRefresh = true;
-            if (!dockPendingTimer) {
-              var flushPending = function() {
-                var elapsed = performance.now() - lastScrollAt;
-                if (elapsed < 180) {
-                  dockPendingTimer = setTimeout(flushPending, Math.max(24, Math.ceil(180 - elapsed)));
-                  return;
-                }
-                dockPendingTimer = 0;
-                if (disposed || !dockPendingRefresh || !active) return;
-                dockPendingRefresh = false;
-                tallSnap.stale = true;
-                if (pressed || dragging) { invalidateDockSnapshot(); return; }
-                scheduleRestRefresh(260);
-              };
-              dockPendingTimer = setTimeout(flushPending, 180);
-            }
+            queueDeferredDockRefresh();
             return;
           }
           tallSnap.stale = true;
           if (pressed || dragging) { invalidateDockSnapshot(); return; }
-          scheduleRestRefresh(260);
+          scheduleRestRefresh(200);
         });
         dockContentMo.observe(panel, {
           childList: true,
@@ -6111,8 +6265,11 @@ function getGlassRuntime() {
       dockPanelMo = new MutationObserver(function() {
         if (disposed) return;
         lastScrollEl = null;
+        cachedScrollEl = null;
+        cachedScrollCheckAt = 0;
         tallSnap.scrollEl = null;
         scrollSpeed = 0;
+        scrollDir = 0;
         tallSnap.stale = true;
         invalidateDockSnapshot();
         watchDockContent();
@@ -6141,7 +6298,15 @@ function getGlassRuntime() {
       }
       var onViewportShift = function() {
         if (disposed || !active) return;
-        tallSnap.stale = true;
+        cachedScrollCheckAt = 0;
+        var vw = window.innerWidth || 0;
+        var vh = window.innerHeight || 0;
+        var majorResize = Math.abs(vw - lastViewportW) > 2 || Math.abs(vh - lastViewportH) > 140;
+        lastViewportW = vw;
+        lastViewportH = vh;
+        // iOS Safari address bar smoothly shifts visualViewport height by ~50-90px while scrolling:
+        // keep tallSnap alive so GPU UV panning simply tracks the new Dock top without full DOM re-capture.
+        if (majorResize || !tallSnap.ok) tallSnap.stale = true;
         invalidateDockSnapshot();
       };
       window.addEventListener('xtj:visual-viewport-change', onViewportShift, { signal: sig, passive: true });
@@ -6157,41 +6322,77 @@ function getGlassRuntime() {
           if (now - lastWinScrollAt < 2) return;
           lastWinScrollAt = now;
         } else if (el && el.nodeType === 1) {
-          if (el.scrollHeight <= el.clientHeight + 2) return;
-          if (shouldSkipForSnapshot(el, root)) return;
-          var inActive = false;
-          var aiPanel = document.getElementById('panelAiChat');
-          if (aiPanel && !aiPanel.classList.contains('hidden')) {
-            inActive = aiPanel.contains(el);
+          if (el === cachedScrollEl && (now - cachedScrollCheckAt) < 400) {
+            if (!cachedScrollAllowed) return;
           } else {
-            var activePanel = document.querySelector('.dock-panel.active');
-            inActive = !!(activePanel && activePanel.contains(el));
+            cachedScrollEl = el;
+            cachedScrollCheckAt = now;
+            cachedScrollAllowed = false;
+            if (el.scrollHeight <= el.clientHeight + 2) return;
+            if (shouldSkipForSnapshot(el, root)) return;
+            var inActive = false;
+            var aiPanel = document.getElementById('panelAiChat');
+            if (aiPanel && !aiPanel.classList.contains('hidden')) {
+              inActive = aiPanel.contains(el);
+            } else {
+              var activePanel = document.querySelector('.dock-panel.active');
+              inActive = !!(activePanel && activePanel.contains(el));
+            }
+            if (!inActive) return;
+            // 聊天/小猫 AI 消息滚动区底边停在输入栏上方，未延伸到 Dock 背后：
+            // 滚动消息列表不会改变 Dock 后方像素，无需每帧重拍 DOM（既省电又杜绝聊天滚动卡顿）。
+            var elRect = el.getBoundingClientRect();
+            var dockRect = root.getBoundingClientRect();
+            if (elRect.height > 0 && dockRect.height > 0 && elRect.bottom < dockRect.top - 8) return;
+            cachedScrollAllowed = true;
           }
-          if (!inActive) return;
-          // 聊天/小猫 AI 消息滚动区底边停在输入栏上方，未延伸到 Dock 背后：
-          // 滚动消息列表不会改变 Dock 后方像素，无需每 140ms 全量重拍 DOM（既省电又杜绝聊天滚动卡顿）。
-          var elRect = el.getBoundingClientRect();
-          var dockRect = root.getBoundingClientRect();
-          if (elRect.height > 0 && dockRect.height > 0 && elRect.bottom < dockRect.top - 8) return;
         }
         lastScrollEl = el;
         var pos = scrollTopOf(el);
         if (lastScrollAt && el === tallSnap.scrollEl) {
           var span = now - lastScrollAt;
-          if (span > 0) scrollSpeed = Math.abs(pos - lastScrollPos) / span * 1000;
+          var dy = pos - lastScrollPos;
+          if (Math.abs(dy) >= 1) scrollDir = dy > 0 ? 1 : -1;
+          if (span > 0) scrollSpeed = Math.abs(dy) / span * 1000;
         }
         lastScrollAt = now;
         lastScrollPos = pos;
         if (tallSnap.scrollEl && el !== tallSnap.scrollEl) tallSnap.stale = true;
         if (pressed || dragging) { invalidateDockSnapshot(); return; }
-        // 快照还盖得住这次滚动：立刻重绘（只是一次 drawImage，不走 DOM），折射跟手且不掉帧。
+        // 快照还盖得住这次滚动：立刻通知 GPU 更新 uBackUv 偏移（零 DOM、零 2D 拷贝、零纹理上传），折射与左右拖拽同级顺滑。
         var win = tallSnap.win;
-        if (win && tallSnap.scrollEl === el && tallCovers(win.dl, win.dt, win.dw, win.dh, pos - tallSnap.scrollAt)) {
+        if (win && tallSnap.scrollEl === el && tallCovers(win.needL, win.dt, win.needW, win.dh, pos - tallSnap.scrollAt)) {
           invalidateDockSnapshot();
           return;
         }
-        scheduleRestRefresh(restRefreshDelay());
+        // 滑出当前快照余量：若距上次捕拍已过短冷却，下一帧立刻无缝续拍（零 140~360ms 冻结延迟）。
+        var cooldown = restRefreshDelay();
+        var sinceCap = now - lastCaptureAt;
+        if (sinceCap >= cooldown) {
+          invalidateDockSnapshot();
+          return;
+        }
+        scheduleRestRefresh(Math.max(16, Math.ceil(cooldown - sinceCap)));
       };
+      var onDockImgLoad = function(e) {
+        if (disposed || !active) return;
+        var img = e && e.target;
+        if (!img || !(img instanceof HTMLImageElement) || !img.complete || !img.naturalWidth) return;
+        if (!tallSnap.ok || tallSnap.stale || !tallSnap.canvas || !tallSnap.ctx || !tallSnap.scrollEl) return;
+        if (shouldSkipForSnapshot(img, root)) return;
+        if (tallSnap.scrollEl !== window && (tallSnap.scrollEl.nodeType !== 1 || !tallSnap.scrollEl.contains(img))) return;
+        var r = img.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return;
+        var delta = scrollTopOf(tallSnap.scrollEl) - tallSnap.scrollAt;
+        var bx = r.left - tallSnap.left;
+        var by = (r.top - tallSnap.top) + delta;
+        if (bx + r.width <= 0 || bx >= tallSnap.cssW || by + r.height <= 0 || by >= tallSnap.cssH) return;
+        if (drawImagePatch(tallSnap.ctx, img, { x: bx, y: by, w: r.width, h: r.height }, tallSnap.dpr)) {
+          tallSnap.dirtyUpload = true;
+          invalidateDockSnapshot();
+        }
+      };
+      document.addEventListener('load', onDockImgLoad, { capture: true, passive: true, signal: sig });
       document.addEventListener('scroll', onDockScroll, { capture: true, passive: true, signal: sig });
       window.addEventListener('scroll', onDockScroll, { signal: sig, passive: true });
       watchDockContent();

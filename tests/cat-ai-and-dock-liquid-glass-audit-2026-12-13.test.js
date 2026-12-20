@@ -35,7 +35,8 @@ test('Dock liquid glass preserves real WebGL2 optics and fixes D1-D12 contracts'
   assert.match(lgSrc, /xtj:glass-context-restored/);
   // D5 + D6 + D9 + D10 + D11: activeDockScroller, stationary input bar pinnedIn guard, #panelAiChat observed, flushPending re-check, isFolded vs isCollapsed, CJK drawText wrapping
   assert.match(lgSrc, /var activeDockScroller = function/);
-  assert.match(lgSrc, /sr\.height > 0 && sr\.bottom < dt \+ dh - 8/);
+  assert.match(lgSrc, /srPre\.height > 0 && srPre\.bottom < dockVisibleBottom - 8/);
+  assert.match(lgSrc, /uniform vec4 uBackUv;/);
   assert.match(lgSrc, /var flushPending = function/);
   assert.match(lgSrc, /if \(disposed \|\| isFolded\(\) \|\| MOTION_OFF_CHECK\(\)\) return;/);
   assert.match(lgSrc, /const chars = Array\.from\(token\)/);
@@ -136,6 +137,30 @@ test('Dock WebGL2 liquid-glass lens: mounts live WebGL2, survives tab & dark the
   assert.equal(snapStats.moving, '1');
   assert.equal(snapStats.hasCanvas, true);
   assert.ok(snapStats.captures >= 1, 'Dock tallSnap must capture at least once');
+
+  // 2026-12-20: Post composer stays always expanded (no auto-collapse) and vertical post feed scroll reuses tallSnap on GPU
+  const scrollAndComposer = await p.evaluate(async () => {
+    const box = document.getElementById('publishBox');
+    const pubBtn = document.getElementById('pubBtn');
+    const panel = document.getElementById('panelPosts');
+    const ts = window.__XTJ_GLASS_TALL;
+    const copiesBefore = ts ? ts.copies : 0;
+    for (let i = 0; i < 12; i++) {
+      await new Promise(r => requestAnimationFrame(r));
+      panel.scrollTop += 20;
+    }
+    await new Promise(r => setTimeout(r, 40));
+    return {
+      compact: !!(box && box.classList.contains('is-compact')),
+      pubVisible: !!(pubBtn && pubBtn.getBoundingClientRect().width > 20),
+      tallOk: !!(ts && ts.ok),
+      copiesDelta: ts ? (ts.copies - copiesBefore) : 0
+    };
+  });
+  assert.equal(scrollAndComposer.compact, false, '#publishBox must stay expanded without is-compact');
+  assert.equal(scrollAndComposer.pubVisible, true, '#pubBtn must stay visible in expanded composer');
+  assert.equal(scrollAndComposer.tallOk, true, 'full-screen #panelPosts must keep tallSnap.ok === true');
+  assert.ok(scrollAndComposer.copiesDelta >= 5, 'vertical scroll must reuse tallSnap via GPU UV panning instead of full DOM recapture: ' + scrollAndComposer.copiesDelta);
 
   // D2 + D4: Switch to Photo Wall tab + toggle dark theme with theme-switching cycle
   await p.evaluate(() => {
