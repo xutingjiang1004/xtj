@@ -82,7 +82,7 @@
     <link rel="stylesheet" media="(min-width: 768px) and (min-height: 480px)" href="css/desktop.min.css?v=a05e0a5a7c" />
     <link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="css/ui-shell.min.css?v=fc70ed6051">
-    <link rel="stylesheet" href="css/post-feed.min.css?v=73ff8b4253">
+    <link rel="stylesheet" href="css/post-feed.min.css?v=3358dd62c8">
     <!-- 非首屏子页面样式改为异步加载，避免阻塞首屏帖子绘制 -->
     <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="css/author-posts.min.css?v=add9467b31" media="print" onload="this.media='all'">
@@ -92,7 +92,7 @@
          DCL 因此推迟到 4s 量级。preload 只提前「下载」，不改变执行顺序
          （defer 仍按文档顺序执行），构建脚本会同步刷新 ?v= 指纹。 -->
     <link rel="preload" as="script" href="js/vendor/supabase.min.js?v=e8c548fa1b" />
-    <link rel="preload" as="script" href="js/core.min.js?v=c7924a1170" />
+    <link rel="preload" as="script" href="js/core.min.js?v=46744e6634" />
     <!-- 修复(P0-01)：删除 ai-agent.js 未压缩版的强制 preload（1MB 阻塞首屏，
          且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载，
          使用低优先级 prefetch 在空闲时提前进缓存，不抢占首屏连接。 -->
@@ -111,7 +111,7 @@
     <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=0776147c68">
     <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=281585b445">
     <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=dc0895b645">
-    <meta name="xtj-module-photo-upload" content="js/photo-wall/upload-ui.min.js?v=a768e37bf9">
+    <meta name="xtj-module-photo-upload" content="js/photo-wall/upload-ui.min.js?v=19e2628f1d">
     <meta name="xtj-module-photo-data" content="js/photo-wall/data.min.js?v=0cc4d4346e">
     <meta name="xtj-module-photo-render" content="js/photo-wall/render.min.js?v=8ea28babd2">
     <meta name="xtj-module-photo-main" content="js/photo-wall/photo-wall.min.js?v=412f91a2d2">
@@ -1304,7 +1304,7 @@
     <script defer src="js/core-utils.min.js?v=a201a0a9d0"></script>
     <script defer src="js/photo-wall/story.min.js?v=ddc57e9127"></script>
     <script defer src="js/voice-transcription.min.js?v=bcd5497d33"></script>
-    <script defer src="js/core.min.js?v=c7924a1170"></script>
+    <script defer src="js/core.min.js?v=46744e6634"></script>
     <script defer src="js/ai-core/errors.min.js?v=6c29359562"></script>
     <script defer src="js/ai-core/request-controller.min.js?v=b064f8e5bf"></script>
     <script defer src="js/ai-core/transport.min.js?v=3b1144db43"></script>

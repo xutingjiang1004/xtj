@@ -683,8 +683,8 @@
     var overlay = byId('pwUploadProgressOverlay');
     if (overlay) overlay.dataset.phase = phase;
     var stageEl = byId('pwUploadProgressStage');
-    if (stageEl) stageEl.textContent = ({ preparing:'正在准备照片…', uploading:'正在上传照片…',
-      saving:'正在保存记录…', complete:'照片已上传', partial:'部分照片未完成', cancelling:'正在取消' })[phase];
+    if (stageEl) stageEl.textContent = ({ preparing:'正在上传照片…', uploading:'正在上传照片…',
+      saving:'正在上传照片…', complete:'照片已上传', partial:'部分照片未完成', cancelling:'正在取消' })[phase];
     var bytesEl = byId('pwUploadProgressBytes');
     if (bytesEl) {
       var sent = 0, size = 0;

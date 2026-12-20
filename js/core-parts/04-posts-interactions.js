@@ -3198,7 +3198,7 @@
                 return (caption ? linkifyPostText(caption) : '') + musicCardHtml(link);
             }
             var musicCards = (function() {
-                var KEY = 'xtj_music_cards_v1', TTL = 7 * 86400000, memory = Object.create(null), pending = Object.create(null), audio = null, playing = null, progressHandler = null, stateHandler = null;
+                var KEY = 'xtj_music_cards_v1', TTL = 7 * 86400000, memory = Object.create(null), pending = Object.create(null), audio = null, activePlay = null, activeBar = null, activeUrl = '', progressHandler = null, stateHandler = null;
                 try { var saved = JSON.parse(localStorage.getItem(KEY) || '{}'); Object.keys(saved).forEach(function(url) { if (saved[url] && Date.now() - saved[url].at < TTL) memory[url] = saved[url].card; }); } catch (_) {}
                 function persist() {
                     try {
@@ -3237,31 +3237,47 @@
                     });
                     return pending[url] = task;
                 }
-                // 30s 试听：图标是居中矢量 SVG；进度环由 12 个 transform/opacity 刻度组成，
-                // 底条用 scaleX。全程只动合成属性，不写布局属性。
-                function musicTicksHtml() {
-                    var out = '';
-                    for (var i = 0; i < 12; i++) out += '<i style="transform:rotate(' + (i * 30) + 'deg) translateY(-20px)"></i>';
-                    return '<span class="xtj-music-ticks" aria-hidden="true">' + out + '</span>';
-                }
-                function setPlayUi(button, on, buffering) {
+                // 30s 试听：居中矢量播放/暂停 SVG + 卡片底部细进度条（scaleX），支持暂停与从当前位置继续。
+                function setPlayUi(button, on, buffering, paused) {
                     if (!button) return;
                     button.classList.toggle('on', !!on);
                     button.classList.toggle('is-buffering', !!buffering);
-                    button.setAttribute('aria-label', on ? '暂停试听' : '试听 30 秒');
+                    button.setAttribute('aria-label', on ? '暂停试听' : (paused ? '继续试听' : '试听 30 秒'));
                 }
-                function resetPreviewProgress(button, bar) {
+                function resetPreviewProgress(bar) {
                     if (bar && bar.firstElementChild) bar.firstElementChild.style.transform = 'scaleX(0)';
-                    if (button) Array.prototype.forEach.call(button.querySelectorAll('.xtj-music-ticks i'), function(tick) { tick.style.opacity = ''; });
                 }
-                function renderPreviewProgress(button, bar) {
+                function renderPreviewProgress(bar) {
                     if (!audio || !isFinite(audio.duration) || audio.duration <= 0) return;
                     var limit = Math.min(30, audio.duration);
                     var ratio = Math.max(0, Math.min(1, (audio.currentTime || 0) / limit));
                     if (bar && bar.firstElementChild) bar.firstElementChild.style.transform = 'scaleX(' + ratio.toFixed(3) + ')';
-                    if (!button) return;
-                    var ticks = button.querySelectorAll('.xtj-music-ticks i'), active = Math.round(ratio * ticks.length);
-                    for (var i = 0; i < ticks.length; i++) ticks[i].style.opacity = i < active ? '1' : '';
+                }
+                function releaseAudioHandlers() {
+                    if (!audio) return;
+                    audio.onended = audio.onpause = audio.onerror = null;
+                    if (progressHandler) {
+                        audio.removeEventListener('timeupdate', progressHandler);
+                        audio.removeEventListener('loadedmetadata', progressHandler);
+                        progressHandler = null;
+                    }
+                    if (stateHandler) {
+                        audio.removeEventListener('playing', stateHandler);
+                        audio.removeEventListener('waiting', stateHandler);
+                        stateHandler = null;
+                    }
+                }
+                function stopAndResetActive() {
+                    releaseAudioHandlers();
+                    if (audio) {
+                        try { audio.pause(); } catch (_) {}
+                        try { audio.currentTime = 0; } catch (_) {}
+                    }
+                    if (activePlay) setPlayUi(activePlay, false, false, false);
+                    if (activeBar) resetPreviewProgress(activeBar);
+                    activePlay = null;
+                    activeBar = null;
+                    activeUrl = '';
                 }
                 function fill(el, card) {
                     if (!el || !el.isConnected) return;
@@ -3281,38 +3297,66 @@
                         play.type = 'button'; play.className = 'xtj-music-play'; play.setAttribute('aria-label', '试听 30 秒');
                         play.innerHTML = '<svg class="xtj-music-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
                             '<path class="xtj-music-glyph-play" d="M8.5 5.8v12.4L19 12z"/>' +
-                            '<path class="xtj-music-glyph-pause" d="M7.5 5.8h3.2v12.4H7.5zm5.8 0h3.2v12.4h-3.2z"/></svg>' + musicTicksHtml();
+                            '<path class="xtj-music-glyph-pause" d="M7.5 5.8h3.2v12.4H7.5zm5.8 0h3.2v12.4h-3.2z"/></svg>';
                         var bar = document.createElement('span');
                         bar.className = 'xtj-music-progress'; bar.setAttribute('aria-hidden', 'true'); bar.innerHTML = '<i></i>';
                         play.addEventListener('click', function(event) {
                             event.preventDefault(); event.stopPropagation();
-                            if (playing === play) { audio.pause(); return; }
-                            if (!audio) audio = new Audio();
-                            audio.onended = audio.onpause = null;
-                            if (progressHandler) { audio.removeEventListener('timeupdate', progressHandler); progressHandler = null; }
-                            if (stateHandler) { audio.removeEventListener('playing', stateHandler); audio.removeEventListener('waiting', stateHandler); stateHandler = null; }
-                            if (playing) { setPlayUi(playing, false, false); resetPreviewProgress(playing, playing.parentNode && playing.parentNode.querySelector('.xtj-music-progress')); }
-                            audio.src = card.previewUrl; playing = play; setPlayUi(play, true, true);
                             var currentPlay = play, currentBar = bar;
-                            progressHandler = function() { if (playing === currentPlay) renderPreviewProgress(currentPlay, currentBar); };
-                            stateHandler = function(ev) { if (playing === currentPlay) setPlayUi(currentPlay, true, ev && ev.type === 'waiting'); };
+                            // 同一张卡片：播放中 → 暂停（保留当前进度）；已暂停 → 从当前位置继续播放。
+                            if (activePlay === currentPlay && audio && activeUrl === card.previewUrl) {
+                                if (!audio.paused && !audio.ended) {
+                                    audio.pause();
+                                    return;
+                                }
+                                if (audio.paused && !audio.ended) {
+                                    setPlayUi(currentPlay, true, audio.readyState < 3, false);
+                                    renderPreviewProgress(currentBar);
+                                    var resumePromise = audio.play();
+                                    if (resumePromise && typeof resumePromise.catch === 'function') {
+                                        resumePromise.catch(function() {
+                                            if (activePlay !== currentPlay) return;
+                                            setPlayUi(currentPlay, false, false, (audio.currentTime || 0) > 0);
+                                        });
+                                    }
+                                    return;
+                                }
+                            }
+                            if (!audio) audio = new Audio();
+                            stopAndResetActive();
+                            audio.src = card.previewUrl;
+                            activePlay = currentPlay;
+                            activeBar = currentBar;
+                            activeUrl = card.previewUrl;
+                            setPlayUi(currentPlay, true, true, false);
+                            progressHandler = function() { if (activePlay === currentPlay) renderPreviewProgress(currentBar); };
+                            stateHandler = function(ev) { if (activePlay === currentPlay && !audio.paused) setPlayUi(currentPlay, true, ev && ev.type === 'waiting', false); };
                             audio.addEventListener('timeupdate', progressHandler);
+                            audio.addEventListener('loadedmetadata', progressHandler);
                             audio.addEventListener('playing', stateHandler);
                             audio.addEventListener('waiting', stateHandler);
-                            var releaseAudioHandlers = function() {
-                                if (progressHandler) { audio.removeEventListener('timeupdate', progressHandler); progressHandler = null; }
-                                if (stateHandler) { audio.removeEventListener('playing', stateHandler); audio.removeEventListener('waiting', stateHandler); stateHandler = null; }
+                            audio.onpause = function() {
+                                if (activePlay !== currentPlay) return;
+                                if (audio.ended) return;
+                                renderPreviewProgress(currentBar);
+                                setPlayUi(currentPlay, false, false, (audio.currentTime || 0) > 0);
                             };
-                            audio.onended = audio.onpause = function() {
-                                if (playing !== currentPlay) return;
-                                releaseAudioHandlers();
-                                setPlayUi(currentPlay, false, false); resetPreviewProgress(currentPlay, currentBar); playing = null;
+                            audio.onended = function() {
+                                if (activePlay !== currentPlay) return;
+                                stopAndResetActive();
                             };
-                            audio.play().catch(function() {
-                                if (playing !== currentPlay) return;
-                                releaseAudioHandlers();
-                                setPlayUi(currentPlay, false, false); resetPreviewProgress(currentPlay, currentBar); playing = null;
-                            });
+                            audio.onerror = function() {
+                                if (activePlay !== currentPlay) return;
+                                stopAndResetActive();
+                            };
+                            var playPromise = audio.play();
+                            if (playPromise && typeof playPromise.catch === 'function') {
+                                playPromise.catch(function() {
+                                    if (activePlay !== currentPlay) return;
+                                    if ((audio.currentTime || 0) > 0) setPlayUi(currentPlay, false, false, true);
+                                    else stopAndResetActive();
+                                });
+                            }
                         });
                         el.appendChild(play);
                         el.appendChild(bar);
@@ -3333,7 +3377,7 @@
                         if (scanFrame) return;
                         scanFrame = (window.requestAnimationFrame || setTimeout)(function() {
                             scanFrame = 0;
-                            if (playing && !playing.isConnected && audio) audio.pause();
+                            if (activePlay && !activePlay.isConnected && audio) stopAndResetActive();
                             scan(document);
                         }, 16);
                     };

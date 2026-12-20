@@ -255,7 +255,7 @@ async function inspectPhotoOriginal(options) {
 
 async function findExistingPhotoByActorKey(supabase, actorKey, userName) {
   try {
-    var query = supabase.from('posts').select('id,user_name,media_url,content,created_at,views,actor_key').eq('actor_key', actorKey);
+    var query = supabase.from('posts').select('id,user_name,media_url,content,created_at,views,actor_key').eq('media_type', '__photo_wall__').eq('actor_key', actorKey);
     // 幂等键必须绑定用户，防止跨用户泄露/覆盖他人照片记录
     if (typeof userName === 'string' && userName) query = query.eq('user_name', userName);
     const result = await query.maybeSingle();
@@ -268,7 +268,7 @@ async function findExistingPhotoByActorKey(supabase, actorKey, userName) {
       if (secondUnderscore > 0) {
         var legacyKey = 'photo_' + actorKey.slice(secondUnderscore + 1);
         if (legacyKey !== actorKey) {
-          var legacyQuery = supabase.from('posts').select('id,user_name,media_url,content,created_at,views,actor_key').eq('actor_key', legacyKey);
+          var legacyQuery = supabase.from('posts').select('id,user_name,media_url,content,created_at,views,actor_key').eq('media_type', '__photo_wall__').eq('actor_key', legacyKey);
           if (typeof userName === 'string' && userName) legacyQuery = legacyQuery.eq('user_name', userName);
           const legacyResult = await legacyQuery.maybeSingle();
           if (legacyResult && legacyResult.error) return { ok: false, found: false, error: legacyResult.error };
@@ -282,11 +282,15 @@ async function findExistingPhotoByActorKey(supabase, actorKey, userName) {
   }
 }
 
-// ★ C-2/C-3 修复：查询引用指定 storagePath 的帖子记录。
-// 照片走「客户端直传 public 桶 + 服务端事后登记」，服务端仅凭 URL 无法判断
-// 文件归属；此函数用于在删除/改写文件前确认该路径是否已被其他（尤其是他人
-// 的）帖子引用，防止借幂等分支把受害者原图当重复上传删除。
-async function findStoragePathRefs(supabase, storagePath, excludeId) {
+// ★ C-2/C-3 修复：查询引用指定 storagePath 的照片墙帖子记录。
+// 照片走「客户端直传 / 服务端上传 + 服务端登记」，服务端仅凭 URL 无法判断
+// 文件归属；此函数用于在创建/删除/改写文件前确认该路径是否已被其他（尤其是他人
+// 的）照片记录引用，防止借幂等分支把受害者原图当重复上传删除。
+// ★ 性能根因修复（2026-12-20）：必须限定 media_type = '__photo_wall__'，
+//   否则 PostgreSQL 会在整张 posts 表（含大量超大 TOAST 的 __ai_agent_msg__ /
+//   __dm__ 行）上做全表 ILIKE + count(*) 扫描并触发 statement_timeout（57014），
+//   导致每次上传照片都在 94% 处失败并报 PHOTO_OWNERSHIP_CHECK_FAILED（服务器校验超时）。
+async function findStoragePathRefs(supabase, storagePath, excludeId, logger) {
   try {
     if (!storagePath) return { ok: true, refs: [], total: 0, truncated: false, error: null };
     var cleanPath = String(storagePath).replace(/^\/+/, '');
@@ -300,12 +304,16 @@ async function findStoragePathRefs(supabase, storagePath, excludeId) {
     var encodedPath = cleanPath.split('/').map(function (part) { return encodeURIComponent(part); }).join('/');
     var mediaPaths = Array.from(new Set([cleanPath, encodedPath]));
     var queries = [];
-    var contentQuery = supabase.from('posts').select('id,user_name', { count: 'exact' }).ilike('content', pattern);
+    var contentQuery = supabase.from('posts').select('id,user_name', { count: 'exact' });
+    if (typeof contentQuery.eq === 'function') contentQuery = contentQuery.eq('media_type', '__photo_wall__');
+    contentQuery = contentQuery.ilike('content', pattern);
     if (excludeId) contentQuery = contentQuery.neq('id', excludeId);
     queries.push(contentQuery.limit(50));
     mediaPaths.forEach(function (path) {
       var escapedPath = path.replace(/[\\%_]/g, function (m) { return '\\' + m; });
-      var mediaQuery = supabase.from('posts').select('id,user_name', { count: 'exact' }).ilike('media_url', '%' + escapedPath + '%');
+      var mediaQuery = supabase.from('posts').select('id,user_name', { count: 'exact' });
+      if (typeof mediaQuery.eq === 'function') mediaQuery = mediaQuery.eq('media_type', '__photo_wall__');
+      mediaQuery = mediaQuery.ilike('media_url', '%' + escapedPath + '%');
       if (excludeId) mediaQuery = mediaQuery.neq('id', excludeId);
       queries.push(mediaQuery.limit(50));
     });
@@ -315,7 +323,16 @@ async function findStoragePathRefs(supabase, storagePath, excludeId) {
     var truncated = false;
     for (var ri = 0; ri < results.length; ri++) {
       var result = results[ri];
-      if (result && result.error) return { ok: false, refs: [], total: 0, truncated: false, error: result.error };
+      if (result && result.error) {
+        if (logger && typeof logger.error === 'function') {
+          logger.error('[PHOTO_STORAGE_REF_QUERY_FAILED]', {
+            storagePath: cleanPath,
+            code: result.error.code || '',
+            message: result.error.message || String(result.error)
+          });
+        }
+        return { ok: false, refs: [], total: 0, truncated: false, error: result.error };
+      }
       var rows = (result && result.data) || [];
       var count = Number.isSafeInteger(result && result.count) ? result.count : rows.length;
       total += count;
@@ -331,6 +348,12 @@ async function findStoragePathRefs(supabase, storagePath, excludeId) {
     }
     return { ok: true, refs: refs, total: total, truncated: truncated, error: null };
   } catch (err) {
+    if (logger && typeof logger.error === 'function') {
+      logger.error('[PHOTO_STORAGE_REF_QUERY_EXCEPTION]', {
+        storagePath: String(storagePath || ''),
+        message: (err && err.message) || String(err)
+      });
+    }
     return { ok: false, refs: [], error: err };
   }
 }
@@ -407,7 +430,7 @@ async function createPhotoRecord(options) {
         if (!fileExists) {
           // ★ C-3 修复：新路径若已被其他用户引用，禁止把他人照片文件
           //   绑定进自己的记录（否则删自己帖子会连带删除受害者原图）
-          var repairRefs = await findStoragePathRefs(options.supabase, storagePath, existing.data.id);
+          var repairRefs = await findStoragePathRefs(options.supabase, storagePath, existing.data.id, options.logger);
           if (!repairRefs.ok) {
             return { status: 503, body: { ok: false, error: 'Unable to verify photo ownership', code: 'PHOTO_OWNERSHIP_CHECK_FAILED', retryable: true } };
           }
@@ -461,7 +484,7 @@ async function createPhotoRecord(options) {
       // ★ C-2 修复：提交的 storagePath 若已被其他用户帖子引用（受害者照片），
       //   绝不能删除——攻击者用 upload_id 幂等命中自己的记录后提交他人文件
       //   URL，会让这里把受害者原图当"重复上传的新文件"清掉
-      var duplicateRefs = await findStoragePathRefs(options.supabase, storagePath, existing.data.id);
+      var duplicateRefs = await findStoragePathRefs(options.supabase, storagePath, existing.data.id, options.logger);
       if (!duplicateRefs.ok) {
         return { status: 503, body: { ok: false, error: 'Unable to verify photo ownership', code: 'PHOTO_OWNERSHIP_CHECK_FAILED', retryable: true } };
       }
@@ -491,7 +514,7 @@ async function createPhotoRecord(options) {
 
   // ★ C-2/C-3 修复：首次创建前校验 storagePath 未被其他用户帖子引用，
   //   防止建帖引用他人照片文件（内容盗用 + 删帖连带删除他人原图）
-  var createRefs = await findStoragePathRefs(options.supabase, storagePath, null);
+  var createRefs = await findStoragePathRefs(options.supabase, storagePath, null, options.logger);
   if (!createRefs.ok) {
     return { status: 503, body: { ok: false, error: 'Unable to verify photo ownership', code: 'PHOTO_OWNERSHIP_CHECK_FAILED', retryable: true } };
   }
@@ -527,7 +550,7 @@ async function createPhotoRecord(options) {
       // ★ 审计 🟡 双引用竞态：创建失败要删除原图前，二次执行引用检查——
       // 首次检查（createRefs）到失败之间仍可能有人并发引用了同一 storagePath，
       // 此时必须保留原图（它属于他人帖子），只清理本次衍生的缩略图/旋转图。
-      var failureRefs = await findStoragePathRefs(options.supabase, storagePath, null);
+      var failureRefs = await findStoragePathRefs(options.supabase, storagePath, null, options.logger);
       if (!failureRefs.ok) {
         return { status: 503, body: { ok: false, error: 'Unable to verify photo ownership', code: 'PHOTO_OWNERSHIP_CHECK_FAILED', retryable: true } };
       }
@@ -582,7 +605,7 @@ async function createPhotoRecord(options) {
   // 真正失败: 清理 storage (幂等)
   var insertFailPaths = [storagePath];
   // ★ 审计 🟡 双引用竞态：插入失败要删原图前二次引用检查，他人已并发引用时保留原图
-  var insertFailRefs = await findStoragePathRefs(options.supabase, storagePath, null);
+  var insertFailRefs = await findStoragePathRefs(options.supabase, storagePath, null, options.logger);
   if (!insertFailRefs.ok) {
     return { status: 503, body: { ok: false, error: 'Unable to verify photo ownership', code: 'PHOTO_OWNERSHIP_CHECK_FAILED', retryable: true } };
   }

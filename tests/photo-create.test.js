@@ -43,6 +43,7 @@ function createStoragePathRefsSupabase(results) {
           const call = { table: table, columns: columns, options: options, filters: [] };
           calls.push(call);
           return {
+            eq: function(column, value) { call.filters.push({ type: 'eq', column: column, value: value }); return this; },
             ilike: function(column, pattern) { call.filters.push({ type: 'ilike', column: column, value: pattern }); return this; },
             neq: function(column, value) { call.filters.push({ type: 'neq', column: column, value: value }); return this; },
             limit: function(limit) {
@@ -85,6 +86,7 @@ test('storage path reference lookup checks content and media_url then merges dup
     assert.strictEqual(call.columns, 'id,user_name');
     assert.deepStrictEqual(call.options, { count: 'exact' });
     assert.strictEqual(call.limit, 50);
+    assert.ok(call.filters.some(function(filter) { return filter.type === 'eq' && filter.column === 'media_type' && filter.value === '__photo_wall__'; }));
     assert.ok(call.filters.some(function(filter) { return filter.type === 'neq' && filter.column === 'id' && filter.value === 'excluded-id'; }));
   });
 });
