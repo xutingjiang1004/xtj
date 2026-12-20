@@ -414,10 +414,9 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 #panelAiChat #aiChatRoot > .ai-chat-header {
   position: relative;
   z-index: 20;
-  /* 2026-12-06：标题块从安全区下 8px 起排，猫 54px + 标题 + 状态行约 102px；旧 86px 会让
-     第一条气泡顶进标题区（刘海/灵动岛机型更明显）。--ai-header-height 由 JS 实测回填，
-     消息区 padding-top 自动跟着变。 */
-  min-height: calc(env(safe-area-inset-top, 0px) + 102px) !important;
+  /* 2026-12-20：收紧顶栏高度与遮挡范围，只紧贴头像与「小猫」标题，避免上方大片遮白压缩正文视野。
+     --ai-header-height 由 JS 实测回填，消息区 padding-top 自动跟着变。 */
+  min-height: calc(env(safe-area-inset-top, 0px) + 70px) !important;
   height: auto !important;
   overflow: visible !important;
   box-shadow: none !important;
@@ -425,19 +424,19 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 }
 #panelAiChat .ai-dm-mascot {
   display: block;
-  width: 58px;
-  height: 54px;
+  width: 46px;
+  height: 42px;
   margin: 0 auto;
   animation: aiDmBob 3.2s ease-in-out infinite;
 }
 @keyframes aiDmBob {
-  50% { transform: translateY(-3px); }
+  50% { transform: translateY(-2.5px); }
 }
 
 /* Compact keyboard mode: shrink header so composer & attachments stay comfortably visible */
 #panelAiChat #aiChatRoot.ai-composer-compact > .ai-chat-header {
   /* 2026-12-06：紧凑态原来把 safe-area 一起压掉，灵动岛机型标题会钻到岛下面 → 补回安全区。 */
-  min-height: calc(env(safe-area-inset-top, 0px) + 46px) !important;
+  min-height: calc(env(safe-area-inset-top, 0px) + 44px) !important;
   padding-top: calc(env(safe-area-inset-top, 0px) + 4px) !important;
   padding-bottom: 4px !important;
 }
@@ -457,17 +456,13 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   background: transparent !important;
   padding-left: 14px;
   padding-right: 14px;
-  padding-top: calc(var(--ai-header-height, 84px) + 6px);
-  /* ★ 2026-12-05：底部留白要盖住输入栏自己的上沿阴影（box-shadow: 0 -10px 16px
-     var(--dm-bg)，约 26px），否则输入栏变高后最后一条消息落在这条不透明渐变里
-     被盖住；滚动条是隐藏的，用户看不到下面还有内容。 */
-  padding-bottom: calc(var(--ai-input-height, 74px) + 28px);
+  padding-top: calc(var(--ai-header-height, 70px) + 2px);
+  /* 底部留白适配收紧后的输入栏上沿轻渐变，避免最后一条气泡被遮挡同时释放显示高度 */
+  padding-bottom: calc(var(--ai-input-height, 60px) + 14px);
   display: flex;
   flex-direction: column;
   gap: 10px;
   scrollbar-width: none;
-  /* ★ 2026-12-05：键盘弹起时 JS 把 --ai-header-height 从 86px 改成 46px，
-     列表原本瞬移 40px；这里让 padding-top 走 200ms 过渡。 */
   transition: padding-top 200ms ease;
 }
 #panelAiChat #aiChatRoot > .ai-chat-messages::-webkit-scrollbar { display: none; }
@@ -729,9 +724,19 @@ html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-p
   z-index: 26;
   background: var(--dm-bg) !important;
   border: 0 !important;
-  box-shadow: 0 -10px 16px var(--dm-bg) !important;
-  padding: 8px 14px max(12px, env(safe-area-inset-bottom, 0px)) !important;
+  box-shadow: 0 -4px 8px var(--dm-bg) !important;
+  padding: 6px 14px max(10px, env(safe-area-inset-bottom, 0px)) !important;
   gap: 6px;
+}
+@media (max-width: 767.98px) {
+  /* 移动端 #aiChatRoot 底部已为 Dock + safe-area 预留空间，输入栏本身不再重复叠加 safe-area，紧贴底部导航栏 */
+  #panelAiChat #aiChatRoot > .ai-chat-input-bar {
+    padding: 5px 12px 6px !important;
+  }
+  html.xtj-keyboard-open #panelAiChat #aiChatRoot > .ai-chat-input-bar,
+  #panelAiChat #aiChatRoot.ai-keyboard-open > .ai-chat-input-bar {
+    padding: 6px 12px max(8px, env(safe-area-inset-bottom, 0px)) !important;
+  }
 }
 #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill {
   position: relative;
@@ -917,7 +922,8 @@ html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-p
   display: none !important;
 }
 
-/* Scrim shared by + Popover (lightweight backdrop below inputBar so #aiPlusBtn stays visible & toggleable) */
+/* Scrim shared by + Popover (lightweight backdrop below inputBar so #aiPlusBtn stays visible & toggleable;
+   on mobile it stops above the composer bar so the bottom liquid-glass Dock never turns gray) */
 #panelAiChat .ai-dm-scrim {
   position: fixed;
   inset: 0;
@@ -929,7 +935,8 @@ html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-p
 }
 #panelAiChat .ai-dm-scrim.ai-dm-scrim--mobile {
   z-index: 25;
-  background: rgba(15, 23, 20, .24);
+  bottom: calc(134px + env(safe-area-inset-bottom, 0px));
+  background: rgba(15, 23, 20, .20);
 }
 html[data-theme="dark"] #panelAiChat .ai-dm-scrim {
   background: rgba(0, 0, 0, .36);
@@ -947,7 +954,7 @@ html[data-theme="dark"] #panelAiChat .ai-dm-scrim {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  contain: layout style paint;
+  contain: style;
   background: color-mix(in srgb, var(--dm-bg) 96%, #ffffff) !important;
   color: var(--dm-ink) !important;
   border: 1px solid color-mix(in srgb, var(--dm-ink) 9%, transparent) !important;
@@ -956,12 +963,12 @@ html[data-theme="dark"] #panelAiChat .ai-dm-scrim {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   clip-path: none !important;
-  transform: scale(.14);
+  transform: translate3d(0, 0, 0) scale(.88);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  /* 2026-12-07 小猫 AI P2-3：关闭态不常驻 GPU 层，只在开合期间挂载 will-change */
-  transition: transform 200ms cubic-bezier(.4, 0, .85, .25), opacity 150ms ease-in, visibility 0s 200ms;
+  /* 2026-12-07 / 2026-12-20：温和缩放起手避免 iOS Safari 极小缩放态下延后重绘内部按钮，且不向输入条下方偏移 */
+  transition: transform 190ms cubic-bezier(.4, 0, .85, .25), opacity 140ms ease-in, visibility 0s 190ms;
 }
 html[data-theme="dark"] #panelAiChat #aiPlusPanelShell,
 html[data-theme="dark"] #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
@@ -972,25 +979,26 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
 #panelAiChat #aiPlusPanelShell.open,
 #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile.open {
   will-change: transform, opacity;
-  transform: scale(1);
+  transform: translate3d(0, 0, 0) scale(1);
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition: transform 270ms cubic-bezier(.16, 1.04, .3, 1), opacity 160ms ease-out, visibility 0s;
+  transition: transform 240ms cubic-bezier(.16, 1.04, .3, 1), opacity 140ms ease-out, visibility 0s;
 }
 #panelAiChat #aiPlusPanelShell.is-closing,
 #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile.is-closing {
-  transform: scale(.14);
+  transform: translate3d(0, 0, 0) scale(.88);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: transform 190ms cubic-bezier(.4, 0, .85, .25), opacity 145ms ease-in, visibility 0s 190ms;
+  transition: transform 180ms cubic-bezier(.4, 0, .85, .25), opacity 135ms ease-in, visibility 0s 180ms;
 }
 #panelAiChat #aiPlusPanelShell .ai-dm-sheet-head {
   flex: 0 0 auto;
   padding: 11px 14px 9px;
   background: transparent;
   border-bottom: 1px solid color-mix(in srgb, var(--dm-line) 75%, transparent);
+  transform: translateZ(0);
 }
 #panelAiChat #aiPlusPanelShell .ai-plus-panel-content {
   flex: 1 1 auto;
@@ -1001,6 +1009,7 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   scrollbar-width: none;
+  transform: translateZ(0);
 }
 #panelAiChat #aiPlusPanelShell .ai-plus-panel-content::-webkit-scrollbar { display: none; }
 #panelAiChat #aiPlusPanelShell .ai-dm-grab {
@@ -1961,9 +1970,9 @@ html[data-theme="dark"] .ai-invite-modal .ai-invite-submit {
 /* 1. Liquid Glass Card -> Cat AI + Menu (#aiPlusPanelShell) */
 #panelAiChat #aiPlusPanelShell,
 #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
-  background: rgba(255, 255, 255, .85) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(150%) !important;
-  backdrop-filter: blur(12px) saturate(150%) !important;
+  background: rgba(255, 255, 255, .93) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(160%) !important;
+  backdrop-filter: blur(18px) saturate(160%) !important;
   border: 0 !important;
   border-radius: 28px !important;
   box-shadow:
@@ -1983,8 +1992,8 @@ html[data-theme="dark"] .ai-invite-modal .ai-invite-submit {
 }
 html[data-theme="dark"] #panelAiChat #aiPlusPanelShell,
 html[data-theme="dark"] #panelAiChat #aiPlusPanelShell.ai-dm-sheet--mobile {
-  background: rgba(40, 40, 40, .68) !important;
-  border: 1px solid rgba(255, 255, 255, .28) !important;
+  background: rgba(28, 34, 32, .90) !important;
+  border: 1px solid rgba(255, 255, 255, .22) !important;
   box-shadow:
     0 20px 48px rgba(0, 0, 0, .42),
     0 28px 60px rgba(0, 0, 0, .28) !important;
@@ -1998,14 +2007,14 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell[data-glass-ready="1"] {
 }
 #panelAiChat #aiPlusPanelShell .ai-dm-group,
 #panelAiChat #aiPlusPanelShell .ai-dm-quota {
-  background: rgba(255, 255, 255, .56) !important;
+  background: rgba(255, 255, 255, .78) !important;
   border-color: rgba(0, 0, 0, .05) !important;
   box-shadow: none !important;
 }
 html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-dm-group,
 html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-dm-quota {
-  background: rgba(255, 255, 255, .055) !important;
-  border-color: rgba(255, 255, 255, .09) !important;
+  background: rgba(255, 255, 255, .075) !important;
+  border-color: rgba(255, 255, 255, .10) !important;
   box-shadow: none !important;
 }
 #panelAiChat #aiPlusPanelShell .ai-panel-row,

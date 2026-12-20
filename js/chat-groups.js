@@ -189,8 +189,20 @@
     return typeof window.xtjPrompt === 'function' ? window.xtjPrompt(title, message, initial, max) : Promise.resolve(window.prompt(message, initial));
   }
 
+  function ensureGroupStylesheetActive() {
+    try {
+      var links = document.querySelectorAll('link[rel="stylesheet"][media="print"]');
+      for (var i = 0; i < links.length; i++) {
+        if ((links[i].getAttribute('href') || '').indexOf('chat-groups') >= 0) {
+          links[i].media = 'all';
+        }
+      }
+    } catch (_) {}
+  }
+
   // --------------------------------------------------------- list section
   function ensureListSection() {
+    ensureGroupStylesheetActive();
     var view = $('dockChatListView'), list = $('dockChatList');
     if (!view || !list) return null;
     var section = $('dockGroupSection');
@@ -249,14 +261,17 @@
     var headerButton = $('chatGroupCreateButton'); if (headerButton) headerButton.hidden = !me() || state.unavailable;
     var count = $('dockGroupCount'); if (count) count.textContent = state.groups.length ? String(state.groups.length) : '';
     if (!state.groups.length) {
-      list.innerHTML = state.groupsLoaded ? '<button type="button" class="grp-empty-cta" data-group-create><span>和好友一起聊</span><small>最多 1000 人，群主可管理成员、公告和二维码</small></button>' : '';
+      var emptyHtml = state.groupsLoaded ? '<button type="button" class="grp-empty-cta" data-group-create><span>和好友一起聊</span><small>最多 1000 人，群主可管理成员、公告和二维码</small></button>' : '';
+      if (list.innerHTML !== emptyHtml) list.innerHTML = emptyHtml;
       return;
     }
-    // Patch rows in place: a row is only rebuilt when its own content changed.
+    // Reconcile rows in place: never detach unchanged nodes (avoids list flicker on return).
     var existing = Object.create(null);
     list.querySelectorAll('[data-group-id]').forEach(function (node) { existing[node.getAttribute('data-group-id')] = node; });
-    var fragment = document.createDocumentFragment();
+    var desired = [];
+    var desiredIds = Object.create(null);
     state.groups.forEach(function (group) {
+      desiredIds[group.id] = true;
       var html = groupRowHtml(group), node = existing[group.id];
       if (!node || node.__html !== html) {
         var t = document.createElement('template'); t.innerHTML = html; var fresh = t.content.firstElementChild;
@@ -264,9 +279,17 @@
         if (!node) fresh.classList.add('grp-row-enter');
         node = fresh;
       }
-      fragment.appendChild(node);
+      desired.push(node);
     });
-    list.replaceChildren(fragment);
+    // Remove obsolete children (empty CTA or deleted groups)
+    Array.prototype.slice.call(list.children).forEach(function (child) {
+      var gid = child.getAttribute && child.getAttribute('data-group-id');
+      if (!gid || !desiredIds[gid] || desired.indexOf(child) < 0) child.remove();
+    });
+    for (var i = 0; i < desired.length; i++) {
+      var cur = list.children[i];
+      if (cur !== desired[i]) list.insertBefore(desired[i], cur || null);
+    }
   }
 
   function groupUnreadTotal() {

@@ -18099,6 +18099,22 @@ html.perf-lite .profile-detail-info-item {
 #panelAiChat.ai-secondary-panel.hidden {
   display: none !important;
 }
+/* 2026-12-20：切离小猫 AI 时保留已构建好的布局树（与其余四个 .dock-panel 保持一致），
+   切回时仅做纯 GPU 合成显隐，彻底消除 display:none→flex 重建整棵 Markdown 对话树造成的掉帧卡顿；
+   同时暂停内部动画、置 inert 与 visibility:hidden，不占用帧预算也不挡交互。 */
+#panelAiChat.ai-secondary-panel.hidden.is-tab-warm {
+  display: flex !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: -1 !important;
+  animation: none !important;
+}
+#panelAiChat.ai-secondary-panel.hidden.is-tab-warm *,
+#panelAiChat.ai-secondary-panel.hidden.is-tab-warm *::before,
+#panelAiChat.ai-secondary-panel.hidden.is-tab-warm *::after {
+  animation-play-state: paused !important;
+}
 #panelAiChat .ai-chat-skeleton {
   box-sizing: border-box;
   width: 100%;

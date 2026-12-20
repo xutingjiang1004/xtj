@@ -3205,3 +3205,27 @@ function isAdmin() {
                 overlay._closeTimer = null;
             }, 300);
         };
+
+        // ★ 2026-12-20：iOS Safari 在磁盘缓存命中、BFCache 返回或弱网抖动时，
+        //   <link rel="stylesheet" media="print" onload="this.media='all'"> 的内联 onload 可能漏触发，
+        //   导致 chat-groups.min.css 等异步样式长期停留在 media="print"（页面呈未样式化状态）。
+        //   这里在 DOMContentLoaded / load / pageshow 兜底将其切回 media="all"。
+        (function ensureAsyncStylesheetsActivated() {
+            function promote() {
+                try {
+                    var links = document.querySelectorAll('link[rel="stylesheet"][media="print"]');
+                    for (var i = 0; i < links.length; i++) {
+                        var ln = links[i];
+                        var href = ln.getAttribute('href') || '';
+                        if (/^(?:css\/)?(?:visual-refinements|ui-enhance|profile-settings|author-posts|chat-groups)\.min\.css(?:\?|$)/.test(href)) {
+                            ln.media = 'all';
+                        }
+                    }
+                } catch (_) {}
+            }
+            if (document.readyState !== 'loading') promote();
+            document.addEventListener('DOMContentLoaded', promote, { once: true });
+            window.addEventListener('load', promote, { once: true });
+            window.addEventListener('pageshow', promote);
+        })();
+

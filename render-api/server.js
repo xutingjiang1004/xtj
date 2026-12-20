@@ -24665,6 +24665,12 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
       messages.push({ role: histSlice[h].role, content: histSlice[h].content });
     }
     messages.push({ role: 'user', content: message });
+    if (!workModeEnabled) {
+      messages.push({
+        role: 'system',
+        content: '【当前模式：普通对话（任务模式已关闭）】直接简洁作答即可，不要主动拆解多步任务计划或创建 task_plan 任务看板，仅在用户明确需要实时信息或必要工具时轻量调用。'
+      });
+    }
     // 时间上下文放在用户消息之后，避免动态时间戳位于历史之前破坏 DeepSeek 前缀缓存。
     messages.push({ role: 'system', content: '【当前时间】北京时间：' + _currentDateCN + '（UTC+8，ISO：' + _currentDateISO + '）。今天（北京时间）是 ' + _beijingNow.date + ( _beijingNow.weekday ? ' ' + _beijingNow.weekday : '' ) + '。回答"今天、现在、最新、刚刚、当前"等问题时，必须以这个时间为准，日期和星期都按北京时间。不能编造其他日期。如果搜索结果与当前日期不一致，要明确指出可能是旧内容。' });
 
@@ -25254,8 +25260,13 @@ app.post('/api/agent/custom-chat/stream', guestOpenRouterAuth, aiChatConcurrency
   }
 
   // The same full, server-owned tool set is available to every chat model.
-  var TOOL_ROUNDS_MAX = aiTaskPolicy.MAX_TOOL_ROUNDS;
+  var customWorkMode = !(body && body.work_mode === false);
+  req._workMode = customWorkMode;
+  var TOOL_ROUNDS_MAX = customWorkMode ? aiTaskPolicy.MAX_TOOL_ROUNDS : aiTaskPolicy.NORMAL_CHAT_MAX_TOOL_ROUNDS;
   var customTools = aiToolsForWorkMode();
+  if (!customWorkMode) {
+    customTools = aiToolsForSearch(body && body.web_search === true);
+  }
   // OpenRouter 免费模型不能调用付费搜索：不要把 tavily_search 放进工具列表，
   // 否则模型会反复调用同一个必然被拒的工具，整轮都在失败重试。
   if (provider === 'openrouter' && Array.isArray(customTools)) {
@@ -25274,6 +25285,9 @@ app.post('/api/agent/custom-chat/stream', guestOpenRouterAuth, aiChatConcurrency
     return safeEnd();
   }
   var conversation = [{ role: 'system', content: buildAiCorePrompt(customConfig) + (res._aiFollowupEnabled ? assistantOutput.FOLLOWUP_INSTRUCTION : '') }].concat(fwdMessages);
+  if (!customWorkMode) {
+    conversation.push({ role: 'system', content: '【当前模式：普通对话（任务模式已关闭）】直接简洁作答即可，不要主动拆解多步任务计划或创建 task_plan 任务看板，仅在用户明确需要实时信息或必要工具时轻量调用。' });
+  }
   var customStudyPrompt = require('./ai-study').buildStudyPrompt(body.study);
   if (customStudyPrompt) conversation.splice(1, 0, { role: 'system', content: customStudyPrompt });
   try { var _memMsg3 = await aiMemoryContextMessage(toolContext); if (_memMsg3) conversation.splice(1, 0, _memMsg3); } catch (_) {}
@@ -26800,6 +26814,12 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // 学习模式：浏览器在学习对话里带上 study；追加一段学习答疑的系统提示词。
     var studyPrompt = require('./ai-study').buildStudyPrompt(req.body && req.body.study);
     if (studyPrompt) messages.push({ role: 'system', content: studyPrompt });
+    if (!workModeEnabled) {
+      messages.push({
+        role: 'system',
+        content: '【当前模式：普通对话（任务模式已关闭）】直接简洁作答即可，不要主动拆解多步任务计划或创建 task_plan 任务看板，仅在用户明确需要实时信息或必要工具时轻量调用。'
+      });
+    }
     var responseProfile = (req.body && req.body.response_profile) === 'enhanced' ? 'enhanced' : 'normal';
     if (responseProfile === 'enhanced') {
       if (!siteToolIntent) {

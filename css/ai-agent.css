@@ -8027,8 +8027,8 @@ html[data-xtj-motion="weak"] .ai-stream-cursor { animation: none !important; opa
   #panelAiChat.ai-secondary-panel .ai-chat-root {
     height: 100%;
     border-radius: 0;
-    /* 底部为 dock 预留空间，保证输入栏不被 dock 遮挡 */
-    padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+    /* 底部为 dock 预留贴合空间，缩短输入框与底部导航栏的多余空白同时避免遮挡 */
+    padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
   }
   /* dock 模式打开小猫AI（等同首页 tab）：底部 dock 需要悬浮在 AI 全屏面板之上，
      保持可见且可点击，用于切换返回其它板块（dock 模式面板头部没有返回按钮）。 */
@@ -8043,10 +8043,13 @@ html[data-xtj-motion="weak"] .ai-stream-cursor { animation: none !important; opa
 /* 2026-12-07 小猫 AI P1-1：原来父层 220ms 淡入 + 子层 300ms 上移两条动画叠加，
    内容滞后于底色造成「闪白 + 跳动」；合并为单条 GPU 合成动画并补三档减动效守卫。 */
 #panelAiChat.ai-secondary-panel.active {
-  animation: xtj-ai-panel-enter 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: xtj-ai-panel-enter 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+#panelAiChat #aiChatRoot > .ai-chat-messages {
+  contain: layout style;
 }
 @keyframes xtj-ai-panel-enter {
-  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
   to   { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @media (prefers-reduced-motion: reduce) {

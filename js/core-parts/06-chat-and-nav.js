@@ -563,6 +563,8 @@
                     var relationNotice = document.getElementById('dockChatRelationshipNotice');
                     if (relationNotice) relationNotice.hidden = true;
                     _dockChatListRenderSignature = '';
+                    _dockChatListEverLoaded = false;
+                    if (_dockChatListRefreshTimer) { clearTimeout(_dockChatListRefreshTimer); _dockChatListRefreshTimer = null; }
                     _chatRenderSignature = Object.create(null);
                 } catch (e) {}
             };
@@ -919,15 +921,12 @@
                     var chatMessages2 = document.getElementById('dockChatMessages');
                     if (chatMessages2) chatMessages2.classList.remove('ai-chat-container');
                 }
-                window.dockChatListCacheTime = 0;
                 syncDockChatLayoutState();
                 if (routeExit) animateDockChatRoute(false);
-                // ★ 2026-09-25 修复：返回会话列表时 0 值即"缓存失效"，缓存时长被提到 20s 后
-                //   这里会必然触发一次 /api/dm/list 往返（列表明明还在屏幕上）。改为标记为刚刷新。
-                // ★ 2026-09-27 修复（C11）：若列表**从未加载成功过**（例如从帖子直接 openChat
-                //   进的详情），则必须清掉缓存时间戳强制加载，否则返回时列表空白。
+                // ★ 2026-12-20：返回会话列表时列表 DOM 仍在屏幕上，绝不在退场动画期间重载闪烁。
+                //   仅当从未加载过且列表为空时立即加载；若仅未读状态脏了，待 320ms 退场完成后后台静默就地更新。
                 var listEl = document.getElementById('dockChatList');
-                var listHasContent = !!(listEl && listEl.children.length);
+                var listHasContent = !!(listEl && listEl.querySelector('.chat-list-item[data-chat-user]'));
                 var hadLeavingUnread = false;
                 if (leavingPeer && listEl) {
                     var leavingRows = listEl.querySelectorAll('.chat-list-item[data-chat-user]');
@@ -942,10 +941,17 @@
                     _dockChatUnreadDirtyAt = 0;
                     window.dockChatListCacheTime = 0;
                     if (typeof window.__xtjInvalidateDmListShared === 'function') window.__xtjInvalidateDmListShared();
+                    if (listHasContent) {
+                        scheduleDockChatListRefresh(340);
+                    } else {
+                        loadDockChatList();
+                    }
                 } else if (_dockChatListEverLoaded || listHasContent) {
                     window.dockChatListCacheTime = Date.now();
+                } else {
+                    window.dockChatListCacheTime = 0;
+                    loadDockChatList();
                 }
-                loadDockChatList();
                 if (hadLeavingUnread && typeof updateUnreadBadge === 'function') updateUnreadBadge(true);
                 startDMPolling(300000);
                 if (typeof window.__xtjResetIOSChatViewport === 'function') {
@@ -1056,9 +1062,7 @@
                 restoreChatAttachmentDraft(userName);
                 refreshDockChatPresence(userName);
                 touchDockChatPresence();
-                // ★ 2026-09-27 修复（C11）：直接进详情时，会话列表并未加载，
-                //   标记为"待加载"，返回列表时 dockChatGoBack 会据此强制加载一次。
-                _dockChatListEverLoaded = false;
+                // 保留 _dockChatListEverLoaded（仅在登出/切号重置），从列表点进私聊再返回时绝不触发整表重载闪烁。
                 // 清除渲染签名，确保缓存加载不会因签名匹配跳过（当前 innerHTML 是 loading 状态）
                 if (typeof _chatRenderSignature !== 'undefined') _chatRenderSignature[userName] = undefined;
                 // ★ 2026-09-25 修复（切换联系人闪一下）：这里不再无条件画 loading 骨架。
@@ -1550,35 +1554,138 @@
                 ].join('');
             }
 
+            function patchDockChatListItemInPlace(row, conversation, index, signature) {
+                var otherUser = conversation.other_user;
+                var friendNote = _dockChatFriendNotes[otherUser] || '';
+                var displayName = friendNote || otherUser;
+                row.setAttribute('data-signature', signature);
+                row.setAttribute('data-last-time', conversation.last_time || '');
+                row.setAttribute('role', 'button');
+                if (!row.hasAttribute('tabindex')) row.tabIndex = 0;
+                row.style.setProperty('--xtj-enter-delay', String(Math.min((index || 0) * 12, 48)) + 'ms');
+
+                var avatarEl = row.querySelector('.cli-avatar');
+                if (avatarEl) {
+                    var nextAvatar = getDockChatConversationAvatarHtml(otherUser);
+                    if (avatarEl.innerHTML !== nextAvatar) avatarEl.innerHTML = nextAvatar;
+                }
+
+                var nameWrap = row.querySelector('.cli-name');
+                if (nameWrap) {
+                    var nameText = nameWrap.querySelector('.cli-name-text');
+                    if (nameText) {
+                        if (nameText.textContent !== displayName) nameText.textContent = displayName;
+                        if (nameText.getAttribute('title') !== otherUser) nameText.setAttribute('title', otherUser);
+                    }
+                    var desiredStates = [];
+                    if (conversation.pinned) desiredStates.push({ title: '已置顶', text: '置顶' });
+                    if (conversation.muted) desiredStates.push({ title: '免打扰', text: '静音' });
+                    var existingStates = Array.prototype.slice.call(nameWrap.querySelectorAll('.cli-state'));
+                    for (var s = 0; s < desiredStates.length; s++) {
+                        var stateNode = existingStates[s];
+                        if (!stateNode) {
+                            stateNode = document.createElement('span');
+                            stateNode.className = 'cli-state';
+                            nameWrap.appendChild(stateNode);
+                        }
+                        if (stateNode.getAttribute('title') !== desiredStates[s].title) stateNode.setAttribute('title', desiredStates[s].title);
+                        if (stateNode.textContent !== desiredStates[s].text) stateNode.textContent = desiredStates[s].text;
+                    }
+                    for (var r = desiredStates.length; r < existingStates.length; r++) {
+                        existingStates[r].remove();
+                    }
+                }
+
+                var previewEl = row.querySelector('.cli-preview');
+                var nextPreview = conversation.last_message || '';
+                if (previewEl && previewEl.textContent !== nextPreview) previewEl.textContent = nextPreview;
+
+                var rightEl = row.querySelector('.cli-right');
+                if (rightEl) {
+                    var timeEl = rightEl.querySelector('.cli-time');
+                    var nextTime = formatMsgTime(conversation.last_time);
+                    if (!timeEl) {
+                        timeEl = document.createElement('span');
+                        timeEl.className = 'cli-time';
+                        rightEl.insertBefore(timeEl, rightEl.firstChild);
+                    }
+                    if (timeEl.textContent !== nextTime) timeEl.textContent = nextTime;
+                    var badgeEl = rightEl.querySelector('.cli-badge');
+                    if (conversation.unread) {
+                        var nextBadge = conversation.unread > 99 ? '99+' : String(conversation.unread);
+                        if (!badgeEl) {
+                            badgeEl = document.createElement('span');
+                            badgeEl.className = 'cli-badge';
+                            rightEl.appendChild(badgeEl);
+                        }
+                        if (badgeEl.textContent !== nextBadge) badgeEl.textContent = nextBadge;
+                    } else if (badgeEl) {
+                        badgeEl.remove();
+                    }
+                }
+            }
+
             function renderDockChatConversationList(el, convs) {
                 if (!el) return '';
                 var nextListSignature = convs.map(buildDockChatConversationSignature).join('|');
                 var existingRows = el.querySelectorAll('.chat-list-item[data-signature]');
-                if (_dockChatListRenderSignature === nextListSignature && existingRows.length === convs.length && !el.querySelector('.chat-list-skeleton')) {
+                if (_dockChatListRenderSignature === nextListSignature && existingRows.length === convs.length && !el.querySelector('.chat-list-skeleton, .chat-empty, .chat-load-retry')) {
                     return nextListSignature;
                 }
                 var existingMap = Object.create(null);
+                var fixedAdminRow = null;
                 Array.prototype.forEach.call(el.querySelectorAll('.chat-list-item[data-chat-user]'), function(node) {
-                    existingMap[node.getAttribute('data-chat-user')] = node;
+                    var u = node.getAttribute('data-chat-user');
+                    if (u === 'xxz' && node.classList.contains('admin-chat-entry') && !node.hasAttribute('data-signature')) {
+                        fixedAdminRow = node;
+                    } else if (u) {
+                        existingMap[u] = node;
+                    }
                 });
-                var fragment = document.createDocumentFragment();
+                var convUserSet = Object.create(null);
+                var desiredNodes = [];
+                convs.forEach(function(conversation) {
+                    if (conversation && conversation.other_user) convUserSet[conversation.other_user] = true;
+                });
+                if (fixedAdminRow && !convUserSet.xxz) {
+                    desiredNodes.push(fixedAdminRow);
+                }
                 convs.forEach(function(conversation, index) {
                     var userName = conversation.other_user;
                     var signature = buildDockChatConversationSignature(conversation);
                     var row = existingMap[userName];
-                    if (row && row.getAttribute('data-signature') === signature) {
-                        row.setAttribute('role', 'button');
-                        if (!row.hasAttribute('tabindex')) row.tabIndex = 0;
-                        row.style.setProperty('--xtj-enter-delay', String(Math.min(index * 12, 48)) + 'ms');
-                        fragment.appendChild(row);
+                    if (row) {
+                        if (row.getAttribute('data-signature') !== signature) {
+                            patchDockChatListItemInPlace(row, conversation, index, signature);
+                        } else {
+                            row.setAttribute('role', 'button');
+                            if (!row.hasAttribute('tabindex')) row.tabIndex = 0;
+                            row.style.setProperty('--xtj-enter-delay', String(Math.min(index * 12, 48)) + 'ms');
+                        }
+                        desiredNodes.push(row);
                         return;
                     }
                     var template = document.createElement('template');
                     template.innerHTML = buildDockChatListItemMarkup(conversation, index).trim();
                     row = template.content.firstElementChild;
-                    fragment.appendChild(row);
+                    desiredNodes.push(row);
                 });
-                el.replaceChildren(fragment);
+                // 原地增量调和 DOM：不 detach 未变化的行、不重载头像 img、不触发全列表重绘闪烁
+                var desiredSet = typeof Set === 'function' ? new Set(desiredNodes) : null;
+                var child = el.firstElementChild;
+                while (child) {
+                    var nextChild = child.nextElementSibling;
+                    var keep = desiredSet ? desiredSet.has(child) : desiredNodes.indexOf(child) !== -1;
+                    if (!keep) child.remove();
+                    child = nextChild;
+                }
+                for (var i = 0; i < desiredNodes.length; i++) {
+                    var targetNode = desiredNodes[i];
+                    var currentAtIndex = el.children[i];
+                    if (currentAtIndex !== targetNode) {
+                        el.insertBefore(targetNode, currentAtIndex || null);
+                    }
+                }
                 if (!el.__xtjChatListKeys) {
                     el.__xtjChatListKeys = true;
                     el.addEventListener('keydown', function(event) {
@@ -1617,9 +1724,10 @@
                     return;
                 }
                 if (existingAdmin) {
-                    // 更新头像（可能已有缓存）
+                    // 更新头像（可能已有缓存；相同内容不重写，避免图片闪烁）
                     var adminAvatar = existingAdmin.querySelector('.cli-avatar');
-                    if (adminAvatar) adminAvatar.innerHTML = getDockChatAvatarMarkup('xxz');
+                    var nextAdminAvatar = getDockChatAvatarMarkup('xxz');
+                    if (adminAvatar && adminAvatar.innerHTML !== nextAdminAvatar) adminAvatar.innerHTML = nextAdminAvatar;
                 } else {
                     var adminHtml = [
                         '<div class="chat-list-item admin-chat-entry" data-chat-user="xxz" role="button" tabindex="0" style="--xtj-enter-delay:50ms">',

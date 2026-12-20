@@ -1021,22 +1021,39 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
   //   切 tab 时 S.active 仍为 true，配额回调的 `if (!S.active) return`
   //   拦不住、状态/配置回调根本没有守卫，所以 hide 时必须直接停掉，
   //   restore 时重建。流式请求本身不受影响（只停轮询，流继续跑）。
-  function startAiPollTimers() {
-    if (S.statusTimer) {
-      try { clearInterval(S.statusTimer); } catch (e) {}
+  function startAiPollTimers(deferMs) {
+    if (S._pollDeferTimer) {
+      try { clearTimeout(S._pollDeferTimer); } catch (e) {}
+      S._pollDeferTimer = null;
     }
-    S.statusTimer = setInterval(updateAiStatus, 60000);
-    if (S._configRefreshTimer) { try { clearInterval(S._configRefreshTimer); } catch (e) {} }
-    S._configRefreshTimer = setInterval(function() { ensureConfig().then(applyConfigToUI).catch(function(){}); }, CONFIG_REFRESH_INTERVAL);
-    if (S._liveSyncTimer) { try { clearInterval(S._liveSyncTimer); } catch (e) {} }
-    S._liveSyncTimer = setInterval(function() {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (typeof syncLiveBackgroundMessages === 'function') syncLiveBackgroundMessages(false);
-    }, 60000);
-    startQuotaPolling();
+    var launch = function() {
+      S._pollDeferTimer = null;
+      if (!S.active || S._tabHidden) return;
+      if (S.statusTimer) {
+        try { clearInterval(S.statusTimer); } catch (e) {}
+      }
+      S.statusTimer = setInterval(updateAiStatus, 60000);
+      if (S._configRefreshTimer) { try { clearInterval(S._configRefreshTimer); } catch (e) {} }
+      S._configRefreshTimer = setInterval(function() { ensureConfig().then(applyConfigToUI).catch(function(){}); }, CONFIG_REFRESH_INTERVAL);
+      if (S._liveSyncTimer) { try { clearInterval(S._liveSyncTimer); } catch (e) {} }
+      S._liveSyncTimer = setInterval(function() {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (typeof syncLiveBackgroundMessages === 'function') syncLiveBackgroundMessages(false);
+      }, 60000);
+      startQuotaPolling();
+    };
+    if (deferMs > 0) {
+      S._pollDeferTimer = setTimeout(launch, deferMs);
+    } else {
+      launch();
+    }
   }
 
   function stopAiPollTimers() {
+    if (S._pollDeferTimer) {
+      try { clearTimeout(S._pollDeferTimer); } catch (e) {}
+      S._pollDeferTimer = null;
+    }
     stopQuotaPolling();
     if (S.statusTimer) {
       try { clearInterval(S.statusTimer); } catch (e) {}
@@ -5007,20 +5024,46 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var root = getAiRoot();
     var bar = S.inputBarEl;
     if (!root || !bar) return;
-    var input=S.inputEl,html=document.documentElement,keyboard=root.classList.contains('ai-keyboard-open')||html.classList.contains('xtj-keyboard-open'),viewport=window.visualViewport,visibleHeight=root.getBoundingClientRect().height;
-    if(!html.classList.contains('xtj-ios-viewport')&&viewport)visibleHeight=Math.min(visibleHeight,viewport.height);
-    root.classList.toggle('ai-composer-compact',keyboard&&visibleHeight>0&&visibleHeight<400);
-    if(input&&root.contains(input)){
-      var maxHeight='';
-      if(keyboard&&visibleHeight>0){var header=root.querySelector('.ai-chat-header'),available=visibleHeight-(header?header.offsetHeight:0),fixedHeight=bar.offsetHeight-input.offsetHeight,minHeight=Math.max(38,parseFloat(getComputedStyle(input).minHeight)||0);maxHeight=Math.max(minHeight,Math.min(120,available-fixedHeight-24))+'px';}
-      if(input.style.maxHeight!==maxHeight)input.style.maxHeight=maxHeight;
+    var input = S.inputEl, html = document.documentElement;
+    var keyboard = root.classList.contains('ai-keyboard-open') || html.classList.contains('xtj-keyboard-open');
+    var viewport = window.visualViewport;
+    var chatHeader = root.querySelector('.ai-chat-header');
+    // Batch all geometry reads before style writes to avoid forced multi-pass layout thrashing.
+    var rootBounds = root.getBoundingClientRect();
+    var barBounds = bar.getBoundingClientRect();
+    var barOffsetH = bar.offsetHeight || 0;
+    var headerOffsetH = chatHeader ? chatHeader.offsetHeight : 56;
+    var visibleHeight = rootBounds.height;
+    if (!html.classList.contains('xtj-ios-viewport') && viewport) visibleHeight = Math.min(visibleHeight, viewport.height);
+    var nextCompact = !!(keyboard && visibleHeight > 0 && visibleHeight < 400);
+    var maxHeight = '';
+    if (input && root.contains(input) && keyboard && visibleHeight > 0) {
+      var available = visibleHeight - headerOffsetH;
+      var fixedHeight = barOffsetH - input.offsetHeight;
+      var minHeight = Math.max(38, parseFloat(getComputedStyle(input).minHeight) || 0);
+      maxHeight = Math.max(minHeight, Math.min(120, available - fixedHeight - 24)) + 'px';
+    }
+    if (root.classList.contains('ai-composer-compact') !== nextCompact) {
+      root.classList.toggle('ai-composer-compact', nextCompact);
+    }
+    if (input && root.contains(input) && input.style.maxHeight !== maxHeight) {
+      input.style.maxHeight = maxHeight;
     }
     if (typeof S._syncComposerAction === 'function') S._syncComposerAction();
-    root.style.setProperty('--ai-input-height', Math.max(64, bar.offsetHeight || 0) + 'px');
-    var rootBounds=root.getBoundingClientRect(),barBounds=bar.getBoundingClientRect();
-    var chatHeader=root.querySelector('.ai-chat-header');
-    root.style.setProperty('--ai-header-height', (chatHeader ? chatHeader.offsetHeight : 56) + 'px');
-    if(rootBounds.height>0 && barBounds.height>0)root.style.setProperty('--ai-new-content-bottom',Math.max(12,rootBounds.bottom-barBounds.top+12)+'px');
+    var nextInputH = Math.max(56, barOffsetH) + 'px';
+    if (root.style.getPropertyValue('--ai-input-height') !== nextInputH) {
+      root.style.setProperty('--ai-input-height', nextInputH);
+    }
+    var nextHeaderH = headerOffsetH + 'px';
+    if (root.style.getPropertyValue('--ai-header-height') !== nextHeaderH) {
+      root.style.setProperty('--ai-header-height', nextHeaderH);
+    }
+    if (rootBounds.height > 0 && barBounds.height > 0) {
+      var nextBottom = Math.max(12, Math.round(rootBounds.bottom - barBounds.top + 12)) + 'px';
+      if (root.style.getPropertyValue('--ai-new-content-bottom') !== nextBottom) {
+        root.style.setProperty('--ai-new-content-bottom', nextBottom);
+      }
+    }
   }
 
   function updateResearchPromptPosition(messagesEl) {
@@ -18278,6 +18321,9 @@ function showChatMessages() {
       var savedNetworkMode = localStorage.getItem('xtj_ai_network_mode');
       S.networkMode = ['off','auto','required'].indexOf(savedNetworkMode) >= 0 ? savedNetworkMode : null;
       if (S.networkMode) S.webSearchEnabled = S.networkMode === 'required';
+      var savedWorkMode = localStorage.getItem('xtj_ai_work_mode');
+      if (savedWorkMode === '0' || savedWorkMode === 'false') S.workMode = false;
+      else if (savedWorkMode === '1' || savedWorkMode === 'true') S.workMode = true;
 
       // ★ 修复: 恢复搜索开关时校验额度。若额度显示搜索已不可用，自动关闭该开关，
       //   避免刷新后带着超限状态继续触发第三方搜索。额度未拉到（S.quota 为 null）时
@@ -18364,6 +18410,7 @@ function showChatMessages() {
         '</span>'
       );
     }
+    var workModeInitOn = S.workMode !== false;
     // Dots + Muse 上滑面板：顶部固定标题栏 + 核心添加与模式（4 项）+ 「模型与搜索」（模型/思考/联网紧贴滑轨）+ 「更多工具」+ 底部紧凑额度卡
     panelShell.innerHTML =
       '<div class="ai-dm-sheet-head">' +
@@ -18389,10 +18436,10 @@ function showChatMessages() {
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">学习模式</span><span class="ai-panel-row-sub">拍照答疑、语法讲解、作文批改</span></span>' +
                 rowEnd('', '<i class="ai-dm-sw" id="aiStudySwitch" data-glass-skip aria-hidden="true"></i>') +
               '</button>' +
-              '<button type="button" class="ai-panel-row" id="aiTaskModeToggle" data-action="task-mode" aria-pressed="true">' +
+              '<button type="button" class="ai-panel-row" id="aiTaskModeToggle" data-action="task-mode" aria-pressed="' + (workModeInitOn ? 'true' : 'false') + '">' +
                 '<span class="ai-panel-row-icon ai-panel-row-icon--task" aria-hidden="true">' + ICO.task + '</span>' +
                 '<span class="ai-panel-row-copy"><span class="ai-panel-row-title">任务模式</span><span class="ai-panel-row-sub">复杂的事拆成步骤去做</span></span>' +
-                rowEnd('', '<i class="ai-dm-sw on" id="aiTaskModeSwitch" data-glass-skip aria-hidden="true"></i>') +
+                rowEnd('', '<i class="ai-dm-sw' + (workModeInitOn ? ' on' : '') + '" id="aiTaskModeSwitch" data-glass-skip aria-hidden="true"></i>') +
               '</button>' +
             '</div>' +
           '</div>' +
@@ -19004,6 +19051,13 @@ function showChatMessages() {
       panelShell.style.right = 'auto';
       panelShell.style.transformOrigin = originX + 'px 100%';
       panelShell.style.setProperty('--hero-ox', originX + 'px');
+      if (plusScrim) {
+        if (isMobileSheet && bar && bar.top > 0) {
+          plusScrim.style.bottom = Math.max(0, Math.round(window.innerHeight - bar.top)) + 'px';
+        } else {
+          plusScrim.style.removeProperty('bottom');
+        }
+      }
       if (contentBox) contentBox.style.maxHeight = '';
       return btnRect;
     }
@@ -19277,6 +19331,7 @@ function showChatMessages() {
         // 首次从完全关闭态展开前提交一次收起态布局，保证第 1 次点击也能从「+」圆心平滑弹开；
         // 若正在收回中途重新点击，则不重置，让 CSS 从当前缩放姿态自然反向弹回。
         panelShell.classList.remove('is-closing', 'open');
+        panelShell.removeAttribute('data-glass-ready');
         void panelShell.offsetWidth;
       }
       if (plusScrim) plusScrim.classList.add('on');
@@ -19290,6 +19345,8 @@ function showChatMessages() {
       plusBtn.setAttribute('aria-expanded', 'true');
       var taskSw = panelShell.querySelector('#aiTaskModeSwitch');
       if (taskSw) taskSw.classList.toggle('on', S.workMode !== false);
+      var taskToggleBtn = panelShell.querySelector('#aiTaskModeToggle');
+      if (taskToggleBtn) taskToggleBtn.setAttribute('aria-pressed', S.workMode !== false ? 'true' : 'false');
       var studySw = panelShell.querySelector('#aiStudySwitch');
       if (studySw) studySw.classList.toggle('on', studyActive());
       closeTimer = setTimeout(function() {
@@ -19303,6 +19360,7 @@ function showChatMessages() {
       if (!panelOpen && panelClosing && animate !== false) return;
       closeSelectPopup();
       panelShell.classList.remove('is-dragging');
+      panelShell.removeAttribute('data-glass-ready');
       panelShell.style.removeProperty('transform');
       panelShell.style.removeProperty('opacity');
       if (plusScrim) {
@@ -20334,6 +20392,7 @@ function showChatMessages() {
       }
       if (action === 'task-mode') {
         S.workMode = S.workMode === false ? true : false;
+        try { localStorage.setItem('xtj_ai_work_mode', S.workMode ? '1' : '0'); } catch (_) {}
         var tSw = panelShell.querySelector('#aiTaskModeSwitch');
         if (tSw) tSw.classList.toggle('on', S.workMode !== false);
         t.setAttribute('aria-pressed', S.workMode !== false ? 'true' : 'false');
@@ -20866,7 +20925,8 @@ function showChatMessages() {
       //   页面还显示着就必须收起；不标记 _tabHidden，下次点小猫走完整重建。
       var stalePanel = document.getElementById('panelAiChat');
       if (!stalePanel || stalePanel.classList.contains('hidden') || !stalePanel.classList.contains('active')) return false;
-      stalePanel.classList.remove('active', 'is-entering', 'is-leaving');
+      stalePanel.classList.remove('active', 'is-entering', 'is-leaving', 'is-tab-warm');
+      stalePanel.inert = false;
       stalePanel.classList.add('hidden');
       stalePanel.setAttribute('aria-hidden', 'true');
       document.body.classList.remove('xtj-ai-page-open');
@@ -20890,11 +20950,13 @@ function showChatMessages() {
     //   守卫——切 tab 时它仍为 true。
     stopAiPollTimers();
     S._tabHidden = true;
+    S._hiddenViewportKey = (window.innerWidth || 0) + 'x' + (window.innerHeight || 0);
     if (researchVisible) S._tabHiddenResearch = true;
     var panel = document.getElementById('panelAiChat');
     if (panel) {
       panel.classList.remove('active', 'is-entering', 'is-leaving');
-      panel.classList.add('hidden');
+      panel.classList.add('hidden', 'is-tab-warm');
+      panel.inert = true;
       panel.setAttribute('aria-hidden', 'true');
     }
     if (S._tabHiddenResearch && researchPanel) {
@@ -20937,18 +20999,23 @@ function showChatMessages() {
     S._tabHidden = false;
     S._dockMode = !!(opts && opts.dock);
     window.__xtjAiChatActive = true;
-    try { if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true }); } catch (_) {}
-    syncDockTabForAi(true);
+    if (!(opts && opts.dock)) {
+      try { if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true }); } catch (_) {}
+      syncDockTabForAi(true);
+    }
     var researchPanel = document.getElementById('panelDeepThink');
     var panel = document.getElementById('panelAiChat');
     var restoreResearch = !!(S._tabHiddenResearch && researchPanel);
     if (!panel) return false;
+    var wasWarm = panel.classList.contains('is-tab-warm');
+    var curViewportKey = (window.innerWidth || 0) + 'x' + (window.innerHeight || 0);
+    var viewportChanged = S._hiddenViewportKey !== curViewportKey;
     // ★ 2026-10-29：隐藏前通常是「聊天层 + 研究层」同时 active（研究页浮在聊天页上），
     //   恢复必须两层一起复原。旧写法只在 else 分支恢复 panelAiChat，导致：
     //   研究页打开时切走 → 切回只恢复研究页 → 点「返回」关掉研究页后，
     //   panelAiChat 仍是 display:none；而 S.active 依旧为 true，再点 AI tab
     //   也走不到重建分支，AI 页面就此永久打不开，只能刷新。
-    panel.classList.remove('hidden', 'is-entering', 'is-leaving');
+    panel.classList.remove('hidden', 'is-tab-warm', 'is-entering', 'is-leaving');
     panel.classList.add('active');
     panel.inert = false;
     panel.setAttribute('aria-hidden', 'false');
@@ -20963,18 +21030,24 @@ function showChatMessages() {
       updateSecondaryPageState(true);
     }
     S._tabHiddenResearch = false;
-    requestAnimationFrame(function() {
-      // ★ 隐藏期间输入栏是 display:none，offsetHeight 读成 0，updateInputMetrics()
-      //   会把 --ai-input-height 写成 64px（默认 76px）。恢复时必须重新测一次，
-      //   否则消息列表底部 padding 少 12px，最后一条会被输入栏压住。
-      try { updateInputMetrics(); } catch (eMetrics) {}
-      try {
-        if (restoreResearch) scrollToBottom(document.getElementById('dtMessages'), true);
-        else scrollToBottom(S.messagesEl, true);
-      } catch (eScroll) {}
-    });
-    // ★ D-M4：切回 tab 时重建三个轮询定时器（hide 时已停掉）。
-    startAiPollTimers();
+    // 热隐藏已保留布局尺寸；仅当窗口尺寸变化或未走热隐藏时，在切页动画结束后复测指标，避免首帧同步回流卡顿。
+    if (!wasWarm || viewportChanged || restoreResearch) {
+      setTimeout(function() {
+        if (!S.active || S._tabHidden) return;
+        try { updateInputMetrics(); } catch (eMetrics) {}
+        try {
+          if (restoreResearch) scrollToBottom(document.getElementById('dtMessages'), true);
+          else if (S.autoScrollPinned) scrollToBottom(S.messagesEl, true);
+        } catch (eScroll) {}
+      }, 220);
+    } else if (S.autoScrollPinned && S.messagesEl) {
+      setTimeout(function() {
+        if (!S.active || S._tabHidden) return;
+        try { scrollToBottom(S.messagesEl, true); } catch (eScroll) {}
+      }, 220);
+    }
+    // ★ D-M4：切回 tab 时延后重建轮询定时器，让 Dock 滑行与面板入场动画独享主线程帧预算。
+    startAiPollTimers(280);
     return true;
   }
 
@@ -20998,8 +21071,10 @@ function showChatMessages() {
     S.active = true;
     var lifecycleId = ++S.lifecycleId;
     window.__xtjAiChatActive = true;
-    try { if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true }); } catch (_) {}
-    syncDockTabForAi(true);
+    if (!(opts && opts.dock)) {
+      try { if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true }); } catch (_) {}
+      syncDockTabForAi(true);
+    }
     S.autoScrollPinned = true;
     // 恢复上次会话 id，避免每次重进变成「无 conversation_id」只靠服务端猜最近一条
     try {
@@ -21025,8 +21100,9 @@ function showChatMessages() {
     // context. Keep AI and the unchanged Dock in that same context.
     var appContainer = document.querySelector('.app-container');
     if (appContainer && aiPanel.parentNode !== appContainer) appContainer.appendChild(aiPanel);
-    aiPanel.classList.remove('hidden');
+    aiPanel.classList.remove('hidden', 'is-tab-warm');
     aiPanel.classList.add('active');
+    aiPanel.inert = false;
     aiPanel.setAttribute('aria-hidden', 'false');
     // ★ 修复：桌面端作为"独立页面"打开——隐藏底层主内容，避免"覆盖在其他窗口上"的观感
     try { document.body.classList.add('xtj-ai-page-open'); } catch (eBody) {}
@@ -21044,8 +21120,8 @@ function showChatMessages() {
     updateInputMetrics();
     setAiRootState('ai-idle');
 
-    // ★ D-M4：三个轮询定时器统一由 startAiPollTimers 重建。
-    startAiPollTimers();
+    // ★ D-M4：三个轮询定时器延后 280ms 重建，避免与首次入场动画争抢主线程。
+    startAiPollTimers(280);
     if (readUserName() && r.messagesEl) {
       r.messagesEl.innerHTML = '';
       var openingCache = null;
@@ -21323,7 +21399,7 @@ function showChatMessages() {
     var aiPanel = document.getElementById('panelAiChat');
     if (aiPanel) {
       aiPanel.classList.add('hidden');
-      aiPanel.classList.remove('active');
+      aiPanel.classList.remove('active', 'is-tab-warm');
       aiPanel.setAttribute('aria-hidden', 'true');
     }
     // ★ 修复：关闭后恢复主内容显示

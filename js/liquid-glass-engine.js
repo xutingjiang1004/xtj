@@ -2795,20 +2795,12 @@ function createEngine()                     {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (only) {
       gl.disable(gl.SCISSOR_TEST)
-      const prev = on.lastOnly
-      if (prev) {
-        v.ctx.clearRect(prev.x, prev.y, prev.w, prev.h)
-        if (prev.x !== only.x || prev.y !== only.y || prev.w !== only.w || prev.h !== only.h) {
-          v.ctx.clearRect(only.x, only.y, only.w, only.h)
-        }
-      } else {
-        v.ctx.clearRect(0, 0, devW, devH)
-      }
+      v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
       on.lastOnly = only
       v.ctx.drawImage(glCanvas, only.x, glCanvas.height - devH + only.y, only.w, only.h, only.x, only.y, only.w, only.h)
     } else {
       on.lastOnly = null
-      v.ctx.clearRect(0, 0, devW, devH)
+      v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
       v.ctx.drawImage(glCanvas, 0, glCanvas.height - devH, devW, devH, 0, 0, devW, devH)
     }
     v.drawn?.()
@@ -5403,6 +5395,7 @@ function getGlassRuntime() {
     if (!el || el.nodeType !== 1) return false;
     if (el === excludeHost || (excludeHost && excludeHost.contains(el))) return true;
     if (el.hasAttribute('data-glass-skip')) return true;
+    if (el.id === 'dockPanels' && document.body && document.body.classList.contains('xtj-ai-page-open')) return true;
     var cl = el.classList;
     if (cl) {
       if (cl.contains('hidden')) return true;
@@ -5411,6 +5404,9 @@ function getGlassRuntime() {
     }
     if (excludeHost && excludeHost.id === 'dockBar') {
       if (el.id === 'panelDeepThink' || el.id === 'aiSiteSearchPanel' || el.id === 'aiArtifactModal' || el.id === 'aiAutomationModal' || el.id === 'aiStudySheet' || el.id === 'photoFileInput') return true;
+      if (el.id === 'aiChatMessagesArea' || el.id === 'aiChatDrawer') return true;
+      if (cl && (cl.contains('ai-chat-header') || cl.contains('ai-drawer-scrim') || cl.contains('ai-dm-scrim'))) return true;
+      if (el.id === 'aiPlusPanelShell' && !(cl && cl.contains('open'))) return true;
       if (el.id === 'imgViewer' && !(cl && cl.contains('active'))) return true;
       if (el.id === 'ppConfirmOverlay' && !(cl && cl.contains('open'))) return true;
       if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
@@ -6244,9 +6240,12 @@ function getGlassRuntime() {
       function watchDockContent() {
         if (dockContentMo) { dockContentMo.disconnect(); dockContentMo = null; }
         var aiPanel = document.getElementById('panelAiChat');
-        var panel = (aiPanel && !aiPanel.classList.contains('hidden'))
-          ? (document.getElementById('aiChatMessagesArea') || aiPanel.querySelector('.ai-chat-messages') || aiPanel)
-          : document.querySelector('.dock-panel.active');
+        if (aiPanel && !aiPanel.classList.contains('hidden')) {
+          // 小猫 AI 消息滚动区位于输入条上方且在 shouldSkipForSnapshot 中已跳过，
+          // 不再对 #aiChatMessagesArea 挂 subtree/characterData 监听，避免切页及流式输出反复重拍 Dock 快照。
+          return;
+        }
+        var panel = document.querySelector('.dock-panel.active');
         if (!panel) return;
         dockContentMo = new MutationObserver(function() {
           if (disposed || !active) return;
@@ -6288,15 +6287,17 @@ function getGlassRuntime() {
           tallSnap.stale = true;
           invalidateDockSnapshot();
           watchDockContent();
-        }, aiOpen ? 300 : 210);
+        }, aiOpen ? 260 : 210);
       });
       document.querySelectorAll('.dock-panel, #panelAiChat').forEach(function(p) {
         dockPanelMo.observe(p, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
       });
       var aiPanelAnimTarget = document.getElementById('panelAiChat');
       if (aiPanelAnimTarget) {
-        aiPanelAnimTarget.addEventListener('animationend', function() {
+        aiPanelAnimTarget.addEventListener('animationend', function(ev) {
           if (disposed || !active) return;
+          if (ev && ev.target !== aiPanelAnimTarget) return;
+          if (dockTransitionTimer) { clearTimeout(dockTransitionTimer); dockTransitionTimer = 0; }
           tallSnap.stale = true;
           invalidateDockSnapshot();
           watchDockContent();
@@ -6597,11 +6598,11 @@ function getGlassRuntime() {
   // ── 3. GlassSurface Adapter (Card, Popup/Dropdown/Select/Dialog, Pill/Button) ──
   var SURFACE_PRESETS = {
     card: {
-      tintLight: 0.85,
-      tintDark: 0.62,
+      tintLight: 0.90,
+      tintDark: 0.76,
       colorLight: [1, 1, 1],
-      colorDark: [40 / 255, 40 / 255, 40 / 255],
-      blur: 3,
+      colorDark: [32 / 255, 36 / 255, 35 / 255],
+      blur: 6,
       frostMix: 1,
       frostEdge: 1,
       saturation: 1.5,
@@ -6668,6 +6669,13 @@ function getGlassRuntime() {
     var ready = false;
     var snapKey = '';
     var lastSnapAt = 0;
+    function clearReady() {
+      if (ready || host.hasAttribute('data-glass-ready')) {
+        ready = false;
+        snapKey = '';
+        host.removeAttribute('data-glass-ready');
+      }
+    }
     var view = {
       canvas: canvas,
       ctx: ctx,
@@ -6676,18 +6684,30 @@ function getGlassRuntime() {
       choices: false,
       step: function() { return false; },
       lens: function() {
-        if (host.classList.contains('is-closing') || host.hidden) return null;
-        if (host.id === 'aiPlusPanelShell' && !host.classList.contains('open')) return null;
+        if (host.classList.contains('is-closing') || host.hidden) { clearReady(); return null; }
+        if (host.id === 'aiPlusPanelShell' && !host.classList.contains('open')) { clearReady(); return null; }
         var st = getComputedStyle(host);
-        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.15) return null;
+        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) < 0.15) { clearReady(); return null; }
+        var isAiComposerPill = !!(presetName === 'pill' && host.classList && host.classList.contains('ai-dm-composer-pill'));
+        if (isAiComposerPill) {
+          var dockEl = document.getElementById('dockBar');
+          var aiPanelEl = document.getElementById('panelAiChat');
+          if ((dockEl && dockEl.hasAttribute('data-glass-traveling')) || (aiPanelEl && aiPanelEl.classList.contains('is-entering'))) {
+            clearReady();
+            markDirty(220);
+            return null;
+          }
+        }
         var w = host.clientWidth || host.offsetWidth;
         var h = host.clientHeight || host.offsetHeight;
-        if (w < 8 || h < 8) return null;
+        if (w < 8 || h < 8) { clearReady(); return null; }
         var box = host.getBoundingClientRect();
-        if (box.width < 8 || box.height < 8) return null;
-        // Wait while CSS transform scale morph is still shrinking/growing sharply, then retry
+        if (box.width < 8 || box.height < 8) { clearReady(); return null; }
+        // Wait while CSS transform scale morph is still shrinking/growing sharply, then retry;
+        // keep CSS glass fallback active until WebGL repaints so reopening never flashes transparent.
         if (Math.abs(box.width - w) > 12 || Math.abs(box.height - h) > 12) {
-          markDirty(120);
+          clearReady();
+          markDirty(90);
           return null;
         }
         var dark = isDarkTheme();
@@ -6695,6 +6715,9 @@ function getGlassRuntime() {
         var unit = Math.max(h / DESIGN_HEIGHT, 0.25);
         var s = engine.resolveColor(surfaceColorOf(host.parentElement));
         var bd = dark ? preset.borderDark : preset.borderLight;
+        var snapshotRoot = (presetName === 'pill' && host.classList && host.classList.contains('ai-dm-composer-pill') && host.parentElement)
+          ? host.parentElement
+          : document.body;
         return {
           left: 0,
           top: host.scrollTop || 0,
@@ -6726,7 +6749,7 @@ function getGlassRuntime() {
               if (key === snapKey && now - lastSnapAt < 400) return false;
               snapKey = key;
               lastSnapAt = now;
-              drawDom(back, document.body, {
+              drawDom(back, snapshotRoot, {
                 origin: { left: box.left, top: box.top },
                 region: { left: box.left, top: box.top, right: box.left + w, bottom: box.top + h },
                 skip: function(el) { return shouldSkipForSnapshot(el, host); },
@@ -7056,10 +7079,29 @@ function getGlassRuntime() {
     });
     if (document.body) {
       bodyObserver.observe(document.body, { childList: true, subtree: true });
-      panelObserver = new MutationObserver(function() {
+      var dockRefreshRafId = 0;
+      function scheduleDockRestRefresh() {
+        if (dockRefreshRafId) return;
+        dockRefreshRafId = requestAnimationFrame(function() {
+          dockRefreshRafId = 0;
+          dockRestRefreshers.forEach(function(refresh) { refresh(); });
+        });
+      }
+      panelObserver = new MutationObserver(function(records) {
         scheduleScan();
-        // An overlay opened or closed above the Dock: repaint the resting glass with the page now behind it.
-        dockRestRefreshers.forEach(function(refresh) { refresh(); });
+        // dockPanelMo already refreshes #dockBar on primary panel (.dock-panel / #panelAiChat) switches;
+        // only overlays (plus panel, filters, dialogs) need an extra resting snapshot refresh here.
+        var hasOverlayMutation = false;
+        if (records && records.length) {
+          for (var ri = 0; ri < records.length; ri++) {
+            var target = records[ri] && records[ri].target;
+            if (!target || target.nodeType !== 1) continue;
+            if (target.id === 'panelAiChat' || (target.classList && target.classList.contains('dock-panel'))) continue;
+            hasOverlayMutation = true;
+            break;
+          }
+        }
+        if (hasOverlayMutation) scheduleDockRestRefresh();
       });
       ['panelPosts', 'panelProfile', 'panelAiChat', 'aiPlusPanelShell', 'postFilterPanel', 'aiToolsMenu', 'ppConfirmOverlay', 'photoPreviewOverlay', 'ppInfoModal', 'ppCommentsPanel'].forEach(function(id) {
         watchPanel(document.getElementById(id));
