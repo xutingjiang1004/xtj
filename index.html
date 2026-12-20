@@ -65,24 +65,24 @@
             }
         } catch (_) {}
     </script>
-    <link rel="stylesheet" href="css/style.min.css?v=ee120b57b0" />
+    <link rel="stylesheet" href="css/style.min.css?v=d7882c8c49" />
     <!-- 次要样式异步加载，避免阻塞首屏（style.min.css 已可达 300KB+） -->
     <!-- ★ 2026-09-22 响应式修复：下面两个 CSS 是「media="print" onload 切 all」的异步加载，
          浏览器要等 onload 后才知道它们是样式表 → 应用前后存在两阶段布局跳变（CLS）。
          这里加 preload 让浏览器解析到本行就立即高优先级抓取，缩短空窗期。
          注意：href 必须与下方异步 link 完全一致（含 ?v= 指纹），构建脚本会统一刷新。 -->
-    <link rel="preload" as="style" href="css/visual-refinements.min.css?v=3fd6a30cd9" />
+    <link rel="preload" as="style" href="css/visual-refinements.min.css?v=b627df95e9" />
     <link rel="preload" as="style" href="css/ui-enhance.min.css?v=4458010354" />
-    <link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" media="print" onload="this.media='all'" />
-    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=3fd6a30cd9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=89de2b49d6" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=a4cbe1acb7" /><link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb" /><link rel="stylesheet" href="css/author-posts.min.css?v=add9467b31" /><link rel="stylesheet" href="css/chat-groups.min.css?v=51246628b1" /></noscript>
+    <link rel="stylesheet" href="css/visual-refinements.min.css?v=b627df95e9" media="print" onload="this.media='all'" />
+    <noscript><link rel="stylesheet" href="css/visual-refinements.min.css?v=b627df95e9" /><link rel="stylesheet" href="css/ai-agent.min.css?v=89de2b49d6" /><link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" /><link rel="stylesheet" href="css/ui-shell.min.css?v=fd926b4d8d" /><link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb" /><link rel="stylesheet" href="css/author-posts.min.css?v=add9467b31" /><link rel="stylesheet" href="css/chat-groups.min.css?v=51246628b1" /></noscript>
     <!-- ★ 2026-09-22 响应式修复（补完）：desktop.css 自身首条断点就是 @media (min-width: 768px)，
          只按宽度加载会让「横屏手机」（宽 ≥768、高 ≈390）也套上桌面两列栅格，与 ui-shell.css 侧
          已加的 min-height:480px 门禁不一致（会出现"桌面栅格 + 移动外壳"的混合布局）。
          故加载条件补上同一高度门禁，让横屏手机真正落回移动布局。 -->
     <link rel="stylesheet" media="(min-width: 768px) and (min-height: 480px)" href="css/desktop.min.css?v=a05e0a5a7c" />
     <link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/ui-shell.min.css?v=a4cbe1acb7">
-    <link rel="stylesheet" href="css/post-feed.min.css?v=dd301c5b9c">
+    <link rel="stylesheet" href="css/ui-shell.min.css?v=fd926b4d8d">
+    <link rel="stylesheet" href="css/post-feed.min.css?v=3092071bf4">
     <!-- 非首屏子页面样式改为异步加载，避免阻塞首屏帖子绘制 -->
     <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="css/author-posts.min.css?v=add9467b31" media="print" onload="this.media='all'">
@@ -92,11 +92,11 @@
          DCL 因此推迟到 4s 量级。preload 只提前「下载」，不改变执行顺序
          （defer 仍按文档顺序执行），构建脚本会同步刷新 ?v= 指纹。 -->
     <link rel="preload" as="script" href="js/vendor/supabase.min.js?v=e8c548fa1b" />
-    <link rel="preload" as="script" href="js/core.min.js?v=330a575aae" />
+    <link rel="preload" as="script" href="js/core.min.js?v=9281a0b852" />
     <!-- 修复(P0-01)：删除 ai-agent.js 未压缩版的强制 preload（1MB 阻塞首屏，
          且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载，
          使用低优先级 prefetch 在空闲时提前进缓存，不抢占首屏连接。 -->
-    <link rel="prefetch" as="script" href="js/ai-agent.min.js?v=0533a263a8" />
+    <link rel="prefetch" as="script" href="js/ai-agent.min.js?v=cd1997e6bb" />
     <link rel="prefetch" as="style" href="css/ai-agent.min.css?v=89de2b49d6" />
     <!-- 照片墙与图片预览改为低优先级 prefetch，不再抢占首屏 style.min.css / core.min.js / /api/feed 的并发连接 -->
     <link rel="prefetch" as="script" href="js/photo-wall/data.min.js?v=0cc4d4346e" />
@@ -106,8 +106,8 @@
     <link rel="prefetch" as="script" href="js/photo-wall/preview-hotfix.min.js?v=dc0895b645" />
     <meta name="xtj-module-ai-style" content="css/ai-agent.min.css?v=89de2b49d6">
     <meta name="xtj-module-ai-reading-style" content="css/ai-reading.min.css?v=69f38f78de">
-    <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=71e9ffb70b">
-    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=0533a263a8">
+    <meta name="xtj-module-ai-features-style" content="css/ai-assistant-features.min.css?v=7016fadffb">
+    <meta name="xtj-module-ai-script" content="js/ai-agent.min.js?v=cd1997e6bb">
     <meta name="xtj-module-photo-preview-style" content="css/photo-preview.min.css?v=0776147c68">
     <meta name="xtj-module-photo-preview" content="js/photo-wall/preview.min.js?v=281585b445">
     <meta name="xtj-module-photo-preview-hotfix" content="js/photo-wall/preview-hotfix.min.js?v=dc0895b645">
@@ -1305,7 +1305,7 @@
     <script defer src="js/core-utils.min.js?v=582867dc44"></script>
     <script defer src="js/photo-wall/story.min.js?v=ddc57e9127"></script>
     <script defer src="js/voice-transcription.min.js?v=bcd5497d33"></script>
-    <script defer src="js/core.min.js?v=330a575aae"></script>
+    <script defer src="js/core.min.js?v=9281a0b852"></script>
     <script defer src="js/ai-core/errors.min.js?v=6c29359562"></script>
     <script defer src="js/ai-core/request-controller.min.js?v=b064f8e5bf"></script>
     <script defer src="js/ai-core/transport.min.js?v=3b1144db43"></script>
@@ -1319,9 +1319,9 @@
     <script defer src="js/login-device.min.js?v=0e908dc5b1"></script>
     <script defer src="js/theme-toggle.min.js?v=58b6549a05"></script>
     <script defer src="js/desktop-shell.min.js?v=a90a38dee8"></script>
-    <script defer src="js/ux-features.min.js?v=1bff229bf9"></script>
-    <script defer src="js/chat-groups.min.js?v=fce24c46b4"></script>
-    <script defer src="js/liquid-glass-engine.min.js?v=7216a217dc"></script>
+    <script defer src="js/ux-features.min.js?v=3d8a41c430"></script>
+    <script defer src="js/chat-groups.min.js?v=d2db9c9616"></script>
+    <script defer src="js/liquid-glass-engine.min.js?v=c507b60436"></script>
 
 <!-- 深入研究二级页面：直接放在 body 下，确保真全屏覆盖 -->
 <div class="dock-panel hidden" id="panelDeepThink">

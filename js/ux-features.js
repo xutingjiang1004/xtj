@@ -21,7 +21,8 @@
       timer = 0;
       if (touching || !panel.classList.contains('active') ||
           window.matchMedia('(min-width: 768px) and (min-height: 480px)').matches ||
-          (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))) return;
+          (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) ||
+          document.querySelector('.post-tools-menu:not(.is-closing), #postFilterPanel.active, #aiToolsMenu.open')) return;
       // WebKit's asynchronous scroller can expose the previous visual rect
       // during scrollend. Layout offsets + scrollTop use the same coordinates.
       var top = nav.offsetTop - panel.scrollTop;

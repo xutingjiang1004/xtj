@@ -2764,11 +2764,11 @@
             backdrop-filter: blur(12px) saturate(150%);
             -webkit-backdrop-filter: blur(12px) saturate(150%);
             background: linear-gradient(to bottom, rgba(248, 250, 252, 0.5), rgba(248, 250, 252, 0));
-            border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+            border-bottom: 0;
         }
         [data-theme="dark"] .dock-panel#panelAi::before {
             background: linear-gradient(to bottom, rgba(12, 13, 18, 0.5), rgba(12, 13, 18, 0));
-            border-bottom-color: rgba(255, 255, 255, 0.08);
+            border-bottom: 0;
         }
         /* 2026-12-06 照片墙 P0-2：整屏滚动容器不再挂 blur(8px)（背后只有页面底色，模糊肉眼不可见但每帧重绘）；
            面板内按钮（上传按钮/相册返回键）不再继承全局 blur(22px)；顶部 16px 渐变条也去掉模糊（保留高度，版面不变）。 */
@@ -16557,7 +16557,7 @@ profile content only. Dock stays untouched.
 @keyframes xtj-chat-typing-pulse { 50% { opacity:.52; } }
 @media (prefers-reduced-motion:reduce) { .chat-presence.is-typing { animation:none; } }
 .chat-conversation-trigger[hidden] { display:none !important; }
-.cli-state { margin-left:6px; padding:2px 5px; border-radius:7px; background:rgba(62,131,99,.1); color:var(--xtj-text-muted,#628172); font-size:10px; }
+.cli-state { margin-left:6px; padding:2px 5px; border-radius:7px; background:rgba(62,131,99,.1); color:var(--xtj-text-muted,#628172); font-size:10px; white-space:nowrap; flex-shrink:0; }
 .cli-menu-btn { border:0; background:transparent; color:inherit; font-size:17px; min-width:32px; min-height:30px; cursor:pointer; }
 .chat-conversation-menu { position:absolute; inset:0; z-index:42; display:flex; align-items:flex-end; justify-content:center; padding:12px; background:rgba(20,38,30,.37); -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px); }
 .chat-conversation-menu.hidden { display:none; }
@@ -17046,6 +17046,10 @@ html.perf-lite .ai-chat-bubble {
 #panelChat #dockChatContainer #dockChatImgBtn {
     display: grid; place-items: center; width: 36px; height: 40px; border-radius: 12px;
     padding: 0; background: transparent; color: var(--chat-muted);
+}
+html[data-theme="dark"] #panelChat #dockChatContainer #dockChatImgBtn,
+html[data-theme="dark"] #panelChat #dockChatContainer #dockChatImgBtn:hover {
+    background: transparent !important; border: 0 !important; box-shadow: none !important; color: var(--chat-muted) !important;
 }
 #panelChat #dockChatContainer #dockChatSendBtn {
     display: grid; place-items: center; width: 42px; height: 42px; border-radius: 15px;

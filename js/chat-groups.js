@@ -610,11 +610,12 @@
   function paintHeader(group) {
     var conv = state.active;
     var detail = conv && conv.detail;
-    var name = detail ? detail.group.name : group ? group.name : '群聊';
-    var count = detail ? detail.group.member_count : group ? group.member_count : 0;
+    var gObj = (detail && detail.group) || group || null;
+    var name = (gObj && gObj.name) || '群聊';
+    var count = (gObj && gObj.member_count) || 0;
     $('groupChatTitle').textContent = name;
     var sub = $('groupChatSub');
-    var muted = detail ? detail.me.muted : group && group.muted;
+    var muted = (detail && detail.me) ? !!detail.me.muted : !!(group && group.muted);
     sub.textContent = (count ? count + ' 人' : '') + (muted ? ' · 免打扰' : '');
   }
 
@@ -636,17 +637,31 @@
     try {
       var data = await api('/' + conv.id, { owner: conv.owner, epoch: conv.epoch });
       if (state.active !== conv) return;
+      if (!data || typeof data !== 'object') throw new Error('群聊信息加载失败，请重试');
+      var fallbackGroup = findGroup(conv.id) || {};
+      data.group = (data.group && typeof data.group === 'object') ? data.group : fallbackGroup;
+      data.me = (data.me && typeof data.me === 'object') ? data.me : {
+        role: data.group.my_role || fallbackGroup.my_role || 'member',
+        muted: !!(data.group.muted || fallbackGroup.muted),
+        pinned_at: data.group.pinned_at || fallbackGroup.pinned_at || null,
+        background: '',
+        nickname: ''
+      };
+      data.members = Array.isArray(data.members) ? data.members : [];
       conv.detail = data;
       paintHeader();
-      applyBackground(data.me.background);
+      applyBackground(data.me.background || '');
       paintComposerLock();
       paintAnnouncement();
-      ensureAvatars(data.members.slice(0, 60).map(function (m) { return m.user_name; }), $('groupChatView'));
+      ensureAvatars(data.members.slice(0, 60).map(function (m) { return m && m.user_name; }).filter(Boolean), $('groupChatView'));
       if (state.info && state.info.conv === conv) renderInfo();
     } catch (error) {
       if (state.active !== conv) return;
-      if (error.code === 'not_member') { toast('你已不在该群聊中'); closeGroup(); scheduleListRefresh(0); }
-      else if (error.code !== 'identity_changed') toast(error.message);
+      if (error && error.code === 'not_member') { toast('你已不在该群聊中'); closeGroup(); scheduleListRefresh(0); }
+      else if (!error || error.code !== 'identity_changed') {
+        var msg = String((error && error.message) || '');
+        toast(/[\u4e00-\u9fff]/.test(msg) ? msg : '群聊信息加载失败，请稍后重试');
+      }
     }
   }
 

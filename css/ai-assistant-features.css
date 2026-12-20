@@ -1450,12 +1450,14 @@ html[data-theme="dark"] #panelAiChat #aiPlusPanelShell .ai-quota-card.ai-dm-quot
   padding: 9px 12px;
   color: var(--dm-mute);
 }
-#panelAiChat .ai-dm-drawer-search-inp {
+#panelAiChat .ai-dm-drawer-search-inp,
+html[data-theme="dark"] #panelAiChat .ai-dm-drawer-search-inp {
   flex: 1 1 0;
   min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
+  border: 0 !important;
+  outline: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
   font: inherit;
   font-size: 14px;
   color: var(--dm-ink);

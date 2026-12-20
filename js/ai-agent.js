@@ -20889,12 +20889,30 @@ function showChatMessages() {
     return true;
   }
 
+  function syncDockTabForAi(open) {
+    try {
+      var dockBar = document.getElementById('dockBar');
+      if (!dockBar) return;
+      var targetTab = 'ai-chat';
+      if (!open) {
+        var activePanel = document.querySelector('.dock-panel.active');
+        var id = activePanel && activePanel.id ? activePanel.id : '';
+        targetTab = id === 'panelChat' ? 'chat' : id === 'panelAi' ? 'ai' : id === 'panelProfile' ? 'profile' : 'posts';
+      }
+      var targetBtn = dockBar.querySelector('.dock-tab[data-tab="' + targetTab + '"]');
+      if (!targetBtn) return;
+      dockBar.querySelectorAll('.dock-tab').forEach(function(t) { t.classList.toggle('active', t === targetBtn); });
+      if (typeof window.syncDockIndicator === 'function') requestAnimationFrame(window.syncDockIndicator);
+    } catch (_) {}
+  }
+
   function restoreHiddenAiChat(opts) {
     if (!S._tabHidden) return false;
     S._tabHidden = false;
     S._dockMode = !!(opts && opts.dock);
     window.__xtjAiChatActive = true;
     try { if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true }); } catch (_) {}
+    syncDockTabForAi(true);
     var researchPanel = document.getElementById('panelDeepThink');
     var panel = document.getElementById('panelAiChat');
     var restoreResearch = !!(S._tabHiddenResearch && researchPanel);
@@ -20955,6 +20973,7 @@ function showChatMessages() {
     var lifecycleId = ++S.lifecycleId;
     window.__xtjAiChatActive = true;
     try { if (typeof window.expandDockBar === 'function') window.expandDockBar({ immediate: true }); } catch (_) {}
+    syncDockTabForAi(true);
     S.autoScrollPinned = true;
     // 恢复上次会话 id，避免每次重进变成「无 conversation_id」只靠服务端猜最近一条
     try {
@@ -21284,6 +21303,7 @@ function showChatMessages() {
     // ★ 修复：关闭后恢复主内容显示
     try { document.body.classList.remove('xtj-ai-page-open'); } catch (eBody) {}
     updateSecondaryPageState(false, 'ai-chat');
+    syncDockTabForAi(false);
 
     if (S.rootEl) {
       try { S.rootEl.remove(); } catch (e6) {}

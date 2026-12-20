@@ -935,18 +935,30 @@
     border-color: rgba(255, 255, 255, 0.08) !important;
   }
 
+  #panelAi.dock-panel {
+    padding-top: 0 !important;
+  }
+
+  #panelAi.dock-panel::before {
+    display: none !important;
+  }
+
   #panelAi .photo-wall-container {
     padding: 22px 24px 30px;
+    border-top: 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
   }
 
   #panelAi .photo-wall-header {
     position: relative;
     top: auto;
     z-index: 6;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
     align-items: center;
-    gap: 12px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px 18px;
     margin-bottom: 18px;
     border-radius: 22px;
     background: rgba(255, 255, 255, 0.62) !important;
@@ -955,13 +967,12 @@
   }
 
   #panelAi .photo-wall-controls {
-    grid-column: 1 / -1;
-    width: 100%;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    width: auto;
+    display: flex;
     align-items: center;
-    gap: 8px;
-    margin: 0;
+    gap: 10px;
+    margin: 0 0 0 auto;
+    flex: 0 0 auto;
   }
 
   #panelAi .photo-wall-select,
@@ -971,18 +982,8 @@
   }
 
   #panelAi .photo-wall-select {
-    width: 100%;
-    min-width: 0;
-  }
-
-  @media (max-width: 430px) {
-    #panelAi .photo-wall-container {
-      padding-inline: 12px;
-    }
-
-    #panelAi .photo-wall-controls {
-      grid-template-columns: minmax(0, 1fr) minmax(88px, auto) minmax(88px, auto);
-    }
+    width: auto;
+    min-width: 136px;
   }
 
   [data-theme="dark"] #panelAi .photo-wall-header {
@@ -3871,10 +3872,10 @@ html body #panelAiChat :is(.ai-plus-btn, .ai-context-trigger, .ai-chat-voice, .a
 /* ---- Dialogs: one scrim and one opaque card for every site dialog (including the ones opened from the posts page). ----
    The photo viewer's own panels and the "delete photo" glass confirm keep their dedicated looks. */
 /* The :not(#xtj-scrim) tail only raises specificity: older id+class scrims (12% delete glass, 20% login, 18% + blur stat) used to win. */
-html body :is(#delModal, #ppConfirmOverlay:not(.photo-delete-confirm), #statModal, #postDetailModal, #profileActivityModal, #profileDetailModal, #userProfileModal, #loginModal, #registerModal, .xtj-prompt-overlay):not(#xtj-scrim) {
+html body :is(#delModal, #ppConfirmOverlay:not(.photo-delete-confirm), #statModal, #postStatsModal, #postDetailModal, #profileActivityModal, #profileDetailModal, #userProfileModal, #loginModal, #registerModal, .xtj-prompt-overlay):not(#xtj-scrim) {
   background: rgba(10, 25, 18, .40) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
 }
-html[data-theme="dark"] body :is(#delModal, #ppConfirmOverlay:not(.photo-delete-confirm), #statModal, #postDetailModal, #profileActivityModal, #profileDetailModal, #userProfileModal, #loginModal, #registerModal, .xtj-prompt-overlay):not(#xtj-scrim) {
+html[data-theme="dark"] body :is(#delModal, #ppConfirmOverlay:not(.photo-delete-confirm), #statModal, #postStatsModal, #postDetailModal, #profileActivityModal, #profileDetailModal, #userProfileModal, #loginModal, #registerModal, .xtj-prompt-overlay):not(#xtj-scrim) {
   background: rgba(0, 0, 0, .62) !important;
 }
 html body :is(#delModal .modal-box, #statModal .modal-box, #postDetailModal .modal-box, #profileActivityModal .modal-box, #loginModal .modal-box, #registerModal .modal-box, #ppConfirmOverlay:not(.photo-delete-confirm) .pp-confirm-dialog, .xtj-prompt-dialog) {

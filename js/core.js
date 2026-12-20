@@ -10021,6 +10021,8 @@ function renderProfileActivityList(kind) {
                 entry.openUpward = menuTop < rect.top;
                 menu.classList.remove('is-closing'); menu.removeAttribute('aria-hidden'); menu.removeAttribute('inert');
                 closingPostToolsMenus.delete(entry);
+                entry.openedAt = Date.now();
+                entry.openedScrollY = (document.getElementById('panelPosts') ? document.getElementById('panelPosts').scrollTop : 0) + (window.scrollY || 0);
                 trigger.setAttribute('aria-expanded', 'true'); activePostToolsMenu = entry;
                 animatePostToolsMenu(entry, true, fresh);
                 // 触摸/手写笔打开时不抢焦点（焦点留在「•••」按钮上，避免多余的焦点环与滚动跳动）；
@@ -10096,15 +10098,25 @@ function renderProfileActivityList(kind) {
                 activatePostToolsMenu({ menu: menu, trigger: trigger, animation: null }, true);
             }
             window.closePostToolsMenu = closePostToolsMenu;
+            function handlePostToolsScrollClose() {
+                if (!activePostToolsMenu) return;
+                var now = Date.now();
+                if (now < (window.__xtjProgrammaticScrollUntil || 0)) return;
+                if (now - (activePostToolsMenu.openedAt || 0) < 220) {
+                    var curY = (document.getElementById('panelPosts') ? document.getElementById('panelPosts').scrollTop : 0) + (window.scrollY || 0);
+                    if (Math.abs(curY - (activePostToolsMenu.openedScrollY || 0)) < 6) return;
+                }
+                closePostToolsMenu();
+            }
             window.addEventListener('pagehide', function() { closePostToolsMenu(true); });
-            window.addEventListener('scroll', closePostToolsMenu, { passive: true });
+            window.addEventListener('scroll', handlePostToolsScrollClose, { passive: true });
             window.addEventListener('resize', closePostToolsMenu, { passive: true });
             if (window.visualViewport) {
                 window.visualViewport.addEventListener('resize', closePostToolsMenu, { passive: true });
-                window.visualViewport.addEventListener('scroll', closePostToolsMenu, { passive: true });
+                window.visualViewport.addEventListener('scroll', handlePostToolsScrollClose, { passive: true });
             }
             // Capture scroll from dock panels as well as the document; the menu is appended to body.
-            document.addEventListener('scroll', closePostToolsMenu, { capture: true, passive: true });
+            document.addEventListener('scroll', handlePostToolsScrollClose, { capture: true, passive: true });
             // Capture outside taps/clicks before inline onclick handlers (e.g. avatar stopPropagation -> openUserProfile) swallow bubbling.
             function handlePostToolsOutsideInteraction(e) {
                 if (e.type === 'pointerdown' && e.pointerType) window.__xtjPostToolsPointerType = e.pointerType;

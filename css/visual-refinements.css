@@ -392,7 +392,7 @@
 
 /* Compact composer and quiet destructive actions; bottom Dock is untouched. */
 #panelPosts.active #publishBox { padding:14px 16px!important;display:grid!important;grid-template-columns:auto 1fr!important;gap:10px 14px; }
-#panelPosts.active #publishBox > textarea { grid-column:1/-1;min-height:68px!important;height:68px;padding:10px 0!important;border:0!important;box-shadow:none!important;background:transparent!important;resize:vertical; }
+#panelPosts.active #publishBox > textarea { grid-column:1/-1;min-height:68px!important;height:68px;padding:10px 0!important;border:0!important;box-shadow:none!important;background:transparent!important;resize:none; }
 #panelPosts.active #publishBox .post-compose-row { margin:0!important;padding:0!important;border:0!important; }
 #panelPosts.active #publishBox > .post-compose-row:not(.post-location-row) { grid-column:1/-1;display:flex;align-items:center;gap:10px; }
 #panelPosts.active #publishBox .post-visibility-select { padding:5px 24px 5px 8px!important;min-height:30px!important;font-size:12px; }

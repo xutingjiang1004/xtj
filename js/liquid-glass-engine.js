@@ -5904,7 +5904,10 @@ function getGlassRuntime() {
                 // tallSnap.key excludes posKey so iOS Safari address bar shifts pan within the existing snapshot without re-walking DOM.
                 var snapKey = gestureGen + '|' + root.offsetWidth + 'x' + root.offsetHeight + '|' + themeKey + '|' + sceneKey;
                 var captured = false;
-                if (tallSnap.key !== snapKey || tallSnap.scrollEl !== scroller || !tallCovers(needL, dt, needW, dh, delta)) {
+                var staticHit = !!(tallSnap.staticOk && !tallSnap.stale && tallSnap.canvas && tallSnap.key === snapKey && tallSnap.scrollEl === scroller &&
+                  needL >= tallSnap.left - 0.5 && needL + needW <= tallSnap.left + tallSnap.cssW + 0.5 &&
+                  dt >= tallSnap.top - 0.5 && dt + dh <= tallSnap.top + tallSnap.cssH + 0.5);
+                if (!staticHit && (tallSnap.key !== snapKey || tallSnap.scrollEl !== scroller || !tallCovers(needL, dt, needW, dh, delta))) {
                   // 滚动容器底边停在 Dock 上方（如小猫 AI #aiChatMessagesArea / 私聊 #dockChatMessages 下方有固定输入栏）：
                   // 必须保留该容器的 overflow 裁切（noClip: null），否则滑出消息区底部的聊天图片与文字会穿过输入栏直接画进底部液态玻璃胶囊！
                   // 注意：用 Dock 实际可见底边（不含屏幕外 padBottom 阴影余量）比较，避免全屏面板（如 #panelPosts）被误判！
@@ -5944,7 +5947,9 @@ function getGlassRuntime() {
                   var pw = Math.max(2, Math.round(tw * dprNow)), ph = Math.max(2, Math.round(th * dprNow));
                   if (tallSnap.canvas.width !== pw || tallSnap.canvas.height !== ph) { tallSnap.canvas.width = pw; tallSnap.canvas.height = ph; }
                   tallSnap.ctx.setTransform(1, 0, 0, 1, 0, 0);
-                  tallSnap.ctx.clearRect(0, 0, pw, ph);
+                  // 先铺一层不透明页面底色，避免视口底边以下（noClip 超出 body 高度区域）出现 alpha < 255 透明像素导致折射偏色。
+                  tallSnap.ctx.fillStyle = 'rgb(' + Math.round(surface[0] * 255) + ',' + Math.round(surface[1] * 255) + ',' + Math.round(surface[2] * 255) + ')';
+                  tallSnap.ctx.fillRect(0, 0, pw, ph);
                   tallSnap.ctx.setTransform(dprNow, 0, 0, dprNow, 0, 0);
                   var found = { pinned: [], loose: false, touched: false };
                   drawDom(tallSnap.ctx, document.body, {
@@ -5983,6 +5988,7 @@ function getGlassRuntime() {
                     }
                   }
                   tallSnap.ok = !pinnedIn;
+                  tallSnap.staticOk = scrollerStopsAboveDock;
                   tallSnap.stale = false;
                   tallSnap.dirtyUpload = false;
                   tallSnap.captures++;
@@ -5998,7 +6004,7 @@ function getGlassRuntime() {
                 }
                 tallSnap.lastDelta = delta;
                 tallSnap.win = { dl: dl, dt: dt, dw: dw, dh: dh, needL: needL, needW: needW };
-                var srcY = (dt - tallSnap.top) + delta;
+                var srcY = staticHit ? (dt - tallSnap.top) : ((dt - tallSnap.top) + delta);
                 var clampedSrcY = Math.max(0, Math.min(Math.max(0, tallSnap.cssH - dh), srcY));
                 var cW = tallSnap.canvas.width || 1;
                 var cH = tallSnap.canvas.height || 1;
