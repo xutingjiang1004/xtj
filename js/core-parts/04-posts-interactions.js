@@ -7586,7 +7586,7 @@
                     var typeOk = allowedTypes.some(function(t) { return publishType.startsWith(t); });
                     if (!typeOk) { cancelInvalidTap(); showToast("不支持的文件类型，仅支持图片、视频、音频"); return; }
                 }
-                var flight = { owner: currentUser, epoch: _authStateEpoch, button: btn, markup: btn.innerHTML, cancelled: false, optimisticCard: null };
+                var flight = { owner: currentUser, epoch: _authStateEpoch, button: btn, markup: btn.innerHTML };
                 postPublishFlight = flight;
                 activePostUploadFlights.add(flight);
                 var publishLocation = postLocationData ? Object.assign({}, postLocationData) : null;
@@ -7599,23 +7599,7 @@
                 btn.dataset.originalText = btn.textContent;btn._composeMarkup=btn.innerHTML;
                 if (window.XTJHaptics && typeof window.XTJHaptics.setButtonHtml === 'function') window.XTJHaptics.setButtonHtml(btn, '<span>发布中</span>');
                 else btn.innerHTML = '<span>发布中</span>';
-                if (window.XtjPostPublishProgress) flight.progress = window.XtjPostPublishProgress.begin(btn, selectedPostMedia, function() { return !flight.cancelled && postPublishIdentityCurrent(flight); });
-                var cancelBtn = document.getElementById('pubCancelBtn');
-                if (cancelBtn) {
-                    cancelBtn.hidden = false;
-                    cancelBtn.onclick = function() {
-                        if (flight.cancelled) return;
-                        flight.cancelled = true;
-                        if (flight.progress && typeof flight.progress.cancel === 'function') {
-                            try { flight.progress.cancel(); } catch (_) {}
-                        }
-                        removeOptimisticPublishCard(flight);
-                        cancelBtn.hidden = true;
-                        if (window.XTJHaptics) window.XTJHaptics.play('selection');
-                        showToast('已取消发布，草稿已保留');
-                    };
-                }
-                flight.optimisticCard = insertOptimisticPublishCard(flight.owner, content, selectedPostMedia);
+                if (window.XtjPostPublishProgress) flight.progress = window.XtjPostPublishProgress.begin(btn, selectedPostMedia, function() { return postPublishIdentityCurrent(flight); });
                 var uploadedPath = '', mediaUploadId = '', uploadedMedia = [], posterUrl = '', thumbUrls = [];
                 try {
                     var media_url = "";
@@ -7642,7 +7626,6 @@
                                 } catch (_) {}
                             }
                             var uploaded = await window.XtjPostMedia.mapUploads(selectedPostMedia, async function(selectedFile, position) {
-                                if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                                 assertPostPublishIdentity(flight);
                                 var path = buildStorageUploadPath('posts', selectedFile.name), uploadId = safeRandomUuid();
                                 var pending = { storage_path: path, upload_id: uploadId };
@@ -7650,7 +7633,6 @@
                                 rememberPendingPostMedia(flight.owner, path, uploadId);
                                 var prepareResponse = await window.xtjProtectedFetch('/api/post/media/prepare', { method: 'POST', authOwner: flight.owner, authEpoch: flight.epoch, body: JSON.stringify(pending) });
                                 var prepared = await prepareResponse.json();
-                                if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                                 assertPostPublishIdentity(flight);
                                 if (!prepareResponse.ok || !prepared.ok || prepared.storage_path !== path) throw new Error(prepared.error || '上传准备失败');
                                 // ★ 2026-12-14 提速：原图上传与 480px 缩略图上传并行执行（Promise.all），
@@ -7665,7 +7647,6 @@
                                 }
                                 var originalUploadTask = (async function() {
                                     var viaOss = await uploadPostObjectToOss(path, selectedFile, selectedType, { owner: flight.owner, epoch: flight.epoch, progress: flight.progress });
-                                    if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                                     assertPostPublishIdentity(flight);
                                     var uploadRes;
                                     if (viaOss.ok) {
@@ -7674,10 +7655,8 @@
                                     } else {
                                         uploadRes = flight.progress ? await flight.progress.upload(sb, path, selectedFile, position) : await sb.storage.from('uploads').upload(path, selectedFile, { upsert: false, cacheControl: '31536000' });
                                     }
-                                    if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                                     assertPostPublishIdentity(flight);
                                     if (uploadRes.error) throw uploadRes.error;
-                                    updateOptimisticPublishProgress(flight, Math.min(88, Math.round(((position + 1) / Math.max(1, selectedPostMedia.length)) * 85)));
                                     return viaOss;
                                 })();
                                 var thumbUploadTask = (async function() {
@@ -7686,7 +7665,6 @@
                                     if (thumbViaOss.ok) return thumbViaOss.url;
                                     var thumbUpload = await sb.storage.from('uploads').upload(thumbPath, thumbFile, { upsert: false, cacheControl: '31536000' })
                                         .catch(function () { return { error: true }; });
-                                    if (flight.cancelled) return '';
                                     assertPostPublishIdentity(flight);
                                     if (!thumbUpload.error) return (window.API_BASE || '').replace(/\/$/, '') + '/api/uploads/media?path=' + encodeURIComponent(thumbPath);
                                     return '';
@@ -7696,7 +7674,6 @@
                                 var viaOss = parallelDone[0];
                                 var thumbUrl = parallelDone[1] || '';
                                 var dimensions = parallelDone[2] || {};
-                                if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                                 assertPostPublishIdentity(flight);
                                 thumbUrls[position] = thumbUrl || null;
                                 var uploadedItem = Object.assign({}, pending, dimensions, { position: position, media_type: String(selectedType || '').split('/')[0],
@@ -7720,7 +7697,6 @@
                                         rememberPendingPostMedia(flight.owner, uploadedMedia[0].storage_path, uploadedMedia[0].upload_id, false, uploadedMedia[0].extra_paths);
                                     }
                                     var posterViaOss = await uploadPostObjectToOss(posterPath, posterFile, posterFile.type || 'image/jpeg', { owner: flight.owner, epoch: flight.epoch, progress: flight.progress });
-                                    if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                                     assertPostPublishIdentity(flight);
                                     if (posterViaOss.ok) {
                                         posterUrl = posterViaOss.url;
@@ -7746,7 +7722,6 @@
                     } else if (file) {
                         throw new Error('附件模块未加载，请刷新后重试');
                     }
-                    if (flight.cancelled) throw Object.assign(new Error('已取消'), { name: 'AbortError', cancelled: true });
                     var plainText = content.slice(0, 2000);
                     var metadata = collectPostMetadata ? collectPostMetadata(visibility, {
                         location: publishLocation,
@@ -7775,7 +7750,6 @@
                     };
                     assertPostPublishIdentity(flight);
                     if (flight.progress) flight.progress.saving();
-                    updateOptimisticPublishProgress(flight, 95);
                     var insertRes = await insertPostRecord(payload, contentPayload, flight);
                     assertPostPublishIdentity(flight);
                     if (!insertRes.ok) {
@@ -7826,7 +7800,6 @@
                     }
                     if (textUnchanged && JSON.stringify(postLocationData || null) === JSON.stringify(publishLocation)) resetPostLocation();
                     if (typeof dismissDeletedPostReeditBanner === 'function') dismissDeletedPostReeditBanner();
-                    removeOptimisticPublishCard(flight);
                     showToast(insertRes.fallback ? "发布成功，已兼容旧数据结构" : "发布成功");
                     if (window.XTJHaptics) window.XTJHaptics.play('success');
                     if (!insertPublishedPostIntoFeed(insertRes.data, !!publishMotion)) {
@@ -7846,13 +7819,10 @@
                     if (publishMotion && window.XtjPostPublishMotion && window.XtjPostPublishMotion.stop) {
                         try { window.XtjPostPublishMotion.stop(publishMotion); } catch (_) {}
                     }
-                    removeOptimisticPublishCard(flight);
                     postUploadCache.delete(requestKey);
                     await Promise.all(uploadedMedia.map(function(item) { return cleanupPendingPostMedia(flight, item.storage_path, item.upload_id, item.extra_paths); }));
-                    if (!flight.cancelled && postPublishIdentityCurrent(flight)) showToast("发布失败: " + (e.message || "网络错误"));
+                    if (postPublishIdentityCurrent(flight)) showToast("发布失败: " + (e.message || "网络错误"));
                 } finally {
-                    removeOptimisticPublishCard(flight);
-                    if (cancelBtn) { cancelBtn.hidden = true; cancelBtn.onclick = null; }
                     activePostUploadFlights.delete(flight);
                     if (!postPublishIdentityCurrent(flight) && currentUser === flight.owner) retryPendingPostMedia();
                     if (postPublishFlight === flight) {
@@ -7862,7 +7832,7 @@
                 }
             };
 
-            // ── 发帖体验增强：4 档可见范围 / 草稿自动保存 / 字数统计 / 拖拽粘贴 / 折叠输入 / 乐观发布卡片 ──
+            // ── 发帖体验增强：4 档可见范围 / 草稿自动保存 / 字数统计 / 拖拽粘贴 ──
             var composerVisibilityState = { mode: 'public', users: [] };
             var POST_DRAFT_STORAGE_PREFIX = 'xtj_post_draft_v1:';
             var POST_REEDIT_WINDOW_MS = 30 * 60 * 1000;
@@ -8136,47 +8106,6 @@
                     }
                 }
                 setComposerCompact(false);
-            }
-
-            function insertOptimisticPublishCard(owner, text, files) {
-                var feed = document.getElementById('feed');
-                if (!feed) return null;
-                var card = document.createElement('article');
-                card.className = 'post-card post-feed-item post-optimistic-card';
-                card.setAttribute('aria-live', 'polite');
-                var fileCount = Array.isArray(files) ? files.length : 0;
-                var mediaHint = fileCount > 0 ? (' · ' + fileCount + ' 个媒体文件') : '';
-                var previewText = String(text || '').trim().slice(0, 180);
-                card.innerHTML =
-                    '<div class="post-head">' +
-                        '<div class="user-info">' +
-                            '<strong class="user-name">' + escapeHtml(owner || '我') + '</strong>' +
-                            '<span class="post-optimistic-status">发布中…' + escapeHtml(mediaHint) + '</span>' +
-                        '</div>' +
-                    '</div>' +
-                    (previewText ? '<div class="post-content">' + escapeHtml(previewText) + '</div>' : '') +
-                    '<div class="post-optimistic-bar"><i style="transform:scaleX(0.12)"></i></div>';
-                feed.insertBefore(card, feed.firstChild);
-                return card;
-            }
-
-            function updateOptimisticPublishProgress(flight, pct) {
-                if (!flight || !flight.optimisticCard) return;
-                var bar = flight.optimisticCard.querySelector('.post-optimistic-bar > i');
-                var status = flight.optimisticCard.querySelector('.post-optimistic-status');
-                var clamped = Math.max(8, Math.min(100, Number(pct) || 12));
-                if (bar) bar.style.transform = 'scaleX(' + (clamped / 100).toFixed(3) + ')';
-                if (status) {
-                    status.textContent = clamped >= 95 ? '正在保存动态…' : ('发布中 ' + Math.round(clamped) + '%…');
-                }
-            }
-
-            function removeOptimisticPublishCard(flight) {
-                if (!flight || !flight.optimisticCard) return;
-                try {
-                    if (flight.optimisticCard.parentNode) flight.optimisticCard.parentNode.removeChild(flight.optimisticCard);
-                } catch (_) {}
-                flight.optimisticCard = null;
             }
 
             // ── 微信朋友圈式「30 分钟内删除支持重新编辑」 ──

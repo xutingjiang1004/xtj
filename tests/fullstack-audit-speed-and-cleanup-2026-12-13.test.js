@@ -295,7 +295,7 @@ test('10. Liquid glass bottlenecks, 6 composer enhancements, 30-min re-edit, and
   assert.match(html, /value="allow_list"/);
   assert.match(html, /value="deny_list"/);
   assert.match(html, /id="postVisibilityUsersBtn"/);
-  assert.match(html, /id="pubCancelBtn"/);
+  assert.doesNotMatch(html, /id="pubCancelBtn"/, 'unwanted cancel pill button removed per user request');
 
   const composerMedia = read('js/post-composer-media.js');
   assert.match(composerMedia, /xtj:composer-media-change/);
@@ -309,7 +309,7 @@ test('10. Liquid glass bottlenecks, 6 composer enhancements, 30-min re-edit, and
   assert.match(interactions, /window\.openPostEditModal = function\(/);
   assert.match(interactions, /function buildPostEditedLine\(/);
   assert.match(interactions, /已编辑 · 编辑于 /);
-  assert.match(interactions, /insertOptimisticPublishCard/);
+  assert.doesNotMatch(interactions, /insertOptimisticPublishCard/, 'unwanted optimistic feed progress card removed per user request');
   assert.match(interactions, /Promise\.all\(\[originalUploadTask,\s*thumbUploadTask,\s*dimsTask\]\)/);
 
   const chatNav = read('js/core-parts/06-chat-and-nav.js');
