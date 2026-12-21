@@ -227,3 +227,34 @@ test('Backend admin security, pagination, presence, rate-limit cleanup, and fron
   assert.match(adminJsSrc, /function isAdminTabDataMissing\(tab\)/);
   assert.match(adminJsSrc, /\/api\/avatar\/batch/);
 });
+
+test('Admin full-tab browser audit fixes: dark-mode modals, mobile nav/profile/tables, badge, and data fallbacks', () => {
+  const adminCssSrc = fs.readFileSync(path.join(root, 'css', 'admin.css'), 'utf8');
+
+  // 1. No hardcoded opaque-white modal boxes or dark-incompatible input borders in admin.js
+  assert.doesNotMatch(adminJsSrc, /background:rgba\(255,\s*255,\s*255,\s*0\.95\)/);
+  assert.doesNotMatch(adminJsSrc, /border:1px solid rgba\(0,0,0,0\.2\)/);
+  assert.match(adminCssSrc, /\.admin-modal-card\s*\{[\s\S]*background:\s*var\(--modal-bg\)/);
+  assert.match(adminCssSrc, /\[data-theme="dark"\]\s*\{[\s\S]*--modal-bg:[\s\S]*--input-bg:[\s\S]*--input-border:[\s\S]*color-scheme:\s*dark;/);
+
+  // 2. Login detail table wrapped in .table-wrap & Users table protects mobile/desktop columns
+  assert.match(adminJsSrc, /<div class="table-wrap">' \+\s*'<table class="admin-login-detail-table"/);
+  assert.match(adminCssSrc, /#tabUsers \.table-wrap table \{ min-width: 980px; \}/);
+  assert.match(adminCssSrc, /\.table-wrap td\.col-region \{ min-width: 150px;/);
+
+  // 3. Mobile nav drawer uses full viewport budget & 2-col grid so all 19 tabs + controls fit
+  assert.match(adminCssSrc, /\.dash-header \.dh-right \{ display:none; grid-column:1\/-1; max-height:calc\(100dvh - 84px\); overflow-y:auto;/);
+  assert.match(adminCssSrc, /\.dash-header\.admin-nav-open \.dh-right \{ display:grid; grid-template-columns:repeat\(2,minmax\(0,1fr\)\);/);
+
+  // 4. Profile search bar wraps cleanly & empty/unknown device fields have readable fallbacks
+  assert.match(adminCssSrc, /\.search-bar \{\s*display: flex; flex-wrap: wrap;/);
+  assert.match(adminJsSrc, /devTypeRaw === 'unknown' \? '未知'/);
+
+  // 5. AI invite code days fallback prevents literal 'undefined', behavior labels include login_success,
+  //    security alerts handle medium + read flag, and report badge hides on reports tab
+  assert.match(adminJsSrc, /var daysVal = c\.days != null \? c\.days : \(c\.duration_days != null/);
+  assert.match(adminJsSrc, /'login_success': '登录成功'/);
+  assert.match(adminJsSrc, /a\.level === 'warning' \|\| a\.level === 'medium'/);
+  assert.match(adminJsSrc, /a\.is_read \|\| a\.read/);
+  assert.match(adminJsSrc, /if \(pending > 0 && currentTab !== 'reports'\)/);
+});

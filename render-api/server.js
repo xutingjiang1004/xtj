@@ -32659,8 +32659,13 @@ function fetchAdminAiMsgWindowRows(useAll, days, rowLimit) {
         .select('user_name, media_url, created_at', offset === 0 ? { count: 'exact' } : undefined)
         .eq('media_type', AI_AGENT_MESSAGE_MARKER)
         .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .range(offset, Math.min(offset + pageSize - 1, maxRows - 1));
+        .order('id', { ascending: false });
+      var supportsRange = typeof query.range === 'function';
+      if (supportsRange) {
+        query = query.range(offset, Math.min(offset + pageSize - 1, maxRows - 1));
+      } else {
+        query = query.limit(maxRows);
+      }
       if (since) query = query.gte('created_at', since);
       var res = await query;
       if (!res || res.error) {
@@ -32669,7 +32674,7 @@ function fetchAdminAiMsgWindowRows(useAll, days, rowLimit) {
       if (offset === 0 && typeof res.count === 'number') totalCount = res.count;
       var chunk = Array.isArray(res.data) ? res.data : [];
       if (chunk.length) rows = rows.concat(chunk);
-      if (chunk.length < pageSize) break;
+      if (!supportsRange || chunk.length < pageSize) break;
     }
     return { data: rows, count: totalCount, error: null };
   })().then(function(res) {
@@ -32797,18 +32802,20 @@ app.get('/admin/ai-agent/conversations', verifyToken, securityRateLimit(60000, 3
     var rows = [];
     var totalRows = null;
     for (var offset = 0; offset < maxRows; offset += pageSize) {
-      var pageRes = await supabase.from('posts')
+      var convQuery = supabase.from('posts')
         .select('id, user_name, media_url, created_at', offset === 0 ? { count: 'exact' } : undefined)
         .eq('user_name', targetUser)
         .eq('media_type', AI_AGENT_MESSAGE_MARKER)
         .gte('created_at', since)
-        .order('created_at', { ascending: false }).order('id', { ascending: false })
-        .range(offset, offset + pageSize - 1);
+        .order('created_at', { ascending: false }).order('id', { ascending: false });
+      var convSupportsRange = typeof convQuery.range === 'function';
+      convQuery = convSupportsRange ? convQuery.range(offset, offset + pageSize - 1) : convQuery.limit(maxRows);
+      var pageRes = await convQuery;
       if (pageRes.error) throw pageRes.error;
       if (offset === 0 && typeof pageRes.count === 'number') totalRows = pageRes.count;
       var chunk = Array.isArray(pageRes.data) ? pageRes.data : [];
       if (chunk.length) rows = rows.concat(chunk);
-      if (chunk.length < pageSize) break;
+      if (!convSupportsRange || chunk.length < pageSize) break;
     }
 
     if (!rows.length) return res.json({ ok: true, user_name: targetUser, conversations: [], window_days: days, truncated: false, loaded_rows: 0, matched_rows: totalRows == null ? 0 : totalRows });

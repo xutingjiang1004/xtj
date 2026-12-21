@@ -1948,7 +1948,7 @@
 
     function renderAnnTab(el) {
         var h = '<div class="card"><h3>发布新公告</h3>';
-        h += '<input type="text" id="adminAnnTitleInp" placeholder="输入公告标题（可选）" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:rgba(255,255,255,0.15);font-size:14px;outline:none;box-sizing:border-box;">';
+        h += '<input type="text" id="adminAnnTitleInp" placeholder="输入公告标题（可选）" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:12px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:14px;outline:none;box-sizing:border-box;">';
         h += '<textarea id="adminAnnInp" placeholder="输入公告内容（可选）" maxlength="2000"></textarea>';
         h += '<div class="publish-row"><button class="btn-sm primary" onclick="publishAdminAnn()">发布公告</button></div></div>';
         h += '<div class="card"><h3>公告列表（' + annList.length + '条）</h3>';
@@ -2235,7 +2235,7 @@
         var badge = document.getElementById('reportBadge');
         if (!badge) return;
         var pending = reportsPage.pending === null ? reportsData.filter(function(r) { return r.status === 'pending'; }).length : reportsPage.pending;
-        if (pending > 0) {
+        if (pending > 0 && currentTab !== 'reports') {
             badge.textContent = pending > 99 ? '99+' : pending;
             badge.style.display = '';
         } else {
@@ -2336,7 +2336,8 @@
         modal.onclick = function(e) { if (e.target === modal) closeAdminActionDialog(modal); };
 
         var box = document.createElement('div');
-        box.style.cssText = 'background:rgba(255,255,255,0.95);border-radius:16px;padding:24px;max-width:460px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.3);';
+        box.className = 'admin-modal-card';
+        box.style.cssText = 'max-width:460px;';
         box.onclick = function(e) { e.stopPropagation(); };
 
         var html = '<h3 style="margin:0 0 16px;">添加拉黑封禁</h3>';
@@ -2344,10 +2345,10 @@
         html += buildAdminUserPicker('banUserName', '选择拉黑封禁用户');
         html += '</div>';
         html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">';
-        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">拉黑封禁时长</label><select id="banDuration" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);background:rgba(255,255,255,0.8);font-size:13px;outline:none;">';
+        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">拉黑封禁时长</label><select id="banDuration" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:13px;outline:none;">';
         html += '<option value="1">1小时</option><option value="6">6小时</option><option value="12">12小时</option><option value="24" selected>1天</option><option value="72">3天</option><option value="168">7天</option><option value="720">30天</option><option value="0">永久</option>';
         html += '</select></div>';
-        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">原因</label><input id="banReason" placeholder="违反社区规定" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);background:rgba(255,255,255,0.8);font-size:13px;outline:none;"></div>';
+        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">原因</label><input id="banReason" placeholder="违反社区规定" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:13px;outline:none;"></div>';
         html += '</div>';
         html += '<div style="display:flex;gap:8px;justify-content:flex-end;">';
         html += '<button class="btn-sm" onclick="closeAdminActionDialog(this.closest(\'.report-detail-modal\'))">取消</button>';
@@ -2422,7 +2423,8 @@
         modal.onclick = function(e) { if (e.target === modal) closeAdminActionDialog(modal); };
 
         var box = document.createElement('div');
-        box.style.cssText = 'background:rgba(255,255,255,0.95);border-radius:16px;padding:24px;max-width:460px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.3);';
+        box.className = 'admin-modal-card';
+        box.style.cssText = 'max-width:460px;';
         box.onclick = function(e) { e.stopPropagation(); };
 
         var html = '<h3 style="margin:0 0 16px;">添加禁言</h3>';
@@ -2430,10 +2432,10 @@
         html += buildAdminUserPicker('muteUserName', '选择禁言用户');
         html += '</div>';
         html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">';
-        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">禁言时长</label><select id="muteDuration" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);background:rgba(255,255,255,0.8);font-size:13px;outline:none;">';
+        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">禁言时长</label><select id="muteDuration" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:13px;outline:none;">';
         html += '<option value="1">1小时</option><option value="6">6小时</option><option value="12">12小时</option><option value="24" selected>1天</option><option value="72">3天</option><option value="168">7天</option><option value="720">30天</option><option value="0">永久</option>';
         html += '</select></div>';
-        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">原因</label><input id="muteReason" placeholder="违反社区规定" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);background:rgba(255,255,255,0.8);font-size:13px;outline:none;"></div>';
+        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">原因</label><input id="muteReason" placeholder="违反社区规定" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:13px;outline:none;"></div>';
         html += '</div>';
         html += '<div style="display:flex;gap:8px;justify-content:flex-end;">';
         html += '<button class="btn-sm" onclick="closeAdminActionDialog(this.closest(\'.report-detail-modal\'))">取消</button>';
@@ -2501,7 +2503,8 @@
         modal.onclick = function(e) { if (e.target === modal) closeAdminActionDialog(modal); };
 
         var box = document.createElement('div');
-        box.style.cssText = 'background:rgba(255,255,255,0.95);border-radius:16px;padding:24px;max-width:460px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.3);';
+        box.className = 'admin-modal-card';
+        box.style.cssText = 'max-width:460px;';
         box.onclick = function(e) { e.stopPropagation(); };
 
         var html = '<h3 style="margin:0 0 16px;">添加黑名单</h3>';
@@ -2509,10 +2512,10 @@
         html += buildAdminUserPicker('blacklistUserName', '选择黑名单用户');
         html += '</div>';
         html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">';
-        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">时长</label><select id="blacklistDuration" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);background:rgba(255,255,255,0.8);font-size:13px;outline:none;">';
+        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">时长</label><select id="blacklistDuration" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:13px;outline:none;">';
         html += '<option value="1">1小时</option><option value="6">6小时</option><option value="12">12小时</option><option value="24" selected>1天</option><option value="72">3天</option><option value="168">7天</option><option value="720">30天</option><option value="0">永久</option>';
         html += '</select></div>';
-        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">原因</label><input id="blacklistReason" placeholder="违反社区规定" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);background:rgba(255,255,255,0.8);font-size:13px;outline:none;"></div>';
+        html += '<div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">原因</label><input id="blacklistReason" placeholder="违反社区规定" style="width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:13px;outline:none;"></div>';
         html += '</div>';
         html += '<div style="display:flex;gap:8px;justify-content:flex-end;">';
         html += '<button class="btn-sm" onclick="closeAdminActionDialog(this.closest(\'.report-detail-modal\'))">取消</button>';
@@ -2693,8 +2696,9 @@
         var todayStart = localTodayMidnight.toISOString();
 
         var todayAlerts = alerts.filter(function(a) { return a.created_at >= todayStart; });
-        var highRiskCount = todayAlerts.filter(function(a) { return a.level === 'high'; }).length;
-        var unreadCount = alerts.filter(function(a) { return !a.is_read; }).length;
+        var highRiskCount = todayAlerts.filter(function(a) { return a.level === 'high' || a.level === 'critical'; }).length;
+        var isAlertRead = function(a) { return !!(a && (a.is_read || a.read)); };
+        var unreadCount = alerts.filter(function(a) { return !isAlertRead(a); }).length;
 
         var typeLabels = {
             'same_ip_multi_users': '同 IP 多账号',
@@ -2757,12 +2761,17 @@
         } else {
             h += '<div class="table-wrap"><table><thead><tr><th>时间</th><th>类型</th><th>等级</th><th>用户</th><th>说明</th><th>关联</th><th>操作</th></tr></thead><tbody>';
             alerts.forEach(function(a) {
-                var levelBadge = a.level === 'high' ? '<span class="badge badge-red">高风险</span>' : (a.level === 'warning' ? '<span class="badge" style="background:rgba(245,158,11,0.15);color:#f59e0b;">警告</span>' : '<span class="badge badge-green">信息</span>');
+                var alertRead = isAlertRead(a);
+                var levelBadge = (a.level === 'high' || a.level === 'critical')
+                    ? '<span class="badge badge-red">高风险</span>'
+                    : ((a.level === 'warning' || a.level === 'medium')
+                        ? '<span class="badge" style="background:rgba(245,158,11,0.15);color:var(--warning,#f59e0b);">' + (a.level === 'medium' ? '中风险' : '警告') + '</span>'
+                        : '<span class="badge badge-green">信息</span>');
                 var typeLabel = typeLabels[a.type] || a.type;
                 var relatedHtml = (a.related_users || []).slice(0, 3).map(function(u) { return escapeHtml(u); }).join(', ');
                 if ((a.related_users || []).length > 3) relatedHtml += ' ...';
                 var actionsHtml = '';
-                if (!a.is_read) {
+                if (!alertRead) {
                     actionsHtml += '<button class="btn-sm" onclick="markSecurityAlertRead(\'' + safeJsStr(a.id) + '\')">已读</button>';
                 }
                 var ignored = a.ignored || false;
@@ -2774,8 +2783,8 @@
                 if (ignored || fpVal) {
                     actionsHtml += '<span style="font-size:10px;color:var(--text-muted);">' + (fpVal ? '已标记误报' : '已忽略') + '</span>';
                 }
-                var rowClass = !a.is_read ? ' style="background:rgba(255,59,96,0.03);"' : '';
-                h += '<tr' + rowClass + '><td>' + escapeHtml(formatTime(a.created_at)) + '</td><td>' + escapeHtml(typeLabel) + '</td><td>' + levelBadge + '</td><td><strong>' + escapeHtml(a.user_name) + '</strong></td><td style="max-width:240px;white-space:normal;word-break:break-word;">' + escapeHtml(a.reason || '-') + '</td><td style="font-size:11px;max-width:160px;white-space:normal;word-break:break-word;">' + relatedHtml + '</td><td>' + actionsHtml + '</td></tr>';
+                var rowClass = !alertRead ? ' style="background:rgba(255,59,96,0.03);"' : '';
+                h += '<tr' + rowClass + '><td class="col-nowrap">' + escapeHtml(formatTime(a.created_at)) + '</td><td class="col-nowrap">' + escapeHtml(typeLabel) + '</td><td class="col-nowrap">' + levelBadge + '</td><td class="col-nowrap"><strong>' + escapeHtml(a.user_name) + '</strong></td><td style="max-width:240px;white-space:normal;word-break:break-word;">' + escapeHtml(a.reason || '-') + '</td><td style="font-size:11px;max-width:160px;white-space:normal;word-break:break-word;">' + relatedHtml + '</td><td class="col-nowrap">' + actionsHtml + '</td></tr>';
             });
             h += '</tbody></table></div>';
         }
@@ -2868,16 +2877,18 @@
 
         h += '<div class="card"><h3>用户列表（' + filtered.length + '位）</h3>';
         h += '<div class="search-bar"><input id="userSearchInp" placeholder="搜索用户名..." oninput="searchUserInp()" value="' + escapeHtml(searchUser) + '" /></div>';
-        h += '<div class="filter-chips" style="margin-bottom:10px;">';
+        h += '<div class="users-toolbar-row">';
+        h += '<div class="filter-chips">';
         h += '<span class="filter-chip' + (userFilterStatus === 'all' ? ' active' : '') + '" onclick="setUserFilterStatus(\'all\');renderTab(\'users\')">全部</span>';
         h += '<span class="filter-chip' + (userFilterStatus === 'banned' ? ' active active-del' : '') + '" onclick="setUserFilterStatus(\'banned\');renderTab(\'users\')">封禁中</span>';
         h += '<span class="filter-chip' + (userFilterStatus === 'muted' ? ' active active-warn' : '') + '" onclick="setUserFilterStatus(\'muted\');renderTab(\'users\')">禁言中</span>';
         h += '</div>';
-        h += '<select onchange="setUserSortBy(this.value);renderTab(\'users\')" style="margin-left:12px;">';
+        h += '<select onchange="setUserSortBy(this.value);renderTab(\'users\')" aria-label="排序方式">';
         h += '<option value="reg"' + (userSortBy === 'reg' ? ' selected' : '') + '>按注册时间</option>';
         h += '<option value="login"' + (userSortBy === 'login' ? ' selected' : '') + '>按最近登录</option>';
         h += '<option value="posts"' + (userSortBy === 'posts' ? ' selected' : '') + '>按帖子数</option>';
         h += '</select>';
+        h += '</div>';
         if (!filtered.length) { h += '<div class="empty">没有匹配用户</div>'; }
         else {
             h += '<div class="table-wrap"><table><thead><tr><th>用户名</th><th>状态</th><th>注册时间</th><th>最近登录</th><th>最近设备</th><th>地区</th><th>最近IP</th><th>帖子</th><th>点赞</th><th>评论</th><th>操作</th></tr></thead><tbody>';
@@ -2935,7 +2946,7 @@
                 var displayLastLogin = latestLoginTime || (u.info && (u.info.last_login || u.info.last_visit));
                 var lastLogin = displayLastLogin ? formatTime(displayLastLogin) : '-';
 
-                h += '<tr><td><strong><a href="#" onclick="showUserDetailModal(\'' + safeName + '\');return false;" style="color:var(--primary);font-weight:700;text-decoration:underline;text-underline-offset:3px;">' + escapeHtml(u.name) + '</a></strong></td><td>' + escapeHtml(statusText) + '</td><td>' + escapeHtml(regTime ? formatTime(regTime) : '-') + '</td><td>' + escapeHtml(lastLogin) + '</td><td>' + deviceCell + '</td><td>' + regionCell + '</td><td>' + ipCell + '</td><td>' + stats.posts + '</td><td>' + stats.likes + '</td><td>' + stats.comments + '</td><td>' + actions + '</td></tr>';
+                h += '<tr><td class="col-nowrap"><strong><a href="#" onclick="showUserDetailModal(\'' + safeName + '\');return false;" style="color:var(--primary);font-weight:700;text-decoration:underline;text-underline-offset:3px;">' + escapeHtml(u.name) + '</a></strong></td><td class="col-nowrap">' + escapeHtml(statusText) + '</td><td class="col-nowrap">' + escapeHtml(regTime ? formatTime(regTime) : '-') + '</td><td class="col-nowrap">' + escapeHtml(lastLogin) + '</td><td class="col-device">' + deviceCell + '</td><td class="col-region">' + regionCell + '</td><td class="col-nowrap">' + ipCell + '</td><td class="col-nowrap">' + stats.posts + '</td><td class="col-nowrap">' + stats.likes + '</td><td class="col-nowrap">' + stats.comments + '</td><td class="col-nowrap">' + actions + '</td></tr>';
             });
             h += '</tbody></table></div>';
         }
@@ -3526,9 +3537,9 @@
                 '<button class="btn-sm primary" type="button" onclick="refreshAdminTab(\'reports\')">重新加载</button></div>';
         }
         h += '<div class="card"><h3>举报管理</h3>';
-        h += '<label>状态筛选 <select id="reportsStatus" onchange="filterAdminReports(this.value)">';
+        h += '<div class="users-toolbar-row"><label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted);">状态筛选 <select id="reportsStatus" onchange="filterAdminReports(this.value)">';
         [['all','全部'],['pending','待处理'],['reviewed','已审核'],['actioned','已处理'],['dismissed','已驳回']].forEach(function(option) { h+='<option value="'+option[0]+'"'+(reportsPage.status===option[0]?' selected':'')+'>'+option[1]+'</option>'; });
-        h += '</select></label><p>已加载 '+reportsData.length+(reportsPage.filtered===null?' 条；服务端总数暂未提供':' / '+reportsPage.filtered+' 条')+'</p>' + (reportsPage.extended ? '<p>翻页期间保留当前列表；点击刷新获取最新记录。</p>' : '');
+        h += '</select></label><p style="margin:0;font-size:12px;color:var(--text-muted);">已加载 '+reportsData.length+(reportsPage.filtered===null?' 条；服务端总数暂未提供':' / '+reportsPage.filtered+' 条')+'</p></div>' + (reportsPage.extended ? '<p style="margin:0 0 10px;font-size:12px;color:var(--text-muted);">翻页期间保留当前列表；点击刷新获取最新记录。</p>' : '');
         if (!reportsData.length) {
             h += '<div class="empty">暂无举报</div>';
         } else {
@@ -3570,7 +3581,8 @@
         modal.onclick = function(e) { if (e.target === modal) closeAdminActionDialog(modal); };
 
         var box = document.createElement('div');
-        box.style.cssText = 'background:rgba(255,255,255,0.95);border-radius:16px;padding:24px;max-width:560px;width:100%;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,0.3);';
+        box.className = 'admin-modal-card';
+        box.style.cssText = 'max-width:560px;max-height:85vh;overflow-y:auto;';
         box.onclick = function(e) { e.stopPropagation(); };
 
         var typeLabel = r.target_type === 'photo' ? '照片墙' : r.target_type === 'group' ? '群聊' : '帖子';
@@ -3586,7 +3598,7 @@
         html += '<div><strong>时间：</strong>' + formatTime(r.created_at) + '</div>';
         html += '</div>';
         html += '<div style="margin-bottom:12px;"><strong>目标ID：</strong><code>' + escapeHtml(r.target_id || '-') + '</code></div>';
-        html += '<div style="margin-bottom:12px;padding:10px;background:rgba(0,0,0,0.05);border-radius:8px;"><strong>举报原因：</strong>' + escapeHtml(getAdminReportDisplayReason(r)) + '</div>';
+        html += '<div style="margin-bottom:12px;padding:10px;background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:8px;"><strong>举报原因：</strong>' + escapeHtml(getAdminReportDisplayReason(r)) + '</div>';
         if (r.admin_response) {
             html += '<div style="margin-bottom:12px;padding:10px;background:rgba(5,150,105,0.08);border-radius:8px;"><strong>管理员回复：</strong>' + escapeHtml(r.admin_response) + '</div>';
         }
@@ -3603,9 +3615,9 @@
         html += '<button class="btn-sm" style="margin-left:auto;" onclick="closeAdminActionDialog(this.closest(\'.report-detail-modal\'))">关闭</button>';
         html += '</div>';
         if (r.status === 'pending') {
-            html += '<div style="border-top:1px solid rgba(0,0,0,0.1);padding-top:12px;margin-top:8px;">';
+            html += '<div style="border-top:1px solid var(--border-subtle);padding-top:12px;margin-top:8px;">';
             html += '<label style="font-size:12px;font-weight:600;display:block;margin-bottom:6px;">回复举报人（选填）</label>';
-            html += '<textarea id="reportResponse_' + escapeHtml(String(r.id)) + '" rows="2" style="width:100%;padding:8px;border-radius:8px;border:1px solid rgba(0,0,0,0.2);font-size:13px;resize:vertical;font-family:inherit;" placeholder="输入回复内容..."></textarea>';
+            html += '<textarea id="reportResponse_' + escapeHtml(String(r.id)) + '" rows="2" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:13px;resize:vertical;font-family:inherit;" placeholder="输入回复内容..."></textarea>';
             html += '<button class="btn-sm primary" style="margin-top:8px;" onclick="doRespondReport(\'' + safeJsStr(String(r.id)) + '\')">回复并处理</button>';
             html += '</div>';
         }
@@ -3811,11 +3823,11 @@
             'admin_login': '管理员登录'
         };
 
-        var html = '<div class="card" style="max-width:820px;margin:0 auto;">' +
+        var html = '<div class="card" style="max-width:860px;margin:0 auto;">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;"><h3 style="margin:0;">设备详情：' + escapeHtml(userName) + '</h3><button onclick="closeAdminActionDialog(this.closest(\'.report-detail-modal\'))" style="background:none;border:none;font-size:22px;cursor:pointer;color:var(--text-muted);padding:4px;line-height:1;">×</button></div>';
 
         // 设备指纹信息
-        html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-bottom:14px;padding:12px;background:rgba(255,255,255,0.05);border-radius:10px;">';
+        html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-bottom:14px;padding:12px;background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:10px;">';
         html += '<div><span style="font-size:11px;color:var(--text-muted);">浏览器指纹</span><br><span style="font-size:12px;font-family:monospace;">' + (bfHash ? escapeHtml(bfHash.slice(0, 16)) + '...' : '-') + '</span></div>';
         html += '<div><span style="font-size:11px;color:var(--text-muted);">Canvas 指纹</span><br><span style="font-size:12px;font-family:monospace;">' + (cfHash ? escapeHtml(cfHash.slice(0, 16)) + '...' : '-') + '</span></div>';
         html += '<div><span style="font-size:11px;color:var(--text-muted);">登录记录</span><br><span style="font-size:12px;font-weight:600;">' + userEvents.length + ' 条</span></div>';
@@ -3837,16 +3849,16 @@
             html += '<div style="margin-top:4px;">';
             userAlerts.forEach(function(a) {
                 var alertTypeLabels = { 'same_ip_multi_users': '同IP多账号', 'same_device_multi_users': '同设备多账号', 'multi_ip_same_user': '多IP同账号', 'geo_change': '地区变化', 'high_frequency_visit': '高频访问', 'same_browser_fp_multi_users': '同浏览器指纹多账号', 'same_canvas_fp_multi_users': '同Canvas指纹多账号' };
-                html += '<div style="font-size:11px;padding:4px 0;border-bottom:1px solid rgba(0,0,0,0.04);"><span style="color:var(--danger);">' + escapeHtml(alertTypeLabels[a.type] || a.type) + '</span> ' + escapeHtml(a.reason) + ' <span style="color:var(--text-muted);">' + escapeHtml(formatTime(a.created_at)) + '</span></div>';
+                html += '<div style="font-size:11px;padding:4px 0;border-bottom:1px solid var(--border-subtle);"><span style="color:var(--danger);">' + escapeHtml(alertTypeLabels[a.type] || a.type) + '</span> ' + escapeHtml(a.reason) + ' <span style="color:var(--text-muted);">' + escapeHtml(formatTime(a.created_at)) + '</span></div>';
             });
             html += '</div></div>';
         }
 
         // 登录记录表格（带指纹列）
         html += '<h4 style="margin-bottom:8px;">登录记录（共 ' + userEvents.length + ' 条）</h4>' +
-            '<div>' +
-            '<table style="width:100%;font-size:13px;border-collapse:collapse;">' +
-            '<thead><tr style="border-bottom:1px solid rgba(0,0,0,0.1);">' +
+            '<div class="table-wrap">' +
+            '<table class="admin-login-detail-table" style="width:100%;font-size:13px;border-collapse:collapse;">' +
+            '<thead><tr style="border-bottom:1px solid var(--border-subtle);">' +
             '<th style="padding:6px 8px;text-align:left;">登录时间</th>' +
             '<th style="padding:6px 8px;text-align:left;">来源</th>' +
             '<th style="padding:6px 8px;text-align:left;">设备类型</th>' +
@@ -3886,17 +3898,17 @@
             if (ev.info.webgl_fingerprint_hash) fpShort = 'W:' + escapeHtml(ev.info.webgl_fingerprint_hash.slice(0, 10)) + '...';
             else if (ev.info.browser_fingerprint_hash) fpShort = 'B:' + escapeHtml(ev.info.browser_fingerprint_hash.slice(0, 10)) + '...';
             else if (ev.info.canvas_fingerprint_hash) fpShort = 'C:' + escapeHtml(ev.info.canvas_fingerprint_hash.slice(0, 10)) + '...';
-            html += '<tr style="border-bottom:1px solid rgba(0,0,0,0.05);">' +
-                '<td style="padding:6px 8px;">' + (loginTime ? escapeHtml(formatTime(loginTime)) : '-') + '</td>' +
-                '<td style="padding:6px 8px;">' + escapeHtml(srcLabel) + '</td>' +
-                '<td style="padding:6px 8px;">' + escapeHtml(ev.info.device_type || '-') + '</td>' +
-                '<td style="padding:6px 8px;">' + escapeHtml(possibleModel) + '</td>' +
-                '<td style="padding:6px 8px;">' + escapeHtml(ev.info.os || '-') + '</td>' +
-                '<td style="padding:6px 8px;">' + escapeHtml(ev.info.browser || '-') + '</td>' +
-                '<td style="padding:6px 8px;">' + escapeHtml(fullIp) + '</td>' +
-                '<td style="padding:6px 8px;">' + locText + '</td>' +
-                '<td style="padding:6px 8px;font-size:11px;">' + asnIsp + '</td>' +
-                '<td style="padding:6px 8px;font-size:11px;font-family:monospace;">' + fpShort + '</td>' +
+            html += '<tr style="border-bottom:1px solid var(--border-subtle);">' +
+                '<td class="col-nowrap" style="padding:6px 8px;">' + (loginTime ? escapeHtml(formatTime(loginTime)) : '-') + '</td>' +
+                '<td class="col-nowrap" style="padding:6px 8px;">' + escapeHtml(srcLabel) + '</td>' +
+                '<td class="col-nowrap" style="padding:6px 8px;">' + escapeHtml(ev.info.device_type || '-') + '</td>' +
+                '<td class="col-nowrap" style="padding:6px 8px;">' + escapeHtml(possibleModel) + '</td>' +
+                '<td class="col-nowrap" style="padding:6px 8px;">' + escapeHtml(ev.info.os || '-') + '</td>' +
+                '<td class="col-nowrap" style="padding:6px 8px;">' + escapeHtml(ev.info.browser || '-') + '</td>' +
+                '<td class="col-nowrap" style="padding:6px 8px;">' + escapeHtml(fullIp) + '</td>' +
+                '<td class="col-region" style="padding:6px 8px;">' + locText + '</td>' +
+                '<td style="padding:6px 8px;font-size:11px;min-width:130px;">' + asnIsp + '</td>' +
+                '<td class="col-nowrap" style="padding:6px 8px;font-size:11px;font-family:monospace;">' + fpShort + '</td>' +
                 '</tr>';
         });
 
@@ -3909,7 +3921,8 @@
         modal.onclick = function(e) { if (e.target === modal) closeAdminActionDialog(modal); };
 
         var box = document.createElement('div');
-        box.style.cssText = 'background:rgba(255,255,255,0.95);border-radius:16px;padding:24px;max-width:860px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,0.3);';
+        box.className = 'admin-modal-card';
+        box.style.cssText = 'max-width:920px;max-height:90vh;overflow-y:auto;';
         box.onclick = function(e) { e.stopPropagation(); };
         box.innerHTML = html;
         modal.appendChild(box);
@@ -3969,7 +3982,12 @@
         'toggle': '切换开关',
         'navigation': '页面跳转',
         'login': '用户登录',
+        'login_success': '登录成功',
+        'login_failed': '登录失败',
         'register': '用户注册',
+        'register_success': '注册成功',
+        'password_change': '修改密码',
+        'admin_login': '管理员登录',
         'logout': '退出登录',
         'flash_send':'发送闪图','flash_open':'查看闪图','action_denied':'操作被拒绝','data_export':'导出数据','location_authorized':'授权定位','content_delete':'删除内容','content_like':'点赞内容','content_comment':'评论内容',
         'post_create': '发布帖子',
@@ -4113,16 +4131,16 @@
 
             var filteredItems = behaviorFilterUser === 'all' ? allBehaviorItems : allBehaviorItems.filter(function(item) { return item.user_name === behaviorFilterUser; });
 
-            h += '<div class="table-wrap"><table><thead><tr><th style="width:140px;">时间</th><th style="width:100px;">用户</th><th style="width:100px;">行为类型</th><th>目标/详情</th></tr></thead><tbody>';
+            h += '<div class="table-wrap"><table><thead><tr><th style="width:140px;">时间</th><th style="width:100px;">用户</th><th style="width:110px;">行为类型</th><th>目标/详情</th></tr></thead><tbody>';
             filteredItems.slice(0, 200).forEach(function(item) {
                 var typeLabel = formatBehaviorType(item.type);
                 var targetLabel = item.authority==='server_action'?formatBehaviorType(item.target):formatBehaviorTarget(item.type, item.target);
                 if(item.authority==='server_action')targetLabel+=' · 服务端 · HTTP '+String(item.status)+' · IP '+String(item.ip||'未知')+'（'+String(item.ip_source||'未知')+'）';
                 var typeColor = item.type === 'control_click' ? 'var(--accent)' : (item.type === 'page_view' ? 'var(--success)' : (item.type === 'visibility' ? 'var(--text-muted)' : 'var(--text-muted)'));
                 h += '<tr>';
-                h += '<td style="font-size:10px;">' + escapeHtml(formatTime(item.at || '')) + '</td>';
-                h += '<td><b>' + escapeHtml(item.user_name) + '</b></td>';
-                h += '<td><span style="color:' + typeColor + ';">' + escapeHtml(typeLabel) + '</span></td>';
+                h += '<td class="col-nowrap" style="font-size:11px;">' + escapeHtml(formatTime(item.at || '')) + '</td>';
+                h += '<td class="col-nowrap"><b>' + escapeHtml(item.user_name) + '</b></td>';
+                h += '<td class="col-nowrap"><span style="color:' + typeColor + ';">' + escapeHtml(typeLabel) + '</span></td>';
                 h += '<td style="max-width:300px;white-space:normal;word-break:break-word;">' + escapeHtml(targetLabel) + '</td>';
                 h += '</tr>';
             });
@@ -4620,7 +4638,7 @@
             '<div class="form-group" style="margin-bottom:8px;">' +
             '<label style="display:flex;align-items:center;gap:6px;">手动输入邮箱</label>' +
             '<div style="display:flex;gap:6px;">' +
-            '<textarea id="emailManualInp" rows="2" placeholder="输入邮箱地址" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(255,255,255,0.1);font-size:13px;outline:none;resize:none;"></textarea>' +
+            '<textarea id="emailManualInp" rows="2" placeholder="输入邮箱地址" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:13px;outline:none;resize:none;"></textarea>' +
             '<button class="btn-sm" onclick="emailAddManual()" style="align-self:flex-end;">添加</button>' +
             '</div>' +
             '<div id="emailManualList" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;min-height:0;"></div>' +
@@ -6076,13 +6094,16 @@
                     '<th>邀请码</th><th>天数</th><th>每日Token</th><th>每5小时</th><th>每周</th><th>每日搜索</th><th>已用/总</th><th>状态</th><th>过期时间</th><th>备注</th><th>创建</th><th>操作</th>' +
                     '</tr></thead><tbody>');
                 codes.forEach(function(c) {
-                    var used = (c.used_count || 0) + '/' + c.max_uses;
+                    var maxUses = c.max_uses != null ? c.max_uses : '—';
+                    var used = (c.used_count || 0) + '/' + maxUses;
+                    var daysVal = c.days != null ? c.days : (c.duration_days != null ? c.duration_days : (c.valid_days != null ? c.valid_days : null));
+                    var daysText = daysVal !== null && daysVal !== '' ? escapeHtml(String(daysVal)) : '—';
                     var codeSafe = escapeHtml(c.code);
                     html.push(
                         '<tr>' +
                         '<td><div class="ai-invite-code-cell"><span class="ai-invite-code">' + codeSafe + '</span>' +
                         '<button type="button" class="ai-invite-copy-btn" data-code="' + codeSafe + '">复制</button></div></td>' +
-                        '<td>' + c.days + '</td>' +
+                        '<td>' + daysText + '</td>' +
                         '<td>' + fmtAdminTokenLimit(c.token_limit_daily) + '</td>' +
                         '<td>' + fmtAdminWindowLimit(c.token_limit_5h) + '</td>' +
                         '<td>' + fmtAdminWindowLimit(c.token_limit_week) + '</td>' +
@@ -6632,9 +6653,11 @@
         h += '<div class="card" style="' + cardStyle + '">';
         h += '<div style="' + titleStyle + '"><span style="color:#3b82f6;display:flex">' + adminIcons.device + '</span>最新设备</div>';
         var dev = p.latest_device || {};
-        h += '<div style="' + rowStyle + '"><span>类型</span><span style="' + valStyle + '">' + escapeHtml(dev.type || 'unknown') + '</span></div>';
-        h += '<div style="' + rowStyle + '"><span>OS</span><span style="' + valStyle + '">' + escapeHtml(dev.os || '') + '</span></div>';
-        h += '<div style="' + rowStyle + '"><span>浏览器</span><span style="' + valStyle + '">' + escapeHtml(dev.browser || '') + '</span></div>';
+        var devTypeRaw = String(dev.type || '').trim().toLowerCase();
+        var devTypeLabel = devTypeRaw === 'mobile' ? '手机' : (devTypeRaw === 'desktop' ? '电脑' : (devTypeRaw === 'tablet' ? '平板' : (!devTypeRaw || devTypeRaw === 'unknown' ? '未知' : dev.type)));
+        h += '<div style="' + rowStyle + '"><span>类型</span><span style="' + valStyle + '">' + escapeHtml(devTypeLabel) + '</span></div>';
+        h += '<div style="' + rowStyle + '"><span>OS</span><span style="' + valStyle + '">' + escapeHtml(dev.os || '-') + '</span></div>';
+        h += '<div style="' + rowStyle + '"><span>浏览器</span><span style="' + valStyle + '">' + escapeHtml(dev.browser || '-') + '</span></div>';
         h += '<div style="' + rowStyle + '"><span>型号</span><span style="' + valStyle + '">' + escapeHtml(dev.model || '未知') + '</span></div>';
         if (dev.device_meta) {
             var dm = dev.device_meta;
@@ -6658,7 +6681,7 @@
         h += '<div style="' + titleStyle + '"><span style="color:#10b981;display:flex">' + adminIcons.network + '</span>网络信息</div>';
         // ★ M-10：画像页含 IP / 精确地址 / GPS 坐标 / 邮编，均为高敏感字段，默认全部遮罩。
         //   排查需要精确值时点标题栏「显示完整信息」（仅本次会话有效，刷新即复原）。
-        h += '<div style="' + rowStyle + '"><span>IP' + (_showSensitiveInSession ? '' : ' <button class="btn-sm" type="button" style="font-size:11px;padding:1px 7px;border-radius:5px;" onclick="window.revealSensitive()">显示</button>') + '</span><span class="ip-text">' + escapeHtml(_showSensitiveInSession ? (p.latest_ip || '') : maskIp(p.latest_ip)) + '</span></div>';
+        h += '<div style="' + rowStyle + '"><span>IP' + (_showSensitiveInSession ? '' : ' <button class="btn-sm" type="button" style="font-size:11px;padding:1px 7px;border-radius:5px;" onclick="window.revealSensitive()">显示</button>') + '</span><span class="ip-text">' + escapeHtml(_showSensitiveInSession ? (p.latest_ip || '未记录') : (p.latest_ip ? maskIp(p.latest_ip) : '未记录')) + '</span></div>';
         if (p.latest_location) {
             var ipLocationLabel = adminFormatLocation(p.latest_location);
             h += '<div style="' + rowStyle + ';flex-direction:column;align-items:flex-start;gap:6px"><span>IP 推测地区</span><span style="' + valStyle + ';align-self:flex-end;text-align:right">' + escapeHtml(_showSensitiveInSession ? ipLocationLabel : maskGeo(ipLocationLabel)) + '</span></div>';
@@ -6684,10 +6707,10 @@
         h += '<div class="card" style="' + cardStyle + '">';
         h += '<div style="' + titleStyle + '"><span style="color:#f59e0b;display:flex">' + adminIcons.chart + '</span>活动概览</div>';
         h += '<div style="' + rowStyle + '"><span>总访问</span><span style="' + valStyle + '">' + (p.total_visits || 0) + ' 次</span></div>';
-        h += '<div style="' + rowStyle + '"><span>注册时间</span><span style="' + valStyle + '">' + formatTime(p.registered_at) + '</span></div>';
+        h += '<div style="' + rowStyle + '"><span>注册时间</span><span style="' + valStyle + '">' + escapeHtml(formatTime(p.registered_at) || '-') + '</span></div>';
         h += '<div style="' + rowStyle + '"><span>确认登录</span><span style="' + valStyle + '">' + (p.total_logins || 0) + ' 次</span></div>';
-        h += '<div style="' + rowStyle + ';border-bottom:none;flex-direction:column;align-items:flex-start;gap:6px"><span>首次登录</span><span style="' + valStyle + ';align-self:flex-end">' + formatTime(p.first_login) + '</span></div>';
-        h += '<div style="' + rowStyle + ';border-top:1px dashed var(--border);padding-top:8px;border-bottom:none;flex-direction:column;align-items:flex-start;gap:6px"><span>最近登录</span><span style="' + valStyle + ';align-self:flex-end">' + formatTime(p.last_login) + '</span></div>';
+        h += '<div style="' + rowStyle + ';border-bottom:none;flex-direction:column;align-items:flex-start;gap:6px"><span>首次登录</span><span style="' + valStyle + ';align-self:flex-end">' + escapeHtml(formatTime(p.first_login) || '-') + '</span></div>';
+        h += '<div style="' + rowStyle + ';border-top:1px dashed var(--border);padding-top:8px;border-bottom:none;flex-direction:column;align-items:flex-start;gap:6px"><span>最近登录</span><span style="' + valStyle + ';align-self:flex-end">' + escapeHtml(formatTime(p.last_login) || '-') + '</span></div>';
         h += '</div></div>';
         // 代理警报
         if (p.proxy_alerts && p.proxy_alerts.length > 0) {
@@ -6765,11 +6788,11 @@
     function renderProfileTab(el) {
         var h = '<div class="card">';
         h += '<h3>\ud83d\udc64 用户画像查询</h3>';
-        h += '<div class="search-bar" style="margin-bottom:16px">';
+        h += '<div class="search-bar profile-search-bar" style="margin-bottom:16px">';
         h += '<input id="profileSearchInp" placeholder="输入用户名查看完整画像..." value="' + escapeHtml(profileCurrentUser) + '" ';
         h += 'onkeydown="if(event.key===\'Enter\')loadUserProfile(this.value)" />';
-        h += '<button class="btn-sm" onclick="loadUserProfile(document.getElementById(\'profileSearchInp\').value)" style="margin-left:8px">查询</button>';
-        if (profileCurrentUser) h += '<button class="btn-sm" onclick="clearUserProfile()" style="margin-left:6px">← 返回全部用户</button>';
+        h += '<button type="button" class="btn-sm primary" onclick="loadUserProfile(document.getElementById(\'profileSearchInp\').value)" style="white-space:nowrap;flex-shrink:0">查询</button>';
+        if (profileCurrentUser) h += '<button type="button" class="btn-sm" onclick="clearUserProfile()" style="white-space:nowrap;flex-shrink:0">← 返回全部用户</button>';
         h += '</div>';
 
         if (profileCurrentUser) {
@@ -6805,7 +6828,7 @@
                     return { user_name: row.user_name, info: parsed, created_at: row.created_at };
                 });
             }
-            var h = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px"><b>全部用户（' + users.length + '）</b><input id="profileDirectoryFilter" type="search" placeholder="筛选用户名" style="max-width:220px" oninput="filterProfileDirectory(this.value)" /></div>';
+            var h = '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px"><b>全部用户（' + users.length + '）</b><input id="profileDirectoryFilter" type="search" placeholder="筛选用户名" style="max-width:220px" oninput="filterProfileDirectory(this.value)" /></div>';
             h += '<div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>用户</th><th>最近活动</th><th>位置</th><th></th></tr></thead><tbody id="profileDirectoryRows">';
             users.forEach(function(user) {
                 var info = user.info || {};
