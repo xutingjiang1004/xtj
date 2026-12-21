@@ -123,7 +123,8 @@ function createAdminAuditTrail({ supabase, marker = '__admin_audit__', timeoutMs
       return finish('completed', body).then(() => sendJson(body), () => {
         // The business action may already have committed. Preserve its result
         // and the durable intent; never encourage a second execution.
-        return sendJson({ ...body, audit_pending: true, audit_request_id: id,
+        const safeBody = (body && typeof body === 'object' && !Array.isArray(body)) ? body : { data: body };
+        return sendJson({ ...safeBody, audit_pending: true, audit_request_id: id,
           audit_warning: '操作结果已返回，审计结果尚未确认，请勿重复执行，可在操作审计中核对' });
       });
     };

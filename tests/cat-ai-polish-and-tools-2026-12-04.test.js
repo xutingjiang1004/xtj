@@ -19,7 +19,9 @@ test('Cat AI dark mobile UI prevents header/composer bleed, dark textarea box, z
   const p = f.page;
   try {
     const base = await p.evaluate(() => {
-      const hdr = getComputedStyle(document.querySelector('#aiChatRoot > .ai-chat-header'));
+      const hdrEl = document.querySelector('#aiChatRoot > .ai-chat-header');
+      const hdr = getComputedStyle(hdrEl);
+      const hdrBefore = getComputedStyle(hdrEl, '::before');
       const bar = getComputedStyle(document.querySelector('#aiChatRoot > .ai-chat-input-bar'));
       const inp = getComputedStyle(document.getElementById('aiChatMsgInput'));
       const root = getComputedStyle(document.getElementById('aiChatRoot'));
@@ -29,6 +31,9 @@ test('Cat AI dark mobile UI prevents header/composer bleed, dark textarea box, z
       document.getElementById('panelAiChat').dispatchEvent(aiGesture);
       return {
         hdrBg: hdr.backgroundColor,
+        hdrBeforeBg: hdrBefore.backgroundImage,
+        hdrBeforeBlur: hdrBefore.backdropFilter || hdrBefore.webkitBackdropFilter || '',
+        hdrBeforeMask: hdrBefore.maskImage || hdrBefore.webkitMaskImage || '',
         barBgImg: bar.backgroundImage,
         barBg: bar.backgroundColor,
         barZ: Number(bar.zIndex) || 0,
@@ -40,7 +45,10 @@ test('Cat AI dark mobile UI prevents header/composer bleed, dark textarea box, z
         aiGesturePrevented: aiGesture.defaultPrevented
       };
     });
-    assert.equal(base.hdrBg, 'rgb(15, 19, 18)', 'dark header must be opaque');
+    assert.equal(base.hdrBg, 'rgba(0, 0, 0, 0)', 'dark header container stays transparent so no solid black slab cuts off chat');
+    assert.match(base.hdrBeforeBlur, /blur\(/, 'progressive frosted top layer uses backdrop-filter blur');
+    assert.match(base.hdrBeforeMask, /linear-gradient/, 'progressive frosted top layer feathers smoothly downward via mask-image');
+    assert.match(base.hdrBeforeBg, /linear-gradient/, 'progressive frosted top layer fades softly to transparent');
     assert.ok(base.barBgImg !== 'none' || base.barBg !== 'rgba(0, 0, 0, 0)', 'composer bar must have opaque backing');
     assert.ok(base.barZ >= 26, 'composer bar sits above scroll stream and scrim');
     assert.equal(base.inpBg, 'rgba(0, 0, 0, 0)', 'textarea must stay transparent inside pill in dark mode');

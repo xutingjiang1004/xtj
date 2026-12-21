@@ -6172,14 +6172,14 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var now = window.performance && performance.now ? performance.now() : Date.now();
       if (now - streamBlockBurstAt > 80) streamBlockBurstIndex = 0;
       streamBlockBurstAt = now;
-      var delay = Math.min(streamBlockBurstIndex, 5) * 24;
+      var delay = Math.min(streamBlockBurstIndex, 5) * 30;
       streamBlockBurstIndex++;
       el.animate(
         [
           { opacity: 0, transform: 'translate3d(0, 6px, 0)' },
           { opacity: 1, transform: 'translate3d(0, 0, 0)' }
         ],
-        { duration: 210, delay: delay, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' }
+        { duration: 290, delay: delay, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' }
       );
     } catch (_) {}
   }
@@ -6813,11 +6813,12 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       plainMarkdownMode = true;
     }
 
-    var holdSince = 0, lastAppendAt = 0, paceCredit = 0, lastPaceTickAt = 0;
+    var holdSince = 0, lastAppendAt = 0, paceCredit = 0, lastPaceTickAt = 0, paceRate = 0, lastInkCommitAt = 0, inkSettleTimer = 0;
     function emitText(force) {
       if (cancelled || !targetEl) return;
       if (!pending) {
         lastPaceTickAt = 0;
+        paceRate = 0;
         if (streamClass) targetEl.classList.remove(streamClass);
         return;
       }
@@ -6825,29 +6826,23 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var paceNow = window.performance && performance.now ? performance.now() : Date.now();
       var renderStartedAt = measureStream ? paceNow : 0;
       var next = pending;
-      // 匀速流出（用户 2026-11-13 要求，像 ChatGPT / Claude 那样连续流出）：
-      // 模型的字是一小批一小批到的，直接落地就是「停一下、跳几个字」。这里每帧放出积压的约十五分之一，
-      // 不足一个字的部分累计到下一帧，于是字按到达的平均速度连续出现，比到达晚约 0.25 秒；
-      // 总时长不变。积压很大时加快；收尾强制刷新和关闭动效时一次放完。
-      // ★ 2026-11-14（用户要求）：正文回复由 0.17s 放慢到 0.25s（10 → 15，大积压 6 → 9）。
-      // ★ 2026-12-06：按实际帧间隔 dt / 16.67ms 归一化，使 120Hz ProMotion 与 60Hz 屏幕
-      //   的流式吐字速度一致丝滑，不再因帧率翻倍或掉帧导致抽搐或忽快忽慢。
+      // 匀速流出：每帧按 1/21（长积压 1/12）配速并做 EMA 速度阻尼，柔和不跳字。
       var take = pending.length;
       if (options.flowPace && !reducedMotion && !force) {
-        var dtScale = lastPaceTickAt > 0 ? Math.min(2.1, Math.max(0.36, (paceNow - lastPaceTickAt) / 16.67)) : 1;
+        var dtScale = lastPaceTickAt > 0 ? Math.min(2.0, Math.max(0.36, (paceNow - lastPaceTickAt) / 16.67)) : 1;
         lastPaceTickAt = paceNow;
-        paceCredit += Math.max(0.34, pending.length / (pending.length > 600 ? 9 : 15)) * dtScale;
+        var targetRate = Math.max(0.26, pending.length / (pending.length > 600 ? 12 : 21));
+        paceRate = paceRate > 0 ? (paceRate * 0.65 + targetRate * 0.35) : targetRate;
+        paceCredit += paceRate * dtScale;
         take = Math.min(pending.length, Math.floor(paceCredit));
         if (take <= 0) return;
         paceCredit -= take;
         if (take < pending.length && /[\uD800-\uDBFF]/.test(pending.charAt(take - 1)) && /[\uDC00-\uDFFF]/.test(pending.charAt(take))) take++;
-        if (take >= pending.length) { paceCredit = 0; lastPaceTickAt = 0; }
+        if (take >= pending.length) { paceCredit = 0; lastPaceTickAt = 0; paceRate = 0; }
       } else {
         lastPaceTickAt = 0;
+        paceRate = 0;
       }
-      // 写到一半的 Markdown 结构（表格行、围栏行、行首记号）
-      // 等这一行补完整再一起出现，屏幕上不先露出「| a | b |」「-」「#」这类原始记号。
-      // 上游停顿超过 0.9 秒、总共等了 6 秒、收尾或关闭动效时照常显示。
       if (options.flowPace && !options.plainStream && !reducedMotion && !force) {
         var limit = streamRevealLimit(rendered, pending, take);
         if (limit <= 0) {
@@ -6866,26 +6861,19 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       var nextBoundary = next.lastIndexOf('\n\n');
       if (nextBoundary >= 0) lastParagraphBoundary = priorLength + nextBoundary;
       else if (priorLength && next.charAt(0) === '\n' && rendered.charAt(priorLength - 1) === '\n') lastParagraphBoundary = priorLength - 1;
-      // drain 收尾阶段直接以正文色落地，不再逐字入场。
-      if (ink) ink.begin(!drainState);
+      if (ink) ink.begin(!drainState || !!options.flowPace);
       if (options.plainStream) {
-        // 流水模式：累积到 plainTextBuffer，一次写入单文本节点（不每帧建节点）
         plainTextBuffer += next;
         var node = ensurePlainTextNode();
-        // Append only the received suffix, retaining the existing text node.
         var oldLength = node.length;
         try { node.appendData(next); if (ink) ink.record(node, oldLength, node.length); } catch (e) { node.textContent = plainTextBuffer; }
       } else {
-        // The display scheduler already bounds patches to a frame. Wall-clock
-        // precision or clock corrections must not suppress an accepted frame.
         if (!isSelectionInTarget(targetEl)) {
           if (!appendPlainMarkdown(next)) {
             patchInnerHTML(targetEl, renderStreamMarkdown(options.flowPace && !force ? streamDisplayText(rendered) : rendered), ink, renderStreamMarkdown.stable());
             resumePlainMarkdownTail();
           } else { delete targetEl.__xtjStreamHtml; targetEl.__xtjStable = null; }
         } else if (!selectionRetryHandler) {
-          // Consumed text must not be lost while the user has a selection.
-          // Re-render the accumulated text once the selection clears.
           selectionRetryHandler = function() {
             if (isSelectionInTarget(targetEl)) return;
             try { document.removeEventListener('selectionchange', selectionRetryHandler); } catch (_) {}
@@ -6896,8 +6884,10 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }
       }
       var inkWrapped = ink ? ink.commit() : 0;
-      // 包过 span 之后，缓存的文本节点已经落到 span 后面：丢掉引用，下一帧在末尾新建节点。
-      if (inkWrapped) { plainMarkdownTextNode = null; plainTextNode = null; }
+      if (inkWrapped) {
+        lastInkCommitAt = paceNow;
+        plainMarkdownTextNode = null; plainTextNode = null;
+      }
       ensureCursor();
       if (typeof options.onRender === 'function') {
         try { options.onRender(rendered); } catch (e2) {}
@@ -6914,8 +6904,6 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }); } catch (_) {}
       }
       if (!pending) {
-        // Keep the class until the reply finishes. Toggling it every frame
-        // dirties style in the same turn the scroller measures layout.
         if (finished && streamClass) targetEl.classList.remove(streamClass);
         if (finished && typeof options.onDone === 'function') {
           try { options.onDone(); } catch (e) {}
@@ -6923,12 +6911,34 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       }
     }
 
+    function clearInkSettleTimer() {
+      if (!inkSettleTimer) return;
+      try { clearTimeout(inkSettleTimer); } catch (_) {}
+      inkSettleTimer = 0;
+    }
+    function finishDrainAfterInk(finalText) {
+      clearInkSettleTimer();
+      if (cancelled || finished || !targetEl) return;
+      if (options.flowPace && !reducedMotion && !(typeof document !== 'undefined' && document.hidden) && lastInkCommitAt > 0) {
+        var nowMs = window.performance && performance.now ? performance.now() : Date.now();
+        var remain = Math.min(260, Math.round(245 - (nowMs - lastInkCommitAt)));
+        if (remain > 16) {
+          inkSettleTimer = setTimeout(function() {
+            inkSettleTimer = 0;
+            if (!cancelled && !finished && drainState) api.finish(drainState.finalText);
+          }, remain);
+          return;
+        }
+      }
+      api.finish(finalText);
+    }
+
     function tick() {
       rafId = 0;
       if (cancelled || paused) return;
       emitText();
       if (pending) schedule();
-      else if (drainState) api.finish(drainState.finalText);
+      else if (drainState) finishDrainAfterInk(drainState.finalText);
     }
 
     function schedule() {
@@ -6985,7 +6995,27 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           api.finish(final); return Promise.resolve(true);
         }
         pending = final.slice(rendered.length); paused = false;
-        if (!pending) { api.finish(final); return Promise.resolve(true); }
+        if (!pending) {
+          var quickNow = window.performance && performance.now ? performance.now() : Date.now();
+          if (options.flowPace && lastInkCommitAt > 0 && (quickNow - lastInkCommitAt) < 230) {
+            var qState = { finalText: final, signal: signal, resolve: null, abort: function() { api.stop(); }, onVisibility: null };
+            qState.promise = new Promise(function(resolve) { qState.resolve = resolve; });
+            drainState = qState;
+            if (signal) {
+              if (signal.aborted) { api.stop(); return qState.promise; }
+              signal.addEventListener('abort', qState.abort, { once: true });
+            }
+            if (typeof document !== 'undefined') {
+              qState.onVisibility = function() {
+                if (document.hidden && drainState === qState) api.finish(qState.finalText);
+              };
+              document.addEventListener('visibilitychange', qState.onVisibility);
+            }
+            finishDrainAfterInk(final);
+            return qState.promise;
+          }
+          api.finish(final); return Promise.resolve(true);
+        }
         var state = { finalText: final, signal: signal, resolve: null, abort: function() { api.stop(); }, onVisibility: null };
         state.promise = new Promise(function(resolve) { state.resolve = resolve; });
         drainState = state;
@@ -7007,6 +7037,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         if (idx !== -1) S.activeRenderers.splice(idx, 1);
         if (cancelled || finished || !targetEl) return;
         clearFrame();
+        clearInkSettleTimer();
         clearSelectionRetry();
         if (pending && !(typeof finalText === 'string' && finalText.length > 0)) emitText(true);
         finished = true;
@@ -7045,6 +7076,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       stop: function() {
         if (cancelled) return;
         clearFrame();
+        clearInkSettleTimer();
         clearSelectionRetry();
         if (pending) emitText(true);
         // 停止也把 span 拆回文本节点：留下的部分回复按正文色显示。
@@ -7065,6 +7097,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         settleDrain(false);
         api.isCancelled = true;
         clearFrame();
+        clearInkSettleTimer();
         clearSelectionRetry();
         removeCursor();
         pending = '';
@@ -12865,7 +12898,45 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     };
     if (!S.activeTurns) S.activeTurns = new Map();
     S.activeTurns.set(reqId, turnEntry);
+    var thinkingStartHapticAt = 0;
     var replyStartHapticAt = 0;
+    var lastTurnHapticAt = 0;
+    var pendingHapticTimers = [];
+    function clearPendingTurnHaptics() {
+      while (pendingHapticTimers.length) {
+        try { clearTimeout(pendingHapticTimers.pop()); } catch (_) {}
+      }
+    }
+    function playTurnHaptic(kind, allowAfterSettle) {
+      if (!window.XTJHaptics || typeof window.XTJHaptics.play !== 'function') return;
+      var now = Date.now();
+      var gap = now - lastTurnHapticAt;
+      if (lastTurnHapticAt > 0 && gap < 95) {
+        var wait = Math.max(95 - gap, 16) + 12;
+        lastTurnHapticAt = now + wait;
+        var tid = setTimeout(function() {
+          var idx = pendingHapticTimers.indexOf(tid);
+          if (idx >= 0) pendingHapticTimers.splice(idx, 1);
+          if (!allowAfterSettle && (!isTurnOwned() || (controller && controller.signal && controller.signal.aborted))) return;
+          if (!S.active) return;
+          if (window.XTJHaptics) window.XTJHaptics.play(kind);
+        }, wait);
+        pendingHapticTimers.push(tid);
+        return;
+      }
+      lastTurnHapticAt = now;
+      window.XTJHaptics.play(kind);
+    }
+    function triggerThinkingStartHaptic() {
+      if (_sendThinkingMode === 'off' || thinkingStartHapticAt) return;
+      thinkingStartHapticAt = Date.now();
+      playTurnHaptic('selection', false);
+    }
+    function triggerReplyStartHaptic() {
+      if (replyStartHapticAt) return;
+      replyStartHapticAt = Date.now();
+      playTurnHaptic('selection', true);
+    }
     function isTurnOwned() {
       return !!(S.activeTurns && S.activeTurns.has(reqId) && S.lifecycleId === sendLifecycleId && customModelIdentityCurrent(sendIdentity));
     }
@@ -12880,7 +12951,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
       return '工具调用中';
     }
     // 第一拍触感（对标 ChatGPT）：用户发出消息瞬间轻震（iOS 直接点击已原生触发由 inDirectTapTurn 自动去重，回车/语音发送也能补齐）
-    if (window.XTJHaptics) window.XTJHaptics.play('impact');
+    playTurnHaptic('impact', true);
     var turnCleanupFn = null;
     function resetSendingIfCurrent() {
       var hadTurn = !!(S.activeTurns && S.activeTurns.has(reqId));
@@ -13802,15 +13873,19 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         }
         turnSettled = true;
         cleanupRenderers();
+        if (assistantBubble) {
+          if (assistantBubble.__dmPopTimer) {
+            try { clearTimeout(assistantBubble.__dmPopTimer); } catch (_) {}
+            assistantBubble.__dmPopTimer = 0;
+          }
+          // ★ 2026-12-20：必须在移除 .generating 之前摘掉入场动画类（ai-dm-bubble-pop / ai-flow-in），
+          //   彻底杜绝回复完毕瞬间整条气泡从 opacity:0 / scale(.90) 重新弹出闪烁。
+          assistantBubble.classList.remove('ai-dm-bubble-pop', 'ai-flow-in', 'ai-typing', 'ai-reply-pending', 'ai-dm-typing');
+        }
         if (node) {
           node.classList.remove('generating');
         }
         if (assistantBubble) {
-          assistantBubble.classList.remove('ai-typing');
-          // ★ 2026-12-05：收尾一律摘掉 ai-reply-pending。空回复兜底文案是在 hideAssistantTyping()
-          //   之后才写进气泡的，那时 pending 已被加回；不摘就会命中
-          //   .ai-reply-pending:not(:empty) 的 aiDmPendingPulse infinite，气泡永久呼吸。
-          assistantBubble.classList.remove('ai-reply-pending', 'ai-dm-typing');
           if (!hasContent && (thinkingOnly || stoppedEarly || hasSealed)) {
             assistantBubble.style.display = 'none';
             assistantBubble.style.opacity = '1';
@@ -14230,11 +14305,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         settleRunningProcess();
         dropEmptyProcessRail(assistantNode);
         ensureAssistantBubbleReady();
-        // 正文气泡第一次出现时，用和时间轴同一节奏的淡入 + 轻微位移。
-        if (assistantBubble && !assistantBubble.__flowShown) {
-          assistantBubble.__flowShown = true;
-          assistantBubble.classList.add('ai-flow-in');
-        }
+        if (assistantBubble) assistantBubble.__flowShown = true;
         if (contentRenderer) contentRenderer.append(aiContent, evtReceivedAt);
       }
       function scheduleAnswerPromote(evtReceivedAt, delayMs) {
@@ -14518,11 +14589,20 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         bubble.dataset.dmPopped = '1';
         bubble.classList.remove('ai-dm-bubble-pop');
         bubble.classList.add('ai-dm-bubble-pop');
-        bubble.addEventListener('animationend', function onPopEnd(ev) {
-          if (ev && ev.target !== bubble) return;
+        function cleanupPop() {
+          if (bubble.__dmPopTimer) {
+            try { clearTimeout(bubble.__dmPopTimer); } catch (_) {}
+            bubble.__dmPopTimer = 0;
+          }
           bubble.classList.remove('ai-dm-bubble-pop');
           bubble.removeEventListener('animationend', onPopEnd);
-        });
+        }
+        function onPopEnd(ev) {
+          if (ev && ev.target !== bubble) return;
+          cleanupPop();
+        }
+        bubble.addEventListener('animationend', onPopEnd);
+        bubble.__dmPopTimer = setTimeout(cleanupPop, 420);
       }
       function ensureAssistantBubbleReady() {
         if (isAssistantBubbleLive()) return assistantBubble;
@@ -14537,10 +14617,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         assistantBubble.style.visibility = 'visible';
         if (wasHiddenOrPending) {
           triggerReplyBubblePop(assistantBubble);
-          if (!replyStartHapticAt) {
-            replyStartHapticAt = Date.now();
-            if (window.XTJHaptics) window.XTJHaptics.play('selection');
-          }
+          triggerReplyStartHaptic();
         }
         if (!assistantBubble.classList.contains('ai-typing')) {
           assistantBubble.classList.add('ai-typing');
@@ -15563,6 +15640,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             }
             // ★ 2026-12-06：头像下方状态行——等待模型时也写状态（两种思考模式都写）
             setHeaderLiveStatus(isViewingPhoto ? '查看照片中…' : (_sendThinkingMode === 'off' ? '输入中…' : '正在思考中'));
+            if (_sendThinkingMode !== 'off' && (evt.phase === 'waiting' || evt.phase === 'viewing_image')) {
+              triggerThinkingStartHaptic();
+            }
             continue;
           }
           if (evt.type === 'reasoning_start' && !reasoningStarted) {
@@ -15570,6 +15650,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             // C 修复：用户关闭思考时，仅记录状态、不创建/渲染思考节点
             if (_sendThinkingMode === 'off') continue;
             setHeaderLiveStatus('正在思考中');
+            triggerThinkingStartHaptic();
             ensureReasoningNode();
             ensureThinkingTimer();
             continue;
@@ -15587,6 +15668,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             } else { chunkText = ''; }
             // C 修复：用户关闭思考时，跳过流式渲染（仅静默累积，收尾由 finishAiMessage 统一隐藏）
             if (_sendThinkingMode === 'off') continue;
+            triggerThinkingStartHaptic();
             ensureThinkingTimer().resume();
             // 如果 reasoning_start 事件丢失，首次收到 reasoning 也启动计时器
             if (!reasoningStarted) {
@@ -15881,13 +15963,9 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               if (!drained || controller.signal.aborted) throw new DOMException('Reply cancelled', 'AbortError');
               finishAiMessage(assistantNode, aiContent, aiReasoning, evt);
               setHeaderLiveStatus('');
-              if (streamComplete && aiContent.trim() && window.XTJHaptics) {
-                var sinceStartBeat = replyStartHapticAt ? (Date.now() - replyStartHapticAt) : 999;
-                if (sinceStartBeat < 100) {
-                  setTimeout(function() { if (window.XTJHaptics) window.XTJHaptics.play('success'); }, 110);
-                } else {
-                  window.XTJHaptics.play('success');
-                }
+              var _doneHasReply = !!(String(aiContent || '').trim() || (Array.isArray(sealedContents) && sealedContents.join('').trim()));
+              if (!streamInterrupted && evt.complete !== false && _doneHasReply) {
+                playTurnHaptic('success', true);
               }
             }
             setHeaderLiveStatus('');

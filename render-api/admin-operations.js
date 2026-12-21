@@ -37,6 +37,8 @@ function mediaGatewayUrl(value, origin) {
 }
 function adminPostPayload(post, origin) {
   const result = Object.assign({}, post, { media_url: mediaGatewayUrl(post.media_url, origin) });
+  delete result.actor_key;
+  delete result.ip_lookup_ip_enc;
   if (Array.isArray(post.attachments)) result.attachments = post.attachments.map(a => Object.assign({}, a, { media_url: mediaGatewayUrl(a.media_url, origin) }));
   if (Array.isArray(post.media_items)) result.media_items = post.media_items.map(a => Object.assign({}, a, { media_url: mediaGatewayUrl(a.media_url, origin) }));
   return result;

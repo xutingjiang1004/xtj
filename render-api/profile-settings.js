@@ -89,6 +89,7 @@ function createProfileSettings({
   authenticateUser,
   rateLimit,
   sharp,
+  onUpdate,
 }) {
   const router = express.Router();
   router.use(authenticateUser);
@@ -125,7 +126,11 @@ function createProfileSettings({
       return res.status(400).json({ ok: false, error: "设置内容无效" });
     }
     try {
-      res.json({ ok: true, settings: await save(req.userName, req.accountId, patch) });
+      const saved = await save(req.userName, req.accountId, patch);
+      if (typeof onUpdate === "function") {
+        try { onUpdate(req.userName, req.accountId, patch, saved); } catch (_) {}
+      }
+      res.json({ ok: true, settings: saved });
     } catch (_) {
       res.status(503).json({ ok: false, error: "设置未保存，请重试" });
     }

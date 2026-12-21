@@ -55,7 +55,14 @@ function createIpGeocoder({ fetch: fetchImpl = (...args) => fetch(...args), isPr
         : name === 'pconline' ? 'https://whois.pconline.com.cn/ipJson.jsp?ip=' + encoded + '&json=true'
         : name === 'ipwho.is' ? 'https://ipwho.is/' + encoded + '?lang=zh-CN'
         : 'https://ipapi.co/' + encoded + '/json/';
-      const response = await fetchImpl(url, {signal: controller.signal, redirect: 'error'});
+      const response = await fetchImpl(url, {
+        signal: controller.signal,
+        redirect: 'error',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; XTJ-IPGeo/1.0)',
+          'Accept': 'application/json, text/plain, */*'
+        }
+      });
       diag.http_status = response.status;
       if (!response.ok) throw Error('http_' + response.status);
       const charset = name === 'pconline' && !/charset\s*=\s*["']?utf-?8/i.test(response.headers && response.headers.get('content-type') || '') ? 'gbk' : 'utf-8';
@@ -67,9 +74,11 @@ function createIpGeocoder({ fetch: fetchImpl = (...args) => fetch(...args), isPr
       }
       const data = JSON.parse(text);
       if (!data || Array.isArray(data) || !matchesAddress(data.ip, ip) || data.error || (name === 'ipwho.is' && data.success !== true)) throw Error('invalid_payload');
-      const country = data.country_name || data.country || (data.country_code === 'CN' ? '中国' : '');
+      const cc = String(data.country_code || '').trim().toUpperCase();
+      const canonicalByCode = { CN: '中国', HK: '香港', MO: '澳门', TW: '台湾' };
+      const country = Object.hasOwn(canonicalByCode, cc) ? canonicalByCode[cc] : (data.country_name || data.country || cc || '');
       if (!country) throw Error('invalid_payload');
-      return {provider: name, country, region: data.region || '', city: data.city || '', country_code: data.country_code || '',
+      return {provider: name, country, region: data.region || '', city: data.city || '', country_code: cc,
         asn: data.asn || data.connection && data.connection.asn || '', isp: data.org || data.connection && data.connection.isp || '',
         org: data.org || data.connection && data.connection.org || '', latitude: data.latitude, longitude: data.longitude,
         postal: data.postal || '', timezone: typeof data.timezone === 'string' ? data.timezone : data.timezone && data.timezone.id || '',
@@ -91,6 +100,13 @@ function createIpGeocoder({ fetch: fetchImpl = (...args) => fetch(...args), isPr
   }
   async function uncached(ip, isCurrent) {
     const entries = [];
+    // Baidu opendata & Pconline only support IPv4; skip them for IPv6 so we do not waste up to 1.8s per lookup.
+    if (ip.includes(':')) {
+      const overseas = await Promise.all(['ipwho.is', 'ipapi.co'].map(name => provider(name, ip, overseasTimeoutMs, entries)));
+      const result = selectIpLocation(overseas, ip, now());
+      if (isCurrent()) boundedSet(diagnostics, ip, entries);
+      return result;
+    }
     const domestic = await Promise.all(['baidu-opendata','pconline'].map(name => provider(name, ip, domesticTimeoutMs, entries)));
     let result = selectIpLocation(domestic, ip, now());
     const municipal = result && ['北京','上海','天津','重庆','香港','澳门'].includes(result.region);

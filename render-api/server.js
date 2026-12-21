@@ -2058,7 +2058,7 @@ function modelFacingToolResult(toolResult, maxChars) {
 
 // ===================== 长期记忆 =====================
 // 实现在 ai-memory.js：模型工具和「我的」页面接口共用同一套校验、上限和开关。
-const aiMemory = require('./ai-memory').createAiMemory({ supabase, crypto });
+const aiMemory = require('./ai-memory').createAiMemory({ supabase, crypto, cacheTtlMs: 30000 });
 function executeAiMemoryTool(name, args, context) { return aiMemory.executeTool(name, args, context); }
 function aiMemoryContextMessage(context) { return aiMemory.contextMessage(context); }
 
@@ -10337,11 +10337,29 @@ async function callDeepSeekViaResponses(messages, options) {
   var maxToolRounds = Math.min(Math.max(parseInt(options && options.max_tool_rounds) || 4, 1), aiTaskPolicy.MAX_TOOL_ROUNDS);
   var externalSignal = options && options.signal ? options.signal : null;
 
-  // 2026-12-20 缓存修复：只把首条核心 system 放进 instructions；其余 system（记忆/时间/学习等）
-  // 按原顺序留在 input 中，避免动态时间戳拼进提示词最前端导致 DeepSeek 前缀缓存整体失效。
-  // 兼容降级：若上游拒绝 input 中的 system 角色或 input_image 内容块，会在 400 分支重建并重试。
-  var systemInInputOff = false;
-  var inputImageOff = false;
+  var _respStartedAt = Date.now();
+  // 2026-12-20 缓存与提速优化：
+  // 1) 仅对真实生产 DeepSeek 端点记忆 10 分钟能力降级探测结果，避免每轮都先吃 400 往返延迟；
+  //    单测 mock 域名完全跳过，保证测试隔离。
+  // 2) 只把首条 corePrompt 放入 instructions；前序稳定系统块（如长期记忆）留在对话最前；
+  //    本轮动态系统指引（当前时间、天气指引、强制检索说明等）绝不拼进 instructions，
+  //    无论上游是否允许 input.system，都能保持 instructions + tools + 历史前缀 100% 稳定命中缓存。
+  var _useProdCapCache = /^https:\/\/api\.deepseek\.com\b/i.test(String(DEEPSEEK_RESPONSES_URL || ''));
+  var _capCacheKey = _useProdCapCache ? (String(DEEPSEEK_RESPONSES_URL) + '|' + String(model || '')) : '';
+  if (_useProdCapCache && !callDeepSeekViaResponses._capCache) callDeepSeekViaResponses._capCache = new Map();
+  var _capNow = Date.now();
+  var _capCached = (_capCacheKey && callDeepSeekViaResponses._capCache) ? callDeepSeekViaResponses._capCache.get(_capCacheKey) : null;
+  if (_capCached && (_capNow - _capCached.at) > 10 * 60 * 1000) {
+    callDeepSeekViaResponses._capCache.delete(_capCacheKey);
+    _capCached = null;
+  }
+  function saveProdCap(patch) {
+    if (!_capCacheKey || !callDeepSeekViaResponses._capCache) return;
+    var prev = callDeepSeekViaResponses._capCache.get(_capCacheKey) || { at: Date.now() };
+    callDeepSeekViaResponses._capCache.set(_capCacheKey, Object.assign({}, prev, patch, { at: Date.now() }));
+  }
+  var systemInInputOff = !!(_capCached && _capCached.systemInInputOff);
+  var inputImageOff = !!(_capCached && _capCached.inputImageOff);
   var instructions = '';
   var inputItems = [];
 
@@ -10417,18 +10435,30 @@ async function callDeepSeekViaResponses(messages, options) {
     instructions = '';
     inputItems = [];
     var usedFirstSystem = false;
+    var seenConversation = false;
+    var turnSystemNotes = [];
     for (var mi = 0; mi < messages.length; mi++) {
       var mm = messages[mi];
       if (!mm || !mm.role) continue;
       if (mm.role === 'system') {
         var sysText = responseTextFromContent(mm.content);
         if (!sysText) continue;
-        if (!usedFirstSystem) { instructions = sysText; usedFirstSystem = true; }
-        else if (systemInInputOff) instructions += (instructions ? '\n\n' : '') + sysText;
-        else inputItems.push({ type: 'message', role: 'system', content: sysText });
+        if (!usedFirstSystem) {
+          instructions = sysText;
+          usedFirstSystem = true;
+        } else if (!seenConversation) {
+          // 对话历史之前的稳定系统块（如长期记忆）：放 input 首位，降级时并入 instructions 仍保持前缀稳定
+          if (systemInInputOff) instructions += (instructions ? '\n\n' : '') + sysText;
+          else inputItems.push({ type: 'message', role: 'system', content: sysText });
+        } else {
+          // 对话历史之后的本轮动态系统指引（当前时间/天气/强制检索等）：统一收拢到最后一轮 user 紧前方，
+          // 绝不夹在两条 user 之间触发 400，且在 systemInInputOff 降级时也绝不污染顶部 instructions 缓存前缀。
+          turnSystemNotes.push(sysText);
+        }
       } else {
         var itemContent = responseContentFromMessage(mm);
         if (itemContent === null || itemContent === '') continue;
+        seenConversation = true;
         var prevItem = inputItems.length ? inputItems[inputItems.length - 1] : null;
         if (prevItem && prevItem.type === 'message' && prevItem.role === mm.role && (mm.role === 'user' || mm.role === 'assistant')) {
           prevItem.content = mergeResponsesMessageContent(prevItem.content, itemContent, mm.role);
@@ -10437,23 +10467,23 @@ async function callDeepSeekViaResponses(messages, options) {
         }
       }
     }
-    // DeepSeek Responses API 要求输入末尾不得停留在 system/assistant；
-    // 把追在最后一条 user 后面的本轮系统指引（如当前时间/天气指引）挪到该条 user 紧前方，
-    // 既维持前序 instructions + 记忆 + 历史的 KV 缓存前缀稳定，又保证 input 以 user 结尾。
-    if (!systemInInputOff && inputItems.length > 1) {
+    if (turnSystemNotes.length) {
+      var mergedNotes = turnSystemNotes.join('\n\n');
       var lastUserIdx = -1;
       for (var ui = inputItems.length - 1; ui >= 0; ui--) {
         if (inputItems[ui] && inputItems[ui].role === 'user') { lastUserIdx = ui; break; }
       }
-      if (lastUserIdx >= 0 && lastUserIdx < inputItems.length - 1) {
-        var allTrailingSystem = true;
-        for (var ti = lastUserIdx + 1; ti < inputItems.length; ti++) {
-          if (!inputItems[ti] || inputItems[ti].role !== 'system') { allTrailingSystem = false; break; }
+      if (!systemInInputOff) {
+        if (lastUserIdx >= 0) {
+          inputItems.splice(lastUserIdx, 0, { type: 'message', role: 'system', content: mergedNotes });
+        } else {
+          instructions += (instructions ? '\n\n' : '') + mergedNotes;
         }
-        if (allTrailingSystem) {
-          var trailingSystems = inputItems.splice(lastUserIdx + 1);
-          Array.prototype.splice.apply(inputItems, [lastUserIdx, 0].concat(trailingSystems));
-        }
+      } else if (lastUserIdx >= 0) {
+        var notePrefix = '【本轮系统上下文】\n' + mergedNotes;
+        inputItems[lastUserIdx].content = mergeResponsesMessageContent(notePrefix, inputItems[lastUserIdx].content, 'user');
+      } else {
+        instructions += (instructions ? '\n\n' : '') + mergedNotes;
       }
     }
   }
@@ -10592,7 +10622,7 @@ async function callDeepSeekViaResponses(messages, options) {
     var workingInput = inputItems.slice();
     // ★ 2026-11-14：一旦本轮确认上游不接受原生 web 工具，后续所有轮次都不再尝试，
     //   避免每轮都先吃一个 400 再降级（白白多一次往返延迟）。
-    var nativeWebOff = false;
+    var nativeWebOff = !!(_capCached && _capCached.nativeWebOff);
     // 官方在 web tools / safety_check=high 组合下可能不接受 input_file 内容块；
     // 一旦确认被拒，本轮后续工具轮次都不再携带文件引用。
     var nativeFilesOff = false;
@@ -10609,7 +10639,7 @@ async function callDeepSeekViaResponses(messages, options) {
     var extractedTitle = '';
     var responseRefused = false;
     var safetyTokens = 0;
-    var safetyTitleOff = false;
+    var safetyTitleOff = !!(_capCached && _capCached.safetyTitleOff);
     for (var round = 0; round < maxToolRounds; round++) {
       onProgress();
       // ★ 修复（run_code 连续调用"没有返回结果"）：
@@ -10728,6 +10758,7 @@ async function callDeepSeekViaResponses(messages, options) {
               nativeDown = true;
               if (nativeToolList) nativeWebOff = true;
               if (apiBody.safety_check || apiBody.title) safetyTitleOff = true;
+              if (round === 0) saveProdCap({ nativeWebOff: nativeWebOff, safetyTitleOff: safetyTitleOff });
               console.warn('[RESPONSES] native web tools rejected, retrying without them, round', round);
               try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(function() {}); } catch (_) {}
               delete apiBody.safety_check;
@@ -10754,6 +10785,7 @@ async function callDeepSeekViaResponses(messages, options) {
             var _envHardErr = /reasoning_text|passed back|context.?length|max.?token|too long|exceed.*limit/i.test(_envelopePeek);
             if (!systemInInputOff && _hasSystemInput && !_fileRejectedHint && !_envHardErr) {
               systemInInputOff = true;
+              saveProdCap({ systemInInputOff: true });
               rebuildResponsesInput();
               if (!nativeFilesOff) applyNativeFileInputs();
               workingInstructions = instructions;
@@ -10766,6 +10798,7 @@ async function callDeepSeekViaResponses(messages, options) {
             }
             if (!inputImageOff && _hasImageInput && !_fileRejectedHint && !_envHardErr) {
               inputImageOff = true;
+              saveProdCap({ inputImageOff: true });
               rebuildResponsesInput();
               if (!nativeFilesOff) applyNativeFileInputs();
               workingInput = inputItems.slice();
@@ -11388,6 +11421,16 @@ async function callDeepSeekViaResponses(messages, options) {
     }
 
     usage = deepSeekPricing.estimate(usage, finalModel);
+    try {
+      if (usage && usage.prompt_tokens > 0 && typeof console !== 'undefined' && typeof console.log === 'function') {
+        var _hitTok = Number(usage.prompt_cache_hit_tokens) || 0;
+        var _hitPct = Math.round((_hitTok / usage.prompt_tokens) * 100);
+        console.log('[AI-CACHE] model=%s prompt=%d hit=%d (%d%%) out=%d reason=%d tools=%d ms=%d',
+          finalModel, usage.prompt_tokens, _hitTok, _hitPct,
+          Number(usage.completion_tokens) || 0, Number(usage.reasoning_tokens) || 0,
+          toolCallsInfo.length, Date.now() - _respStartedAt);
+      }
+    } catch (_) {}
     return {
       content: finalContent,
       reasoning: finalReasoning,
@@ -13779,7 +13822,18 @@ app.use('/api/groups', require('./chat-groups').createChatGroupsRouter({
 
 app.use('/api/profile/records', require('./profile-records').createProfileRecords({ express, supabase, authenticateUser, rateLimit }));
 const profileSettings = require('./profile-settings');
-app.use('/api/profile/settings', profileSettings.createProfileSettings({ express, supabase, authenticateUser, rateLimit, sharp }));
+app.use('/api/profile/settings', profileSettings.createProfileSettings({
+  express,
+  supabase,
+  authenticateUser,
+  rateLimit,
+  sharp,
+  onUpdate: function(_actor, accountId) {
+    if (accountId && aiMemory && typeof aiMemory.invalidate === 'function') {
+      aiMemory.invalidate(accountId);
+    }
+  }
+}));
 app.use('/api/profile/posts', require('./author-posts').createAuthorPosts({ express, supabase, optionalAuth, rateLimit, adminName: ADMIN_USERNAME, looksLikeSystemTelemetry, readSettings: author => profileSettings.readProfileSettings(supabase, author) }));
 app.use('/api/user/behavior-consent', require('./behavior-consent').createBehaviorConsent({ express, supabase, authenticateUser, rateLimit }));
 app.use('/api/user/ai-memory', require('./ai-memory').createAiMemoryRouter({ express, authenticateUser, rateLimit, memory: aiMemory, supabase }));
@@ -13956,6 +14010,17 @@ async function issueUserSession(res, userName, deviceId, opts) {
             try {
               await require('./account-events').recordAuthenticationIpLocation({supabase,eventId:authenticatedEventId,ip:authenticatedIp,location:authenticatedLocation});
             } catch (_) { console.warn('[Security] authentication IP location unavailable'); }
+          } else {
+            var _retryCanonical = normalizeClientIpValue(authenticatedIp);
+            if (_retryCanonical && !isPrivateOrReservedIp(_retryCanonical)) {
+              var _retryTimer = setTimeout(function() {
+                void resolveIpLocation(_retryCanonical, { forceRefresh: true }).then(function(retryLoc) {
+                  if (!retryLoc) return;
+                  return require('./account-events').recordAuthenticationIpLocation({supabase,eventId:authenticatedEventId,ip:authenticatedIp,location:retryLoc});
+                }).catch(function() {});
+              }, 15000);
+              if (_retryTimer && typeof _retryTimer.unref === 'function') _retryTimer.unref();
+            }
           }
           await runSecurityChecks(userName,deviceId,authenticatedIp,authenticatedLocation,authenticatedSource,authenticatedAt,null,null);
         }).catch(function() { console.warn('[Security] authentication checks unavailable'); });
@@ -14311,7 +14376,7 @@ app.post('/api/user/logout', rateLimit(60000, 30), async (req, res) => {
 
 // 验证 token 是否有效
 app.get('/admin/verify', verifyToken, (req, res) => {
-  return res.json({ ok: true });
+  return res.json({ ok: true, username: req.adminName || ADMIN_USERNAME });
 });
 
 // 管理员登出
@@ -14358,9 +14423,40 @@ async function autoExpireOverdueRecords() {
 }
 
 async function loadAdminPostAttachments(posts) {
-  var result=[];
-  for (var offset=0;offset<posts.length;offset+=200) result.push(...await loadPostAttachments(supabase,posts.slice(offset,offset+200)));
+  var list = Array.isArray(posts) ? posts : [];
+  if (!list.length) return [];
+  var chunks = [];
+  for (var offset = 0; offset < list.length; offset += 200) {
+    chunks.push(list.slice(offset, offset + 200));
+  }
+  var ordered = new Array(chunks.length);
+  var nextIdx = 0;
+  var workers = Math.min(4, chunks.length);
+  await Promise.all(Array.from({ length: workers }, async function() {
+    while (nextIdx < chunks.length) {
+      var ci = nextIdx++;
+      ordered[ci] = await loadPostAttachments(supabase, chunks[ci]);
+    }
+  }));
+  var result = [];
+  for (var i = 0; i < ordered.length; i++) {
+    if (Array.isArray(ordered[i])) result.push.apply(result, ordered[i]);
+  }
   return result;
+}
+
+async function fetchAdminPagedRows(buildQuery, maxRows) {
+  var pageSize = 1000;
+  var rows = [];
+  for (var offset = 0; offset < maxRows; offset += pageSize) {
+    var end = Math.min(offset + pageSize - 1, maxRows - 1);
+    var res = await buildQuery().range(offset, end);
+    if (!res || res.error) return { data: null, error: (res && res.error) || new Error('admin_paged_query_failed') };
+    var chunk = Array.isArray(res.data) ? res.data : [];
+    if (chunk.length) rows = rows.concat(chunk);
+    if (chunk.length < pageSize) break;
+  }
+  return { data: rows, error: null };
 }
 
 // ===================== 数据加载（只读，但需要认证） ======================
@@ -14370,11 +14466,25 @@ app.get('/admin/data', verifyToken, rateLimit(60000, 30), async (req, res) => {
     autoExpireOverdueRecords().catch(function() {});
 
     const [postRes, likeRes, commRes, banRes, annRes] = await Promise.all([
-      applyPublicPostExclusions(supabase.from('posts').select('*')).order('created_at', { ascending: false }).limit(5000),
-      supabase.from('likes').select('*').order('created_at', { ascending: false }).limit(5000),
-      supabase.from('comments').select('*').order('created_at', { ascending: false }).limit(5000),
+      fetchAdminPagedRows(function() {
+        return applyPublicPostExclusions(
+          supabase.from('posts')
+            .select('id, user_name, content, media_url, media_type, visibility, views, created_at, is_pinned, pinned_at, is_deleted')
+            .or('is_deleted.is.null,is_deleted.eq.false')
+        ).order('created_at', { ascending: false }).order('id', { ascending: false });
+      }, 5000),
+      fetchAdminPagedRows(function() {
+        return supabase.from('likes')
+          .select('id, post_id, user_name, created_at')
+          .order('created_at', { ascending: false }).order('id', { ascending: false });
+      }, 5000),
+      fetchAdminPagedRows(function() {
+        return supabase.from('comments')
+          .select('id, post_id, user_name, content, created_at')
+          .order('created_at', { ascending: false }).order('id', { ascending: false });
+      }, 5000),
       supabase.from('bans').select('*').order('banned_at', { ascending: false }).limit(500),
-      supabase.from('posts').select('*').eq('media_type', '__ann__').order('created_at', { ascending: false }).limit(500)
+      supabase.from('posts').select('id, user_name, content, media_url, created_at').eq('media_type', '__ann__').order('created_at', { ascending: false }).limit(500)
     ]);
 
     // 任一查询失败不得静默返回空数组掩盖故障
@@ -14732,7 +14842,11 @@ app.get('/admin/photos', verifyToken, async (req, res) => {
     .order('created_at', { ascending: false })
     .limit(500);
   if (error) return sendAdminDbFailure(res,error);
-  return res.json({ data: (data || []).map(function(row) { return photoPayload(row); }) });
+  const livePhotos = (data || []).filter(function(row) {
+    var u = String(row && row.media_url || '').trim();
+    return u !== '__deleted__' && u.indexOf('__pw_del__') !== 0;
+  });
+  return res.json({ data: livePhotos.map(function(row) { return photoPayload(row); }) });
   } catch (e) { console.error('[admin] photos:', e && e.message); return res.status(500).json({ error: '服务器内部错误' }); }
 });
 
@@ -15960,7 +16074,7 @@ app.post('/api/post/create', authenticateUser, rateLimit(60000, 20), async (req,
     // 这条帖子用到的缩略图/封面标记为已使用，清理任务才不会把它们当成放弃的上传。不阻塞响应。
     markAuxAttached(supabase, req.userName, inserted.data && inserted.data.id, payload.content).catch(function() {});
 
-    invalidateAnonFeedCache();
+    if (typeof invalidateAnonFeedCache === 'function') invalidateAnonFeedCache();
     return res.status(201).json({
       ok: true,
       data: inserted.data,
@@ -19182,7 +19296,7 @@ app.post('/admin/ban', verifyToken, rateLimit(60000, 30), async (req, res) => {
   try {
   // ★ M25 审计修复：auditUser 取自 verifyToken 已验签的 req.adminName，不再裸解析 JWT payload
   var auditUser = req.adminName || 'admin';
-  const { user_name, duration_hours, reason } = req.body;
+  const { user_name, duration_hours, reason } = (req.body && typeof req.body === 'object') ? req.body : {};
   const durationCheck = validateDurationHours(duration_hours);
   if (durationCheck.error) return res.status(400).json({ error: durationCheck.error });
   const durationHoursVal = durationCheck.value;
@@ -19275,7 +19389,7 @@ app.post('/admin/mute', verifyToken, rateLimit(60000, 30), async (req, res) => {
   try {
   // ★ M25 审计修复：auditUser 取自 verifyToken 已验签的 req.adminName，不再裸解析 JWT payload
   var auditUser = req.adminName || 'admin';
-  const { user_name, duration_hours, reason } = req.body;
+  const { user_name, duration_hours, reason } = (req.body && typeof req.body === 'object') ? req.body : {};
   const durationCheck = validateDurationHours(duration_hours);
   if (durationCheck.error) return res.status(400).json({ error: durationCheck.error });
   const durationHoursVal = durationCheck.value;
@@ -19336,7 +19450,7 @@ app.get('/admin/blacklist', verifyToken, async (req, res) => {
 
 app.post('/admin/blacklist', verifyToken, rateLimit(60000, 30), async (req, res) => {
   try {
-  const { user_name, reason, duration_hours } = req.body;
+  const { user_name, reason, duration_hours } = (req.body && typeof req.body === 'object') ? req.body : {};
   const durationCheck = validateDurationHours(duration_hours);
   if (durationCheck.error) return res.status(400).json({ error: durationCheck.error });
   const durationHoursVal = durationCheck.value;
@@ -19751,7 +19865,7 @@ app.get('/admin/reports', verifyToken, async (req, res) => {
 app.put('/admin/report/:id', verifyToken, securityRateLimit(60000, 30), async (req, res) => {
   try {
   const { id } = req.params;
-  const { status } = req.body;
+  const { status } = (req.body && typeof req.body === 'object') ? req.body : {};
   const allowedStatuses = ['pending', 'reviewed', 'actioned', 'dismissed'];
   if (!allowedStatuses.includes(status)) {
     return res.status(400).json({ error: '无效的状态值' });
@@ -19768,7 +19882,7 @@ app.put('/admin/report/:id', verifyToken, securityRateLimit(60000, 30), async (r
 app.put('/admin/report/:id/respond', verifyToken, securityRateLimit(60000, 30), async (req, res) => {
   try {
   const { id } = req.params;
-  const { response } = req.body;
+  const { response } = (req.body && typeof req.body === 'object') ? req.body : {};
   if (!response || !String(response).trim()) {
     return res.status(400).json({ error: '回复内容不能为空' });
   }
@@ -19843,7 +19957,7 @@ app.post('/admin/report/:id/delete-post', verifyToken, securityRateLimit(60000, 
 app.post('/admin/report/:id/ban-user', verifyToken, securityRateLimit(60000, 30), async (req, res) => {
   try {
     const { id } = req.params;
-    const { duration_hours } = req.body;
+    const { duration_hours } = (req.body && typeof req.body === 'object') ? req.body : {};
     // ★ 时长必须为有限数值（0=永久/临时封禁），拒绝负数/NaN/超大值：此前
     // NaN 会生成 Invalid Date、负数会被当成 0 变成永久封禁。
     var durNum = Number(duration_hours);
@@ -20055,14 +20169,15 @@ app.get('/admin/stats', verifyToken, rateLimit(60000, 10), async (req, res) => {
     const cache = statsCache;
     if (cache.data && Date.now() - cache.ts < STATS_CACHE_TTL) return res.json(cache.data);
     if (!cache.pending) {
-      const pending = statistics.readStatistics(supabase, range).then(report => report.summary);
+      const pending = statistics.readStatistics(supabase, range);
       cache.pending = pending;
       pending.catch(() => { if (cache.pending === pending) cache.pending = null; });
     }
-    const result = await cache.pending;
+    const report = await cache.pending;
+    const result = report && report.summary ? report.summary : report;
     // A cache-clear request replaces the generation. A late old query may
     // finish its original response, but must never repopulate the new cache.
-    if (statsCache === cache) { cache.data = result; cache.ts = Date.now(); cache.pending = null; }
+    if (statsCache === cache) { cache.data = result; cache.report = report; cache.ts = Date.now(); cache.pending = null; }
     return res.json(result);
   } catch (error) {
     return res.status(error.status === 400 ? 400 : 503).json({ error: error.status === 400 ? error.message : '统计暂时无法加载，请重试' });
@@ -20117,7 +20232,27 @@ app.get('/admin/stats/attacks', verifyToken, rateLimit(60000, 20), async (req, r
 app.get('/admin/stats/daily', verifyToken, rateLimit(60000, 10), async (req, res) => {
   try {
     const statistics = require('./admin-statistics');
-    const result = await statistics.readStatistics(supabase, statistics.parseStatisticsRange(req.query));
+    const range = statistics.parseStatisticsRange(req.query);
+    if (!range.start && !range.end && typeof statsCache !== 'undefined' && statsCache) {
+      const cache = statsCache;
+      if (cache.report && Date.now() - cache.ts < STATS_CACHE_TTL) {
+        return res.json({ daily: cache.report.daily, date_range: cache.report.date_range });
+      }
+      if (!cache.pending) {
+        const pending = statistics.readStatistics(supabase, range);
+        cache.pending = pending;
+        pending.catch(() => { if (cache.pending === pending) cache.pending = null; });
+      }
+      const report = await cache.pending;
+      if (statsCache === cache && report && report.summary) {
+        cache.data = report.summary;
+        cache.report = report;
+        cache.ts = Date.now();
+        cache.pending = null;
+      }
+      return res.json({ daily: report.daily, date_range: report.date_range });
+    }
+    const result = await statistics.readStatistics(supabase, range);
     return res.json({ daily: result.daily, date_range: result.date_range });
   } catch (error) {
     return res.status(error.status === 400 ? 400 : 503).json({ error: error.status === 400 ? error.message : '每日统计暂时无法加载，请重试' });
@@ -20325,6 +20460,11 @@ async function resolveLatLngToAddress(latitude, longitude) {
             var toDel = [];
             locationCoordCache.forEach(function(v, k) { if (now - v.time > LOCATION_CACHE_TTL) toDel.push(k); });
             toDel.forEach(function(k) { locationCoordCache.delete(k); });
+            while (locationCoordCache.size > 500) {
+              var oldestCoordKey = locationCoordCache.keys().next().value;
+              if (oldestCoordKey === undefined) break;
+              locationCoordCache.delete(oldestCoordKey);
+            }
           }
           return { address: preciseAddress, error: null, from_cache: false };
         }
@@ -20837,7 +20977,14 @@ app.post('/admin/user/resolve-ip', verifyToken, rateLimit(60000, 10), async (req
     }
 
     var ipLocation = await resolveIpLocation(ip, { forceRefresh: true });
-    if (!ipLocation) return res.status(404).json({ error: 'IP 地区解析失败（所有数据源均不可用）', code: 'resolve_failed' });
+    if (!ipLocation) {
+      var diagList = (ipGeocoder && typeof ipGeocoder.getDiagnostics === 'function')
+        ? ipGeocoder.getDiagnostics(canonicalIp).slice(0, 8).map(function(d) {
+          return { provider: d.provider || 'unknown', http_status: d.http_status || null, error_code: d.error_code || 'unavailable' };
+        })
+        : [];
+      return res.status(404).json({ error: 'IP 地区解析失败（所有数据源均不可用）', code: 'resolve_failed', diagnostics: diagList });
+    }
 
     var persisted = isAdminEvent
       ? await adminLoginIp.refreshAdminLoginLocation({db:supabase, userName:userName, eventId:loginEvent.data.id, ip:ip, location:ipLocation})
@@ -20959,10 +21106,19 @@ app.get('/admin/user-profile', verifyToken, rateLimit(60000, 20), async (req, re
       ['browser_fingerprint_hash','canvas_fingerprint_hash','webgl_fingerprint_hash'].forEach(function(key) {
         if (evt[key]) { if (!fingerprintSet[key]) fingerprintSet[key] = []; if (fingerprintSet[key].indexOf(evt[key]) < 0) fingerprintSet[key].push(evt[key]); }
       });
+      var evtAsn = evt.asn_info || (evt.ip_location && (evt.ip_location.asn || evt.ip_location.isp || evt.ip_location.org || evt.ip_location.is_proxy || evt.ip_location.is_vpn || evt.ip_location.is_tor || evt.ip_location.is_hosting) ? {
+        asn: evt.ip_location.asn || '',
+        isp: evt.ip_location.isp || '',
+        org: evt.ip_location.org || '',
+        is_proxy: !!evt.ip_location.is_proxy,
+        is_vpn: !!evt.ip_location.is_vpn,
+        is_tor: !!evt.ip_location.is_tor,
+        is_hosting: !!evt.ip_location.is_hosting
+      } : null);
       if (evt.proxy_detection && (evt.proxy_detection.risk_level === 'high' || evt.proxy_detection.risk_level === 'critical')) {
         proxyAlerts.push({ risk_level: evt.proxy_detection.risk_level, timezone_match: evt.proxy_detection.timezone_match, risk_signals: evt.proxy_detection.risk_signals || [], language_match: evt.proxy_detection.language_match || 'unknown', time: evt.recorded_at, ip: evt.ip });
-      } else if (evt.asn_info && evt.asn_info.is_proxy) {
-        proxyAlerts.push({ risk_level: 'high', reason: 'proxy_ip', time: evt.recorded_at, ip: evt.ip });
+      } else if (evtAsn && (evtAsn.is_proxy || evtAsn.is_vpn || evtAsn.is_tor)) {
+        proxyAlerts.push({ risk_level: 'high', reason: evtAsn.is_tor ? 'tor_ip' : evtAsn.is_vpn ? 'vpn_ip' : 'proxy_ip', time: evt.recorded_at, ip: evt.ip });
       }
     });
     var behaviorEvents = (results[2].data || []).map(function(row) {
@@ -20979,6 +21135,18 @@ app.get('/admin/user-profile', verifyToken, rateLimit(60000, 20), async (req, re
     var latestLogin = loginEvents[0] || {};
     var currentIpSnapshot = require('../js/ip-location').ipSnapshot(info, latestLogin);
     var latestDevice = normalizeDeviceSnapshot(latestLogin);
+    var latestLoc = (currentIpSnapshot.location && typeof currentIpSnapshot.location === 'object')
+      ? currentIpSnapshot.location
+      : (latestLogin.ip_location && typeof latestLogin.ip_location === 'object' ? latestLogin.ip_location : null);
+    var latestAsn = latestLogin.asn_info || (latestLoc && (latestLoc.asn || latestLoc.isp || latestLoc.org || latestLoc.is_proxy || latestLoc.is_vpn || latestLoc.is_tor || latestLoc.is_hosting) ? {
+      asn: latestLoc.asn || '',
+      isp: latestLoc.isp || '',
+      org: latestLoc.org || '',
+      is_proxy: !!latestLoc.is_proxy,
+      is_vpn: !!latestLoc.is_vpn,
+      is_tor: !!latestLoc.is_tor,
+      is_hosting: !!latestLoc.is_hosting
+    } : null);
     var profile = {
       user_name: userName,
       latest_device: {
@@ -20988,7 +21156,7 @@ app.get('/admin/user-profile', verifyToken, rateLimit(60000, 20), async (req, re
       },
       latest_ip: currentIpSnapshot.ip || 'unknown',
       latest_location: currentIpSnapshot.location,
-      latest_asn: latestLogin.asn_info || null,
+      latest_asn: latestAsn,
       unique_ips: Object.values(uniqueIps).sort(function(a,b) { return b.count - a.count; }),
       unique_devices: Object.values(uniqueDevices).sort(function(a,b) { return b.count - a.count; }),
       location_history: locationHistory.slice(0, 20),
@@ -21013,20 +21181,66 @@ app.get('/admin/user-profile', verifyToken, rateLimit(60000, 20), async (req, re
 // ===================== 实时在线用户 API =====================
 app.get('/admin/stats/online', verifyToken, rateLimit(60000, 30), async (req, res) => {
   try {
-    var fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-    var { data, error } = await supabase.from('posts')
-      .select('user_name, content, created_at, media_type')
-      .in('media_type', [LOGIN_EVENT_MARKER, USER_VISIT_MARKER, USER_BEHAVIOR_MARKER])
-      .gte('created_at', fiveMinAgo)
-      .order('created_at', { ascending: false })
-      .limit(500);
-    if (error) return sendAdminDbFailure(res,error);
+    var nowMs = Date.now();
+    var fiveMinMs = nowMs - 5 * 60 * 1000;
+    var fiveMinAgo = new Date(fiveMinMs).toISOString();
+    var activeMarkers = [
+      LOGIN_EVENT_MARKER,
+      USER_VISIT_MARKER,
+      USER_BEHAVIOR_MARKER,
+      typeof POST_VIEW_MARKER !== 'undefined' ? POST_VIEW_MARKER : '__post_view__',
+      typeof AI_AGENT_MESSAGE_MARKER !== 'undefined' ? AI_AGENT_MESSAGE_MARKER : '__ai_agent_msg__'
+    ];
+    var [activityRes, chatPresenceRes, recentInfoRes] = await Promise.all([
+      supabase.from('posts')
+        .select('user_name, content, created_at, media_type')
+        .in('media_type', activeMarkers)
+        .gte('created_at', fiveMinAgo)
+        .order('created_at', { ascending: false })
+        .limit(800),
+      Promise.resolve(
+        supabase.from('chat_users')
+          .select('user_name, last_seen_at')
+          .gte('last_seen_at', fiveMinAgo)
+          .order('last_seen_at', { ascending: false })
+          .limit(300)
+      ).catch(function() { return { data: [], error: null }; }),
+      Promise.resolve(
+        supabase.from('posts')
+          .select('user_name, content, created_at')
+          .eq('media_type', USER_INFO_MARKER)
+          .gte('created_at', fiveMinAgo)
+          .order('created_at', { ascending: false })
+          .limit(300)
+      ).catch(function() { return { data: [], error: null }; })
+    ]);
+    if (activityRes.error) return sendAdminDbFailure(res, activityRes.error);
     var activeByUser = Object.create(null);
-    (data || []).forEach(function(row) {
-      var name = row.user_name;
-      if (!name || activeByUser[name]) return;
-      activeByUser[name] = row;
+    function recordActive(name, tsIso, contentStr, enforceWindow) {
+      if (!name || name === 'system') return;
+      var tsMs = Date.parse(tsIso || '');
+      if (enforceWindow && (!Number.isFinite(tsMs) || tsMs < fiveMinMs)) return;
+      var sortMs = Number.isFinite(tsMs) ? tsMs : 0;
+      var prev = activeByUser[name];
+      if (!prev || sortMs > prev._tsMs) {
+        activeByUser[name] = { user_name: name, created_at: tsIso, content: contentStr || '{}', _tsMs: sortMs };
+      }
+    }
+    (activityRes.data || []).forEach(function(row) {
+      recordActive(row.user_name, row.created_at, row.content, false);
     });
+    if (chatPresenceRes && !chatPresenceRes.error && Array.isArray(chatPresenceRes.data)) {
+      chatPresenceRes.data.forEach(function(row) {
+        if (row && row.user_name && row.last_seen_at) recordActive(row.user_name, row.last_seen_at, '{}', false);
+      });
+    }
+    if (recentInfoRes && !recentInfoRes.error && Array.isArray(recentInfoRes.data)) {
+      recentInfoRes.data.forEach(function(row) {
+        var parsed = safeJsonParse(row && row.content);
+        var visitAt = parsed && (parsed.last_visit || parsed.last_login);
+        if (row && row.user_name && visitAt) recordActive(row.user_name, visitAt, '{}', true);
+      });
+    }
     var activeNames = Object.keys(activeByUser);
     var latestLoginByUser = Object.create(null);
     var latestInfoByUser = Object.create(null);
@@ -21123,8 +21337,7 @@ app.get('/admin/login-events', verifyToken, rateLimit(60000, 10), async (req, re
 // ===================== 安全提醒查询（管理员） =====================
 app.get('/admin/security-alerts', verifyToken, rateLimit(60000, 10), async (req, res) => {
   try {
-    var limit = parseInt(req.query.limit, 10) || 200;
-    if (limit > 500) limit = 500;
+    var limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 200, 500));
     var query = supabase.from('posts')
       .select('id, user_name, content, media_url, created_at')
       .eq('media_type', SECURITY_ALERT_MARKER)
@@ -21188,7 +21401,7 @@ app.post('/admin/security-alerts/read', verifyToken, rateLimit(60000, 10), async
 // ===================== 安全提醒状态管理 =====================
 app.post('/admin/security-alerts/status', verifyToken, rateLimit(60000, 10), async (req, res) => {
   try {
-    var { id, status } = req.body;
+    var { id, status } = (req.body && typeof req.body === 'object') ? req.body : {};
     if (!normalizePostId(id) || !status) return res.status(400).json({ error: '提醒ID或状态无效',code:'invalid_request',ok:false });
     var VALID_STATUSES = ['read', 'ignored', 'false_positive'];
     if (VALID_STATUSES.indexOf(status) === -1) return res.status(400).json({ error: '无效状态' });
@@ -21225,7 +21438,7 @@ app.get('/admin/security-settings', verifyToken, rateLimit(60000, 20), async (re
 
 app.post('/admin/security-settings', verifyToken, rateLimit(60000, 10), async (req, res) => {
   try {
-    var { security_alerts } = req.body;
+    var { security_alerts } = (req.body && typeof req.body === 'object') ? req.body : {};
     var settings = {record_device:false,browser_fingerprint:false,canvas_fingerprint:false,webgl_fingerprint:false,webrtc_local_ip:false,advanced_fingerprint:false};
     if (typeof security_alerts === 'boolean') settings.security_alerts = security_alerts;
 
@@ -21385,13 +21598,10 @@ app.get('/admin/stats/users', verifyToken, rateLimit(60000, 10), async (req, res
     const authMap = buildAuthUserMap(authRows);
     const userInfoMap = buildUserInfoMap(userInfoRows);
     const userVisitMap = buildUserVisitMap(visitRows);
-    const allUserNames = new Set([
-      ...Object.keys(authMap),
-      ...Object.keys(userInfoMap),
-      ...Object.keys(userVisitMap)
-    ]);
+    // 以当前有效认证账号（__auth__）为权威目录，避免已注销孤儿 __user_info__/__user_visit__ 虚增活跃用户数
+    const allUserNames = Object.keys(authMap);
 
-    const result = Array.from(allUserNames).map(userName => {
+    const result = allUserNames.map(userName => {
       const authInfo = authMap[userName] || {};
       const info = userInfoMap[userName] || {};
       const visitInfo = userVisitMap[userName] || { total_visits: 0, daily_visits: {}, last_visit: null };
@@ -21587,25 +21797,26 @@ async function saveEmailRecipientHistory(recipients) {
 
 app.get('/admin/users-with-email', verifyToken, rateLimit(60000, 10), async (req, res) => {
   try {
-    const { data, error } = await supabase.from('posts')
-      .select('user_name, content, created_at')
-      .eq('media_type', '__user_info__')
-      .order('created_at', { ascending: false })
-      .limit(200);
-    if (error) return sendAdminDbFailure(res,error);
+    const [authRows, userInfoRows] = await Promise.all([
+      fetchAllPostsByMediaType(AUTH_MARKER, 'user_name, created_at'),
+      fetchAllPostsByMediaType(USER_INFO_MARKER, 'user_name, content, created_at')
+    ]);
+    const authMap = buildAuthUserMap(authRows);
+    const userInfoMap = buildUserInfoMap(userInfoRows);
     const users = [];
-    (data || []).forEach(function(row) {
-      try {
-        const info = JSON.parse(row.content || '{}');
-        if (info.email) {
-          users.push({
-            user_name: row.user_name,
-            email: info.email,
-            reg_time: info.reg_time || row.created_at,
-            last_login: info.last_login
-          });
-        }
-      } catch(e) {}
+    Object.keys(authMap).forEach(function(userName) {
+      const info = userInfoMap[userName] || {};
+      const email = String(info.email || '').trim();
+      if (!email) return;
+      users.push({
+        user_name: userName,
+        email: email,
+        reg_time: getEffectiveRegTime(authMap[userName], info),
+        last_login: info.last_login || null
+      });
+    });
+    users.sort(function(a, b) {
+      return (toTimeMs(b.last_login || b.reg_time) || 0) - (toTimeMs(a.last_login || a.reg_time) || 0);
     });
     return res.json({ users, total: users.length });
   } catch (e) {
@@ -21828,7 +22039,7 @@ app.get('/admin/email-job/:id',verifyToken,rateLimit(60000,30),async(req,res)=>{
 // 管理员：获取邮件发送历史
 app.get('/admin/email-history', verifyToken, rateLimit(60000, 10), async (req, res) => {
   try {
-    var limit = Math.min(parseInt(req.query.limit, 10) || '50', 200);
+    var limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 50, 200));
     var { data, error } = await supabase.from('posts')
       .select('id, content, created_at')
       .eq('media_type', EMAIL_SENT_MARKER)
@@ -21863,7 +22074,7 @@ app.get('/admin/email-history', verifyToken, rateLimit(60000, 10), async (req, r
 // 获取历史收件人
 app.get('/admin/email-recipient-history', verifyToken, rateLimit(60000, 10), async (req, res) => {
   try {
-    var limit = Math.min(parseInt(req.query.limit, 10) || '100', 200);
+    var limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 100, 200));
     var { data, error } = await supabase.from('posts')
       .select('id, content, media_url, created_at')
       .eq('media_type', EMAIL_RECIPIENT_MARKER)
@@ -22029,8 +22240,7 @@ app.post('/api/client-error-log', rateLimit(60000, 20), async (req, res) => {
 
 app.get('/admin/error-logs', verifyToken, rateLimit(60000, 10), async (req, res) => {
   try {
-    var limit = parseInt(req.query.limit, 10) || 200;
-    if (limit > 500) limit = 500;
+    var limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 200, 500));
     var query = supabase.from('posts')
       .select('id, content, media_url, created_at')
       .eq('media_type', CLIENT_ERROR_MARKER)
@@ -22230,23 +22440,38 @@ function guestAwareRateLimit(limiter) {
   };
 }
 
-// ★ 思考Max：切历史上下文，先按条数上限（256/2048）取最近，再从旧到新累计，
-//   总字符超过预算就自动丢弃更早的内容（“自动压缩”），保底保留最近一条。
-//   返回完整历史对象（保留 role/content/vision_urls 等字段，多模态连续追问不受影响）。
+// ★ 思考Max：切历史上下文，按 16 条块边界对齐裁剪，避免长对话超预算后每轮前移 1 条导致
+//   DeepSeek 前缀缓存每轮失效；同时保底保留最近一条，完整保留 vision_urls 等多模态字段。
 function aiChatHistoryBudget(ctx, maxMode) {
   var histRaw = (ctx && Array.isArray(ctx.history)) ? ctx.history : [];
   var limit = maxMode ? AI_CHAT_HISTORY_LIMIT_MAX : AI_CHAT_HISTORY_LIMIT;
   var totalBudget = maxMode ? 500000 : 220000;   // 字符预算，思考Max 更大
-  var tail = histRaw.slice(-limit);
+  var BLOCK = 16;
+  var startIdx = 0;
+  if (histRaw.length > limit) {
+    startIdx = Math.ceil((histRaw.length - limit) / BLOCK) * BLOCK;
+    if (startIdx >= histRaw.length) startIdx = Math.max(0, histRaw.length - 1);
+  }
+  var tail = startIdx > 0 ? histRaw.slice(startIdx) : histRaw.slice();
   var out = [];
   var total = 0;
+  var cutAt = 0;
   for (var i = tail.length - 1; i >= 0; i--) {
     var content = String(tail[i] && tail[i].content || '');
-    if (i > 0 && total + content.length > totalBudget) break; // 保底保留最近一条
+    if (out.length > 0 && total + content.length > totalBudget) {
+      cutAt = i + 1;
+      break;
+    }
     out.push(tail[i]);
     total += content.length;
   }
   out.reverse();
+  if (cutAt > 0) {
+    var alignedCut = Math.ceil(cutAt / BLOCK) * BLOCK;
+    if (alignedCut > cutAt && alignedCut < tail.length - 1) {
+      out = tail.slice(alignedCut);
+    }
+  }
   return out;
 }
 
@@ -23007,7 +23232,7 @@ app.post('/admin/ai-agent/invite-codes', verifyToken, securityRateLimit(60000, 2
     }
     if (ins.error) {
       console.error('[INVITE-ADMIN] insert error:', ins.error.message);
-      return res.status(500).json({ ok: false, error: '保存失败：' + ins.error.message });
+      return res.status(500).json({ ok: false, error: '保存失败：' + sanitizeError(ins.error) });
     }
     console.log('[INVITE-ADMIN] generated', codes.length, 'codes by', req.adminName);
     // ★ 修复 S5（簇 B）：批量生成邀请码是「发放付费权益」的敏感操作，此前只打
@@ -23384,21 +23609,22 @@ async function maybeUpdateConversationSummary(userName, convId, messages) {
   }
   
   var recentMessages = (messages || []).slice(-20);
+  if (recentMessages.length < 4) return;
   var msgText = recentMessages.map(function(m) {
     var role = m.role === 'user' ? '用户' : 'AI';
     var content = String(m.content || '').slice(0, 200);
     return role + '：' + content;
   }).join('\n');
   
-  if (msgText.length < 20) return;
+  if (msgText.length < 120) return;
   
   var summaryPrompt = '根据以下对话内容，生成 JSON 格式的会话摘要。只输出 JSON，不要加任何其他文字。\n\n' + msgText.slice(0, 3000) + '\n\n{"title":"精简标题","summary":"摘要（300字以内）","tags":["标签1","标签2"],"important_facts":["重要事实"],"user_preferences_found":["发现的偏好"],"open_tasks":["待办任务"],"importance":1}';
   
   try {
-    var summaryResp = await callDeepSeek([{ role: 'user', content: summaryPrompt }], { model: DEEPSEEK_MODEL_REASONER, temperature: 0.2 });
+    var summaryResp = await callDeepSeek([{ role: 'user', content: summaryPrompt }], { model: DEEPSEEK_MODEL_FLASH, thinking_mode: 'off', temperature: 0.2, max_tokens: 450 });
     try {
       if (summaryResp && summaryResp.usage) {
-        await recordHiddenAiUsage('conversation_summary', summaryResp.usage, { userName: userName, ref: convId, extra: { conversation_id: convId, model: DEEPSEEK_MODEL_REASONER } });
+        await recordHiddenAiUsage('conversation_summary', summaryResp.usage, { userName: userName, ref: convId, extra: { conversation_id: convId, model: DEEPSEEK_MODEL_FLASH } });
       }
     } catch (_) {}
     
@@ -23466,12 +23692,9 @@ function buildAiCorePrompt(config) {
     allowWebSearch
       ? '可用工具（' + CAT_AI_TOOL_SUMMARY + '）。用户发具体 HTTPS 链接时必须用 read_web_page 读正文，禁止声称“工具打不开链接/不能访问网页”。时效问题先搜索再按需读页。算数用 calculate，单位换算用 convert_units，别口算；要处理数据、生成文件、做图表、读文档等，直接调用对应工具，不要说自己没有这个能力。'
       : '可用工具（' + CAT_AI_TOOL_SUMMARY_NO_SEARCH + '）。用户发 HTTPS 链接时必须 read_web_page，禁止声称无法打开链接。算数用 calculate，单位换算用 convert_units，要处理数据 / 生成文件 / 做图表 / 读文档时直接调用对应工具，不要声称自己没有该能力。',
-    // ★ 2026-12-14（用户要求）：天气一律走网页搜索（search_web），不再调用缓慢的专用天气工具或服务端预查。
-    //   没拿到真实工具/网页搜索数据就不许报时效数字、不许声称查过；搜不到就如实说无法获取。
-    '【时效信息铁律·最高优先级】天气、气温、预报、空气质量、日期与时间、汇率、股价行情等一切会随时间变化的信息：只有本轮真正拿到了真实工具数据——即本轮调用网页搜索（search_web）/ 读页工具（read_web_page）且确实返回了对应数值——才可以报出具体数字、百分比、时间；没有真实工具数据就绝对禁止编造任何具体数值，也不得声称“数据是刚查询返回的 / 这次查到的 / 已联网核对过”。用户问天气就必须实际发起网页搜索（search_web）直接搜今天的天气再作答，禁止调用专用天气工具；若联网未开启、搜索无结果或服务受限，就如实说“我这次没能获取实时数据，无法给出准确的天气 / 数值”，并提示用户稍后重试，绝不用记忆里的数字顶替，也绝不说自己查过。',
-    // ★ 2026-09-11 工具使用规范（提升准确性与"辩解性"——即工具失败时如何向用户交代）：
-    '工具使用规范：① 天气/气温/预报/空气质量等时效信息：一律直接用网页搜索（search_web）搜索最新天气并按需用 read_web_page 核对，禁止调用或等待专用天气工具，不要凭记忆报天气；② 查汇率/行情只传标准代码（如 USD、CNY、AAPL）；③ 工具返回中若含 recoverable=true，可修正参数重试一次；若 recoverable=false，说明是服务侧故障，直接如实告诉用户“该服务暂时不可用”，绝不编造数据、不反复重试同一工具；④ 绝不要把工具返回里的英文错误码或 JSON 原文念给用户，要用自然中文转述；⑤ 工具失败时告知真实原因（搜索无结果 vs 服务问题），换关键词或换来源再试，不要笼统地说“换个城市名试试”来敷衍。',
-    '回复规则：优先直接回答，按内容使用段落、列表或表格；日常闲聊保持自然简短、有来有回的对话节奏（像熟人发消息一样分成 1~3 句简短自然段，不写“作为一个 AI”开场白，不用括号动作描写）；当用户提到想持续关注、盯盘、定时提醒、追踪新闻/天气/赛事/进度（如“帮我盯着”“有消息告诉我”“明天提醒我”）时，主动调用 schedule_task 建立自动跟踪任务并直接绑定到当前会话，提到长期偏好或重要背景时主动用 save_memory 记住；图片消息只依据其中文字回答业务问题，不讨论 OCR/识别引擎；只答对话内容，不编造已执行操作，不查他人记录。中文回复。',
+    // ★ 2026-12-14 / 2026-12-20：天气一律走网页搜索（search_web），不调用专用天气工具；合并重复规则以节省每轮固定前缀 token。
+    '【时效信息与工具规范·最高优先级】① 天气、气温、预报、空气质量、汇率、股价行情等时效信息：只有本轮实际通过网页搜索（search_web）/ 读页工具（read_web_page）或对应工具拿到了真实返回值，才能报出具体数字、百分比或时间；用户问天气必须直接用 search_web 搜今日实时天气（按需 read_web_page 核对），禁止调用专用天气工具。若未联网、无结果或服务受限，如实告知“我这次没能获取实时数据，无法给出准确的天气 / 数值”并提示稍后重试，绝对禁止编造数值或声称已查过；② 查汇率/行情传标准代码（如 USD、CNY、AAPL）；③ 工具返回 recoverable=true 时可修正参数重试一次，recoverable=false 时直接如实说明服务暂不可用、不反复重试；④ 禁止把英文错误码或 JSON 原文念给用户，用自然中文说明真实原因（无结果 vs 服务故障）并尝试换词或换源，不敷衍回复。',
+    '回复规则：优先直接回答，按内容使用段落、列表或表格；日常闲聊自然简短（1~3 句简短自然段，不写“作为一个 AI”开场白，不用括号动作描写）；用户提到持续关注、盯盘、定时提醒或追踪新闻/天气/赛事/进度（如“帮我盯着”“有消息告诉我”“明天提醒我”）时，主动调用 schedule_task 绑定当前会话；提到长期偏好或重要背景时主动用 save_memory 记住；图片消息只依据文字/画面回答问题，不讨论 OCR/识别引擎；只答对话内容，不编造已执行操作，不查他人记录。中文回复。',
     // 普通聊天按这句话涉及的工具组拼装能力说明（见 ai-tool-router）；研究、深度思考等没有路由的请求用完整版。
     aiTaskPolicy.forRequest(typeof aiRequestFeatures === 'undefined' || !aiRequestFeatures.current() ? null : aiRequestFeatures.current().toolRoute || null),
     typeof aiRequestFeatures==='undefined'?'':aiRequestFeatures.instructions()
@@ -23831,7 +24054,9 @@ async function loadAiContext(userName, convId, clientHistory, historyOptions) {
           if (!ch) continue;
           var chRole = String(ch.role || '');
           if (chRole !== 'user' && chRole !== 'assistant') continue;
-          var chContent = String(ch.content == null ? '' : ch.content);
+          var chContent = String(ch.content == null ? '' : ch.content)
+            .replace(/\r\n?/g, '\n')
+            .replace(/[\u00A0\u2002\u2003]/g, ' ');
           if (!chContent.trim() && !(chRole === 'user' && Array.isArray(ch.attachments) && ch.attachments.length)) continue;
           var prepared = await prepareAiHistoryMessage(
             { role: chRole, content: chContent, attachments: ch.attachments, vision_urls: ch.vision_urls, attachment_context: ch.attachment_context },
@@ -24703,7 +24928,7 @@ app.post('/api/agent/chat', guestAiAuth, aiChatConcurrencyGate, guestAwareChatRa
     var webSearchEnabled = webSearchPref === true;
     var requiredSearch = await runRequiredSearch({ enabled: webSearchEnabled, text: message, messages: messages, execute: executeToolCall, context: requestSearchCtx(req, userName), write: function() { return !aborted; }, normalizeItems: normalizeToolResultItems });
     if (requiredSearch && !requiredSearch.error) {
-      var requiredItems = normalizeToolResultItems(requiredSearch.content, 12);
+      var requiredItems = normalizeToolResultItems(requiredSearch.results || requiredSearch.content, 12);
       if (requiredItems) searchResultsCollected = searchResultsCollected.concat(requiredItems.items);
       searchQueriesCollected.push(requiredSearch.query || message);
     }
@@ -26981,7 +27206,11 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     // ★ 2026-10-31：每次请求都带上当前日期。以前只有问题里出现「今天/最新/现在」等少数几个词才注入，
     //   问「某某最近的消息」时模型不知道今天几号：既要多花一轮去调 get_current_time，
     //   还会拿旧年份去搜（实测搜了「… latest news 2025」）。时间放在 user 消息之后，只改动缓存的尾部。
-    var timeContext = '\n\n【当前时间】北京时间：' + _currentDateCN + '（UTC+8，ISO：' + _currentDateISO + '）。今天（北京时间）是 ' + _beijingNow2.date + (_beijingNow2.weekday ? ' ' + _beijingNow2.weekday : '') + '。回答「今天、现在、最新、最近」等问题以此为准（日期和星期都按北京时间），不能编造其他日期，也不必再调用工具查时间；搜索「最新/最近」的内容时，查询里需要年份就用 ' + _beijingNow2.year + ' 年，不要用旧年份。';
+    var _needsExactClock = /几点|现在时间|几分|多久|倒计时|提醒|定时|分钟|小时/i.test(searchCleanMessage || message || '');
+    var _timeContextLabel = _needsExactClock
+      ? (_currentDateCN + '（UTC+8，ISO：' + _currentDateISO + '）')
+      : (_beijingNow2.date + (_beijingNow2.weekday ? ' ' + _beijingNow2.weekday : '') + '（UTC+8，北京时间）');
+    var timeContext = '\n\n【当前时间】北京时间：' + _timeContextLabel + '。今天（北京时间）是 ' + _beijingNow2.date + (_beijingNow2.weekday ? ' ' + _beijingNow2.weekday : '') + '。回答「今天、现在、最新、最近」等问题以此为准（日期和星期都按北京时间），不能编造其他日期，也不必再调用工具查时间；搜索「最新/最近」的内容时，查询里需要年份就用 ' + _beijingNow2.year + ' 年，不要用旧年份。';
 
     // ★ 修复模型切换 bug：此前固定用 DEEPSEEK_MODEL_REASONER（默认 flash），
     // 导致用户切到 V4 Pro 后实际请求仍用 flash。改用 validatedModel（用户选择）。
@@ -27145,7 +27374,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
     console.error('[AI-QUOTA] custom record failed:', eCustomQuota && eCustomQuota.message);
     }
     if (_customSaved) {
-    try { await maybeUpdateConversationSummary(userName, convId, (ctx && ctx.history) || []);} catch (_) {}
+    maybeUpdateConversationSummary(userName, convId, (ctx && ctx.history) || []).catch(function() {});
     }
     }
     if (!aborted) {
@@ -27253,7 +27482,23 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       var derivedSearchQuery = await deriveSearchQueryForDeepSearch(requiredSearchQuery);
       if (derivedSearchQuery) requiredSearchQuery = derivedSearchQuery;
     }
-    await runRequiredSearch({ enabled: forceInjectedSearch, text: requiredSearchQuery, messages: messages, execute: executeToolCall, context: Object.assign(requestSearchCtx(req, userName), { signal: requestAbortCtrl.signal }), write: event => writeSse(res, event), normalizeItems: normalizeToolResultItems });
+    var requiredSearchResult = await runRequiredSearch({ enabled: forceInjectedSearch, text: requiredSearchQuery, messages: messages, execute: executeToolCall, context: Object.assign(requestSearchCtx(req, userName), { signal: requestAbortCtrl.signal }), write: event => writeSse(res, event), normalizeItems: normalizeToolResultItems });
+    var _requiredSearchItems = [];
+    var _requiredSearchQuery = '';
+    var _requiredSearchGrounded = false;
+    if (requiredSearchResult && !requiredSearchResult.error) {
+      var _reqNorm = normalizeToolResultItems(requiredSearchResult.results || requiredSearchResult.content, 12);
+      if (_reqNorm && Array.isArray(_reqNorm.items) && _reqNorm.items.length) {
+        _requiredSearchItems = _reqNorm.items;
+      } else if (Array.isArray(requiredSearchResult.results) && requiredSearchResult.results.length) {
+        _requiredSearchItems = requiredSearchResult.results.slice(0, 12);
+      }
+      _requiredSearchQuery = String(requiredSearchResult.query || requiredSearchQuery || '').slice(0, 100);
+      var _reqResultCount = Number.isInteger(requiredSearchResult.results_count) ? requiredSearchResult.results_count : _requiredSearchItems.length;
+      if (_requiredSearchItems.length > 0 || _reqResultCount > 0 || (typeof requiredSearchResult.content === 'string' && requiredSearchResult.content.trim().length > 20 && requiredSearchResult.results_count !== 0)) {
+        _requiredSearchGrounded = true;
+      }
+    }
     if(req.body.context_management===true){var _histStart=1;while(_histStart<messages.length&&messages[_histStart]&&messages[_histStart].role==='system')_histStart++;for(var managedIndex=0;managedIndex<histSlice.length;managedIndex++){messages[_histStart+managedIndex].context_id=histSlice[managedIndex].context_id;messages[_histStart+managedIndex].context_truncated=histSlice[managedIndex].context_truncated;}manageAiContextWindow(messages,histSlice.length,req,res,convId,requestAbortCtrl.signal);}
     if (aborted || res.writableEnded) return safeEnd();
     try {
@@ -27276,8 +27521,8 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
           try { writeSse(res, { type: 'card', card: card }); } catch (_) {}
         });
       }
-      var searchResultsCollected = [];
-      var searchQueriesCollected = [];
+      var searchResultsCollected = _requiredSearchItems.slice();
+      var searchQueriesCollected = _requiredSearchQuery ? [_requiredSearchQuery] : [];
 
       // 服务端预搜补充（仅第三方额度未用尽时）
       var tavilyPromise = null;
@@ -27599,11 +27844,13 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
       try {
         var _wGuard = require('./weather-fabrication-guard');
         // grounding 信号（任一为真即放行，绝不误伤真实作答）：
-        //   weatherResult        —— 服务端天气 API 查到了真实数据
-        //   responsesToolCallsInfo —— 模型调用了工具（含 get_weather / 搜索）
-        //   searchResultsCollected —— 第三方/Tavily/内置工具结果汇入
-        //   seenSources          —— 内置 web_search 返回了来源 URL
+        //   weatherResult           —— 服务端天气 API 查到了真实数据
+        //   _requiredSearchGrounded —— 本轮强制检索（runRequiredSearch）拿到了真实结果
+        //   responsesToolCallsInfo  —— 模型调用了工具（含 get_weather / 搜索）
+        //   searchResultsCollected  —— 第三方/Tavily/内置工具结果汇入
+        //   seenSources             —— 内置 web_search 返回了来源 URL
         var _wGrounded = !!(weatherResult ||
+          _requiredSearchGrounded ||
           (responsesToolCallsInfo && responsesToolCallsInfo.length) ||
           (searchResultsCollected && searchResultsCollected.length) ||
           (seenSources && Object.keys(seenSources).length));
@@ -32202,7 +32449,7 @@ async function handleAvatarUpload(req, res) {
     
     if (uploadError) {
       console.error('[ADMIN-AI] avatar upload error:', uploadError.message);
-      return res.status(500).json({ error: '上传失败: ' + (uploadError.message || '') });
+      return res.status(500).json({ error: '头像上传失败，请稍后重试' });
     }
     
     uploadedPath = storagePath;
@@ -32369,25 +32616,65 @@ app.get('/admin/ai-agent/usage-summary', verifyToken, securityRateLimit(60000, 3
 
 var _adminAiMsgWindowCache = Object.create(null);
 var ADMIN_AI_MSG_WINDOW_CACHE_TTL = 20000;
+var ADMIN_AI_MSG_WINDOW_CACHE_MAX = 4;
+function pruneAdminAiMsgWindowCache(nowMs) {
+  var keys = Object.keys(_adminAiMsgWindowCache);
+  for (var ki = 0; ki < keys.length; ki++) {
+    var k = keys[ki];
+    var e = _adminAiMsgWindowCache[k];
+    if (!e || (!e.pending && (!e.ts || (nowMs - e.ts) >= ADMIN_AI_MSG_WINDOW_CACHE_TTL))) {
+      delete _adminAiMsgWindowCache[k];
+    }
+  }
+  keys = Object.keys(_adminAiMsgWindowCache);
+  if (keys.length >= ADMIN_AI_MSG_WINDOW_CACHE_MAX) {
+    keys.sort(function(a, b) {
+      return ((_adminAiMsgWindowCache[a] && _adminAiMsgWindowCache[a].ts) || 0) - ((_adminAiMsgWindowCache[b] && _adminAiMsgWindowCache[b].ts) || 0);
+    });
+    while (keys.length >= ADMIN_AI_MSG_WINDOW_CACHE_MAX) {
+      var oldestKey = keys.shift();
+      if (oldestKey && _adminAiMsgWindowCache[oldestKey] && !_adminAiMsgWindowCache[oldestKey].pending) {
+        delete _adminAiMsgWindowCache[oldestKey];
+      }
+    }
+  }
+}
 function fetchAdminAiMsgWindowRows(useAll, days, rowLimit) {
-  var key = (useAll ? 'all' : String(days || 30)) + '::' + String(rowLimit || 50000);
+  var maxRows = Math.max(1000, Math.min(parseInt(rowLimit, 10) || 50000, 50000));
+  var key = (useAll ? 'all' : String(days || 30)) + '::' + String(maxRows);
   var now = Date.now();
   var entry = _adminAiMsgWindowCache[key];
   if (entry && entry.result && (now - entry.ts) < ADMIN_AI_MSG_WINDOW_CACHE_TTL) {
     return Promise.resolve(entry.result);
   }
   if (entry && entry.pending) return entry.pending;
-  var query = supabase.from('posts')
-    .select('user_name, media_url, created_at', { count: 'exact' })
-    .eq('media_type', AI_AGENT_MESSAGE_MARKER)
-    .order('created_at', { ascending: false })
-    .limit(rowLimit || 50000);
-  if (!useAll && days) {
-    var since = new Date(now - days * 86400000).toISOString();
-    query = query.gte('created_at', since);
-  }
-  var p = Promise.resolve(query).then(function(res) {
+  pruneAdminAiMsgWindowCache(now);
+  var since = (!useAll && days) ? new Date(now - days * 86400000).toISOString() : null;
+  var p = (async function() {
+    var pageSize = 1000;
+    var rows = [];
+    var totalCount = null;
+    for (var offset = 0; offset < maxRows; offset += pageSize) {
+      var query = supabase.from('posts')
+        .select('user_name, media_url, created_at', offset === 0 ? { count: 'exact' } : undefined)
+        .eq('media_type', AI_AGENT_MESSAGE_MARKER)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, Math.min(offset + pageSize - 1, maxRows - 1));
+      if (since) query = query.gte('created_at', since);
+      var res = await query;
+      if (!res || res.error) {
+        return { data: null, count: null, error: (res && res.error) || new Error('ai_usage_query_failed') };
+      }
+      if (offset === 0 && typeof res.count === 'number') totalCount = res.count;
+      var chunk = Array.isArray(res.data) ? res.data : [];
+      if (chunk.length) rows = rows.concat(chunk);
+      if (chunk.length < pageSize) break;
+    }
+    return { data: rows, count: totalCount, error: null };
+  })().then(function(res) {
     if (res && !res.error && Array.isArray(res.data)) {
+      pruneAdminAiMsgWindowCache(Date.now());
       _adminAiMsgWindowCache[key] = { result: res, ts: Date.now(), pending: null };
     } else if (_adminAiMsgWindowCache[key] && _adminAiMsgWindowCache[key].pending === p) {
       delete _adminAiMsgWindowCache[key];
@@ -32399,7 +32686,7 @@ function fetchAdminAiMsgWindowRows(useAll, days, rowLimit) {
     }
     throw err;
   });
-  _adminAiMsgWindowCache[key] = { result: null, ts: 0, pending: p };
+  _adminAiMsgWindowCache[key] = { result: null, ts: now, pending: p };
   return p;
 }
 
@@ -32453,7 +32740,8 @@ app.get('/admin/ai-agent/users', verifyToken, securityRateLimit(60000, 30, { fai
         u.total_tokens += x.total_tokens || 0;
         if (typeof x.prompt_cache_hit_tokens === 'number')  u.cache_hit_tokens  += x.prompt_cache_hit_tokens;
         if (typeof x.prompt_cache_miss_tokens === 'number') u.cache_miss_tokens += x.prompt_cache_miss_tokens;
-        if (x.cost) u.total_cost += x.cost;
+        var _uCurr = typeof DEEPSEEK_CURRENCY === 'string' ? DEEPSEEK_CURRENCY : null;
+        if (x.cost && (!_uCurr || !x.currency || x.currency === _uCurr)) u.total_cost += x.cost;
       }
       if (!u.last_at || (r.created_at && r.created_at > u.last_at)) u.last_at = r.created_at;
     });
@@ -32504,20 +32792,31 @@ app.get('/admin/ai-agent/conversations', verifyToken, securityRateLimit(60000, 3
     if (days > 365) days = 365;
     var since = new Date(Date.now() - days * 86400000).toISOString();
 
-    var { data: rows, count: totalRows, error: readError } = await supabase.from('posts')
-      .select('id, user_name, media_url, created_at', { count:'exact' })
-      .eq('user_name', targetUser)
-      .eq('media_type', AI_AGENT_MESSAGE_MARKER)
-      .gte('created_at', since)
-      .order('created_at', { ascending: false }).order('id', { ascending: false })
-      .limit(5000);
+    var pageSize = 1000;
+    var maxRows = 5000;
+    var rows = [];
+    var totalRows = null;
+    for (var offset = 0; offset < maxRows; offset += pageSize) {
+      var pageRes = await supabase.from('posts')
+        .select('id, user_name, media_url, created_at', offset === 0 ? { count: 'exact' } : undefined)
+        .eq('user_name', targetUser)
+        .eq('media_type', AI_AGENT_MESSAGE_MARKER)
+        .gte('created_at', since)
+        .order('created_at', { ascending: false }).order('id', { ascending: false })
+        .range(offset, offset + pageSize - 1);
+      if (pageRes.error) throw pageRes.error;
+      if (offset === 0 && typeof pageRes.count === 'number') totalRows = pageRes.count;
+      var chunk = Array.isArray(pageRes.data) ? pageRes.data : [];
+      if (chunk.length) rows = rows.concat(chunk);
+      if (chunk.length < pageSize) break;
+    }
 
-    if (readError) throw readError;
-    if (!Array.isArray(rows)) return res.json({ ok: true, user_name: targetUser, conversations: [], window_days: days });
+    if (!rows.length) return res.json({ ok: true, user_name: targetUser, conversations: [], window_days: days, truncated: false, loaded_rows: 0, matched_rows: totalRows == null ? 0 : totalRows });
 
     rows.reverse();
     // 按 conversation_id 分组（不拉取/不保留未使用的正文 content，显著降低传输与内存开销）
     var convMap = Object.create(null);
+    var _dsCurr = typeof DEEPSEEK_CURRENCY === 'string' ? DEEPSEEK_CURRENCY : null;
     rows.forEach(function(r) {
       var meta = parseMsgMeta(r);
       var cid = meta.convId || 'legacy';
@@ -32540,7 +32839,7 @@ app.get('/admin/ai-agent/conversations', verifyToken, securityRateLimit(60000, 3
         conv.total_tokens += x.total_tokens || 0;
         if (typeof x.prompt_cache_hit_tokens === 'number')  conv.cache_hit_tokens  += x.prompt_cache_hit_tokens;
         if (typeof x.prompt_cache_miss_tokens === 'number') conv.cache_miss_tokens += x.prompt_cache_miss_tokens;
-        if (x.cost) conv.total_cost += x.cost;
+        if (x.cost && (!_dsCurr || !x.currency || x.currency === _dsCurr)) conv.total_cost += x.cost;
         if (x.model) conv.model = x.model;
         if (x.thinking_mode) conv.last_thinking_mode = x.thinking_mode;
       }
@@ -32723,15 +33022,25 @@ app.post('/admin/ai-agent/cleanup', verifyToken, securityRateLimit(600000, 5, { 
 // 超过 48 小时说明其窗口（最长 24h）早已结束，可安全释放 posts 表空间。
 // 此前该标记行只写不删，长期膨胀全站业务大表。
 async function cleanupExpiredRateLimitRows() {
-  var cutoff = new Date(Date.now() - 48 * 3600000).toISOString();
+  var nowMs = Date.now();
+  var cutoff = new Date(nowMs - 48 * 3600000).toISOString();
   for (var i = 0; i < 20; i++) {
     var { data, error } = await supabase.from('posts')
-      .select('id')
+      .select('id, content')
       .eq('media_type', DB_RATE_LIMIT_MARKER)
       .lt('created_at', cutoff)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
       .limit(500);
     if (error || !data || !data.length) break;
-    var ids = data.map(function(r) { return r.id; });
+    var ids = data.filter(function(r) {
+      try {
+        var parsed = JSON.parse(r.content || '{}');
+        if (parsed && Number(parsed.resetAt) > nowMs) return false;
+      } catch (_) {}
+      return true;
+    }).map(function(r) { return r.id; });
+    if (!ids.length) break;
     var { error: delErr } = await supabase.from('posts').delete().in('id', ids);
     if (delErr) { console.warn('[Cleanup] rate-limit rows delete failed:', delErr.message); break; }
     if (data.length < 500) break;

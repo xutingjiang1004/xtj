@@ -34,7 +34,8 @@ var IP_GEO_ZH_MAP = {
   'united arab emirates': '阿联酋', 'new zealand': '新西兰'
 };
 Object.assign(IP_GEO_ZH_MAP, {"people's republic of china":'中国',prc:'中国','united states of america':'美国',
-  'republic of korea':'韩国','russian federation':'俄罗斯','nei mongol':'内蒙古',neimenggu:'内蒙古',xizang:'西藏'});
+  'republic of korea':'韩国','russian federation':'俄罗斯','nei mongol':'内蒙古',neimenggu:'内蒙古',xizang:'西藏',
+  'xinjiang uyghur':'新疆','hong kong sar':'香港','macao sar':'澳门','macau sar':'澳门','taiwan, province of china':'台湾'});
 
 function normalizeIpAddress(value) {
   let ip = typeof value === 'string' ? value.trim() : '';
@@ -100,9 +101,13 @@ function cloudflareClientIp(request) {
 function normalizeIpGeoName(value) {
   const name = typeof value === 'string' ? value.trim().slice(0, 100) : '';
   if (!name) return '';
-  if (/[\u4e00-\u9fff]/.test(name)) return name.replace(/(?:特别行政区|维吾尔自治区|壮族自治区|回族自治区|自治区|省|市)$/, '');
-  const raw = name.toLowerCase();
-  const key = raw.replace(/\s*(?:sheng|province|shi|city|municipality|zizhiqu|autonomous region|prefecture)$/, '').replace(/\s+/g, ' ').trim();
+  if (/[\u4e00-\u9fff]/.test(name)) {
+    if (name === '中华人民共和国') return '中国';
+    const zh = name.replace(/^中国(?=香港|澳门|台湾)/, '');
+    return zh.replace(/(?:特别行政区|维吾尔自治区|壮族自治区|回族自治区|自治区|省|市)$/, '');
+  }
+  const raw = name.toLowerCase().replace(/\s+/g, ' ').trim();
+  const key = raw.replace(/\s*(?:sheng|province of china|province|shi|city|municipality|zizhiqu|autonomous region|special administrative region|sar|prefecture)$/, '').replace(/,+$/, '').trim();
   return Object.hasOwn(IP_GEO_ZH_MAP, key) ? IP_GEO_ZH_MAP[key] : Object.hasOwn(IP_GEO_ZH_MAP, raw) ? IP_GEO_ZH_MAP[raw] : name;
 }
 
@@ -172,14 +177,15 @@ function parseBaiduGeoPayload(data, expectedIp) {
   const row = data.data[0];
   if (!row || ['OriginQuery', 'origip', 'origipquery', 'query'].some(key => !matchesAddress(row[key], expectedIp))) return null;
   const location = String(row.location || '').trim();
-  // Match administrative units, not an arbitrary remainder containing an ISP
-  // or district. Some payloads prefix the location with 中国 or omit spaces.
+  // Match administrative units (full name first, then canonical short province/region
+  // names like "广西南宁市 联通" / "内蒙古呼和浩特市" / "香港 电讯盈科"), never arbitrary ISP text.
   const main = location.replace(/^中国\s*/, '');
-  const match = main.match(/^(北京市|上海市|天津市|重庆市|内蒙古自治区|广西壮族自治区|宁夏回族自治区|新疆维吾尔自治区|西藏自治区|香港特别行政区|澳门特别行政区|[^\s省市]{2,5}省)\s*(.*)$/);
+  const match = main.match(/^(北京市|上海市|天津市|重庆市|内蒙古自治区|广西壮族自治区|宁夏回族自治区|新疆维吾尔自治区|西藏自治区|香港特别行政区|澳门特别行政区|[^\s省市]{2,5}省)\s*(.*)$/)
+    || main.match(/^(黑龙江|内蒙古|北京|上海|天津|重庆|河北|山西|辽宁|吉林|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|广西|海南|四川|贵州|云南|西藏|陕西|甘肃|青海|宁夏|新疆|台湾|香港|澳门)(?:\s+|$|(?=[^\s]{1,16}(?:自治州|地区|市|盟)))(.*)$/);
   if (!match) return null;
   const region = normalizeIpGeoName(match[1]);
   if (!CHINA_REGIONS.has(region)) return null;
-  const cityMatch = match[2].match(/^([^\s]{1,16}?(?:自治州|地区|市|盟))/);
+  const cityMatch = match[2].trim().match(/^([^\s]{1,16}?(?:自治州|地区|市|盟))/);
   return { region, city: cleanCity(cityMatch && cityMatch[1] || '', region), addr: location.slice(0, 100) };
 }
 
@@ -246,6 +252,9 @@ function selectIpLocation(candidates, ip, now = Date.now()) {
   const evidence = cityValue ? city.rows : region.value ? region.rows : country.rows;
   const providers = evidence.map(row => row.provider).sort();
   const base = evidence[0] || {};
+  const metaRows = evidence.concat(rows.filter(r => evidence.indexOf(r) < 0));
+  const pickMeta = key => { const hit = metaRows.find(r => r && r[key]); return hit ? hit[key] : ''; };
+  const coordRow = metaRows.find(r => r && Number.isFinite(r.latitude) && Math.abs(r.latitude) <= 90 && Number.isFinite(r.longitude) && Math.abs(r.longitude) <= 180);
   return {
     source_ip: ip, country: country.value, region: region.value, city: cityValue,
     text: [country.value, region.value, country.value === '中国' && cityValue === '吉林' && region.value === '吉林' ? '吉林市' : cityValue]
@@ -257,12 +266,12 @@ function selectIpLocation(candidates, ip, now = Date.now()) {
     has_conflict: country.conflict || region.conflict || city.conflict,
     // Bounded normalized evidence lets an administrator inspect disagreement.
     sources: rows.map(({provider, country, region, city, raw_region, raw_city}) => ({provider, country, region, city,...(raw_region?{raw_region}:{}),...(raw_city?{raw_city}:{})})),
-    asn: String(base.asn || '').slice(0, 64), isp: String(base.isp || '').slice(0, 200), org: String(base.org || '').slice(0, 200), timezone: String(base.timezone || '').slice(0, 80),
-    country_code: String(base.country_code || (country.value === '中国' ? 'CN' : '')).slice(0, 8),
-    is_mobile: !!base.is_mobile, is_proxy: !!base.is_proxy, is_hosting: !!base.is_hosting,
-    is_vpn: !!base.is_vpn, is_tor: !!base.is_tor,
-    latitude: Number.isFinite(base.latitude) && Math.abs(base.latitude) <= 90 ? base.latitude : null,
-    longitude: Number.isFinite(base.longitude) && Math.abs(base.longitude) <= 180 ? base.longitude : null, postal: String(base.postal || '').slice(0, 32)
+    asn: String(pickMeta('asn') || '').slice(0, 64), isp: String(pickMeta('isp') || '').slice(0, 200), org: String(pickMeta('org') || '').slice(0, 200), timezone: String(pickMeta('timezone') || '').slice(0, 80),
+    country_code: String(base.country_code || pickMeta('country_code') || (country.value === '中国' ? 'CN' : '')).slice(0, 8),
+    is_mobile: metaRows.some(r => !!r.is_mobile), is_proxy: metaRows.some(r => !!r.is_proxy), is_hosting: metaRows.some(r => !!r.is_hosting),
+    is_vpn: metaRows.some(r => !!r.is_vpn), is_tor: metaRows.some(r => !!r.is_tor),
+    latitude: coordRow ? coordRow.latitude : null,
+    longitude: coordRow ? coordRow.longitude : null, postal: String(pickMeta('postal') || '').slice(0, 32)
   };
 }
 function cloudflareLocation(request, ip, now = Date.now()) {

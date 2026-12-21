@@ -147,13 +147,11 @@ html[data-xtj-motion="weak"] :is(#panelAiChat .ai-new-content, #panelDeepThink .
 }
 #panelAiChat #aiChatRoot > .ai-chat-header { grid-row: 1; }
 #panelAiChat #aiChatRoot > .ai-chat-input-bar { grid-row: 3; }
-#panelAiChat #aiChatRoot > .ai-chat-header::before,
 #panelAiChat #aiChatRoot > .ai-chat-input-bar::before {
   content: ''; position: absolute; left: 0; right: 0; top: 0; height: 1px;
   background: linear-gradient(90deg,transparent,rgba(255,255,255,.9) 22%,rgba(255,255,255,.18) 52%,rgba(255,255,255,.8) 82%,transparent);
   pointer-events: none;
 }
-#panelAiChat #aiChatRoot > .ai-chat-header::after,
 #panelAiChat #aiChatRoot > .ai-chat-input-bar::after {
   content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
   background: linear-gradient(112deg,rgba(255,255,255,.1),transparent 24%,transparent 76%,rgba(216,248,237,.08));
@@ -403,8 +401,7 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   z-index: 0;
 }
 
-/* Header: borderless Dots top bar with centered cat mascot */
-#panelAiChat #aiChatRoot > .ai-chat-header::before,
+/* Header: compact borderless Dots top bar with progressive feathered blur (::before) */
 #panelAiChat #aiChatRoot > .ai-chat-header::after,
 #panelAiChat #aiChatRoot > .ai-chat-input-bar::before,
 #panelAiChat #aiChatRoot > .ai-chat-input-bar::after {
@@ -414,41 +411,45 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
 #panelAiChat #aiChatRoot > .ai-chat-header {
   position: relative;
   z-index: 20;
-  /* 2026-12-20：收紧顶栏高度与遮挡范围，只紧贴头像与「小猫」标题，避免上方大片遮白压缩正文视野。
-     --ai-header-height 由 JS 实测回填，消息区 padding-top 自动跟着变。 */
-  min-height: calc(env(safe-area-inset-top, 0px) + 70px) !important;
+  /* 2026-12-20：极致紧凑顶栏 + 渐进羽化磨砂（::before），仅柔和托住头像/小猫/状态字并向上轻过渡，释放更多正文视野。 */
+  min-height: calc(env(safe-area-inset-top, 0px) + 54px) !important;
   height: auto !important;
   overflow: visible !important;
+  background: transparent !important;
   box-shadow: none !important;
   border: 0 !important;
+  pointer-events: none;
+}
+#panelAiChat #aiChatRoot > .ai-chat-header > button {
+  pointer-events: auto;
 }
 #panelAiChat .ai-dm-mascot {
   display: block;
-  width: 46px;
-  height: 42px;
+  width: 36px;
+  height: 33px;
   margin: 0 auto;
   animation: aiDmBob 3.2s ease-in-out infinite;
 }
 @keyframes aiDmBob {
-  50% { transform: translateY(-2.5px); }
+  50% { transform: translateY(-2px); }
 }
 
 /* Compact keyboard mode: shrink header so composer & attachments stay comfortably visible */
 #panelAiChat #aiChatRoot.ai-composer-compact > .ai-chat-header {
   /* 2026-12-06：紧凑态原来把 safe-area 一起压掉，灵动岛机型标题会钻到岛下面 → 补回安全区。 */
-  min-height: calc(env(safe-area-inset-top, 0px) + 44px) !important;
-  padding-top: calc(env(safe-area-inset-top, 0px) + 4px) !important;
-  padding-bottom: 4px !important;
+  min-height: calc(env(safe-area-inset-top, 0px) + 40px) !important;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 2px) !important;
+  padding-bottom: 2px !important;
 }
 #panelAiChat #aiChatRoot.ai-composer-compact .ai-chat-header-title {
   flex-direction: row !important;
   gap: 6px !important;
-  top: calc(env(safe-area-inset-top, 0px) + 8px) !important;
+  top: calc(env(safe-area-inset-top, 0px) + 6px) !important;
 }
 #panelAiChat #aiChatRoot.ai-composer-compact .ai-chat-header-cat,
 #panelAiChat #aiChatRoot.ai-composer-compact .ai-chat-header-cat svg {
-  width: 28px !important;
-  height: 26px !important;
+  width: 26px !important;
+  height: 24px !important;
 }
 
 /* Messages stream & Dots welcome state */
@@ -456,7 +457,7 @@ html[data-xtj-motion=off] .ai-thinking-indicator,html.xtj-reduce-motion .ai-thin
   background: transparent !important;
   padding-left: 14px;
   padding-right: 14px;
-  padding-top: calc(var(--ai-header-height, 70px) + 2px);
+  padding-top: calc(var(--ai-header-height, 56px) + 4px);
   /* 底部留白适配收紧后的输入栏上沿轻渐变，避免最后一条气泡被遮挡同时释放显示高度 */
   padding-bottom: calc(var(--ai-input-height, 60px) + 14px);
   display: flex;

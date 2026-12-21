@@ -838,6 +838,7 @@
         try {
             var res = await apiCall('GET', '/admin/verify');
             if (res && res.ok === true) {
+                if (res.username) ADMIN = res.username;
                 await initAdminClient();
                 return true;
             }
@@ -861,6 +862,25 @@
     }
 
     // 安全说明：不再创建 Supabase 客户端，所有管理操作通过 API_BASE 执行
+    // 独立 Tab 清单：不依赖 /admin/data 全量帖子/评论/点赞数组，打开或刷新时只拉取自身所需接口，避免首屏卡顿。
+    var _ADMIN_INDEPENDENT_TAB_KEYS = {
+        'ai': [],
+        'stats': ['stats'],
+        'online': [],
+        'profile': [],
+        'email': [],
+        'support': [],
+        'reports': ['reports'],
+        'security': ['security-alerts', 'security-settings'],
+        'audit': ['audit-logs'],
+        'errorlog': ['error-logs'],
+        'photos': ['photos'],
+        'mutes': ['mutes'],
+        'blacklist': ['blacklist'],
+        'bans': ['bans'],
+        'behavior': ['logins', 'login-events']
+    };
+
     // ===================== 双击 Tab 刷新数据 =====================
     window.refreshAdminTab = async function(tab) {
         var normalized = tab || currentTab || 'ann';
@@ -883,13 +903,14 @@
             if (btn) btn.classList.add('active');
             syncAdminTabSemantics(normalized);
 
-            if (normalized === 'ai') {
-                renderTab(normalized);
+            if (Object.prototype.hasOwnProperty.call(_ADMIN_INDEPENDENT_TAB_KEYS, normalized)) {
+                _ADMIN_INDEPENDENT_TAB_KEYS[normalized].forEach(function(k) { adminTabDataLoaded[k] = false; });
+                await loadTabDataIfNeeded(normalized);
+                await window.renderTab(normalized);
                 showToast('数据已刷新', 'success');
             } else {
+                // loadAllData(true) 内部已清理懒加载缓存并执行 loadTabDataIfNeeded(currentTab) + renderTab(currentTab)
                 await loadAllData(true);
-                await loadTabDataIfNeeded(normalized);
-                renderTab(normalized);
                 showToast('数据已刷新', 'success');
             }
         } catch(e) {
@@ -956,22 +977,30 @@
             var activeBtn = document.getElementById('tab' + getTabDomName(savedTab) + 'Btn');
             if (activePanel) activePanel.classList.add('active');
             if (activeBtn) activeBtn.classList.add('active');
-            if (savedTab === 'ai') {
-                // AI 管理不依赖 /admin/data 全量帖子/评论/点赞数组，优先秒开 AI 面板，后台静默预热全量数据。
-                await window.renderTab('ai');
-                loadAllData(true).catch(function() {});
+            if (Object.prototype.hasOwnProperty.call(_ADMIN_INDEPENDENT_TAB_KEYS, savedTab)) {
+                // 独立 Tab 秒开：优先加载当前页，后台静默预热 /admin/data（skipTabReload 避免二次重绘）
+                if (savedTab !== 'behavior' && activePanel) renderAdminTabLoading(activePanel, savedTab);
+                try {
+                    await loadTabDataIfNeeded(savedTab);
+                    if (activePanel) activePanel.removeAttribute('aria-busy');
+                    await window.renderTab(savedTab);
+                } catch (tabErr) {
+                    renderAdminTabLoadError(activePanel, savedTab, tabErr);
+                }
+                loadAllData(true, { skipTabReload: true }).catch(function() {});
             } else {
+                // loadAllData(true) 已完成当前 Tab 的依赖加载与单次渲染，不再二次重复调用
                 await loadAllData(true);
-                await loadTabDataIfNeeded(savedTab);
-                await window.renderTab(savedTab);
             }
         } else {
             await loadAllData();
         }
         startRegisterAlertPolling();
 
-        // 后台静默加载行为数据，避免点击tab时显示加载中
-        _loadSingleDataType('logins').catch(function() {});
+        // 首屏立即拉一次举报待处理徽标（非 reports 页后台加载），不再干等 30 秒才出现红点
+        if (currentTab !== 'reports') {
+            loadReportsData({ background: true }).catch(function() {});
+        }
 
         if (_adminReportPollTimer) clearInterval(_adminReportPollTimer);
         _adminReportPollTimer = setInterval(async function() {
@@ -1156,6 +1185,7 @@
     });
 
     async function loadAllData(keepTab) {
+        var opts = arguments[1] || {};
         // ★ M51：加载中重复调用不再直接 return（否则并发触发的刷新会被静默丢弃），
         // 改为复用 in-flight Promise，与 _loadSingleDataType 的 adminDataLoadPromises 模式保持一致。
         if (_allDataLoadPromise) return _allDataLoadPromise;
@@ -1181,7 +1211,7 @@
             if (generation !== _allDataLoadGeneration) return;
             
             var postData = apiData.posts || [];
-                allPosts = postData.filter(function(p) { return p.media_type !== AUTH_MARKER && p.media_type !== ADMIN_AUTH_MARKER && p.media_type !== DM_MARKER && p.media_type !== REPORT_MARKER && p.media_type !== '__user_info__' && p.media_type !== SECURITY_ALERT_MARKER && p.media_type !== AUDIT_LOG_MARKER && p.media_type !== CLIENT_ERROR_MARKER; });
+                allPosts = postData.filter(function(p) { return p && p.is_deleted !== true && p.media_type !== AUTH_MARKER && p.media_type !== ADMIN_AUTH_MARKER && p.media_type !== DM_MARKER && p.media_type !== REPORT_MARKER && p.media_type !== '__user_info__' && p.media_type !== SECURITY_ALERT_MARKER && p.media_type !== AUDIT_LOG_MARKER && p.media_type !== CLIENT_ERROR_MARKER; });
             annList = apiData.announcements || [];
             allLikes = apiData.likes || [];
             allComments = apiData.comments || [];
@@ -1193,9 +1223,9 @@
             adminTabDataLoaded.bans = true;
 
             var userMap = Object.create(null);
-            allPosts.forEach(function(p) { userMap[p.user_name] = true; });
-            allLikes.forEach(function(l) { userMap[l.user_name] = true; });
-            allComments.forEach(function(c) { userMap[c.user_name] = true; });
+            allPosts.forEach(function(p) { if (p && p.user_name) userMap[p.user_name] = true; });
+            allLikes.forEach(function(l) { if (l && l.user_name) userMap[l.user_name] = true; });
+            allComments.forEach(function(c) { if (c && c.user_name) userMap[c.user_name] = true; });
 
             // ★ M50：重建 allUsers 时按 name 合并已有对象，保留此前合并的 info
             //（如 /admin/users 拉取、用户详情弹窗补充的授权/注册信息），避免刷新后被置空导致详情闪烁
@@ -1210,7 +1240,7 @@
 
             if (!keepTab) {
                 switchTab('ann');
-            } else {
+            } else if (!opts.skipTabReload) {
                 // ★ 修复：刷新语义下清空 tab 级懒加载缓存（reports/mutes/blacklist 等），
                 // 避免 loadTabDataIfNeeded 命中旧缓存导致刷新后仍显示过期数据。
                 adminTabDataLoaded.reports = false;
@@ -1348,6 +1378,11 @@
                 var muteRes = await apiCall('GET', '/admin/mutes');
                 mutesData = muteRes.data || [];
                 adminTabDataLoaded.mutes = true;
+            } else if (dataType === 'bans') {
+                await loadBansData();
+                adminTabDataLoaded.bans = true;
+            } else if (dataType === 'anns' || dataType === 'posts' || dataType === 'likes' || dataType === 'comments') {
+                await loadAllData(true, { skipTabReload: true });
             } else if (dataType === 'blacklist') {
                 var blacklistRes = await apiCall('GET', '/admin/blacklist');
                 blacklistData = blacklistRes.data || [];
@@ -1401,7 +1436,7 @@
     function revealSensitive() {
         _showSensitiveInSession = true;
         try { showToast('已显示完整 IP 与位置'); } catch (e) {}
-        if (typeof renderAdminTab === 'function' && currentTab) { try { renderAdminTab(currentTab); } catch (e) {} }
+        if (typeof window.renderTab === 'function' && currentTab) { try { window.renderTab(currentTab); } catch (e) {} }
     }
     window.revealSensitive = revealSensitive;
 
@@ -1537,36 +1572,82 @@
         }
     }
 
+    function _applyAdminAvatarEl(el, userName, url) {
+        if (!el || !el.isConnected) return;
+        if (url) {
+            el.innerHTML = '<img src="' + escapeHtml(url) + '" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" onerror="this.style.display=\'none\';this.parentElement.textContent=\'' + safeJsStr((userName || '?').slice(0, 1).toUpperCase()) + '\'">';
+        } else {
+            el.textContent = (userName || '?').slice(0, 1).toUpperCase();
+            el.style.cssText = 'display:flex;align-items:center;justify-content:center;font-weight:600;font-size:14px;color:#fff;';
+        }
+    }
+
     function adminLoadAvatars() {
         var generation = _adminSessionGeneration;
-        var avatars = document.querySelectorAll('[data-avatar-user]');
+        var avatars = document.querySelectorAll('.tab-panel.active [data-avatar-user], .modal-overlay.active [data-avatar-user], .report-detail-modal [data-avatar-user], #userDetailModal [data-avatar-user]');
+        var elsByUser = Object.create(null);
+        var missingNames = [];
         avatars.forEach(function(el) {
             var userName = el.getAttribute('data-avatar-user');
             if (!userName) return;
-            if (adminAvatarCache[userName] === undefined) {
-                fetchAdminAvatar(userName).then(function(url) {
-                    if (generation !== _adminSessionGeneration || !el.isConnected) return;
-                    if (url && el && el.parentNode) {
-                        el.innerHTML = '<img src="' + escapeHtml(url) + '" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" onerror="this.style.display=\'none\';this.parentElement.textContent=\'' + safeJsStr((userName || '?').slice(0, 1).toUpperCase()) + '\'">';
-                        adminAvatarCache[userName] = url;
-                    } else {
-                        // API不可用时fallback：显示首字母
-                        adminAvatarCache[userName] = null;
-                        el.textContent = (userName || '?').slice(0, 1).toUpperCase();
-                        el.style.cssText = 'display:flex;align-items:center;justify-content:center;font-weight:600;font-size:14px;color:#fff;';
-                    }
-                }).catch(function() {
-                    if (generation !== _adminSessionGeneration || !el.isConnected) return;
-                    adminAvatarCache[userName] = null;
-                    el.textContent = (userName || '?').slice(0, 1).toUpperCase();
-                    el.style.cssText = 'display:flex;align-items:center;justify-content:center;font-weight:600;font-size:14px;color:#fff;';
-                });
-            } else if (adminAvatarCache[userName] === null) {
-                // 已确认API不可用，显示首字母fallback
-                el.textContent = (userName || '?').slice(0, 1).toUpperCase();
-                el.style.cssText = 'display:flex;align-items:center;justify-content:center;font-weight:600;font-size:14px;color:#fff;';
+            if (adminAvatarCache[userName] !== undefined) {
+                if (adminAvatarCache[userName] === null || !el.querySelector('img')) {
+                    _applyAdminAvatarEl(el, userName, adminAvatarCache[userName]);
+                }
+                return;
             }
+            if (!elsByUser[userName]) {
+                elsByUser[userName] = [];
+                missingNames.push(userName);
+            }
+            elsByUser[userName].push(el);
         });
+        if (!missingNames.length) return;
+
+        function fallbackChunk(chunk) {
+            chunk.forEach(function(userName) {
+                fetchAdminAvatar(userName).then(function(url) {
+                    if (generation !== _adminSessionGeneration) return;
+                    var finalUrl = url || null;
+                    adminAvatarCache[userName] = finalUrl;
+                    (elsByUser[userName] || []).forEach(function(el) { _applyAdminAvatarEl(el, userName, finalUrl); });
+                }).catch(function() {
+                    if (generation !== _adminSessionGeneration) return;
+                    adminAvatarCache[userName] = null;
+                    (elsByUser[userName] || []).forEach(function(el) { _applyAdminAvatarEl(el, userName, null); });
+                });
+            });
+        }
+
+        for (var i = 0; i < missingNames.length; i += 50) {
+            (function(chunk) {
+                if (!API_BASE) { fallbackChunk(chunk); return; }
+                fetch(API_BASE + '/api/avatar/batch', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ users: chunk })
+                }).then(function(resp) {
+                    if (!resp.ok) throw new Error('batch ' + resp.status);
+                    return resp.json();
+                }).then(function(result) {
+                    if (generation !== _adminSessionGeneration) return;
+                    if (!result || !result.ok || !result.avatars || typeof result.avatars !== 'object') {
+                        fallbackChunk(chunk);
+                        return;
+                    }
+                    chunk.forEach(function(userName) {
+                        var raw = result.avatars[userName];
+                        var finalUrl = raw ? adminMediaSource(raw) : null;
+                        adminAvatarCache[userName] = finalUrl;
+                        (elsByUser[userName] || []).forEach(function(el) { _applyAdminAvatarEl(el, userName, finalUrl); });
+                    });
+                }).catch(function() {
+                    if (generation !== _adminSessionGeneration) return;
+                    fallbackChunk(chunk);
+                });
+            })(missingNames.slice(i, i + 50));
+        }
     }
 
     function getSelectableAdminUsers() {
@@ -1669,13 +1750,14 @@
     function getUserStateFlags(userName) {
         // ★ M49：失效键不再用“数组长度”——封禁/禁言/黑名单状态翻转但长度不变时标签会陈旧。
         // 本文件内三个名单数组只在接口加载后整体重新赋值（无 push / 原地 is_active 翻转），
-        // 因此以“数组引用”做失效指纹：引用变化即视为内容可能变化并重建缓存，判定为 O(1)。
-        if (!_userFlagsCache || !_flagDataRefs || _flagDataRefs.bans !== bansData || _flagDataRefs.mutes !== mutesData || _flagDataRefs.blacklist !== blacklistData) {
-            _userFlagsCache = { bans: Object.create(null), mutes: Object.create(null), blacklist: Object.create(null) };
+        // 因此以“数组引用 + 30 秒过期重算”做失效指纹：引用变化或时效到期即重建缓存。
+        var now = Date.now();
+        if (!_userFlagsCache || !_flagDataRefs || _flagDataRefs.bans !== bansData || _flagDataRefs.mutes !== mutesData || _flagDataRefs.blacklist !== blacklistData || (now - (_userFlagsCache.ts || 0) > 30000)) {
+            _userFlagsCache = { ts: now, bans: Object.create(null), mutes: Object.create(null), blacklist: Object.create(null) };
             _flagDataRefs = { bans: bansData, mutes: mutesData, blacklist: blacklistData };
-            (bansData || []).forEach(function(b) { if (b && b.is_active && b.user_name) _userFlagsCache.bans[b.user_name] = true; });
-            (mutesData || []).forEach(function(m) { if (m && m.is_active && m.user_name) _userFlagsCache.mutes[m.user_name] = true; });
-            (blacklistData || []).forEach(function(bl) { if (bl && bl.is_active && bl.user_name) _userFlagsCache.blacklist[bl.user_name] = true; });
+            (bansData || []).forEach(function(b) { if (isModerationActive(b) && b.user_name) _userFlagsCache.bans[b.user_name] = true; });
+            (mutesData || []).forEach(function(m) { if (isModerationActive(m) && m.user_name) _userFlagsCache.mutes[m.user_name] = true; });
+            (blacklistData || []).forEach(function(bl) { if (isModerationActive(bl) && bl.user_name) _userFlagsCache.blacklist[bl.user_name] = true; });
         }
         return {
             isAdmin: userName === ADMIN,
@@ -1685,30 +1767,52 @@
         };
     }
 
+    function isModerationActive(item) {
+        if (!item || !item.is_active) return false;
+        if (!item.expires_at) return true;
+        var expMs = Date.parse(item.expires_at);
+        return !Number.isFinite(expMs) || expMs > Date.now();
+    }
+
     var _userActivityCache = null;
     function getUserActivityStats(userName) {
-        if (!_userActivityCache || _userActivityCache.postSource !== allPosts || _userActivityCache.likeSource !== allLikes || _userActivityCache.commentSource !== allComments) {
-            _userActivityCache = { posts: Object.create(null), likes: Object.create(null), comments: Object.create(null) };
+        var photosRef = (typeof photosAdminData !== 'undefined' && Array.isArray(photosAdminData)) ? photosAdminData : null;
+        if (!_userActivityCache || _userActivityCache.postSource !== allPosts || _userActivityCache.likeSource !== allLikes || _userActivityCache.commentSource !== allComments || _userActivityCache.photoSource !== photosRef) {
+            _userActivityCache = { posts: Object.create(null), likes: Object.create(null), comments: Object.create(null), photos: Object.create(null) };
             _userActivityCache.postSource = allPosts;
             _userActivityCache.likeSource = allLikes;
             _userActivityCache.commentSource = allComments;
+            _userActivityCache.photoSource = photosRef;
             for (var i = 0; i < allPosts.length; i++) {
-                var u = allPosts[i].user_name;
-                _userActivityCache.posts[u] = (_userActivityCache.posts[u] || 0) + 1;
+                var p = allPosts[i];
+                if (!p || p.is_deleted === true || !p.user_name) continue;
+                _userActivityCache.posts[p.user_name] = (_userActivityCache.posts[p.user_name] || 0) + 1;
             }
             for (var i = 0; i < allLikes.length; i++) {
-                var u = allLikes[i].user_name;
-                _userActivityCache.likes[u] = (_userActivityCache.likes[u] || 0) + 1;
+                var l = allLikes[i];
+                if (!l || !l.user_name) continue;
+                _userActivityCache.likes[l.user_name] = (_userActivityCache.likes[l.user_name] || 0) + 1;
             }
             for (var i = 0; i < allComments.length; i++) {
-                var u = allComments[i].user_name;
-                _userActivityCache.comments[u] = (_userActivityCache.comments[u] || 0) + 1;
+                var c = allComments[i];
+                if (!c || !c.user_name) continue;
+                if (typeof c.content === 'string' && c.content.indexOf('__DELETED_BY_') === 0) continue;
+                _userActivityCache.comments[c.user_name] = (_userActivityCache.comments[c.user_name] || 0) + 1;
+            }
+            if (photosRef) {
+                for (var i = 0; i < photosRef.length; i++) {
+                    var ph = photosRef[i];
+                    if (!ph || !ph.user_name || ph.is_deleted === true) continue;
+                    if (ph.media_url === '__deleted__' || ph.media_url === '__pw_del__') continue;
+                    _userActivityCache.photos[ph.user_name] = (_userActivityCache.photos[ph.user_name] || 0) + 1;
+                }
             }
         }
         return {
             posts: _userActivityCache.posts[userName] || 0,
             likes: _userActivityCache.likes[userName] || 0,
-            comments: _userActivityCache.comments[userName] || 0
+            comments: _userActivityCache.comments[userName] || 0,
+            photos: _userActivityCache.photos[userName] || 0
         };
     }
 
@@ -1722,7 +1826,7 @@
 
     function findActiveRecordByUser(list, userName) {
         return (list || []).find(function(item) {
-            return item && item.user_name === userName && item.is_active;
+            return item && item.user_name === userName && isModerationActive(item);
         }) || null;
     }
 
@@ -2169,7 +2273,7 @@
                 closeAdminActionDialog(document.querySelector('.report-detail-modal'));
                 renderTab('reports');
                 showToast('用户已封禁，举报已处理', 'success');
-            } catch(e) { showToast('操作失败', 'error'); }
+            } catch(e) { showToast('操作失败: ' + (e && e.message ? e.message : '请重试'), 'error'); }
         });
     };
 
@@ -2221,6 +2325,7 @@
         try {
             var data = await apiCall('GET', '/admin/bans');
             bansData = data.data || [];
+            if (typeof adminTabDataLoaded === 'object' && adminTabDataLoaded) adminTabDataLoaded.bans = true;
         } catch(e) { throw e; }
     }
 
@@ -2306,6 +2411,7 @@
         try {
             var data = await apiCall('GET', '/admin/mutes');
             mutesData = data.data || [];
+            if (typeof adminTabDataLoaded === 'object' && adminTabDataLoaded) adminTabDataLoaded.mutes = true;
         } catch(e) { throw e; }
     }
 
@@ -2383,6 +2489,7 @@
             if (API_BASE) {
                 var data = await apiCall('GET', '/admin/blacklist');
                 blacklistData = data.data || [];
+                if (typeof adminTabDataLoaded === 'object' && adminTabDataLoaded) adminTabDataLoaded.blacklist = true;
             }
         } catch(e) { throw e; }
     }
@@ -2467,8 +2574,8 @@
             photosAdminData.forEach(function(p) {
                 var extra = {};
                 try { extra = JSON.parse(p.content || '{}'); } catch(e) {}
-                var thumbUrl = extra.thumb || p.media_url || '';
-                var fullUrl = p.media_url || extra.thumb || '';
+                var thumbUrl = adminMediaSource(extra.thumb || p.media_url || '');
+                var fullUrl = adminMediaSource(p.media_url || extra.thumb || '');
                 var previewUrl = fullUrl || thumbUrl;
                 var thumbHtml = thumbUrl ? '<img src="' + escapeHtml(thumbUrl) + '" style="width:44px;height:44px;object-fit:cover;border-radius:6px;cursor:pointer;" loading="lazy" onclick="previewAdminPhoto(\'' + safeJsStr(previewUrl) + '\', \'' + safeJsStr(thumbUrl) + '\', \'' + safeJsStr(p.user_name || '') + '\', \'' + safeJsStr(p.created_at || '') + '\')" title="\u70b9\u51fb\u9884\u89c8\u5927\u56fe">' : '-';
                 var actions = '<button class="btn-sm del" onclick="deleteAdminPhoto(\'' + safeJsStr(p.id) + '\')">\u5220\u9664</button>';
@@ -2704,8 +2811,8 @@
     };
 
     window.renderBlacklistTab = async function(el) {
-        if (!blacklistData.length) await loadBlacklistData();
-        var active = blacklistData.filter(function(b) { return b.is_active; }).length;
+        if (!adminTabDataLoaded.blacklist) await loadBlacklistData();
+        var active = blacklistData.filter(isModerationActive).length;
         var h = '<div class="stats-row">';
         h += '<div class="stat-box"><div class="val">' + blacklistData.length + '</div><div class="lbl">总黑名单记录</div></div>';
         h += '<div class="stat-box"><div class="val" style="color:var(--danger)">' + active + '</div><div class="lbl">当前黑名单</div></div>';
@@ -2717,9 +2824,11 @@
         } else {
             h += '<div class="table-wrap"><table><thead><tr><th>用户名</th><th>时长</th><th>原因</th><th>操作人</th><th>加入时间</th><th>过期时间</th><th>状态</th><th>解除</th></tr></thead><tbody>';
             blacklistData.forEach(function(b) {
-                var statusBadge = b.is_active ? '<span class="badge badge-red">黑名单中</span>' : '<span class="badge badge-green">已解除</span>';
-                var liftTime = !b.is_active && b.lifted_at ? formatTime(b.lifted_at) : '-';
-                h += '<tr><td><strong>' + escapeHtml(b.user_name) + '</strong></td><td>' + (b.duration_hours > 0 ? formatDuration(b.duration_hours) : '永久') + '</td><td style="max-width:150px;">' + escapeHtml(b.reason || '-') + '</td><td>' + escapeHtml(b.added_by || '-') + '</td><td>' + formatTime(b.created_at) + '</td><td>' + (b.expires_at ? formatTime(b.expires_at) : '永久') + '</td><td>' + statusBadge + '</td><td>' + (b.is_active ? '<button class="btn-sm" onclick="liftBlacklist(\'' + safeJsStr(b.id) + '\')">解除</button>' : liftTime) + '</td></tr>';
+                var isActive = isModerationActive(b);
+                var isExpired = !!(b && b.is_active && !isActive);
+                var statusBadge = isActive ? '<span class="badge badge-red">黑名单中</span>' : (isExpired ? '<span class="badge">已过期</span>' : '<span class="badge badge-green">已解除</span>');
+                var liftTime = !b.is_active && b.lifted_at ? formatTime(b.lifted_at) : (isExpired ? '已到期' : '-');
+                h += '<tr><td><strong>' + escapeHtml(b.user_name) + '</strong></td><td>' + (b.duration_hours > 0 ? formatDuration(b.duration_hours) : '永久') + '</td><td style="max-width:150px;">' + escapeHtml(b.reason || '-') + '</td><td>' + escapeHtml(b.added_by || '-') + '</td><td>' + formatTime(b.created_at) + '</td><td>' + (b.expires_at ? formatTime(b.expires_at) : '永久') + '</td><td>' + statusBadge + '</td><td>' + (isActive ? '<button class="btn-sm" onclick="liftBlacklist(\'' + safeJsStr(b.id) + '\')">解除</button>' : liftTime) + '</td></tr>';
             });
             h += '</tbody></table></div>';
         }
@@ -2731,11 +2840,12 @@
     // 避免两份实现漂移（该函数仅内部调用，无需暴露到全局）
 
     window.renderUsersTab = function(el) {
+        var activeCommentsCount = allComments.filter(function(c) { return c && (!c.content || c.content.indexOf('__DELETED_BY_') !== 0); }).length;
         var h = '<div class="stats-row">';
         h += '<div class="stat-box"><div class="val">' + allUsers.length + '</div><div class="lbl">注册用户</div></div>';
         h += '<div class="stat-box"><div class="val">' + allPosts.length + '</div><div class="lbl">帖子总数</div></div>';
         h += '<div class="stat-box"><div class="val">' + allLikes.length + '</div><div class="lbl">点赞总数</div></div>';
-        h += '<div class="stat-box"><div class="val">' + allComments.length + '</div><div class="lbl">评论总数</div></div>';
+        h += '<div class="stat-box"><div class="val">' + activeCommentsCount + '</div><div class="lbl">评论总数</div></div>';
         h += '</div>';
 
         var filtered = allUsers.slice();
@@ -2746,9 +2856,9 @@
         if (userFilterStatus === 'admin') {
             filtered = filtered.filter(function(u) { return u.name === ADMIN; });
         } else if (userFilterStatus === 'banned') {
-            filtered = filtered.filter(function(u) { return bansData.some(function(b) { return b.user_name === u.name && b.is_active; }); });
+            filtered = filtered.filter(function(u) { return bansData.some(function(b) { return b.user_name === u.name && isModerationActive(b); }); });
         } else if (userFilterStatus === 'muted') {
-            filtered = filtered.filter(function(u) { return mutesData.some(function(m) { return m.user_name === u.name && m.is_active; }); });
+            filtered = filtered.filter(function(u) { return mutesData.some(function(m) { return m.user_name === u.name && isModerationActive(m); }); });
         }
         filtered.sort(function(a, b) {
             if (userSortBy === 'posts') return getUserActivityStats(b.name).posts - getUserActivityStats(a.name).posts;
@@ -2817,7 +2927,8 @@
 
                 if (!latestEvent && snapshot.ip) {
                     ipCell = escapeHtml(_showSensitiveInSession ? snapshot.ip : maskIp(snapshot.ip));
-                    regionCell = escapeHtml(adminFormatLocation(snapshot.location)) || '-';
+                    var _geo2 = adminFormatLocation(snapshot.location);
+                    regionCell = escapeHtml(_showSensitiveInSession ? _geo2 : maskGeo(_geo2)) || '-';
                     deviceCell = escapeHtml(u.info.last_device || '-');
                 }
                 // Current IP/time/location come from one server snapshot.
@@ -2834,8 +2945,8 @@
     };
 
     window.renderBansTab = async function(el) {
-        if (!bansData.length) await loadBansData();
-        var active = bansData.filter(function(b) { return b.is_active; }).length;
+        if (!adminTabDataLoaded.bans) await loadBansData();
+        var active = bansData.filter(isModerationActive).length;
         var h = '<div class="stats-row">';
         h += '<div class="stat-box"><div class="val">' + bansData.length + '</div><div class="lbl">总封禁记录</div></div>';
         h += '<div class="stat-box"><div class="val" style="color:var(--danger)">' + active + '</div><div class="lbl">当前封禁</div></div>';
@@ -2845,9 +2956,11 @@
         else {
             h += '<div class="table-wrap"><table><thead><tr><th>用户名</th><th>时长</th><th>原因</th><th>操作人</th><th>封禁时间</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>';
             bansData.forEach(function(b) {
-                var statusBadge = b.is_active ? '<span class="badge badge-red">封禁中</span>' : '<span class="badge badge-green">已解除</span>';
-                var liftInfo = !b.is_active && b.lifted_at ? formatTime(b.lifted_at) : '-';
-                h += '<tr><td><strong>' + escapeHtml(b.user_name) + '</strong></td><td>' + (b.ban_type === 'permanent' ? '永久' : formatDuration(b.ban_duration_hours || 0)) + '</td><td style="max-width:150px;">' + escapeHtml(b.ban_reason || '-') + '</td><td>' + escapeHtml(b.banned_by || '-') + '</td><td>' + formatTime(b.banned_at) + '</td><td>' + (b.expires_at ? formatTime(b.expires_at) : '永久') + '</td><td>' + statusBadge + '</td><td>' + (b.is_active ? '<button class="btn-sm del" onclick="liftBan(\'' + safeJsStr(b.id) + '\')">解除</button>' : liftInfo) + '</td></tr>';
+                var isActive = isModerationActive(b);
+                var isExpired = !!(b && b.is_active && !isActive);
+                var statusBadge = isActive ? '<span class="badge badge-red">封禁中</span>' : (isExpired ? '<span class="badge">已过期</span>' : '<span class="badge badge-green">已解除</span>');
+                var liftInfo = !b.is_active && b.lifted_at ? formatTime(b.lifted_at) : (isExpired ? '已到期' : '-');
+                h += '<tr><td><strong>' + escapeHtml(b.user_name) + '</strong></td><td>' + (b.ban_type === 'permanent' ? '永久' : formatDuration(b.ban_duration_hours || 0)) + '</td><td style="max-width:150px;">' + escapeHtml(b.ban_reason || '-') + '</td><td>' + escapeHtml(b.banned_by || '-') + '</td><td>' + formatTime(b.banned_at) + '</td><td>' + (b.expires_at ? formatTime(b.expires_at) : '永久') + '</td><td>' + statusBadge + '</td><td>' + (isActive ? '<button class="btn-sm del" onclick="liftBan(\'' + safeJsStr(b.id) + '\')">解除</button>' : liftInfo) + '</td></tr>';
             });
             h += '</tbody></table></div>';
         }
@@ -2856,8 +2969,8 @@
     };
 
     window.renderMutesTab = async function(el) {
-        if (!mutesData.length) await loadMutesData();
-        var active = mutesData.filter(function(m) { return m.is_active; }).length;
+        if (!adminTabDataLoaded.mutes) await loadMutesData();
+        var active = mutesData.filter(isModerationActive).length;
         var h = '<div class="stats-row">';
         h += '<div class="stat-box"><div class="val">' + mutesData.length + '</div><div class="lbl">总禁言记录</div></div>';
         h += '<div class="stat-box"><div class="val" style="color:var(--danger)">' + active + '</div><div class="lbl">当前禁言</div></div>';
@@ -2867,9 +2980,11 @@
         else {
             h += '<div class="table-wrap"><table><thead><tr><th>用户名</th><th>时长</th><th>原因</th><th>操作人</th><th>开始时间</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>';
             mutesData.forEach(function(m) {
-                var statusBadge = m.is_active ? '<span class="badge badge-red">禁言中</span>' : '<span class="badge badge-green">已解除</span>';
-                var liftInfo = !m.is_active && m.lifted_at ? formatTime(m.lifted_at) : '-';
-                h += '<tr><td><strong>' + escapeHtml(m.user_name) + '</strong></td><td>' + ((m.duration_hours || 0) > 0 ? formatDuration(m.duration_hours) : '永久') + '</td><td style="max-width:150px;">' + escapeHtml(m.reason || '-') + '</td><td>' + escapeHtml(m.muted_by || '-') + '</td><td>' + formatTime(m.created_at) + '</td><td>' + (m.expires_at ? formatTime(m.expires_at) : '永久') + '</td><td>' + statusBadge + '</td><td>' + (m.is_active ? '<button class="btn-sm" onclick="liftMute(\'' + safeJsStr(m.id) + '\')">解除</button>' : liftInfo) + '</td></tr>';
+                var isActive = isModerationActive(m);
+                var isExpired = !!(m && m.is_active && !isActive);
+                var statusBadge = isActive ? '<span class="badge badge-red">禁言中</span>' : (isExpired ? '<span class="badge">已过期</span>' : '<span class="badge badge-green">已解除</span>');
+                var liftInfo = !m.is_active && m.lifted_at ? formatTime(m.lifted_at) : (isExpired ? '已到期' : '-');
+                h += '<tr><td><strong>' + escapeHtml(m.user_name) + '</strong></td><td>' + ((m.duration_hours || 0) > 0 ? formatDuration(m.duration_hours) : '永久') + '</td><td style="max-width:150px;">' + escapeHtml(m.reason || '-') + '</td><td>' + escapeHtml(m.muted_by || '-') + '</td><td>' + formatTime(m.created_at) + '</td><td>' + (m.expires_at ? formatTime(m.expires_at) : '永久') + '</td><td>' + statusBadge + '</td><td>' + (isActive ? '<button class="btn-sm" onclick="liftMute(\'' + safeJsStr(m.id) + '\')">解除</button>' : liftInfo) + '</td></tr>';
             });
             h += '</tbody></table></div>';
         }
@@ -2967,6 +3082,31 @@
     }
     syncAdminTabSemantics(currentTab);
 
+    function isAdminTabDataMissing(tab) {
+        var reqMap = {
+            'ann': ['anns'],
+            'posts': ['posts'],
+            'likes': ['likes'],
+            'comments': ['comments'],
+            'bans': ['bans'],
+            'mutes': ['mutes'],
+            'reports': ['reports'],
+            'blacklist': ['blacklist'],
+            'users': ['users', 'logins', 'security-alerts', 'mutes'],
+            'uservisit': ['users', 'logins', 'security-alerts', 'mutes'],
+            'security': ['security-alerts', 'security-settings'],
+            'audit': ['audit-logs'],
+            'behavior': ['logins'],
+            'errorlog': ['error-logs'],
+            'photos': ['photos'],
+            'logins': ['login-events'],
+            'errors': ['error-logs']
+        };
+        var keys = reqMap[tab];
+        if (!keys) return false;
+        return keys.some(function(k) { return !adminTabDataLoaded[k]; });
+    }
+
     window.switchTab = async function(tab) {
         var normalized = tab;
         var allTabs = allowedTabs;
@@ -2990,7 +3130,7 @@
         if (panel) panel.classList.add('active');
         if (btn) btn.classList.add('active');
         if (panel && panel.innerHTML && panel.innerHTML.indexOf('skeleton-pulse')<0 && panel.innerHTML.indexOf('role="alert"')<0) {panel.__xtjLastSuccessfulHtml=panel.innerHTML;panel.__xtjLastSuccessfulNodes=Array.from(panel.childNodes || []);}
-        if (normalized !== 'behavior') renderAdminTabLoading(panel, normalized);
+        if (normalized !== 'behavior' && (!panel || !panel.__xtjLastSuccessfulHtml || isAdminTabDataMissing(normalized))) renderAdminTabLoading(panel, normalized);
 
         // 视觉切换不能等待提醒写入；后台完成即可。
         if (normalized === 'users') markRegisterAlertsRead().catch(function() {});
@@ -3015,7 +3155,7 @@
             ['wechat','alipay'].forEach(function(provider) {
                 var card=document.createElement('section'), heading=document.createElement('h3');
                 heading.textContent=provider==='wechat' ? '微信收款码' : '支付宝收款码'; card.appendChild(heading);
-                var preview=document.createElement('img'); preview.alt=heading.textContent; preview.hidden=!config[provider+'_url']; if (!preview.hidden) preview.src=config[provider+'_url']; card.appendChild(preview);
+                var preview=document.createElement('img'); preview.alt=heading.textContent; var initialUrl=adminMediaSource(config[provider+'_url']); preview.hidden=!initialUrl; if (!preview.hidden) preview.src=initialUrl; card.appendChild(preview);
                 var label=document.createElement('label'), input=document.createElement('input'); label.textContent='上传或更换收款码'; input.type='file'; input.accept='image/png,image/jpeg,image/webp'; input.setAttribute('aria-label',heading.textContent); label.appendChild(input); card.appendChild(label);
                 input.addEventListener('change',async function() {
                     var file=input.files[0]; if (!file) return;
@@ -3025,7 +3165,7 @@
                         var encoded=await new Promise(function(resolve,reject){var reader=new FileReader();reader.onload=function(){resolve(String(reader.result).split(',')[1]);};reader.onerror=reject;reader.readAsDataURL(file);});
                         var saved=await apiCall('POST','/admin/author-support',{provider:provider,image:encoded});
                         if (!container.isConnected) return;
-                        preview.src=saved[provider+'_url']; preview.hidden=false; status.textContent=heading.textContent+'已保存';
+                        preview.src=adminMediaSource(saved[provider+'_url']); preview.hidden=false; status.textContent=heading.textContent+'已保存';
                     } catch(error) { if (container.isConnected) status.textContent=error.message || '保存失败，请重试'; }
                     finally { input.disabled=false; input.value=''; }
                 }); container.appendChild(card);
@@ -3158,9 +3298,13 @@
         if (!allLikes.length) {
             h += '<div class="empty">暂无点赞数据</div>';
         } else {
+            var postById = Object.create(null);
+            for (var pi = 0; pi < allPosts.length; pi++) {
+                if (allPosts[pi] && allPosts[pi].id != null) postById[String(allPosts[pi].id)] = allPosts[pi];
+            }
             h += '<div class="table-wrap"><table><thead><tr><th>用户</th><th>帖子作者</th><th>帖子内容</th><th>附件</th><th>时间</th></tr></thead><tbody>';
             allLikes.slice(0, 500).forEach(function(l) {
-                var post = allPosts.find(function(p) { return p.id === l.post_id; });
+                var post = l.post_id != null ? postById[String(l.post_id)] : null;
                 var summary = post ? getAdminPostSummary(post) : { text: '(已删除)', hasImage: false };
                 var postContent = summary.hasImage && !summary.text ? '' : String(summary.text || '').slice(0, 30);
                 if (summary.text && summary.text.length > 30) postContent += '...';
@@ -3226,7 +3370,8 @@
         if (currentTab==='reports') renderTab('reports');
     };
 
-    window.loadUserVisitStats = async function(el) {
+    var _statsTabGeneration = 0;
+    window.loadUserVisitStats = async function(el, prefetchedData) {
         var container = document.createElement('div');
         container.id = 'userVisitStatsCard';
         container.className = 'card';
@@ -3235,8 +3380,8 @@
         if (placeholder) placeholder.replaceWith(container);
         else el.appendChild(container);
         try {
-            var userData;
-            if (API_BASE) {
+            var userData = prefetchedData;
+            if (!userData && API_BASE) {
                 userData = await apiCall('GET', '/admin/stats/users');
             }
             if (!userData || !userData.users) {
@@ -3244,7 +3389,7 @@
                 return;
             }
             var users = userData.users;
-            var totalUsers = userData.total || 0;
+            var totalUsers = userData.total != null ? userData.total : (userData.total_users != null ? userData.total_users : users.length);
             var h = '<h3>用户访问明细 <span style="font-weight:400;font-size:12px;color:var(--text-muted);">共 ' + totalUsers + ' 个用户</span></h3>';
             if (users.length === 0) {
                 h += '<div class="empty">暂无用户访问数据</div>';
@@ -3270,6 +3415,7 @@
     };
 
     window.renderStatsTab = async function(el) {
+        var statsGen = ++_statsTabGeneration;
         var skeletonHtml = '<div class="card"><div class="date-filter-row"><div class="skeleton-pulse" style="height:36px;width:100%;background:rgba(255,255,255,0.05);border-radius:12px;"></div></div></div>';
         skeletonHtml += '<div class="stats-row">';
         ['用户数量', '帖子数量', '评论数量', '点赞数量', '照片数量', '访问总次数'].forEach(function(l) {
@@ -3280,26 +3426,30 @@
         if(el.innerHTML && el.innerHTML.indexOf('skeleton-pulse')<0 && el.innerHTML.indexOf('role="alert"')<0) {el.__xtjLastSuccessfulHtml=el.innerHTML;el.__xtjLastSuccessfulNodes=Array.from(el.childNodes || []);}
         el.innerHTML = skeletonHtml;
         try {
-            var summary, dailyData, mediaStats;
+            var summary, mediaStats, prefetchedUsers = null;
             if (API_BASE) {
-                var dailyQuery = '/admin/stats/daily';
                 var summaryQuery = '/admin/stats';
-                if (window.statsDateStart) dailyQuery += '?start=' + window.statsDateStart;
-                if (window.statsDateEnd) dailyQuery += (window.statsDateStart ? '&' : '?') + 'end=' + window.statsDateEnd;
                 if (window.statsDateStart || window.statsDateEnd) {
                     summaryQuery += '?';
-                    if (window.statsDateStart) summaryQuery += 'start=' + window.statsDateStart;
-                    if (window.statsDateEnd) summaryQuery += (window.statsDateStart ? '&' : '') + 'end=' + window.statsDateEnd;
+                    if (window.statsDateStart) summaryQuery += 'start=' + encodeURIComponent(window.statsDateStart);
+                    if (window.statsDateEnd) summaryQuery += (window.statsDateStart ? '&' : '') + 'end=' + encodeURIComponent(window.statsDateEnd);
                 }
-                summary = await apiCall('GET', summaryQuery);
-                dailyData = await apiCall('GET', dailyQuery);
-                try { var mediaResult = await apiCall('GET', '/admin/media-traffic'); mediaStats = mediaResult && mediaResult.media_traffic; } catch (_) {}
+                var [summaryRes, mediaRes, usersRes] = await Promise.allSettled([
+                    apiCall('GET', summaryQuery),
+                    apiCall('GET', '/admin/media-traffic'),
+                    apiCall('GET', '/admin/stats/users')
+                ]);
+                if (statsGen !== _statsTabGeneration || currentTab !== 'stats') return;
+                if (summaryRes.status === 'rejected') throw summaryRes.reason;
+                summary = summaryRes.value;
+                if (mediaRes.status === 'fulfilled' && mediaRes.value) mediaStats = mediaRes.value.media_traffic;
+                if (usersRes.status === 'fulfilled' && usersRes.value) prefetchedUsers = usersRes.value;
             }
+            if (statsGen !== _statsTabGeneration || currentTab !== 'stats') return;
             if (!summary) {
                 el.innerHTML = '<div class="empty-state"><div class="icon">📳</div><div class="text">统计数据加载失败：API返回为空</div><div style="font-size:12px;color:var(--text-muted);margin-top:8px;">请检查后端服务是否正常运行</div></div>';
                 return;
             }
-            var daily = (dailyData && dailyData.daily) || [];
             var h = '<div class="card"><div class="date-filter-row">';
             h += '<span style="font-weight:600;font-size:14px;">日期筛选：</span>';
             h += '<input type="date" id="statsDateStart" value="' + escapeHtml(window.statsDateStart) + '" onchange="window.statsDateStart=this.value;renderTab(\'stats\')" title="开始日期">';
@@ -3332,8 +3482,9 @@
             el.innerHTML = h;
             el.__xtjLastSuccessfulHtml=h;
             el.__xtjLastSuccessfulNodes=Array.from(el.childNodes || []);
-            loadUserVisitStats(el);
+            loadUserVisitStats(el, prefetchedUsers);
         } catch(e) {
+            if (statsGen !== _statsTabGeneration) return;
             renderAdminTabLoadError(el,'stats',e);
         }
     };
@@ -3590,10 +3741,14 @@
         if (parts.length === 1) {
             return translated(countryMap, parts[0].trim());
         }
-        return parts.map(function(p) {
+        var outParts = [];
+        parts.forEach(function(p) {
             var trimmed = p.trim();
-            return translated(provinceMap, translated(cityMap, translated(countryMap, trimmed)));
-        }).join('');
+            if (!trimmed) return;
+            var label = translated(provinceMap, translated(cityMap, translated(countryMap, trimmed)));
+            if (label && outParts[outParts.length - 1] !== label) outParts.push(label);
+        });
+        return outParts.join(' · ');
     }
 
     // 登录设备详情展示
@@ -3711,12 +3866,21 @@
             var locText = evLoc ? escapeHtml(adminFormatLocation(evLoc)) : '暂未解析';
             var fullIp = ev.info.ip || '-';
             var possibleModel = getLoginRecordModelText(ev.info);
+            var asnSource = (ev.info.asn_info && typeof ev.info.asn_info === 'object')
+                ? ev.info.asn_info
+                : (evLoc && typeof evLoc === 'object' ? evLoc : null);
             var asnIsp = '-';
-            if (ev.info.asn_info && ev.info.asn_info.isp) {
-                asnIsp = escapeHtml(ev.info.asn_info.isp.slice(0, 20));
-                if (ev.info.asn_info.is_proxy) asnIsp += ' <span style="color:var(--warning);">[代理]</span>';
-                if (ev.info.asn_info.is_hosting) asnIsp += ' <span style="color:var(--danger);">[机房]</span>';
-                if (ev.info.asn_info.is_mobile) asnIsp += ' [移动]';
+            if (asnSource && (asnSource.isp || asnSource.org || asnSource.asn)) {
+                var ispLabel = String(asnSource.isp || asnSource.org || asnSource.asn);
+                asnIsp = escapeHtml(ispLabel.slice(0, 24));
+                if (asnSource.asn && ispLabel.indexOf(String(asnSource.asn)) === -1) {
+                    asnIsp += ' <span style="color:var(--text-muted);font-size:11px;">(' + escapeHtml(String(asnSource.asn)) + ')</span>';
+                }
+                if (asnSource.is_proxy) asnIsp += ' <span style="color:var(--warning);">[代理]</span>';
+                if (asnSource.is_vpn) asnIsp += ' <span style="color:var(--warning);">[VPN]</span>';
+                if (asnSource.is_tor) asnIsp += ' <span style="color:var(--danger);">[Tor]</span>';
+                if (asnSource.is_hosting) asnIsp += ' <span style="color:var(--danger);">[机房]</span>';
+                if (asnSource.is_mobile) asnIsp += ' [移动]';
             }
             var fpShort = '-';
             if (ev.info.webgl_fingerprint_hash) fpShort = 'W:' + escapeHtml(ev.info.webgl_fingerprint_hash.slice(0, 10)) + '...';
@@ -3938,12 +4102,9 @@
             uniqueUsers.sort();
 
             h += '<div class="filter-chips" style="margin-bottom:10px;">';
-            h += '<span class="filter-chip active" id="behaviorFilterAll" onclick="window.setBehaviorFilter(\'all\')">全部用户</span>';
+            h += '<span class="filter-chip' + (behaviorFilterUser === 'all' ? ' active' : '') + '" id="behaviorFilterAll" onclick="window.setBehaviorFilter(\'all\')">全部用户</span>';
             uniqueUsers.slice(0, 20).forEach(function(u) {
-                // ★ 修复 S-02：id 用 escapeHtml(u) 生成、查找用原始 u → 用户名含 & < > 等
-                //   字符时两者不等，getElementById 返回 null，chip 高亮恒失效。
-                //   改用 data-user 属性（值经 escapeHtml）承载原始用户名，查找走属性选择器。
-                h += '<span class="filter-chip" data-user="' + escapeHtml(u) + '" onclick="window.setBehaviorFilter(\'' + safeJsStr(u) + '\')">' + escapeHtml(u) + '</span>';
+                h += '<span class="filter-chip' + (behaviorFilterUser === u ? ' active' : '') + '" data-user="' + escapeHtml(u) + '" onclick="window.setBehaviorFilter(\'' + safeJsStr(u) + '\')">' + escapeHtml(u) + '</span>';
             });
             if (uniqueUsers.length > 20) {
                 h += '<span class="filter-chip" style="opacity:0.5">+ ' + (uniqueUsers.length - 20) + ' 更多...</span>';
@@ -3975,19 +4136,7 @@
     };
 
     window.setBehaviorFilter = function(user) {
-        behaviorFilterUser = user;
-        var allChips = document.querySelectorAll('#tabBehavior .filter-chip');
-        allChips.forEach(function(chip) { chip.classList.remove('active'); });
-        // ★ 修复 S-02：改用 data-user 精确匹配原始用户名。用 CSS.escape 处理特殊字符，
-        //   并对旧式 id（behaviorFilterAll）保留兼容。
-        var activeChip = null;
-        if (user === 'all') {
-            activeChip = document.getElementById('behaviorFilterAll');
-        } else {
-            var esc = (window.CSS && CSS.escape) ? CSS.escape(user) : String(user).replace(/["\\]/g, '\\$&');
-            try { activeChip = document.querySelector('#tabBehavior .filter-chip[data-user="' + esc + '"]'); } catch (_) { activeChip = null; }
-        }
-        if (activeChip) activeChip.classList.add('active');
+        behaviorFilterUser = user || 'all';
         renderTab('behavior');
     };
 
@@ -4123,9 +4272,14 @@
         showModal('用户详情', '<div class="empty">正在加载用户授权数据…</div>');
         var apiFailed = false;
         var apiErrorText = '';
-        try {
-            var sensitive = await apiCall('GET', '/admin/user-data?user_name=' + encodeURIComponent(userName), null, { signal: detailController.signal });
-            if (!isCurrentDetail()) return;
+        var gpsFirstPage = null;
+        var detailResults = await Promise.allSettled([
+            apiCall('GET', '/admin/user-data?user_name=' + encodeURIComponent(userName), null, { signal: detailController.signal }),
+            apiCall('GET', '/admin/user-location-history?user_name=' + encodeURIComponent(userName), null, { signal: detailController.signal })
+        ]);
+        if (!isCurrentDetail()) return;
+        if (detailResults[0].status === 'fulfilled') {
+            var sensitive = detailResults[0].value || {};
             if (userObj) userObj.info = mergeAdminUserInfo(userObj.info, sensitive.info || {});
             else {
                 // userObj 不在 allUsers 中（例如搜索了不在当前页的用户），构建临时对象
@@ -4134,16 +4288,20 @@
             }
             allLoginEvents = (sensitive.login_events || []).concat(allLoginEvents.filter(function(row) { return row.user_name !== userName; }));
             allBehaviorEvents = (sensitive.behavior_events || []).concat(allBehaviorEvents.filter(function(row) { return row.user_name !== userName; }));
-        } catch (error) {
-            if (!isCurrentDetail()) return;
+        } else {
+            var error = detailResults[0].reason;
             apiFailed = true;
             apiErrorText = error && error.message ? error.message : '接口请求失败';
             showToast('授权数据加载失败：' + apiErrorText + '，显示缓存摘要', 'error');
-            // 如果 userObj 仍然为 null，构建最小的临时对象
             if (!userObj) userObj = { name: userName, info: {} };
         }
         var userInfo = (userObj && userObj.info) || {};
-        var gpsFirstPage=null;try{gpsFirstPage=await apiCall('GET','/admin/user-location-history?user_name='+encodeURIComponent(userName),null,{signal:detailController.signal});if(!isCurrentDetail())return;if(gpsFirstPage.items&&gpsFirstPage.items.length){userInfo=Object.assign({},userInfo,{last_precise_location:gpsFirstPage.items[0],precise_location_history:gpsFirstPage.items});}}catch(_){}
+        if (detailResults[1].status === 'fulfilled' && detailResults[1].value) {
+            gpsFirstPage = detailResults[1].value;
+            if (gpsFirstPage.items && gpsFirstPage.items.length) {
+                userInfo = Object.assign({}, userInfo, { last_precise_location: gpsFirstPage.items[0], precise_location_history: gpsFirstPage.items });
+            }
+        }
         if (!isCurrentDetail()) return;
         var stats = getUserActivityStats(userName);
         var flags = getUserStateFlags(userName);
@@ -4219,8 +4377,15 @@
         if (latestFp.webgl_meta) {
             html += '<div><span style="font-size:11px;color:var(--text-muted);">GPU</span><br><span style="font-size:10px;font-family:monospace;word-break:break-all;">' + escapeHtml((latestFp.webgl_meta.gpu_renderer || '').slice(0, 40)) + '</span></div>';
         }
-        if (latestFp.asn_info && latestFp.asn_info.isp) {
-            html += '<div><span style="font-size:11px;color:var(--text-muted);">运营商</span><br><span style="font-size:11px;">' + escapeHtml(latestFp.asn_info.isp.slice(0, 30)) + '</span></div>';
+        var detailAsn = latestFp.asn_info || latestEvent.asn_info || (fallbackLocation && typeof fallbackLocation === 'object' ? fallbackLocation : null);
+        var detailIspText = detailAsn ? String(detailAsn.isp || detailAsn.org || '').trim() : '';
+        if (detailIspText || (detailAsn && detailAsn.asn)) {
+            var asnBadge = '';
+            if (detailAsn.is_proxy) asnBadge += ' <span style="color:var(--warning);">[代理]</span>';
+            if (detailAsn.is_vpn) asnBadge += ' <span style="color:var(--danger);">[VPN]</span>';
+            if (detailAsn.is_tor) asnBadge += ' <span style="color:var(--danger);">[Tor]</span>';
+            if (detailAsn.is_hosting) asnBadge += ' <span style="color:var(--danger);">[机房]</span>';
+            html += '<div><span style="font-size:11px;color:var(--text-muted);">运营商 / ASN</span><br><span style="font-size:11px;">' + escapeHtml([detailIspText.slice(0, 30), detailAsn.asn ? ('AS' + String(detailAsn.asn).replace(/^AS/i, '')) : ''].filter(Boolean).join(' · ')) + asnBadge + '</span></div>';
         }
         if (latestFp.webrtc_local_ips && latestFp.webrtc_local_ips.length) {
             html += '<div><span style="font-size:11px;color:var(--text-muted);">内网IP</span><br><span style="font-size:10px;font-family:monospace;">' + escapeHtml(latestFp.webrtc_local_ips.slice(0, 3).join(', ')) + '</span></div>';
@@ -4332,7 +4497,7 @@
         html += '<div style="text-align:center;"><div style="font-size:20px;font-weight:700;">' + stats.posts + '</div><div style="font-size:10px;color:var(--text-muted);">帖子</div></div>';
         html += '<div style="text-align:center;"><div style="font-size:20px;font-weight:700;">' + stats.likes + '</div><div style="font-size:10px;color:var(--text-muted);">点赞</div></div>';
         html += '<div style="text-align:center;"><div style="font-size:20px;font-weight:700;">' + stats.comments + '</div><div style="font-size:10px;color:var(--text-muted);">评论</div></div>';
-        html += '<div style="text-align:center;"><div style="font-size:20px;font-weight:700;">' + (stats.photos || '0') + '</div><div style="font-size:10px;color:var(--text-muted);">照片</div></div>';
+        html += '<div style="text-align:center;"><div style="font-size:20px;font-weight:700;">' + (stats.photos || 0) + '</div><div style="font-size:10px;color:var(--text-muted);">照片</div></div>';
         html += '</div>';
 
         // Login records (recent 10)
@@ -4364,10 +4529,14 @@
             html += '<h4 style="margin-bottom:8px;">处罚历史</h4>';
             html += '<div style="font-size:11px;">';
             userBans.forEach(function(b) {
-                html += '<div style="padding:2px 0;">🔒 封禁: ' + escapeHtml(b.reason || '无原因') + ' | ' + escapeHtml(formatTime(b.banned_at || b.created_at)) + ' | ' + (b.is_active ? '<span style="color:var(--danger);">生效中</span>' : '已解除') + '</div>';
+                var banLive = isModerationActive(b);
+                var banStatus = banLive ? '<span style="color:var(--danger);">生效中</span>' : (b.is_active ? '已过期' : '已解除');
+                html += '<div style="padding:2px 0;">🔒 封禁: ' + escapeHtml(b.ban_reason || b.reason || '无原因') + ' | ' + escapeHtml(formatTime(b.banned_at || b.created_at)) + ' | ' + banStatus + '</div>';
             });
             userMutes.forEach(function(m) {
-                html += '<div style="padding:2px 0;">🤐 禁言: ' + escapeHtml(m.reason || '无原因') + ' | ' + escapeHtml(formatTime(m.created_at)) + ' | ' + (m.is_active ? '<span style="color:#f59e0b;">生效中</span>' : '已解除') + '</div>';
+                var muteLive = isModerationActive(m);
+                var muteStatus = muteLive ? '<span style="color:#f59e0b;">生效中</span>' : (m.is_active ? '已过期' : '已解除');
+                html += '<div style="padding:2px 0;">🤐 禁言: ' + escapeHtml(m.reason || '无原因') + ' | ' + escapeHtml(formatTime(m.created_at)) + ' | ' + muteStatus + '</div>';
             });
             html += '</div>';
         }
@@ -4412,14 +4581,25 @@
             });
             if (res && res.ok) {
                 showToast('IP 登录记录解析成功：' + (res.location && res.location.text || '已更新')+(res.current_updated===false?'（最新登录已变化，未覆盖当前资料）':''), 'success');
+                adminTabDataLoaded.users = false;
+                adminTabDataLoaded.logins = false;
+                adminTabDataLoaded['login-events'] = false;
                 if (typeof showUserDetailModal === 'function') {
                     await showUserDetailModal(userName);
+                }
+                if (currentTab === 'users') {
+                    loadTabDataIfNeeded('users').then(function() {
+                        if (currentTab === 'users') renderTab('users');
+                    }).catch(function() {});
                 }
             } else {
                 showToast('IP 解析失败：' + ((res && res.error) || '未知错误'), 'error');
             }
         } catch (e) {
-            showToast('IP 解析请求失败：' + (e.message || '网络错误'), 'error');
+            var diagText = (e && Array.isArray(e.diagnostics) && e.diagnostics.length)
+                ? '（' + e.diagnostics.map(function(d) { return (d.provider || '?') + ':' + (d.error_code || d.http_status || '?'); }).join(', ') + '）'
+                : '';
+            showToast('IP 解析请求失败：' + (e.message || '网络错误') + diagText, 'error');
         }
     };
 
@@ -4540,8 +4720,12 @@
         if (!wrap) return;
         try {
             var data = await apiCall('GET', '/admin/users-with-email');
+            var totalEl = document.getElementById('emailTotalCount');
             if (!data.users || data.users.length === 0) {
-                wrap.innerHTML = '<div class="empty">暂无用户填写邮箱</div>';
+                wrap.innerHTML = '<div class="empty">暂无用户填写邮箱（仍可手动输入或从历史收件人选择发送）</div>';
+                if (totalEl) totalEl.textContent = '共 0 人';
+                if (formWrap) formWrap.style.display = 'block';
+                emailUpdateCount();
                 return;
             }
             var h = '<div class="user-list" id="emailUserList">';
@@ -4554,8 +4738,8 @@
             });
             h += '</div>';
             wrap.innerHTML = h;
-            document.getElementById('emailTotalCount').textContent = '共 ' + data.users.length + ' 人';
-            formWrap.style.display = 'block';
+            if (totalEl) totalEl.textContent = '共 ' + data.users.length + ' 人';
+            if (formWrap) formWrap.style.display = 'block';
             // 为 checkbox 添加 change 事件
             document.querySelectorAll('.email-checkbox').forEach(function(cb) {
                 cb.addEventListener('change', emailUpdateCount);
@@ -4563,6 +4747,7 @@
             emailUpdateCount();
         } catch(e) {
             wrap.innerHTML = '<div class="empty">加载失败: ' + escapeHtml(e.message) + '</div>';
+            if (formWrap) formWrap.style.display = 'block';
         }
     };
 
@@ -5132,6 +5317,11 @@
 
     async function renderAiAdminSettings(content) {
         if (!content) return;
+        if (content.__xtjAiSnapshotKey !== 'renderAiAdminSettings') {
+            content.__xtjAiSnapshotKey = 'renderAiAdminSettings';
+            content.__xtjLastSuccessfulHtml = '';
+            content.__xtjLastSuccessfulNodes = null;
+        }
         content.innerHTML = '<div style="text-align:center;padding:30px;color:var(--text-muted)">加载中...</div>';
         var _aiGen = _aiAdminSubTabGeneration; // ★ 代数守卫：捕获当前代数
         try {
@@ -5390,7 +5580,7 @@
                         var result = await apiCall('POST', '/admin/ai-agent/avatar', { image: base64Data, ext: ext });
                         if (result && result.ok && result.avatar_url) {
                             var safeAvatarUrl = /^(https?:\/\/|\/)/i.test(String(result.avatar_url).trim()) ? String(result.avatar_url).trim() : '';
-                            if (previewEl && safeAvatarUrl) previewEl.innerHTML = '<img src="' + escapeHtml(safeAvatarUrl) + '?v=' + encodeURIComponent(String(result.avatar_version || 0)) + '" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display=\'none\';this.parentElement.textContent=\'🐱\'">';
+                            if (previewEl && safeAvatarUrl) previewEl.innerHTML = '<img src="' + escapeHtml(adminVersionedMedia(safeAvatarUrl, result.avatar_version || 0)) + '" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display=\'none\';this.parentElement.textContent=\'🐱\'">';
                             if (statusEl) statusEl.textContent = '上传成功，记得保存配置';
                             showToast('头像上传成功，请点击保存配置');
                         } else {
@@ -5766,27 +5956,36 @@
         return '<span class="ai-status-pill is-ok">可用</span>';
     }
 
-    /** 前端同款：token 进度条 + 网页搜索用量 */
+    /** 前端同款：5小时 + 每周双窗口 token 进度条 + 网页搜索用量 */
     function renderAdminQuotaUsageBlock(quota, opts) {
         opts = opts || {};
         if (!quota || typeof quota !== 'object') {
-            return '<div class="ai-usage-mini ai-usage-mini--empty">暂无今日用量</div>';
+            return '<div class="ai-usage-mini ai-usage-mini--empty">暂无额度用量</div>';
         }
-        var used = Math.max(0, Number(quota.tokens_used) || 0);
-        var limit = quota.tokens_limit == null ? 0 : Number(quota.tokens_limit);
-        var unlimitedTok = limit < 0 || quota.tokens_unlimited === true;
-        var pct = unlimitedTok
-            ? 0
-            : (typeof quota.tokens_percent === 'number'
-                ? Math.min(100, Math.max(0, quota.tokens_percent))
-                : (limit > 0 ? Math.min(100, Math.round((used * 1000) / limit) / 10) : 0));
-        var barCls = 'ai-usage-mini-bar-fill';
-        if (!unlimitedTok && pct >= 92) barCls += ' is-danger';
-        else if (!unlimitedTok && pct >= 70) barCls += ' is-warn';
-        var tokenText = unlimitedTok
-            ? (fmtAdminNum(used) + ' tokens · 无限')
-            : (fmtAdminNum(used) + ' / ' + fmtAdminNum(Math.max(0, limit)) + ' tokens');
-        var pctText = unlimitedTok ? '∞' : (pct + '%');
+        function buildBar(label, usedVal, limitVal, unlimitedFlag, pctVal) {
+            var used = Math.max(0, Number(usedVal) || 0);
+            var limit = limitVal == null ? 0 : Number(limitVal);
+            var unlimitedTok = limit < 0 || unlimitedFlag === true;
+            var pct = unlimitedTok
+                ? 0
+                : (typeof pctVal === 'number'
+                    ? Math.min(100, Math.max(0, pctVal))
+                    : (limit > 0 ? Math.min(100, Math.round((used * 1000) / limit) / 10) : 0));
+            var barCls = 'ai-usage-mini-bar-fill';
+            if (!unlimitedTok && pct >= 92) barCls += ' is-danger';
+            else if (!unlimitedTok && pct >= 70) barCls += ' is-warn';
+            var tokenText = unlimitedTok
+                ? (fmtAdminNum(used) + ' tokens · 无限')
+                : (fmtAdminNum(used) + ' / ' + fmtAdminNum(Math.max(0, limit)) + ' tokens');
+            var pctText = unlimitedTok ? '∞' : (pct + '%');
+            return [
+                label ? '<div class="ai-usage-mini-meta" style="margin-top:4px;font-weight:600;"><span>' + escapeHtml(label) + '</span><span>' + pctText + '</span></div>' : '',
+                '<div class="ai-usage-mini-bar" aria-hidden="true"><i class="' + barCls + '" style="width:' + (unlimitedTok ? 8 : pct) + '%"></i></div>',
+                '<div class="ai-usage-mini-meta"><span>' + tokenText + '</span><span>' + (label ? '' : pctText) + '</span></div>'
+            ].join('');
+        }
+        var w5h = quota.window_5h || null;
+        var wWeek = quota.window_week || null;
         var sUsed = Math.max(0, Number(quota.search_used) || 0);
         var sLimit = quota.search_limit == null ? 0 : Number(quota.search_limit);
         var sUnlim = quota.search_unlimited === true || sLimit < 0;
@@ -5795,14 +5994,18 @@
             : ('网页搜索：' + sUsed + ' / ' + Math.max(0, sLimit) + ' 次');
         var plan = quota.is_pro ? 'Pro' : '免费';
         var planCls = quota.is_pro ? 'is-pro' : '';
+        var defaultTitle = w5h ? '每 5 小时 / 每周额度' : '当前额度';
+        var barsHtml = w5h
+            ? buildBar('每 5 小时', w5h.used, w5h.limit, w5h.unlimited, w5h.percent)
+              + (wWeek ? buildBar('每周', wWeek.used, wWeek.limit, wWeek.unlimited, wWeek.percent) : '')
+            : buildBar('每 5 小时', quota.tokens_used, quota.tokens_limit, quota.tokens_unlimited, quota.tokens_percent);
         return [
             '<div class="ai-usage-mini">',
             '<div class="ai-usage-mini-head">',
-            '<span class="ai-usage-mini-title">' + (opts.title ? escapeHtml(opts.title) : '今日额度') + '</span>',
+            '<span class="ai-usage-mini-title">' + escapeHtml(opts.title || defaultTitle) + '</span>',
             '<span class="ai-usage-mini-badge ' + planCls + '">' + plan + '</span>',
             '</div>',
-            '<div class="ai-usage-mini-bar" aria-hidden="true"><i class="' + barCls + '" style="width:' + (unlimitedTok ? 8 : pct) + '%"></i></div>',
-            '<div class="ai-usage-mini-meta"><span>' + tokenText + '</span><span>' + pctText + '</span></div>',
+            barsHtml,
             '<div class="ai-usage-mini-search">' + searchText + '</div>',
             '</div>'
         ].join('');
@@ -5810,6 +6013,11 @@
 
     async function renderAiAdminInvite(content) {
         if (!content) return;
+        if (content.__xtjAiSnapshotKey !== 'renderAiAdminInvite') {
+            content.__xtjAiSnapshotKey = 'renderAiAdminInvite';
+            content.__xtjLastSuccessfulHtml = '';
+            content.__xtjLastSuccessfulNodes = null;
+        }
         content.innerHTML = '<div class="ai-invite-empty">加载中...</div>';
         var _aiGen = _aiAdminSubTabGeneration; // ★ 代数守卫：捕获当前代数
         try {
@@ -5916,7 +6124,7 @@
                         '<span class="ai-usage-user-sub">激活于 ' + escapeHtml(redeemedAt) + '</span>',
                         '</div>',
                         '</div>',
-                        renderAdminQuotaUsageBlock(r.quota, { title: '今日额度' }),
+                        renderAdminQuotaUsageBlock(r.quota, { title: '当前额度' }),
                         '</div>'
                     );
                 });
@@ -5936,7 +6144,7 @@
                 html.push('<div class="ai-invite-empty">暂无 Pro 会员</div>');
             } else {
                 html.push('<div class="ai-invite-table-wrap"><table><thead><tr>' +
-                    '<th>用户名</th><th>到期时间</th><th>每日Token</th><th>每日搜索</th><th>操作</th>' +
+                    '<th>用户名</th><th>到期时间</th><th>每5小时</th><th>每周</th><th>每日Token</th><th>每日搜索</th><th>操作</th>' +
                     '</tr></thead><tbody>');
                 proUsers.forEach(function(u) {
                     var expired = u.pro_expires_at && new Date(u.pro_expires_at).getTime() < Date.now();
@@ -5947,6 +6155,8 @@
                         '<tr>' +
                         '<td>' + escapeHtml(u.user_name) + '</td>' +
                         '<td>' + expHtml + '</td>' +
+                        '<td>' + fmtAdminWindowLimit(u.token_limit_5h) + '</td>' +
+                        '<td>' + fmtAdminWindowLimit(u.token_limit_week) + '</td>' +
                         '<td>' + fmtAdminTokenLimit(u.token_limit_daily) + '</td>' +
                         '<td>' + fmtAdminSearchLimit(u.search_limit_daily) + '</td>' +
                         '<td><button type="button" class="ai-invite-del-btn" onclick="window._aiAdminCancelPro(\'' + safeJsStr(u.user_name) + '\')">取消 Pro</button></td>' +
@@ -5959,6 +6169,8 @@
 
             if (_aiGen !== _aiAdminSubTabGeneration) return; // ★ 过期请求丢弃
             content.innerHTML = html.join('');
+            content.__xtjLastSuccessfulHtml = content.innerHTML;
+            content.__xtjLastSuccessfulNodes = Array.from(content.childNodes || []);
 
             function copyText(text) {
                 text = String(text || '');
@@ -6136,18 +6348,20 @@
 
     async function renderAiAdminUserConvs(content) {
         if (!content || !_aiAdminConvUser) return;
-        var snapshotKey='renderAiAdminUserConvs|'+(_aiAdminConvUser || '')+'|'+(_aiAdminConvId || '');
+        var _convDaysRaw = window._aiUsageDays === undefined ? '30' : String(window._aiUsageDays);
+        var _convDays = _convDaysRaw === 'all' ? '365' : _convDaysRaw;
+        var snapshotKey='renderAiAdminUserConvs|'+(_aiAdminConvUser || '')+'|'+(_aiAdminConvId || '')+'|'+_convDays;
         if(content.__xtjAiSnapshotKey!==snapshotKey){content.__xtjAiSnapshotKey=snapshotKey;content.__xtjLastSuccessfulHtml='';content.__xtjLastSuccessfulNodes=null;}
         content.innerHTML = '<div style="text-align:center;padding:30px;color:var(--text-muted)">加载中...</div>';
         var _aiGen = _aiAdminSubTabGeneration; // ★ 代数守卫：捕获当前代数
         try {
             var _convOpts = typeof _getAiAdminSignal === 'function' && _getAiAdminSignal() ? { signal: _getAiAdminSignal() } : undefined;
-            var data = await apiCall('GET', '/admin/ai-agent/conversations?user_name=' + encodeURIComponent(_aiAdminConvUser), null, _convOpts);
+            var data = await apiCall('GET', '/admin/ai-agent/conversations?user_name=' + encodeURIComponent(_aiAdminConvUser) + '&days=' + encodeURIComponent(_convDays), null, _convOpts);
             var convs = data && data.conversations ? data.conversations : [];
 
             var html = [
                 '<button class="ai-admin-back" onclick="window._backAiUserList()">← 返回用户列表</button>',
-                '<div class="ai-conv-header"><h3>' + escapeHtml(_aiAdminConvUser) + ' 的会话</h3><div class="conv-stat-line">共 ' + convs.length + ' 个会话</div></div>'
+                '<div class="ai-conv-header"><h3>' + escapeHtml(_aiAdminConvUser) + ' 的会话</h3><div class="conv-stat-line">共 ' + convs.length + ' 个会话（近 ' + escapeHtml(String(data && data.window_days || _convDays)) + ' 天）</div></div>'
             ];
 
             if(data.truncated)html.push('<p role="status">仅显示本次已加载消息中的会话，早期统计可能不完整。</p>');
@@ -6246,7 +6460,7 @@
                     var rIdAttr = 'think_' + escapeHtml(rIdRaw);
                     var rIdJs = 'think_' + safeJsStr(rIdRaw);
                     html.push('<div class="ai-thinking-admin" id="' + rIdAttr + '">');
-                    html.push('<button type="button" class="ai-thinking-toggle-admin" onclick="var p=document.getElementById(\'' + rIdJs + '\');p.classList.toggle(\'expanded\');" aria-expanded="false">');
+                    html.push('<button type="button" class="ai-thinking-toggle-admin" onclick="var p=document.getElementById(\'' + rIdJs + '\');if(p){var exp=p.classList.toggle(\'expanded\');this.setAttribute(\'aria-expanded\',exp?\'true\':\'false\');}" aria-expanded="false">');
                     html.push('<span class="ai-thinking-label-admin">思考</span>');
                     html.push('<span class="ai-thinking-caret-admin">▾</span>');
                     html.push('</button>');
@@ -6308,8 +6522,12 @@
         loadOnlineData(el);
         if (onlineRefreshTimer) clearInterval(onlineRefreshTimer);
         onlineRefreshTimer = setInterval(function() {
-            if (currentTab === 'online') loadOnlineData(el);
-            else { clearInterval(onlineRefreshTimer); onlineRefreshTimer = null; }
+            if (currentTab === 'online') {
+                if (!document.hidden) loadOnlineData(el);
+            } else {
+                clearInterval(onlineRefreshTimer);
+                onlineRefreshTimer = null;
+            }
         }, 30000);
     }
     async function loadOnlineData(el) {
@@ -6324,9 +6542,11 @@
             h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px">';
             h += '<div class="card" style="margin:0;display:flex;align-items:center;gap:16px;padding:20px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:12px"><div style="padding:12px;border-radius:12px;background:rgba(16,185,129,0.1);color:#10b981;display:flex">' + adminIcons.user + '</div><div><div style="font-size:28px;font-weight:700;line-height:1;font-family:system-ui">' + (data.online_count || 0) + '</div><div style="font-size:13px;color:var(--text-secondary);margin-top:6px;font-weight:500">在线人数</div></div></div>';
             var ds = data.device_stats || {};
-            h += '<div class="card" style="margin:0;display:flex;align-items:center;gap:16px;padding:20px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:12px"><div style="padding:12px;border-radius:12px;background:rgba(59,130,246,0.1);color:#3b82f6;display:flex">' + adminIcons.device + '</div><div style="display:flex;gap:24px">';
+            h += '<div class="card" style="margin:0;display:flex;align-items:center;gap:16px;padding:20px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:12px"><div style="padding:12px;border-radius:12px;background:rgba(59,130,246,0.1);color:#3b82f6;display:flex">' + adminIcons.device + '</div><div style="display:flex;gap:20px;flex-wrap:wrap">';
             h += '<div><div style="font-size:20px;font-weight:700;line-height:1;font-family:system-ui">' + (ds.mobile || 0) + '</div><div style="font-size:12px;color:var(--text-secondary);margin-top:4px">手机</div></div>';
             h += '<div><div style="font-size:20px;font-weight:700;line-height:1;font-family:system-ui">' + (ds.desktop || 0) + '</div><div style="font-size:12px;color:var(--text-secondary);margin-top:4px">电脑</div></div>';
+            if (ds.tablet) h += '<div><div style="font-size:20px;font-weight:700;line-height:1;font-family:system-ui">' + ds.tablet + '</div><div style="font-size:12px;color:var(--text-secondary);margin-top:4px">平板</div></div>';
+            if (ds.unknown) h += '<div><div style="font-size:20px;font-weight:700;line-height:1;font-family:system-ui">' + ds.unknown + '</div><div style="font-size:12px;color:var(--text-secondary);margin-top:4px">未知</div></div>';
             h += '</div></div>';
             h += '</div>';
             
@@ -6357,8 +6577,19 @@
 
     // ===================== 用户画像聚合页 =====================
     var profileCurrentUser = '';
+    var _profileLoadGeneration = 0;
+    window.clearUserProfile = function() {
+        _profileLoadGeneration++;
+        profileCurrentUser = '';
+        var panel = document.getElementById('tabProfile');
+        if (panel) renderProfileTab(panel);
+    };
     window.loadUserProfile = function(userName, skipOuterRender) {
-        if (!userName) return;
+        userName = String(userName || '').trim();
+        if (!userName) {
+            window.clearUserProfile();
+            return;
+        }
         profileCurrentUser = userName;
         
         if (!skipOuterRender) {
@@ -6373,13 +6604,16 @@
 
         var dir = document.getElementById('profileDirectory');
         if (!dir) return;
+        var gen = ++_profileLoadGeneration;
 
         apiCall('GET', '/admin/user-profile?user_name=' + encodeURIComponent(userName))
             .then(function(profile) {
+                if (gen !== _profileLoadGeneration || document.getElementById('profileDirectory') !== dir) return;
                 renderUserProfile(dir, profile);
                 dir.style.animation = 'fadeIn 0.3s ease';
             })
             .catch(function(e) {
+                if (gen !== _profileLoadGeneration || document.getElementById('profileDirectory') !== dir) return;
                 dir.innerHTML = '<div class="empty">加载失败: ' + escapeHtml(e.message || '') + '</div>';
             });
     };
@@ -6435,13 +6669,14 @@
             if (p.latest_location.country_code) h += '<div style="' + rowStyle + '"><span>国家代码</span><span style="' + valStyle + '">' + escapeHtml(p.latest_location.country_code) + '</span></div>';
             if (p.latest_location.postal) h += '<div style="' + rowStyle + '"><span>邮编</span><span style="' + valStyle + '">' + (_showSensitiveInSession ? escapeHtml(p.latest_location.postal) : escapeHtml(String(p.latest_location.postal).slice(0, 2) + '***')) + '</span></div>';
         }
-        if (p.latest_asn) {
-            h += '<div style="' + rowStyle + ';flex-direction:column;align-items:flex-start;gap:6px;border-top:1px dashed var(--border);padding-top:8px"><span>ISP</span><span style="' + valStyle + ';align-self:flex-end;text-align:right">' + escapeHtml(p.latest_asn.isp || '') + '</span></div>';
-            h += '<div style="' + rowStyle + '"><span>ASN</span><span style="' + valStyle + '">' + escapeHtml(p.latest_asn.asn || '') + '</span></div>';
-            if (p.latest_asn.is_proxy) h += '<div style="' + rowStyle + '"><span>代理</span><span style="color:var(--danger);font-weight:600;display:flex;align-items:center;gap:4px">' + adminIcons.warning + ' 是</span></div>';
-            if (p.latest_asn.is_vpn) h += '<div style="' + rowStyle + '"><span>VPN</span><span style="color:var(--danger);font-weight:600">是</span></div>';
-            if (p.latest_asn.is_tor) h += '<div style="' + rowStyle + '"><span>Tor</span><span style="color:var(--danger);font-weight:600">是</span></div>';
-            if (p.latest_asn.is_hosting) h += '<div style="' + rowStyle + '"><span>数据中心</span><span style="color:var(--warning);font-weight:600">是</span></div>';
+        var profileAsn = p.latest_asn || (p.latest_location && (p.latest_location.isp || p.latest_location.asn || p.latest_location.org) ? p.latest_location : null);
+        if (profileAsn) {
+            if (profileAsn.isp || profileAsn.org) h += '<div style="' + rowStyle + ';flex-direction:column;align-items:flex-start;gap:6px;border-top:1px dashed var(--border);padding-top:8px"><span>ISP</span><span style="' + valStyle + ';align-self:flex-end;text-align:right">' + escapeHtml(profileAsn.isp || profileAsn.org || '') + '</span></div>';
+            if (profileAsn.asn) h += '<div style="' + rowStyle + '"><span>ASN</span><span style="' + valStyle + '">' + escapeHtml(String(profileAsn.asn)) + '</span></div>';
+            if (profileAsn.is_proxy) h += '<div style="' + rowStyle + '"><span>代理</span><span style="color:var(--danger);font-weight:600;display:flex;align-items:center;gap:4px">' + adminIcons.warning + ' 是</span></div>';
+            if (profileAsn.is_vpn) h += '<div style="' + rowStyle + '"><span>VPN</span><span style="color:var(--danger);font-weight:600">是</span></div>';
+            if (profileAsn.is_tor) h += '<div style="' + rowStyle + '"><span>Tor</span><span style="color:var(--danger);font-weight:600">是</span></div>';
+            if (profileAsn.is_hosting) h += '<div style="' + rowStyle + '"><span>数据中心</span><span style="color:var(--warning);font-weight:600">是</span></div>';
         }
         h += '</div>';
 
@@ -6534,6 +6769,7 @@
         h += '<input id="profileSearchInp" placeholder="输入用户名查看完整画像..." value="' + escapeHtml(profileCurrentUser) + '" ';
         h += 'onkeydown="if(event.key===\'Enter\')loadUserProfile(this.value)" />';
         h += '<button class="btn-sm" onclick="loadUserProfile(document.getElementById(\'profileSearchInp\').value)" style="margin-left:8px">查询</button>';
+        if (profileCurrentUser) h += '<button class="btn-sm" onclick="clearUserProfile()" style="margin-left:6px">← 返回全部用户</button>';
         h += '</div>';
 
         if (profileCurrentUser) {
@@ -6555,13 +6791,24 @@
         var target = document.getElementById('profileDirectory');
         if (!target) return;
         try {
-            var response = await apiCall('GET', '/admin/users');
-            var users = Array.isArray(response && response.data) ? response.data : [];
+            var users;
+            if (adminTabDataLoaded.users && Array.isArray(allUsers) && allUsers.length) {
+                users = allUsers.map(function(u) {
+                    return { user_name: u.name, info: u.info || {}, created_at: getAdminUserEffectiveRegTime(u.info) };
+                });
+            } else {
+                var response = await apiCall('GET', '/admin/users');
+                var rawList = Array.isArray(response && response.data) ? response.data : [];
+                users = rawList.map(function(row) {
+                    var parsed = {};
+                    try { parsed = JSON.parse(row.content || '{}'); } catch (_) {}
+                    return { user_name: row.user_name, info: parsed, created_at: row.created_at };
+                });
+            }
             var h = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px"><b>全部用户（' + users.length + '）</b><input id="profileDirectoryFilter" type="search" placeholder="筛选用户名" style="max-width:220px" oninput="filterProfileDirectory(this.value)" /></div>';
             h += '<div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>用户</th><th>最近活动</th><th>位置</th><th></th></tr></thead><tbody id="profileDirectoryRows">';
             users.forEach(function(user) {
-                var info = {};
-                try { info = JSON.parse(user.content || '{}'); } catch (_) {}
+                var info = user.info || {};
                 var location = adminFormatLocation(adminGetIpLocation(info, null, info.last_ip)) || '未记录';
                 var userName = String(user.user_name || '');
                 h += '<tr data-profile-user="' + escapeHtml(userName.toLowerCase()) + '"><td><b>' + escapeHtml(userName) + '</b></td><td>' + escapeHtml(formatTime(info.last_visit || info.last_login || user.created_at)) + '</td><td>' + escapeHtml(location) + '</td><td><button class="btn-sm" style="white-space:nowrap" onclick="loadUserProfile(\'' + safeJsStr(userName) + '\')">查看画像</button></td></tr>';
