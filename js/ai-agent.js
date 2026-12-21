@@ -12907,35 +12907,36 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         try { clearTimeout(pendingHapticTimers.pop()); } catch (_) {}
       }
     }
-    function playTurnHaptic(kind, allowAfterSettle) {
+    function playTurnHaptic(kind, allowAfterSettle, opts) {
       if (!window.XTJHaptics || typeof window.XTJHaptics.play !== 'function') return;
+      var playOpts = opts && opts.milestone ? { milestone: true } : undefined;
       var now = Date.now();
       var gap = now - lastTurnHapticAt;
-      if (lastTurnHapticAt > 0 && gap < 95) {
-        var wait = Math.max(95 - gap, 16) + 12;
+      if (lastTurnHapticAt > 0 && gap < 115) {
+        var wait = Math.max(115 - gap, 16) + 10;
         lastTurnHapticAt = now + wait;
         var tid = setTimeout(function() {
           var idx = pendingHapticTimers.indexOf(tid);
           if (idx >= 0) pendingHapticTimers.splice(idx, 1);
           if (!allowAfterSettle && (!isTurnOwned() || (controller && controller.signal && controller.signal.aborted))) return;
           if (!S.active) return;
-          if (window.XTJHaptics) window.XTJHaptics.play(kind);
+          if (window.XTJHaptics) window.XTJHaptics.play(kind, playOpts);
         }, wait);
         pendingHapticTimers.push(tid);
         return;
       }
       lastTurnHapticAt = now;
-      window.XTJHaptics.play(kind);
+      window.XTJHaptics.play(kind, playOpts);
     }
     function triggerThinkingStartHaptic() {
       if (_sendThinkingMode === 'off' || thinkingStartHapticAt) return;
       thinkingStartHapticAt = Date.now();
-      playTurnHaptic('selection', false);
+      playTurnHaptic('selection', false, { milestone: true });
     }
     function triggerReplyStartHaptic() {
       if (replyStartHapticAt) return;
       replyStartHapticAt = Date.now();
-      playTurnHaptic('selection', true);
+      playTurnHaptic('selection', true, { milestone: true });
     }
     function isTurnOwned() {
       return !!(S.activeTurns && S.activeTurns.has(reqId) && S.lifecycleId === sendLifecycleId && customModelIdentityCurrent(sendIdentity));
@@ -13011,6 +13012,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     // true forever and every later send is blocked.
     function abandonInactiveSend() {
       if (!S.activeTurns || !S.activeTurns.has(reqId)) return;
+      clearPendingTurnHaptics();
       try { assistantNode.remove(); } catch (_) {}
       removeThisUserMessage();
       restoreInputText();
@@ -13022,6 +13024,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     function abandonStaleSend() {
       if (!S.activeTurns || !S.activeTurns.has(reqId)) return false;
       if (controller && controller.signal && controller.signal.aborted) return false;
+      clearPendingTurnHaptics();
       try { assistantNode.remove(); } catch (eStaleNode) {}
       removeThisUserMessage();
       restoreInputText();
@@ -13136,6 +13139,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     }
     function preserveInterruptedTurn() {
       if (!isTurnOwned() || assistantNode.isConnected === false) return;
+      clearPendingTurnHaptics();
       userMsg.interrupted = true;
       if (interruptedFinalizer) interruptedFinalizer();
       else if (!keepInterruptedPlaceholder(stopNoteKind)) {
@@ -15640,7 +15644,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             }
             // ★ 2026-12-06：头像下方状态行——等待模型时也写状态（两种思考模式都写）
             setHeaderLiveStatus(isViewingPhoto ? '查看照片中…' : (_sendThinkingMode === 'off' ? '输入中…' : '正在思考中'));
-            if (_sendThinkingMode !== 'off' && (evt.phase === 'waiting' || evt.phase === 'viewing_image')) {
+            if (_sendThinkingMode !== 'off' && (evt.phase === 'waiting' || evt.phase === 'viewing_image' || evt.phase === 'thinking' || evt.phase === 'reasoning' || evt.phase === 'searching')) {
               triggerThinkingStartHaptic();
             }
             continue;
@@ -15965,7 +15969,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               setHeaderLiveStatus('');
               var _doneHasReply = !!(String(aiContent || '').trim() || (Array.isArray(sealedContents) && sealedContents.join('').trim()));
               if (!streamInterrupted && evt.complete !== false && _doneHasReply) {
-                playTurnHaptic('success', true);
+                playTurnHaptic('success', true, { milestone: true });
               }
             }
             setHeaderLiveStatus('');

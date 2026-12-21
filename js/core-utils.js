@@ -572,13 +572,14 @@
         return false;
     }
 
-    function play(kind) {
+    function play(kind, options) {
         if (!enabled() || suspended || document.hidden ||
             navigator.userActivation && !navigator.userActivation.hasBeenActive) return false;
+        var isMilestone = !!(options && options.milestone);
         var pattern;
-        if (kind === 'selection') pattern = 6;
-        else if (kind === 'impact') pattern = 10;
-        else if (kind === 'success') pattern = [12, 35, 16];
+        if (kind === 'selection') pattern = isMilestone ? 14 : 6;
+        else if (kind === 'impact') pattern = isMilestone ? 12 : 10;
+        else if (kind === 'success') pattern = isMilestone ? [16, 42, 22] : [12, 35, 16];
         else return false;
         var now = performance.now();
         // Never queue delayed pulses or restart the motor on every drag frame.

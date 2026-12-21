@@ -145,7 +145,7 @@ for (const outcome of ['complete', 'interrupted', 'empty', 'error', 'cancel', 's
   }
   const midPulses = await pulses(p);
   assert.equal(midPulses.some(v => Array.isArray(v)), false, 'partial body text must not signal completion');
-  if (content) assert.deepEqual(midPulses, [6], 'Beat 2: first visible reply reveal fires selection once');
+  if (content) assert.deepEqual(midPulses, [14], 'Beat 2: first visible reply reveal fires tangible Android milestone selection once');
   else assert.deepEqual(midPulses, []);
   await reset(p);
   if (outcome === 'stale') { await p.evaluate(() => __xtjCloseAiChat()); await emit(p, { type: 'done', content, complete: true, saved: true }); }
@@ -156,13 +156,42 @@ for (const outcome of ['complete', 'interrupted', 'empty', 'error', 'cancel', 's
   }
   if (outcome === 'complete') {
     await p.waitForFunction(() => hapticCalls.some(call => Array.isArray(call.pattern)));
-    assert.deepEqual(await pulses(p), [[12, 35, 16]]);
+    assert.deepEqual(await pulses(p), [[16, 42, 22]]);
     const call = await p.evaluate(() => hapticCalls.find(call => Array.isArray(call.pattern)));
     assert.equal(call.generating, false); assert.match(call.text, /第一段.*第二段/s);
   } else {
     await p.waitForTimeout(150);
     assert.equal((await pulses(p)).some(v => Array.isArray(v)), false, outcome + ' must never signal completion');
   }
+  assert.deepEqual(f.errors, []);
+});
+
+test('AI thinking-ON Android flow fires distinct tangible pulses for send, thinking-start, reply-start, and reply-done', { timeout: 45000 }, async t => {
+  const f = await aiPolishFixture(); t.after(() => f.close()); const p = f.page; await record(p);
+  await p.locator('#aiChatMsgInput').fill('请开启思考模式回答');
+  await p.locator('#aiChatSendBtn').click();
+  await p.waitForFunction(() => aiPolish.streams.length === 1);
+  assert.deepEqual(await pulses(p), [10], 'Send fires crisp 10ms impact');
+  await reset(p);
+
+  await p.waitForTimeout(125);
+  await emit(p, { type: 'reasoning_start' });
+  await emit(p, { type: 'reasoning', text: '先核对步骤。' });
+  await p.waitForTimeout(40);
+  assert.deepEqual(await pulses(p), [14], 'Thinking start fires tangible 14ms milestone pulse once');
+  await reset(p);
+
+  await p.waitForTimeout(125);
+  await emit(p, { type: 'content', text: '这是正式回复内容。' });
+  await p.waitForFunction(() => document.querySelector('.ai-msg.assistant .ai-msg-bubble')?.textContent.includes('正式回复'));
+  assert.deepEqual(await pulses(p), [14], 'Reply start fires tangible 14ms milestone pulse once');
+  await reset(p);
+
+  await p.waitForTimeout(125);
+  await emit(p, { type: 'done', content: '这是正式回复内容。', complete: true, saved: true });
+  await p.waitForFunction(() => !document.querySelector('.ai-msg.assistant.generating'));
+  await p.waitForFunction(() => hapticCalls.some(call => Array.isArray(call.pattern)));
+  assert.deepEqual(await pulses(p), [[16, 42, 22]], 'Reply completion fires double-pulse [16, 42, 22]');
   assert.deepEqual(f.errors, []);
 });
 

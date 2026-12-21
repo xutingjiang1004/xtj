@@ -91,6 +91,9 @@ test('rapid feedback is bounded, never queued and ignores unrecognized patterns'
   assert.deepEqual(f.calls, [10, [12, 35, 16]]);
   f.tick(); assert.equal(f.api.play('arbitrary-long-pattern'), false);
   assert.equal(f.calls.length, 2);
+  f.tick(); assert.equal(f.api.play('selection', { milestone: true }), true);
+  f.tick(); assert.equal(f.api.play('success', { milestone: true }), true);
+  assert.deepEqual(f.calls.slice(-2), [14, [16, 42, 22]]);
 });
 
 test('settings persist locally, respect reduced motion by default and can explicitly opt in', () => {
