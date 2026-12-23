@@ -71,6 +71,8 @@
   单元 / 契约 / 回归测试，`npm test` 运行。
 - `miniprogram/`
   微信小程序端（内嵌网页方案），见 [miniprogram/README.md](miniprogram/README.md)。
+- `ios/`
+  原生 iPhone / iPad App 壳（WKWebView 打开现有网站），见 [ios/README.md](ios/README.md)。
 - `project.config.json`
   微信开发者工具项目配置（`miniprogramRoot` 指向 `miniprogram/`）。
 
