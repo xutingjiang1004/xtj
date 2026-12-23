@@ -32,7 +32,7 @@ var mime = {
 // ★ 2026-09-04 审计修复：补 audit-reports（审计报告含内网/弱口令细节）
 // ★ 2026-09-26 深度审计修复：补 downloads / miniprogram / .commandcode / docs 等
 //   （与 render-api/server.js 的黑名单保持同一份口径，避免两处漂移）
-var SENSITIVE_SEGMENTS = ['.git', '.env', 'node_modules', 'render-api', 'tests', 'scripts', 'mcp-servers', 'supabase', 'backups', 'output', 'audit-reports', 'downloads', 'miniprogram', '.commandcode', '.workbuddy', 'docs'];
+var SENSITIVE_SEGMENTS = ['.git', '.env', 'node_modules', 'render-api', 'tests', 'scripts', 'mcp-servers', 'supabase', 'backups', 'output', 'audit-reports', 'downloads', 'miniprogram', 'ios', '.commandcode', '.workbuddy', 'docs'];
 function hasSensitiveSegment(urlPath) {
   // ★ 修复：统一反斜杠并大小写不敏感比较（此前 %5c 解码后的 \\ 路径与 /.ENV 等大小写变体可绕过名单）
   var normalizedPath = String(urlPath || '').replace(/\\/g, '/').toLowerCase();

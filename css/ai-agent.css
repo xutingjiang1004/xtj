@@ -8030,6 +8030,10 @@ html[data-xtj-motion="weak"] .ai-stream-cursor { animation: none !important; opa
     /* 底部为 dock 预留贴合空间，缩短输入框与底部导航栏的多余空白同时避免遮挡 */
     padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
   }
+  /* 原生 iOS 壳没有 Safari 底栏，72px 不够，输入条会被 Dock 挡住。 */
+  html.xtj-ios-app #panelAiChat.ai-secondary-panel .ai-chat-root {
+    padding-bottom: calc(var(--xtj-dock-reserve, 96px) + env(safe-area-inset-bottom, 0px));
+  }
   /* dock 模式打开小猫AI（等同首页 tab）：底部 dock 需要悬浮在 AI 全屏面板之上，
      保持可见且可点击，用于切换返回其它板块（dock 模式面板头部没有返回按钮）。 */
   .dock-bar {

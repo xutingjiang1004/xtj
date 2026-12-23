@@ -5212,7 +5212,7 @@ app.use(function(req, res, next) {
   if (exact.indexOf(p) >= 0) return res.status(404).end();
   // 目录前缀匹配（★ M10 增补：audit-reports/ 等此前未覆盖的敏感目录）
   // ★ 2026-09-26（审计 P2-33）：补 /downloads/、/miniprogram/、/.commandcode/ 等此前遗漏的目录。
-  var dirs = ['/render-api/', '/scripts/', '/tests/', '/supabase/', '/mcp-servers/', '/node_modules/', '/docs/', '/audit-reports/', '/downloads/', '/miniprogram/', '/.commandcode/', '/backups/', '/.git/', '/.github/', '/.codex/', '/.cursor/', '/.agents/', '/.trae/', '/.trae-html-share-packages/', '/.workbuddy/', '/.playwright-cli/', '/output/', '/playwright-report/', '/test-results/', '/.playwright/', '/cloudflare/'];
+  var dirs = ['/render-api/', '/scripts/', '/tests/', '/supabase/', '/mcp-servers/', '/node_modules/', '/docs/', '/audit-reports/', '/downloads/', '/miniprogram/', '/ios/', '/.commandcode/', '/backups/', '/.git/', '/.github/', '/.codex/', '/.cursor/', '/.agents/', '/.trae/', '/.trae-html-share-packages/', '/.workbuddy/', '/.playwright-cli/', '/output/', '/playwright-report/', '/test-results/', '/.playwright/', '/cloudflare/'];
   for (var i = 0; i < dirs.length; i++) { if (p.indexOf(dirs[i]) === 0) return res.status(404).end(); }
   // 后缀匹配（★ M10 增补：*.sql 为数据库迁移/修复脚本，禁止对外）
   // ★ 2026-09-26（审计 P2-33）：补 .txt/.ps1/.cmd/.exe/.zip/.yml 等——一次性探测输出、

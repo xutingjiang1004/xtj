@@ -1,5 +1,13 @@
 # 更新日志
 
+## 2026-12-22 原生 iOS App 壳
+
+- 新增 `ios/`：SwiftUI + WKWebView 全屏打开现有网站，带启动页、图标、麦克风/相册权限、站外链接跳转和加载失败重试。
+- 网页识别 `XTJiOSApp` 并加上 `html.xtj-ios-app`，继续复用现有 iPhone 视口适配。
+- 原生壳全屏时，小猫 AI 输入条按实测 Dock 高度留白，避免被底部导航挡住。Safari 仍走原来的 72px 留白。
+- 静态服务拦截 `/ios/`，避免把 Xcode 工程当公开文件托管。
+- 契约测试：`tests/ios-app-contract.test.js`。
+
 ## 2026-12-07 底部 Dock 液态玻璃上下滑动卡顿修复（胶囊外观、材质与折射效果不变）
 
 - **根因（iPhone 特有）**：iPhone 上 `html.xtj-ios-viewport` 会让 `.app-container` 变成 `position: fixed` 整屏固定，而液态玻璃引擎快照重绘时只要快照区域里有任何 fixed 元素就把 `tallSnap.ok` 置 `false`，导致 `d4bec38` 的“高快照 + 窗口平移”优化在 iPhone 上一次都没生效（`copies` 恒为 0），一直退回 140–360ms 节流 + 全量 `drawDom` 重拍，所以同时出现折射滞后和主线程卡顿（`js/liquid-glass-engine.js`）。

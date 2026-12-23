@@ -3175,6 +3175,8 @@ html.xtj-ios-viewport .app-container {
   inset-inline:0;width:100%!important;height:var(--xtj-app-height,100dvh)!important;
   margin-top:0!important;margin-bottom:0!important;min-height:0!important;
 }
+/* Native iOS shell has no Safari chrome; keep the same full-screen viewport shell. */
+html.xtj-ios-app, html.xtj-ios-app body { overflow:hidden; overscroll-behavior:none; }
 /* Contact rail gestures and local glass deformation. */
 #panelChat #dockChatSocialTabs { background:transparent!important;touch-action:none; }
 #panelChat #dockChatSocialTabs .chat-social-slider { backdrop-filter:blur(8px) saturate(145%);-webkit-backdrop-filter:blur(8px) saturate(145%);background:linear-gradient(120deg,rgba(78,169,130,.28),rgba(78,169,130,.14));border-color:rgba(46,119,84,.3);box-shadow:inset 0 1px 1px rgba(255,255,255,.4),0 2px 8px rgba(25,70,48,.13); }
