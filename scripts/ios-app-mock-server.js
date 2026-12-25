@@ -174,6 +174,16 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
+    if (pathname === '/api/photo/share' && req.method === 'POST') {
+      const user = cookieUser(req);
+      if (!user) {
+        send(res, 401, { ok: false, error: '请先登录' });
+        return;
+      }
+      await readBody(req);
+      send(res, 200, { ok: true, share_path: '/share/photos/iosmockshare' });
+      return;
+    }
     if (pathname === '/api/photos/public') {
       const user = cookieUser(req);
       if (!user) {

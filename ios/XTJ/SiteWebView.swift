@@ -351,9 +351,14 @@ struct SiteWebView: UIViewRepresentable {
 
         private func share(_ body: [String: Any]?) {
             guard let presenter = SiteWebViewModel.topViewController() else { return }
+            let text = (body?["text"] as? String) ?? ""
+            let urlString = (body?["url"] as? String) ?? ""
             var items: [Any] = []
-            if let text = body?["text"] as? String, !text.isEmpty { items.append(text) }
-            if let urlString = body?["url"] as? String, let url = URL(string: urlString) { items.append(url) }
+            if let url = URL(string: urlString), !urlString.isEmpty {
+                items.append(url.absoluteString)
+            } else if !text.isEmpty {
+                items.append(text)
+            }
             guard !items.isEmpty else { return }
             NativeMediaActions.presentShare(items: items, from: presenter)
         }

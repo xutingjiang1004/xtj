@@ -360,11 +360,25 @@
   }
 
   function bindShare() {
+    var photoShareUntil = 0;
     function sharePayload(text, url) {
       return post('xtjShare', { text: text || '', url: url || '' });
     }
+    function isSiteShareLink(value) {
+      return typeof value === 'string' && /\/share\/(posts|photos)\/[A-Za-z0-9_-]+/.test(value);
+    }
+    function presentCopiedShareLink(value) {
+      if (Date.now() >= photoShareUntil || !isSiteShareLink(value)) return;
+      photoShareUntil = 0;
+      sharePayload('分享照片', value);
+    }
     document.addEventListener('click', function (event) {
-      var shareBtn = event.target && event.target.closest && event.target.closest('.pp-share-btn, #ppShareBtn, [data-post-tool="share"]');
+      var photoShare = event.target && event.target.closest && event.target.closest('.pp-share-btn, #ppShareBtn');
+      if (photoShare && bridge('xtjShare')) {
+        photoShareUntil = Date.now() + 8000;
+        return;
+      }
+      var shareBtn = event.target && event.target.closest && event.target.closest('[data-post-tool="share"]');
       if (!shareBtn || !bridge('xtjShare')) return;
       var postId = shareBtn.getAttribute('data-post-id') || '';
       var url = postId ? (location.origin + '/share/posts/' + encodeURIComponent(postId)) : location.href;
@@ -373,6 +387,42 @@
         event.stopPropagation();
       }
     }, true);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && !navigator.clipboard.writeText.__xtjNativeShare) {
+      var originalWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+      var wrappedWrite = function (text) {
+        presentCopiedShareLink(text);
+        return originalWrite(text);
+      };
+      wrappedWrite.__xtjNativeShare = true;
+      try { navigator.clipboard.writeText = wrappedWrite; } catch (_) {}
+    }
+    if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && !navigator.clipboard.write.__xtjNativeShare) {
+      var originalClipboardWrite = navigator.clipboard.write.bind(navigator.clipboard);
+      var wrappedClipboardWrite = function (items) {
+        try {
+          var item = items && items[0];
+          if (item && typeof item.getType === 'function') {
+            item.getType('text/plain').then(function (blob) {
+              return blob && typeof blob.text === 'function' ? blob.text() : '';
+            }).then(presentCopiedShareLink).catch(function () {});
+          }
+        } catch (_) {}
+        return originalClipboardWrite(items);
+      };
+      wrappedClipboardWrite.__xtjNativeShare = true;
+      try { navigator.clipboard.write = wrappedClipboardWrite; } catch (_) {}
+    }
+    if (bridge('xtjShare')) {
+      var nativeShare = function (data) {
+        data = data || {};
+        var text = data.text || data.title || '';
+        var url = data.url || '';
+        if (!text && !url) return Promise.reject(new TypeError('Share data missing'));
+        if (sharePayload(text, url)) return Promise.resolve();
+        return Promise.reject(new Error('share unavailable'));
+      };
+      try { navigator.share = nativeShare; } catch (_) {}
+    }
   }
 
   function boot() {

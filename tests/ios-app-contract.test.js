@@ -218,6 +218,78 @@ test('injected App bridge opens a native post menu payload and keeps Dock', { ti
   }
 });
 
+test('injected App bridge shares the generated photo link instead of the home page', { timeout: 60000 }, async () => {
+  const server = await startMockServer();
+  const browser = await chromium.launch();
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 XTJiOSApp/1.0'
+  });
+  try {
+    await page.addInitScript(() => {
+      window.__xtjNativeMessages = [];
+      window.webkit = {
+        messageHandlers: {
+          xtjNativeMenu: { postMessage() {} },
+          xtjHaptic: { postMessage() {} },
+          xtjStatusBar: { postMessage() {} },
+          xtjPhotoPick: { postMessage() {} },
+          xtjSaveImage: { postMessage() {} },
+          xtjShare: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjShare', payload }); } }
+        }
+      };
+    });
+    await page.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => {
+      document.documentElement.classList.add('xtj-ios-app');
+      navigator.clipboard.writeText = async function (text) { window.__copiedShare = text; };
+      navigator.clipboard.write = async function (items) {
+        const item = items && items[0];
+        const blob = item && typeof item.getType === 'function' ? await item.getType('text/plain') : null;
+        window.__copiedShare = blob && typeof blob.text === 'function' ? await blob.text() : '';
+      };
+    });
+    await page.addStyleTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.css') });
+    await page.addScriptTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.js') });
+    await page.evaluate(() => {
+      const button = document.createElement('button');
+      button.className = 'pp-share-btn';
+      button.id = 'xtjTestPhotoShare';
+      button.textContent = 'share-photo';
+      button.style.cssText = 'position:fixed;left:12px;top:120px;z-index:99999;';
+      button.addEventListener('click', () => { window.__photoShareReached = true; });
+      document.body.appendChild(button);
+    });
+    await page.click('#xtjTestPhotoShare');
+    const afterClick = await page.evaluate(() => ({
+      reached: window.__photoShareReached === true,
+      shares: (window.__xtjNativeMessages || []).filter((item) => item.name === 'xtjShare')
+    }));
+    assert.equal(afterClick.reached, true);
+    assert.equal(afterClick.shares.length, 0);
+    await page.evaluate(async () => {
+      const link = location.origin + '/share/photos/iosmockshare';
+      if (typeof ClipboardItem === 'function') {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([link], { type: 'text/plain' }) })]);
+      } else {
+        await navigator.clipboard.writeText(link);
+      }
+    });
+    await page.waitForFunction(() => (window.__xtjNativeMessages || []).some((item) => item.name === 'xtjShare'), null, { timeout: 5000 });
+    const shared = await page.evaluate(() => (window.__xtjNativeMessages || []).find((item) => item.name === 'xtjShare'));
+    assert.ok(shared);
+    assert.match(String(shared.payload.url || ''), /\/share\/photos\/iosmockshare$/);
+    await page.evaluate(async () => {
+      await navigator.share({ text: '聊天内容', title: 'xtj' });
+    });
+    const chatShare = await page.evaluate(() => (window.__xtjNativeMessages || []).filter((item) => item.name === 'xtjShare').pop());
+    assert.equal(chatShare.payload.text, '聊天内容');
+  } finally {
+    await browser.close();
+    server.child.kill('SIGTERM');
+  }
+});
+
 test('injected App bridge saves blob downloads without fetching blob URLs', { timeout: 60000 }, async () => {
   const server = await startMockServer();
   const browser = await chromium.launch();
@@ -257,6 +329,42 @@ test('injected App bridge saves blob downloads without fetching blob URLs', { ti
     const saved = await page.evaluate(() => (window.__xtjNativeMessages || []).find((item) => item.name === 'xtjSaveImage'));
     assert.ok(saved.payload.data.length > 20);
     assert.equal(saved.payload.type, 'image/png');
+  } finally {
+    await browser.close();
+    server.child.kill('SIGTERM');
+  }
+});
+
+test('injected App bridge forwards haptic playback to the native handler', { timeout: 60000 }, async () => {
+  const server = await startMockServer();
+  const browser = await chromium.launch();
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 XTJiOSApp/1.0'
+  });
+  try {
+    await page.addInitScript(() => {
+      window.__xtjNativeMessages = [];
+      window.webkit = {
+        messageHandlers: {
+          xtjNativeMenu: { postMessage() {} },
+          xtjHaptic: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjHaptic', payload }); } },
+          xtjStatusBar: { postMessage() {} },
+          xtjPhotoPick: { postMessage() {} },
+          xtjSaveImage: { postMessage() {} },
+          xtjShare: { postMessage() {} }
+        }
+      };
+    });
+    await page.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => document.documentElement.classList.add('xtj-ios-app'));
+    await page.addStyleTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.css') });
+    await page.addScriptTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.js') });
+    await page.waitForFunction(() => window.XTJHaptics && window.XTJHaptics.__xtjNativeWrapped, null, { timeout: 10000 });
+    await page.evaluate(() => window.XTJHaptics.play('impact', { milestone: true }));
+    const haptic = await page.evaluate(() => (window.__xtjNativeMessages || []).find((item) => item.name === 'xtjHaptic'));
+    assert.equal(haptic.payload.kind, 'impact');
+    assert.equal(haptic.payload.milestone, true);
   } finally {
     await browser.close();
     server.child.kill('SIGTERM');
@@ -351,6 +459,15 @@ test('mock login refresh keeps the same user name after cookie restore', { timeo
     assert.equal(historyBody.ok, true);
     assert.equal(historyBody.data.length, 1);
     assert.equal(historyBody.data[0].id, sentBody.message.id);
+    const photoShare = await fetch('http://127.0.0.1:' + server.port + '/api/photo/share', {
+      method: 'POST',
+      headers: { cookie: 'xtj_ios_mock=1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ photo_ids: ['11111111-1111-4111-8111-111111111111'] })
+    });
+    assert.equal(photoShare.status, 200);
+    const photoShareBody = await photoShare.json();
+    assert.equal(photoShareBody.ok, true);
+    assert.equal(photoShareBody.share_path, '/share/photos/iosmockshare');
   } finally {
     server.child.kill('SIGTERM');
   }
