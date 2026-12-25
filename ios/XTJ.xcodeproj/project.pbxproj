@@ -7,7 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		44D66204C7FFE5DC7E48DEEB /* NativeTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 296CD3B04D1BB8512149D9BE /* NativeTabBar.swift */; };
 		766AD7FB0CBFF43B10DFDD39 /* SiteWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B95889F48F2886EE93E4E10D /* SiteWebView.swift */; };
+		96291C059196B86FA8F41F6C /* NativePhotoPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17F677526260FC6C7B873AA3 /* NativePhotoPicker.swift */; };
 		9F9F801CCCCA4A2E5A28EA50 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E527A507A4444DFA4E58A6 /* ContentView.swift */; };
 		AC283237FDED623E44DDAF02 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9EEAB6ADA0643BE372D2BC06 /* Assets.xcassets */; };
 		AC535380F80B59E0CDD970F5 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9691381B7FA9E38A5DE090F0 /* AppConfig.swift */; };
@@ -16,6 +18,8 @@
 
 /* Begin PBXFileReference section */
 		08E527A507A4444DFA4E58A6 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		17F677526260FC6C7B873AA3 /* NativePhotoPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePhotoPicker.swift; sourceTree = "<group>"; };
+		296CD3B04D1BB8512149D9BE /* NativeTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTabBar.swift; sourceTree = "<group>"; };
 		47FE343CC1B797A9CFAF4A8F /* XTJApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XTJApp.swift; sourceTree = "<group>"; };
 		70C93D75C85335EA804BB88E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9691381B7FA9E38A5DE090F0 /* AppConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfig.swift; sourceTree = "<group>"; };
@@ -40,6 +44,8 @@
 				9EEAB6ADA0643BE372D2BC06 /* Assets.xcassets */,
 				08E527A507A4444DFA4E58A6 /* ContentView.swift */,
 				70C93D75C85335EA804BB88E /* Info.plist */,
+				17F677526260FC6C7B873AA3 /* NativePhotoPicker.swift */,
+				296CD3B04D1BB8512149D9BE /* NativeTabBar.swift */,
 				B95889F48F2886EE93E4E10D /* SiteWebView.swift */,
 				47FE343CC1B797A9CFAF4A8F /* XTJApp.swift */,
 			);
@@ -126,6 +132,8 @@
 			files = (
 				AC535380F80B59E0CDD970F5 /* AppConfig.swift in Sources */,
 				9F9F801CCCCA4A2E5A28EA50 /* ContentView.swift in Sources */,
+				96291C059196B86FA8F41F6C /* NativePhotoPicker.swift in Sources */,
+				44D66204C7FFE5DC7E48DEEB /* NativeTabBar.swift in Sources */,
 				766AD7FB0CBFF43B10DFDD39 /* SiteWebView.swift in Sources */,
 				CD29F27401E507A1A3DC9B45 /* XTJApp.swift in Sources */,
 			);

@@ -20,6 +20,8 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.match(config, /XTJ_HOME_URL/);
   assert.match(config, /XTJiOSApp\/1\.0/);
   assert.match(config, /xtj-ios-app/);
+  assert.match(config, /xtj-native-tabbar/);
+  assert.match(read('ios/XTJ/ContentView.swift'), /NativeTabBar/);
   assert.match(webView, /applicationNameForUserAgent = AppConfig\.userAgentSuffix/);
   assert.match(webView, /allowsInlineMediaPlayback = true/);
   assert.match(webView, /requestMediaCapturePermissionFor/);

@@ -35,7 +35,7 @@ html.xtj-ios-surface body {
   overscroll-behavior-y: none;
 }
 
-/* 网页端底部导航保持原样。只有原生壳走 xtj-ios-native 的 Tab Bar。 */
+/* 网页端底部导航保持原样。原生壳的标签栏规则写在文件末尾，只挂在 xtj-ios-native 上。 */
 
 html.xtj-ios-surface .dock-panel,
 html.xtj-ios-surface .ai-chat-messages,
@@ -122,16 +122,16 @@ html.xtj-ios-surface .ai-network-indicator {
   transition: transform 360ms var(--xtj-ios-spring), width 360ms var(--xtj-ios-spring) !important;
 }
 
-/* 按钮按压 */
-html.xtj-ios-surface button,
-html.xtj-ios-surface .btn,
-html.xtj-ios-surface [role="button"] {
+/* 按钮按压。底部玻璃胶囊的按压动画保持原样。 */
+html.xtj-ios-surface button:not(.dock-tab),
+html.xtj-ios-surface .btn:not(.dock-tab),
+html.xtj-ios-surface [role="button"]:not(.dock-tab) {
   transition: transform 160ms var(--xtj-ios-spring), opacity 120ms ease, background-color 160ms ease;
 }
 
-html.xtj-ios-surface button:active,
-html.xtj-ios-surface .btn:active,
-html.xtj-ios-surface [role="button"]:active {
+html.xtj-ios-surface button:not(.dock-tab):active,
+html.xtj-ios-surface .btn:not(.dock-tab):active,
+html.xtj-ios-surface [role="button"]:not(.dock-tab):active {
   transform: scale(0.97);
   opacity: 0.86;
 }
@@ -365,118 +365,19 @@ html.xtj-ios-surface .chat-input-row {
   transition: transform 220ms var(--xtj-ios-ease), padding-bottom 220ms var(--xtj-ios-ease);
 }
 
-/* 仅原生壳：iOS Tab Bar、顶栏毛玻璃、即时切页。网页 Dock 胶囊不走这些规则。 */
-html.xtj-ios-native.xtj-ios-viewport {
-  --xtj-dock-reserve: 52px;
-}
-
-html.xtj-ios-native #dockBar {
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  width: 100% !important;
-  max-width: none !important;
-  height: auto !important;
-  min-height: calc(49px + env(safe-area-inset-bottom, 0px)) !important;
-  margin: 0 !important;
-  padding: 5px 6px calc(4px + env(safe-area-inset-bottom, 0px)) !important;
-  display: flex !important;
-  justify-content: space-around !important;
-  align-items: flex-start !important;
-  gap: 0 !important;
-  border: 0 !important;
-  border-top: 0.5px solid rgba(60, 60, 67, 0.22) !important;
-  border-radius: 0 !important;
-  background: rgba(249, 249, 249, 0.72) !important;
-  box-shadow: none !important;
-  backdrop-filter: blur(28px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
-  transform: none !important;
-  opacity: 1 !important;
-  pointer-events: auto !important;
-  overflow: visible !important;
-  z-index: 100 !important;
-  touch-action: manipulation !important;
-}
-
-html.xtj-ios-native[data-theme="dark"] #dockBar {
-  background: rgba(22, 22, 24, 0.72) !important;
-  border-top-color: rgba(255, 255, 255, 0.16) !important;
-}
-
-html.xtj-ios-native #dockIndicator,
-html.xtj-ios-native #dockBar .xtj-lg-lens-canvas,
-html.xtj-ios-native #dockBar .anim-layer {
+/* 原生壳改用系统标签栏。网页 Dock 的玻璃胶囊不走这些规则。 */
+html.xtj-native-tabbar #dockBar {
   display: none !important;
-  visibility: hidden !important;
-  opacity: 0 !important;
-}
-
-html.xtj-ios-native #dockBar .dock-tab {
-  flex: 1 1 0 !important;
-  min-width: 0 !important;
-  height: 46px !important;
-  padding: 2px 0 0 !important;
-  border: 0 !important;
-  background: transparent !important;
-  color: rgba(60, 60, 67, 0.6) !important;
-  box-shadow: none !important;
-  transform: none !important;
-  opacity: 1 !important;
-  pointer-events: auto !important;
-  position: relative !important;
-  z-index: 2 !important;
-  touch-action: manipulation !important;
-}
-
-html.xtj-ios-native #dockBar .dock-tab .dt-icon,
-html.xtj-ios-native #dockBar .dock-tab .dt-svg {
-  width: 25px !important;
-  height: 25px !important;
-}
-
-html.xtj-ios-native #dockBar .dock-tab .dt-label {
-  display: block !important;
-  height: auto !important;
-  overflow: visible !important;
-  margin-top: 1px !important;
-  font-size: 10px !important;
-  font-weight: 500 !important;
-  letter-spacing: 0.01em !important;
-  line-height: 1.1 !important;
-  opacity: 1 !important;
   pointer-events: none !important;
 }
 
-html.xtj-ios-native #dockBar .dock-tab:active {
-  transform: none !important;
-  opacity: 0.72 !important;
+html.xtj-native-tabbar {
+  --xtj-dock-reserve: 118px;
+  --dock-reserve: 118px;
 }
 
-html.xtj-ios-native #dockBar .dock-tab.active {
-  color: #007aff !important;
-}
-
-html.xtj-ios-native #dockBar .dock-tab.active .dt-svg {
-  fill: currentColor !important;
-  stroke: currentColor !important;
-}
-
-html.xtj-ios-native #dockBar .dock-tab.active .dt-svg path,
-html.xtj-ios-native #dockBar .dock-tab.active .dt-svg circle {
-  fill: currentColor !important;
-}
-
-html.xtj-ios-native #dockBar.is-scroll-collapsed,
-html.xtj-ios-native #dockBar.is-scroll-expanding {
-  width: 100% !important;
-  transform: none !important;
-}
-
-html.xtj-ios-native #dockBar.is-scroll-collapsed .dock-tab {
-  transform: none !important;
-  opacity: 1 !important;
-  pointer-events: auto !important;
+html.xtj-native-tabbar #panelProfile .dock-profile-container {
+  padding-bottom: calc(var(--dock-reserve, 118px) + env(safe-area-inset-bottom, 0px)) !important;
 }
 
 html.xtj-ios-native .posts-nav,
@@ -484,14 +385,11 @@ html.xtj-ios-native .chat-header,
 html.xtj-ios-native .photo-wall-header,
 html.xtj-ios-native #panelProfile .profile-header,
 html.xtj-ios-native .ai-chat-header {
-  position: sticky !important;
-  top: 0 !important;
-  z-index: 8 !important;
-  background: rgba(249, 249, 249, 0.72) !important;
+  background: rgba(255, 255, 255, 0.58) !important;
   backdrop-filter: blur(24px) saturate(180%) !important;
   -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
-  border-bottom: 0.5px solid rgba(60, 60, 67, 0.18) !important;
-  box-shadow: none !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.72) !important;
+  box-shadow: 0 8px 24px rgba(46, 110, 108, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8) !important;
 }
 
 html.xtj-ios-native[data-theme="dark"] .posts-nav,
@@ -499,127 +397,46 @@ html.xtj-ios-native[data-theme="dark"] .chat-header,
 html.xtj-ios-native[data-theme="dark"] .photo-wall-header,
 html.xtj-ios-native[data-theme="dark"] #panelProfile .profile-header,
 html.xtj-ios-native[data-theme="dark"] .ai-chat-header {
-  background: rgba(22, 22, 24, 0.72) !important;
-  border-bottom-color: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(16, 34, 38, 0.66) !important;
+  border-color: rgba(164, 216, 205, 0.16) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28) !important;
 }
 
-html.xtj-ios-native #panelPosts.active,
-html.xtj-ios-native #panelPosts {
-  padding-top: 0 !important;
+html.xtj-ios-native .posts-nav h1,
+html.xtj-ios-native .chat-header h2,
+html.xtj-ios-native .photo-wall-header h2,
+html.xtj-ios-native #panelProfile .profile-header h2,
+html.xtj-ios-native .ai-chat-header .ai-chat-title {
+  font-family: var(--xtj-ios-font) !important;
+  letter-spacing: -0.03em !important;
 }
 
-html.xtj-ios-native #panelPosts.active .posts-nav,
-html.xtj-ios-native #panelPosts .posts-nav,
-html.xtj-ios-native .posts-nav,
-html.xtj-ios-native .chat-header,
-html.xtj-ios-native .photo-wall-header,
-html.xtj-ios-native #panelProfile .profile-header,
-html.xtj-ios-native .ai-chat-header {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  position: sticky !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  width: 100% !important;
-  max-width: none !important;
-  margin: 0 !important;
-  border-radius: 0 !important;
-  border-left: 0 !important;
-  border-right: 0 !important;
-  box-shadow: none !important;
-  padding-top: max(10px, env(safe-area-inset-top, 0px)) !important;
-  padding-right: 16px !important;
-  padding-bottom: 8px !important;
-  padding-left: 16px !important;
-}
-
-html.xtj-ios-native #panelPosts.active .posts-nav > .posts-nav-tools,
-html.xtj-ios-native .posts-nav-tools,
-html.xtj-ios-native .photo-wall-controls,
-html.xtj-ios-native .chat-header .chat-feature-button,
-html.xtj-ios-native #themeToggle {
-  display: none !important;
-}
-
-html.xtj-ios-native .xtj-ios-nav-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
-/* 帖子顶栏的登录区会吃掉剩余宽度，原生壳把 + / ... 收到右上角。 */
-html.xtj-ios-native #panelPosts .posts-nav > .nav-auth {
-  flex: 0 0 auto !important;
-  margin-left: 8px !important;
-}
-
-html.xtj-ios-native .xtj-ios-nav-btn {
-  width: 32px !important;
-  height: 32px !important;
-  min-width: 32px !important;
-  min-height: 32px !important;
-  border: 0;
-  border-radius: 16px;
-  background: rgba(120, 120, 128, 0.16);
-  color: var(--xtj-ios-label);
-  font-size: 20px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-html.xtj-ios-native .xtj-ios-nav-btn svg {
-  width: 18px !important;
-  height: 18px !important;
-  inline-size: 18px !important;
-  block-size: 18px !important;
-  flex: none;
-  display: block;
-}
-
-html.xtj-ios-native #aiSelectPopup,
-html.xtj-ios-native .ai-dm-sheet,
-html.xtj-ios-native #aiPlusPanelShell {
+html.xtj-ios-native #panelProfile .profile-settings,
+html.xtj-ios-native #panelProfile .profile-activity-card {
   border-radius: 16px !important;
+}
+
+html.xtj-ios-native #aiPlusPanelShell,
+html.xtj-ios-native #aiSelectPopup,
+html.xtj-ios-native .ai-dm-sheet {
+  border-radius: 22px !important;
   background: rgba(255, 255, 255, 0.78) !important;
   backdrop-filter: blur(28px) saturate(180%) !important;
   -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+  box-shadow: 0 18px 48px rgba(36, 84, 82, 0.16) !important;
 }
 
-html.xtj-ios-native .btn,
-html.xtj-ios-native .posts-nav-icon-btn,
-html.xtj-ios-native .photo-wall-btn,
-html.xtj-ios-native .photo-wall-upload-btn,
-html.xtj-ios-native .chat-feature-button,
-html.xtj-ios-native .ai-thinking-rail,
-html.xtj-ios-native .ai-network-rail {
-  border-radius: 12px !important;
-}
-
-html.xtj-ios-native .ai-tools-menu,
-html.xtj-ios-native #aiToolsMenu {
-  border-radius: 14px !important;
-  background: rgba(255, 255, 255, 0.78) !important;
-  backdrop-filter: blur(28px) saturate(180%) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16) !important;
-  transform-origin: top right;
-  animation: xtjIosMenuIn 240ms var(--xtj-ios-spring);
-}
-
-html.xtj-ios-native .dock-panel.active {
-  animation: none !important;
+html.xtj-ios-native .ai-chat-composer,
+html.xtj-ios-native #dockChatComposer {
+  border-radius: 24px !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.xtj-ios-surface *,
-  html.xtj-ios-surface *::before,
-  html.xtj-ios-surface *::after {
+  html.xtj-ios-surface :not(#dockBar):not(#dockBar *),
+  html.xtj-ios-surface :not(#dockBar):not(#dockBar *)::before,
+  html.xtj-ios-surface :not(#dockBar):not(#dockBar *)::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
 }
+

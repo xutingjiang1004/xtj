@@ -2179,9 +2179,7 @@
                 var indicator = document.getElementById('dockIndicator');
                 if (!dockBar || !indicator || dockBar.__xtjDockDragInstalled) return;
                 dockBar.__xtjDockDragInstalled = true;
-                // 网页 Dock 胶囊继续用选择轨拖动。原生壳 Tab Bar 只靠点击切换；
-                // 选择轨在 pointerdown 上接管触点后，WKWebView 收不到后续抬起，标签会点不动。
-                if (!document.documentElement.classList.contains('xtj-ios-native') && window.xtjInstallSelectionRail) window.xtjInstallSelectionRail({
+                if (window.xtjInstallSelectionRail) window.xtjInstallSelectionRail({
                     rail: dockBar, indicator: indicator, buttons: '.dock-tab',
                     liquidGlass: true,
                     axis: function() { return getComputedStyle(dockBar).flexDirection === 'column' ? 'y' : 'x'; },

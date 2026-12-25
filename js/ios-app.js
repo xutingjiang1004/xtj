@@ -234,6 +234,88 @@
     haptic('impact');
   }
 
+  function nativeBridge(name) {
+    try {
+      return window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[name];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function currentTab() {
+    var active = document.querySelector('.dock-tab.active');
+    return (active && active.getAttribute('data-tab')) || 'posts';
+  }
+
+  function keyboardOpen() {
+    if (root.classList.contains('xtj-keyboard-open')) return true;
+    var el = document.activeElement;
+    if (!el) return false;
+    var tag = String(el.tagName || '').toLowerCase();
+    return tag === 'input' || tag === 'textarea' || !!el.isContentEditable;
+  }
+
+  function reportNativeTab() {
+    var bridge = nativeBridge('xtjNativeChrome');
+    if (!bridge) return;
+    try {
+      bridge.postMessage({
+        tab: currentTab(),
+        keyboard: keyboardOpen()
+      });
+    } catch (_) {}
+  }
+
+  function bindNativeTabBar() {
+    if (!root.classList.contains('xtj-native-tabbar') && !(window.__xtjNativeApp && window.__xtjNativeApp.nativeTabBar)) return;
+    root.classList.add('xtj-native-tabbar');
+    root.style.setProperty('--xtj-dock-reserve', '118px');
+    root.style.setProperty('--dock-reserve', '118px');
+    window.xtjNativeSelectTab = function (tab) {
+      if (typeof window.switchDockTab === 'function') {
+        window.switchDockTab(tab, true, { source: 'native-tab', animate: false });
+      }
+      reportNativeTab();
+    };
+    window.xtjNativeDeliverPhotos = function (inputId, items) {
+      var input = document.getElementById(inputId);
+      if (!input || !items || !items.length || typeof DataTransfer !== 'function') return;
+      var transfer = new DataTransfer();
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i] || {};
+        var raw = String(item.data || '');
+        var binary = atob(raw);
+        var bytes = new Uint8Array(binary.length);
+        for (var j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+        transfer.items.add(new File([bytes], item.name || ('photo-' + (i + 1) + '.jpg'), { type: item.type || 'image/jpeg' }));
+      }
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      if (typeof window.switchDockTab === 'function' && !window.switchDockTab.__xtjNativeWrapped) {
+        var original = window.switchDockTab;
+        var wrapped = function () {
+          var result = original.apply(this, arguments);
+          reportNativeTab();
+          return result;
+        };
+        wrapped.__xtjNativeWrapped = true;
+        window.switchDockTab = wrapped;
+        reportNativeTab();
+        clearInterval(timer);
+      } else if (tries > 40) {
+        reportNativeTab();
+        clearInterval(timer);
+      }
+    }, 120);
+    new MutationObserver(reportNativeTab).observe(root, { attributes: true, attributeFilter: ['class'] });
+    document.addEventListener('focusin', reportNativeTab);
+    document.addEventListener('focusout', function () { setTimeout(reportNativeTab, 60); });
+  }
+
   function bindPhotoPicker() {
     document.addEventListener('click', function (event) {
       var target = event.target;
@@ -245,6 +327,12 @@
       if (!input) return;
       event.preventDefault();
       event.stopPropagation();
+      var picker = nativeBridge('xtjPhotoPick');
+      if (picker && input.id) {
+        haptic('impact');
+        try { picker.postMessage({ inputId: input.id }); } catch (_) { openPhotoSheet(input); }
+        return;
+      }
       openPhotoSheet(input);
     }, true);
   }
@@ -367,7 +455,7 @@
     document.addEventListener('scroll', closeMenu, true);
     document.addEventListener('click', function (event) {
       if (!event.target.closest) return;
-      if (event.target.closest('#xtjIosMsgMenu, .xtj-ios-nav-btn')) return;
+      if (event.target.closest('#xtjIosMsgMenu')) return;
       closeMenu();
     });
   }
@@ -380,186 +468,8 @@
     }, true);
   }
 
-  function makeNavButton(id, label, icon, onClick) {
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = id;
-    btn.className = 'xtj-ios-nav-btn';
-    btn.setAttribute('aria-label', label);
-    btn.innerHTML = icon;
-    btn.addEventListener('click', function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-      onClick(btn);
-    });
-    return btn;
-  }
-
-  function ensureNavActions(host, plusId, moreId, onPlus, onMore) {
-    if (!host || host.querySelector('.xtj-ios-nav-actions')) return;
-    var wrap = document.createElement('div');
-    wrap.className = 'xtj-ios-nav-actions';
-    wrap.appendChild(makeNavButton(plusId, '新建', ICONS.plus, onPlus));
-    wrap.appendChild(makeNavButton(moreId, '更多', ICONS.more, onMore));
-    var auth = host.querySelector('.nav-auth');
-    if (auth) host.insertBefore(wrap, auth);
-    else host.appendChild(wrap);
-  }
-
-  function openPlusMenu(anchor) {
-    if (menuOpen()) { closeMenu(); return; }
-    closeMenu(true);
-    var menu = document.createElement('div');
-    menu.id = 'xtjIosMsgMenu';
-    menu.className = 'xtj-ios-menu';
-    menu.setAttribute('role', 'menu');
-    addMenuItem(menu, '发动态', ICONS.pen, function () {
-      if (typeof window.switchDockTab === 'function') window.switchDockTab('posts', true, { source: 'ios-nav', animate: false });
-      var input = document.getElementById('postInp');
-      if (input) {
-        input.focus();
-        input.scrollIntoView({ block: 'center' });
-      }
-    });
-    addMenuItem(menu, '上传照片', ICONS.photo, function () {
-      if (typeof window.switchDockTab === 'function') window.switchDockTab('ai', true, { source: 'ios-nav', animate: false });
-      var upload = document.getElementById('photoUploadBtn');
-      if (upload) setTimeout(function () { upload.click(); }, 40);
-    });
-    addMenuItem(menu, '问小猫', ICONS.chat, function () {
-      if (typeof window.switchDockTab === 'function') window.switchDockTab('ai-chat', true, { source: 'ios-nav', animate: false });
-    });
-    placeMenu(menu, anchor);
-    haptic('impact');
-  }
-
-  function openMoreMenu(anchor) {
-    if (menuOpen()) { closeMenu(); return; }
-    closeMenu(true);
-    var menu = document.createElement('div');
-    menu.id = 'xtjIosMsgMenu';
-    menu.className = 'xtj-ios-menu';
-    menu.setAttribute('role', 'menu');
-    var panel = activePanel();
-    var id = panel && panel.id;
-    var aiHeader = anchor && anchor.closest && anchor.closest('.ai-chat-header');
-    var photoHeader = anchor && anchor.closest && anchor.closest('.photo-wall-header');
-    var chatHeader = anchor && anchor.closest && anchor.closest('.chat-header');
-    var profileHeader = anchor && anchor.closest && anchor.closest('.profile-header');
-    if (photoHeader || (id === 'panelAi' && !aiHeader && !chatHeader && !profileHeader)) {
-      addMenuItem(menu, '相册视图', ICONS.album, function () {
-        var toggle = document.getElementById('pwAlbumToggle');
-        if (toggle) toggle.click();
-      });
-      addMenuItem(menu, '按日期排序', ICONS.search, function () {
-        var sort = document.getElementById('pwAlbumSort');
-        if (sort) {
-          sort.value = sort.value === 'date_asc' ? 'date_desc' : 'date_asc';
-          if (typeof window.switchPhotoWallView === 'function') window.switchPhotoWallView();
-        }
-      });
-    } else if (aiHeader || id === 'panelAiChat' || window.__xtjAiChatActive) {
-      addMenuItem(menu, '历史对话', ICONS.chat, function () {
-        var hist = document.querySelector('.ai-chat-hist-btn');
-        if (hist) hist.click();
-      });
-      addMenuItem(menu, '新对话', ICONS.plus, function () {
-        var neu = document.querySelector('.ai-chat-new-btn, #aiChatNewBtn');
-        if (neu) neu.click();
-      });
-    } else if (chatHeader || id === 'panelChat') {
-      addMenuItem(menu, '联系人与好友', ICONS.chat, function () {
-        var social = document.getElementById('dockChatSocialBtn');
-        if (social) social.click();
-      });
-      addMenuItem(menu, '搜索用户与聊天记录', ICONS.search, function () {
-        var search = document.getElementById('chatSearchButton');
-        if (search) search.click();
-      });
-      addMenuItem(menu, '聊天记录与附件', ICONS.chat, function () {
-        var media = document.getElementById('chatMediaButton');
-        if (media) media.click();
-      });
-    } else if (profileHeader || id === 'panelProfile') {
-      addMenuItem(menu, '公告', ICONS.bell, function () {
-        if (typeof window.openAnnouncementModal === 'function') window.openAnnouncementModal();
-      });
-    } else {
-      addMenuItem(menu, '搜索与筛选', ICONS.search, function () {
-        var filter = document.getElementById('filterToggleBtn');
-        if (filter) filter.click();
-        else if (typeof window.toggleFilterPanel === 'function') window.toggleFilterPanel();
-      });
-      addMenuItem(menu, '公告', ICONS.bell, function () {
-        if (typeof window.openAnnouncementModal === 'function') window.openAnnouncementModal();
-      });
-      addMenuItem(menu, 'AI 工具', ICONS.spark, function () {
-        var tools = document.getElementById('aiToolsBtn');
-        if (tools) tools.click();
-      });
-    }
-    addMenuItem(menu, '切换主题', ICONS.moon, function () {
-      var theme = document.getElementById('themeToggle');
-      if (theme) theme.click();
-    });
-    placeMenu(menu, anchor);
-    haptic('impact');
-  }
-
-  var nativeChromeBound = false;
-
-  function bindNativeChrome() {
-    var photoLabel = document.querySelector('#dockBar .dock-tab[data-tab="ai"] .dt-label');
-    if (photoLabel) photoLabel.textContent = '照片';
-    ensureNavActions(document.querySelector('#panelPosts .posts-nav'), 'xtjIosPostsPlus', 'xtjIosPostsMore', openPlusMenu, openMoreMenu);
-    ensureNavActions(document.querySelector('#panelChat .chat-header'), 'xtjIosChatPlus', 'xtjIosChatMore', openPlusMenu, openMoreMenu);
-    ensureNavActions(document.querySelector('#panelProfile .profile-header'), 'xtjIosProfilePlus', 'xtjIosProfileMore', openPlusMenu, openMoreMenu);
-    ensureNavActions(document.querySelector('#panelAi .photo-wall-header'), 'xtjIosPhotoPlus', 'xtjIosPhotoMore', function () {
-      var upload = document.getElementById('photoUploadBtn');
-      if (upload) upload.click();
-    }, openMoreMenu);
-    var aiHeader = document.querySelector('.ai-chat-header');
-    if (aiHeader) {
-      ensureNavActions(aiHeader, 'xtjIosAiPlus', 'xtjIosAiMore', function () {
-        var neu = document.querySelector('.ai-chat-new-btn, #aiChatNewBtn');
-        if (neu) neu.click();
-      }, openMoreMenu);
-    }
-    var dock = document.getElementById('dockBar');
-    if (dock && !nativeChromeBound) {
-      var keepOpen = function () {
-        dock.classList.remove('is-scroll-collapsed', 'is-scroll-expanding');
-      };
-      keepOpen();
-      new MutationObserver(keepOpen).observe(dock, { attributes: true, attributeFilter: ['class'] });
-      var aiPanel = document.getElementById('panelAiChat');
-      if (aiPanel) new MutationObserver(bindNativeChrome).observe(aiPanel, { childList: true, subtree: true });
-      nativeChromeBound = true;
-    }
-    if (typeof window.switchDockTab === 'function' && !window.switchDockTab.__xtjIosNative) {
-      var original = window.switchDockTab;
-      var wrapped = function (tab, skipReturn, options) {
-        closeMenu(true);
-        options = options || {};
-        options.animate = false;
-        return original.call(this, tab, skipReturn, options);
-      };
-      wrapped.__xtjIosNative = true;
-      window.switchDockTab = wrapped;
-    }
-  }
-
-  function releaseNativeDockRail() {
-    if (!root.classList.contains('xtj-ios-native')) return;
-    var dock = document.getElementById('dockBar');
-    if (dock && dock.__xtjSelectionRail && typeof dock.__xtjSelectionRail.dispose === 'function') {
-      dock.__xtjSelectionRail.dispose();
-    }
-  }
-
   function boot() {
-    releaseNativeDockRail();
-    setTimeout(releaseNativeDockRail, 500);
+    bindNativeTabBar();
     ensureChrome();
     syncOffline();
     syncThemeColor();
@@ -568,8 +478,6 @@
     bindPhotoPicker();
     bindMessageMenu();
     bindScrollChrome();
-    bindNativeChrome();
-    setTimeout(bindNativeChrome, 400);
     setTimeout(hideLaunch, 700);
     window.addEventListener('online', syncOffline);
     window.addEventListener('offline', syncOffline);

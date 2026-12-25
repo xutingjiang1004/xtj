@@ -25,10 +25,16 @@ enum AppConfig {
     static let nativeFlagScript = """
     (function () {
       try {
-        document.documentElement.classList.add('xtj-ios-app');
-        document.documentElement.classList.add('xtj-ios-native');
-        document.documentElement.classList.add('xtj-ios-surface');
-        window.__xtjNativeApp = { platform: 'ios', version: '1.0' };
+        var root = document.documentElement;
+        root.classList.add('xtj-ios-app');
+        root.classList.add('xtj-ios-native');
+        root.classList.add('xtj-ios-surface');
+        root.classList.add('xtj-native-tabbar');
+        window.__xtjNativeApp = { platform: 'ios', version: '1.1', nativeTabBar: true };
+        var style = document.createElement('style');
+        style.id = 'xtj-native-shell-style';
+        style.textContent = 'html.xtj-native-tabbar #dockBar{display:none!important;pointer-events:none!important}html.xtj-native-tabbar{--xtj-dock-reserve:118px;--dock-reserve:118px}';
+        root.appendChild(style);
       } catch (_) {}
     })();
     """

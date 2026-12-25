@@ -7,6 +7,11 @@ final class SiteWebViewModel: ObservableObject {
     @Published var hasLoadedOnce = false
     @Published var errorMessage: String?
     @Published var statusBarDark = false
+    @Published var selectedTab = "posts"
+    @Published var keyboardVisible = false
+    @Published var nativeModalVisible = false
+    @Published var photoChooserVisible = false
+    var pendingPhotoInputId = ""
     weak var webView: WKWebView?
 
     func reload() {
@@ -16,6 +21,24 @@ final class SiteWebViewModel: ObservableObject {
             webView.reload()
         } else {
             webView?.load(URLRequest(url: AppConfig.homeURL))
+        }
+    }
+
+    func selectTab(_ tab: String) {
+        selectedTab = tab
+        UISelectionFeedbackGenerator().selectionChanged()
+        let safe = tab.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        webView?.evaluateJavaScript("window.xtjNativeSelectTab && window.xtjNativeSelectTab('\(safe)');", completionHandler: nil)
+    }
+
+    func syncTabFromPage() {
+        webView?.evaluateJavaScript(
+            "document.querySelector('.dock-tab.active') && document.querySelector('.dock-tab.active').getAttribute('data-tab')"
+        ) { [weak self] value, _ in
+            guard let tab = value as? String, !tab.isEmpty else { return }
+            DispatchQueue.main.async {
+                self?.selectedTab = tab
+            }
         }
     }
 }
@@ -43,6 +66,8 @@ struct SiteWebView: UIViewRepresentable {
         config.userContentController.addUserScript(userScript)
         config.userContentController.add(context.coordinator, name: "xtjHaptic")
         config.userContentController.add(context.coordinator, name: "xtjStatusBar")
+        config.userContentController.add(context.coordinator, name: "xtjNativeChrome")
+        config.userContentController.add(context.coordinator, name: "xtjPhotoPick")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -63,8 +88,9 @@ struct SiteWebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let model: SiteWebViewModel
+        let photoPicker = NativePhotoPicker()
 
         init(model: SiteWebViewModel) {
             self.model = model
@@ -90,6 +116,25 @@ struct SiteWebView: UIViewRepresentable {
                 DispatchQueue.main.async {
                     self.model.statusBarDark = dark
                 }
+                return
+            }
+            if message.name == "xtjNativeChrome" {
+                let body = message.body as? [String: Any]
+                let tab = body?["tab"] as? String
+                let keyboard = body?["keyboard"] as? Bool
+                DispatchQueue.main.async {
+                    if let tab, !tab.isEmpty { self.model.selectedTab = tab }
+                    if let keyboard { self.model.keyboardVisible = keyboard }
+                }
+                return
+            }
+            if message.name == "xtjPhotoPick" {
+                let inputId = (message.body as? [String: Any])?["inputId"] as? String ?? ""
+                DispatchQueue.main.async {
+                    self.model.pendingPhotoInputId = inputId
+                    self.model.photoChooserVisible = true
+                    self.model.nativeModalVisible = true
+                }
             }
         }
 
@@ -105,6 +150,7 @@ struct SiteWebView: UIViewRepresentable {
                 self.model.isLoading = false
                 self.model.hasLoadedOnce = true
                 self.model.errorMessage = nil
+                self.model.syncTabFromPage()
             }
         }
 
