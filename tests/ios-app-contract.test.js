@@ -61,6 +61,10 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.ok(fs.existsSync(path.join(ROOT, 'ios/XTJ/Assets.xcassets/AppIcon.appiconset/AppIcon.png')));
   assert.ok(fs.existsSync(path.join(ROOT, 'ios/XTJ/Web/ios-app.js')));
   assert.ok(fs.existsSync(path.join(ROOT, 'ios/XTJ/Web/ios-app.css')));
+  assert.match(read('ios/XTJ/Web/ios-app.css'), /chat-msg[\s\S]*-webkit-touch-callout:\s*none/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /bindChatLongPress/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /keepComposerFocus/);
+  assert.match(read('ios/XTJ/SiteWebView.swift'), /nativeStyleInjectionScript\(\)/);
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/ios-app-mock-server.js')));
 });
 
@@ -457,8 +461,39 @@ test('mock login refresh keeps the same user name after cookie restore', { timeo
     });
     const historyBody = await history.json();
     assert.equal(historyBody.ok, true);
-    assert.equal(historyBody.data.length, 1);
-    assert.equal(historyBody.data[0].id, sentBody.message.id);
+    assert.ok(historyBody.data.some((row) => row.id === sentBody.message.id));
+    const listed = await fetch('http://127.0.0.1:' + server.port + '/api/dm/list', {
+      headers: { cookie: 'xtj_ios_mock=1' }
+    });
+    const listedBody = await listed.json();
+    assert.equal(listedBody.ok, true);
+    assert.ok(listedBody.conversations.some((row) => row.peer_name === 'xxz'));
+    const uploaded = await fetch('http://127.0.0.1:' + server.port + '/api/dm/upload?kind=image&mime_type=image/png', {
+      method: 'POST',
+      headers: { cookie: 'xtj_ios_mock=1', 'Content-Type': 'application/octet-stream' },
+      body: Buffer.from('89504e470d0a1a0a', 'hex')
+    });
+    assert.equal(uploaded.status, 200);
+    const uploadedBody = await uploaded.json();
+    assert.equal(uploadedBody.ok, true);
+    assert.ok(uploadedBody.storage_path);
+    const mediaSend = await fetch('http://127.0.0.1:' + server.port + '/api/dm/send', {
+      method: 'POST',
+      headers: { cookie: 'xtj_ios_mock=1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target_user: 'xxz',
+        content: JSON.stringify({ type: 'dm', text: '', read_at: null }),
+        storage_path: uploadedBody.storage_path,
+        kind: 'image',
+        mime_type: 'image/png'
+      })
+    });
+    assert.equal(mediaSend.status, 200);
+    const mediaSendBody = await mediaSend.json();
+    assert.equal(mediaSendBody.ok, true);
+    assert.match(String(mediaSendBody.message.content || ''), /\/api\/dm\/media\//);
+    const mediaFile = await fetch('http://127.0.0.1:' + server.port + uploadedBody.public_url);
+    assert.equal(mediaFile.status, 200);
     const photoShare = await fetch('http://127.0.0.1:' + server.port + '/api/photo/share', {
       method: 'POST',
       headers: { cookie: 'xtj_ios_mock=1', 'Content-Type': 'application/json' },

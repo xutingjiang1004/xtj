@@ -23,3 +23,11 @@ html.xtj-ios-app.xtj-ios-offline .xtj-ios-offline { display: block; }
 html.xtj-ios-app.xtj-ios-native-menu .post-tools-menu {
   display: none !important;
 }
+
+/* WKWebView 长按会先弹出系统文字菜单，聊天 450ms 操作菜单到不了分享。只在 App 里关掉气泡的系统选字。 */
+html.xtj-ios-app .chat-msg,
+html.xtj-ios-app .chat-msg * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}

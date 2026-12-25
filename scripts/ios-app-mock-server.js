@@ -61,6 +61,45 @@ try { loggedInName = fs.readFileSync(STATE_FILE, 'utf8').trim(); } catch (_) { l
 
 const dmMessages = [];
 let dmSeq = 1;
+const dmUploads = new Map();
+let dmUploadSeq = 1;
+
+function dmPreview(content) {
+  try {
+    const parsed = JSON.parse(content || '{}');
+    if (parsed && typeof parsed.text === 'string' && parsed.text) return parsed.text;
+    if (parsed && parsed.media && parsed.media.kind === 'image') return '图片';
+  } catch (_) {}
+  return String(content || '');
+}
+
+function mockConversations(user) {
+  const latest = new Map();
+  dmMessages.forEach((row) => {
+    const peer = row.user_name === user ? row.media_url : (row.media_url === user ? row.user_name : '');
+    if (!peer) return;
+    latest.set(peer, {
+      peer_name: peer,
+      last_message: dmPreview(row.content),
+      last_message_at: row.created_at,
+      last_message_type: 'text',
+      unread_count: 0,
+      deleted: false
+    });
+  });
+  return Array.from(latest.values());
+}
+
+function ensureSeedChat(user) {
+  if (!user) return;
+  const hasPeer = dmMessages.some((row) =>
+    (row.user_name === user && row.media_url === 'xxz') ||
+    (row.user_name === 'xxz' && row.media_url === user)
+  );
+  if (!hasPeer) {
+    dmMessages.push(dmRow('xxz', user, JSON.stringify({ type: 'dm', text: 'share me', read_at: null })));
+  }
+}
 
 function dmRow(sender, target, content) {
   const id = 'ios-mock-dm-' + dmSeq;
@@ -93,12 +132,16 @@ function send(res, status, body, headers) {
   res.end(payload);
 }
 
-function readBody(req) {
+function readBodyBuffer(req) {
   return new Promise((resolve) => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
   });
+}
+
+function readBody(req) {
+  return readBodyBuffer(req).then((buf) => buf.toString('utf8'));
 }
 
 function cookieUser(req) {
@@ -147,6 +190,17 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/api/photo/' + PHOTO_ID + '/media') {
     send(res, 200, MOCK_PNG, { 'Content-Type': 'image/png' });
+    return;
+  }
+
+  if (pathname.indexOf('/api/dm/media/') === 0) {
+    const id = pathname.slice('/api/dm/media/'.length);
+    const stored = dmUploads.get(id);
+    if (!stored) {
+      send(res, 404, { ok: false, error: '图片不存在' });
+      return;
+    }
+    send(res, 200, stored.data, { 'Content-Type': stored.type || 'application/octet-stream' });
     return;
   }
 
@@ -231,7 +285,8 @@ const server = http.createServer(async (req, res) => {
         send(res, 401, { error: '未登录' });
         return;
       }
-      send(res, 200, { ok: true, data: dmMessages.slice(), conversations: [] });
+      ensureSeedChat(user);
+      send(res, 200, { ok: true, data: dmMessages.slice(), conversations: mockConversations(user) });
       return;
     }
     if (pathname === '/api/dm/messages') {
@@ -241,11 +296,38 @@ const server = http.createServer(async (req, res) => {
         send(res, 401, { error: '未登录' });
         return;
       }
+      ensureSeedChat(user);
       const rows = dmMessages.filter((row) =>
         (row.user_name === user && row.media_url === target) ||
         (row.user_name === target && row.media_url === user)
       );
       send(res, 200, { ok: true, data: rows, has_more: false, next_cursor: null });
+      return;
+    }
+    if (pathname === '/api/dm/upload' && req.method === 'POST') {
+      const user = cookieUser(req);
+      if (!user) {
+        send(res, 401, { error: '未登录' });
+        return;
+      }
+      const data = await readBodyBuffer(req);
+      if (!data.length) {
+        send(res, 400, { ok: false, error: '缺少文件数据' });
+        return;
+      }
+      const id = 'ios-mock-dm-upload-' + dmUploadSeq;
+      dmUploadSeq += 1;
+      const mimeType = String(url.searchParams.get('mime_type') || 'application/octet-stream');
+      const kind = String(url.searchParams.get('kind') || 'image');
+      dmUploads.set(id, { data, type: mimeType, kind });
+      send(res, 200, {
+        ok: true,
+        storage_path: id,
+        public_url: '/api/dm/media/' + id,
+        kind,
+        mime_type: mimeType,
+        size_bytes: data.length
+      });
       return;
     }
     if (pathname === '/api/dm/send' && req.method === 'POST') {
@@ -260,7 +342,27 @@ const server = http.createServer(async (req, res) => {
         send(res, 400, { error: '接收用户无效' });
         return;
       }
-      const message = dmRow(user, target, String(body.content || ''));
+      let content = String(body.content || '');
+      const storagePath = String(body.storage_path || '').trim();
+      if (storagePath) {
+        const stored = dmUploads.get(storagePath);
+        if (!stored) {
+          send(res, 400, { ok: false, error: '附件还没上传完成' });
+          return;
+        }
+        let payload = {};
+        try { payload = JSON.parse(content || '{}') || {}; } catch (_) { payload = { type: 'dm', text: content }; }
+        payload.type = payload.type || 'dm';
+        payload.media = {
+          kind: String(body.kind || stored.kind || 'image'),
+          url: '/api/dm/media/' + storagePath,
+          mimeType: String(body.mime_type || stored.type || '')
+        };
+        if (body.media_width) payload.media.w = Number(body.media_width) || 0;
+        if (body.media_height) payload.media.h = Number(body.media_height) || 0;
+        content = JSON.stringify(payload);
+      }
+      const message = dmRow(user, target, content);
       dmMessages.push(message);
       send(res, 200, { ok: true, message });
       return;

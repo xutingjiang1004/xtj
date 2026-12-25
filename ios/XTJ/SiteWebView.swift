@@ -228,6 +228,12 @@ struct SiteWebView: UIViewRepresentable {
             forMainFrameOnly: true
         )
         config.userContentController.addUserScript(userScript)
+        let styleScript = WKUserScript(
+            source: AppConfig.nativeStyleInjectionScript(),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(styleScript)
         config.userContentController.add(context.coordinator, name: "xtjHaptic")
         config.userContentController.add(context.coordinator, name: "xtjStatusBar")
         config.userContentController.add(context.coordinator, name: "xtjPhotoPick")
@@ -249,17 +255,33 @@ struct SiteWebView: UIViewRepresentable {
         #endif
         model.webView = webView
         model.photoPicker.webView = webView
+        let chatPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleChatLongPress(_:)))
+        chatPress.minimumPressDuration = 0.48
+        chatPress.cancelsTouchesInView = false
+        chatPress.delegate = context.coordinator
+        webView.addGestureRecognizer(chatPress)
         webView.load(URLRequest(url: AppConfig.homeURL))
         return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIGestureRecognizerDelegate {
         let model: SiteWebViewModel
 
         init(model: SiteWebViewModel) {
             self.model = model
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        @objc func handleChatLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began, let webView = gesture.view as? WKWebView else { return }
+            let point = gesture.location(in: webView)
+            let script = "window.xtjOpenChatActionsAt && window.xtjOpenChatActionsAt(\(point.x), \(point.y))"
+            webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

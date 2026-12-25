@@ -359,6 +359,115 @@
     }
   }
 
+  function openChatActions(target) {
+    var row = target && target.closest ? (target.closest('.chat-msg-row') || target) : target;
+    if (!row) return false;
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, view: window }));
+    return !!document.querySelector('.dm-action-overlay');
+  }
+
+  window.xtjOpenChatActionsAt = function (x, y) {
+    var el = document.elementFromPoint(Number(x) || 0, Number(y) || 0);
+    if (!el || !el.closest || !el.closest('.chat-msg, .chat-msg-row')) return false;
+    return openChatActions(el);
+  };
+
+  function bindChatLongPress() {
+    var timer = 0;
+    var startX = 0;
+    var startY = 0;
+    var row = null;
+    function clear() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = 0;
+      }
+      row = null;
+    }
+    document.addEventListener('touchstart', function (event) {
+      var target = event.target && event.target.closest && event.target.closest('.chat-msg');
+      if (!target || !event.touches || event.touches.length !== 1) {
+        clear();
+        return;
+      }
+      row = target;
+      startX = event.touches[0].clientX;
+      startY = event.touches[0].clientY;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () {
+        timer = 0;
+        if (!row || document.querySelector('.dm-action-overlay')) return;
+        openChatActions(row);
+      }, 520);
+    }, true);
+    document.addEventListener('touchmove', function (event) {
+      if (!timer || !event.touches || !event.touches[0]) return;
+      if (Math.abs(event.touches[0].clientX - startX) > 10 || Math.abs(event.touches[0].clientY - startY) > 10) clear();
+    }, true);
+    document.addEventListener('touchend', clear, true);
+  }
+
+  function keepComposerFocus() {
+    var heldButton = null;
+    function composerFor(button) {
+      if (!button) return null;
+      if (button.id === 'aiChatSendBtn' || (button.closest && button.closest('#aiChatSendBtn'))) {
+        return document.getElementById('aiChatMsgInput');
+      }
+      if (button.id === 'dockChatSendBtn' || (button.closest && button.closest('#dockChatSendBtn'))) {
+        return document.getElementById('dockChatInput');
+      }
+      return null;
+    }
+    function restore(input) {
+      if (!input) return;
+      try { input.focus({ preventScroll: true }); } catch (_) {
+        try { input.focus(); } catch (__) {}
+      }
+    }
+    function hold(event) {
+      var target = event.target;
+      var button = target && target.closest && target.closest('#aiChatSendBtn, #dockChatSendBtn');
+      var input = composerFor(button);
+      if (!button || !input) {
+        heldButton = null;
+        return;
+      }
+      if (document.activeElement !== input && document.activeElement !== button) {
+        heldButton = null;
+        return;
+      }
+      heldButton = button;
+      if (event.cancelable) event.preventDefault();
+      restore(input);
+    }
+    var lastSendAt = 0;
+    document.addEventListener('touchstart', hold, { capture: true, passive: false });
+    document.addEventListener('pointerdown', hold, true);
+    document.addEventListener('touchend', function () {
+      var button = heldButton;
+      heldButton = null;
+      if (!button) return;
+      restore(composerFor(button));
+      try { button.click(); } catch (_) {}
+      restore(composerFor(button));
+    }, true);
+    document.addEventListener('click', function (event) {
+      var target = event.target;
+      var button = target && target.closest && target.closest('#aiChatSendBtn, #dockChatSendBtn');
+      if (!button) return;
+      var now = Date.now();
+      if (now - lastSendAt < 450) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        restore(composerFor(button));
+        return;
+      }
+      lastSendAt = now;
+      restore(composerFor(button));
+    }, true);
+  }
+
   function bindShare() {
     var photoShareUntil = 0;
     function sharePayload(text, url) {
@@ -433,6 +542,8 @@
     bindPhotoPicker();
     bindPostToolsMenu();
     bindDownloads();
+    bindChatLongPress();
+    keepComposerFocus();
     bindShare();
     window.addEventListener('online', ensureOffline);
     window.addEventListener('offline', ensureOffline);
