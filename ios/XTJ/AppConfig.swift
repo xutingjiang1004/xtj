@@ -33,7 +33,7 @@ enum AppConfig {
         window.__xtjNativeApp = { platform: 'ios', version: '1.1', nativeTabBar: true };
         var style = document.createElement('style');
         style.id = 'xtj-native-shell-style';
-        style.textContent = 'html.xtj-native-tabbar #dockBar{display:none!important;pointer-events:none!important}html.xtj-native-tabbar{--xtj-dock-reserve:118px;--dock-reserve:118px}';
+        style.textContent = 'html.xtj-native-tabbar #dockBar{display:none!important;pointer-events:none!important}html.xtj-native-tabbar{--xtj-dock-reserve:68px;--dock-reserve:68px}';
         root.appendChild(style);
       } catch (_) {}
     })();

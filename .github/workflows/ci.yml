@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - main
+      - cursor/ios-app-native-feel-4205
 
 jobs:
   test:
@@ -15,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     # The runtime suite includes real Chromium flows; allow setup and the full
     # bounded suite to finish instead of cutting off valid checks mid-run.
-    timeout-minutes: 30
+    timeout-minutes: 50
 
     steps:
       - name: Checkout repository
@@ -68,6 +69,32 @@ jobs:
 
       - name: Finish
         run: echo "ALL SYNTAX CHECKS PASSED"
+
+  ios:
+    name: iOS Compile
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: |
+          ls /Applications | grep Xcode
+          app=$(ls -d /Applications/Xcode_26*.app | sort | tail -1)
+          test -n "$app"
+          sudo xcode-select -s "$app/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -version | grep -E 'Xcode 26'
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate and compile the iOS shell
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild -scheme XTJ -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
   database:
     name: Database migrations and atomic APIs

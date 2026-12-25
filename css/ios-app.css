@@ -122,18 +122,10 @@ html.xtj-ios-surface .ai-network-indicator {
   transition: transform 360ms var(--xtj-ios-spring), width 360ms var(--xtj-ios-spring) !important;
 }
 
-/* 按钮按压。底部玻璃胶囊的按压动画保持原样。 */
-html.xtj-ios-surface button:not(.dock-tab),
-html.xtj-ios-surface .btn:not(.dock-tab),
-html.xtj-ios-surface [role="button"]:not(.dock-tab) {
-  transition: transform 160ms var(--xtj-ios-spring), opacity 120ms ease, background-color 160ms ease;
-}
-
-html.xtj-ios-surface button:not(.dock-tab):active,
-html.xtj-ios-surface .btn:not(.dock-tab):active,
-html.xtj-ios-surface [role="button"]:not(.dock-tab):active {
-  transform: scale(0.97);
-  opacity: 0.86;
+/* 按压只作用在原生壳自己的菜单和选图按钮上，不改网页按钮的位移和缩放。 */
+html.xtj-ios-surface .xtj-ios-sheet button:active,
+html.xtj-ios-surface .xtj-ios-menu button:active {
+  opacity: 0.72;
 }
 
 /* Sheet 与菜单 */
@@ -365,19 +357,19 @@ html.xtj-ios-surface .chat-input-row {
   transition: transform 220ms var(--xtj-ios-ease), padding-bottom 220ms var(--xtj-ios-ease);
 }
 
-/* 原生壳改用系统标签栏。网页 Dock 的玻璃胶囊不走这些规则。 */
+/* 原生壳底部是自绘标签栏，网页 Dock 的玻璃胶囊不走这些规则。 */
 html.xtj-native-tabbar #dockBar {
   display: none !important;
   pointer-events: none !important;
 }
 
 html.xtj-native-tabbar {
-  --xtj-dock-reserve: 118px;
-  --dock-reserve: 118px;
+  --xtj-dock-reserve: 68px;
+  --dock-reserve: 68px;
 }
 
 html.xtj-native-tabbar #panelProfile .dock-profile-container {
-  padding-bottom: calc(var(--dock-reserve, 118px) + env(safe-area-inset-bottom, 0px)) !important;
+  padding-bottom: calc(var(--dock-reserve, 68px) + env(safe-area-inset-bottom, 0px)) !important;
 }
 
 html.xtj-ios-native .posts-nav,
@@ -418,12 +410,51 @@ html.xtj-ios-native #panelProfile .profile-activity-card {
 
 html.xtj-ios-native #aiPlusPanelShell,
 html.xtj-ios-native #aiSelectPopup,
-html.xtj-ios-native .ai-dm-sheet {
+html.xtj-ios-native .ai-dm-sheet,
+html.xtj-ios-native .modal-box,
+html.xtj-ios-native .pw-upload-sheet-card,
+html.xtj-ios-native .chat-social-sheet,
+html.xtj-ios-native .pp-info-modal-content,
+html.xtj-ios-native .pp-confirm-dialog,
+html.xtj-ios-native .post-tools-menu,
+html.xtj-ios-native .ai-thinking-panel,
+html.xtj-ios-native .ai-model-panel {
   border-radius: 22px !important;
   background: rgba(255, 255, 255, 0.78) !important;
   backdrop-filter: blur(28px) saturate(180%) !important;
   -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
   box-shadow: 0 18px 48px rgba(36, 84, 82, 0.16) !important;
+}
+
+html.xtj-ios-native[data-theme="dark"] #aiPlusPanelShell,
+html.xtj-ios-native[data-theme="dark"] #aiSelectPopup,
+html.xtj-ios-native[data-theme="dark"] .ai-dm-sheet,
+html.xtj-ios-native[data-theme="dark"] .modal-box,
+html.xtj-ios-native[data-theme="dark"] .pw-upload-sheet-card,
+html.xtj-ios-native[data-theme="dark"] .chat-social-sheet,
+html.xtj-ios-native[data-theme="dark"] .pp-info-modal-content,
+html.xtj-ios-native[data-theme="dark"] .pp-confirm-dialog,
+html.xtj-ios-native[data-theme="dark"] .post-tools-menu,
+html.xtj-ios-native[data-theme="dark"] .ai-thinking-panel,
+html.xtj-ios-native[data-theme="dark"] .ai-model-panel {
+  background: rgba(22, 28, 32, 0.82) !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36) !important;
+}
+
+html.xtj-ios-native input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+html.xtj-ios-native textarea,
+html.xtj-ios-native select {
+  border-radius: 12px !important;
+  background: rgba(255, 255, 255, 0.62) !important;
+  backdrop-filter: blur(16px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(160%) !important;
+}
+
+html.xtj-ios-native[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+html.xtj-ios-native[data-theme="dark"] textarea,
+html.xtj-ios-native[data-theme="dark"] select {
+  background: rgba(28, 36, 40, 0.72) !important;
+  color: #f5f5f7 !important;
 }
 
 html.xtj-ios-native .ai-chat-composer,

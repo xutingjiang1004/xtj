@@ -1,0 +1,148 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+
+function startServer() {
+  const port = 18000 + Math.floor(Math.random() * 1000);
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['scripts/serve-static.js'], {
+      cwd: ROOT,
+      env: { ...process.env, PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let output = '';
+    const timer = setTimeout(() => reject(new Error('static server did not start: ' + output)), 15000);
+    const poll = setInterval(() => {
+      fetch('http://127.0.0.1:' + port + '/').then((res) => {
+        if (!res.ok) return;
+        clearTimeout(timer);
+        clearInterval(poll);
+        resolve({ child, port });
+      }).catch(() => {});
+    }, 100);
+    child.stderr.on('data', (chunk) => { output += chunk; });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      clearInterval(poll);
+      reject(new Error('static server exited ' + code + ' ' + output));
+    });
+  });
+}
+
+async function withPage(native, run) {
+  const server = await startServer();
+  const browser = await chromium.launch();
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    userAgent: native
+      ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 XTJiOSApp/1.0'
+      : 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15'
+  });
+  if (native) {
+    await page.addInitScript(() => {
+      window.__photoPosts = [];
+      window.__chromePosts = [];
+      window.__xtjNativeApp = { platform: 'ios', version: '1.1', nativeTabBar: true };
+      window.webkit = {
+        messageHandlers: {
+          xtjPhotoPick: { postMessage(body) { window.__photoPosts.push(body); } },
+          xtjNativeChrome: { postMessage(body) { window.__chromePosts.push(body); } },
+          xtjHaptic: { postMessage() {} },
+          xtjStatusBar: { postMessage() {} }
+        }
+      };
+      document.documentElement.classList.add('xtj-native-tabbar');
+    });
+  }
+  try {
+    await page.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.getElementById('dockBar'));
+    await run(page);
+  } finally {
+    await browser.close();
+    server.child.kill('SIGTERM');
+  }
+}
+
+test('ordinary mobile browser keeps the web dock and does not enter the native shell', { timeout: 60000 }, async () => {
+  await withPage(false, async (page) => {
+    const state = await page.evaluate(() => ({
+      app: document.documentElement.classList.contains('xtj-ios-app'),
+      native: document.documentElement.classList.contains('xtj-native-tabbar'),
+      dockDisplay: getComputedStyle(document.getElementById('dockBar')).display
+    }));
+    assert.equal(state.app, false);
+    assert.equal(state.native, false);
+    assert.notEqual(state.dockDisplay, 'none');
+  });
+});
+
+test('native bridge routes each file input and keeps delivered files in order', { timeout: 60000 }, async () => {
+  await withPage(true, async (page) => {
+    await page.waitForFunction(() => typeof window.xtjNativeDeliverPhotos === 'function');
+    await page.evaluate(() => window.switchDockTab && window.switchDockTab('ai-chat', true, { source: 'native-tab', animate: false }));
+    await page.waitForFunction(() => document.getElementById('aiChatFileInp'), null, { timeout: 20000 });
+    const ids = ['fileInp', 'photoFileInput', 'dockChatFileInp', 'aiChatFileInp', 'avatarUploadInput', 'profileImageUpload'];
+    for (const id of ids) {
+      await page.evaluate((inputId) => {
+        window.__photoPosts = [];
+        document.getElementById(inputId).click();
+      }, id);
+      const posted = await page.evaluate(() => window.__photoPosts.at(-1));
+      assert.equal(posted && posted.inputId, id, id);
+    }
+    const chat = await page.evaluate(() => {
+      window.__photoPosts = [];
+      document.getElementById('dockChatFileInp').click();
+      return window.__photoPosts.at(-1);
+    });
+    assert.match(chat.accept, /\.pdf/);
+    assert.match(chat.accept, /\.zip/);
+    assert.equal(chat.multiple, true);
+
+    const delivered = await page.evaluate(() => {
+      const input = document.getElementById('photoFileInput');
+      const seen = [];
+      input.addEventListener('change', () => {
+        seen.push(Array.from(input.files).map((file) => file.name));
+      });
+      const chunk = (name) => [{ name, type: 'image/jpeg', data: btoa('abc') }];
+      window.xtjNativeDeliverPhotos('photoFileInput', chunk('first.jpg'), false);
+      window.xtjNativeDeliverPhotos('photoFileInput', chunk('second.jpg'), true);
+      return seen;
+    });
+    assert.deepEqual(delivered, [['first.jpg', 'second.jpg']]);
+  });
+});
+
+test('native tab bridge rejects announcement tabs and reports an open modal', { timeout: 60000 }, async () => {
+  await withPage(true, async (page) => {
+    await page.waitForFunction(() => typeof window.xtjNativeSelectTab === 'function' && typeof window.switchDockTab === 'function');
+    const rejected = await page.evaluate(() => {
+      const before = document.querySelector('.dock-tab.active').getAttribute('data-tab');
+      const returned = window.xtjNativeSelectTab('announcements');
+      const after = document.querySelector('.dock-tab.active').getAttribute('data-tab');
+      return { before, returned, after };
+    });
+    assert.equal(rejected.after, rejected.before);
+    assert.notEqual(rejected.returned, 'announcements');
+
+    await page.evaluate(() => {
+      window.__chromePosts = [];
+      const modal = document.getElementById('loginModal');
+      modal.classList.remove('hidden');
+      modal.removeAttribute('inert');
+      modal.setAttribute('aria-hidden', 'false');
+      modal.style.display = 'flex';
+    });
+    await page.waitForFunction(() => window.__chromePosts.some((item) => item.modal === true));
+    const chrome = await page.evaluate(() => window.__chromePosts.at(-1));
+    assert.equal(chrome.modal, true);
+    assert.equal(Object.prototype.hasOwnProperty.call(chrome, 'keyboard'), false);
+  });
+});
