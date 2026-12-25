@@ -127,7 +127,6 @@ const JS_FILES = [
   'js/ui-effects.js',
   'js/liquid-glass-engine.js',
   'js/ux-features.js',
-  'js/ios-app.js',
   'js/chat-groups.js',
   'js/login-device.js',
    'js/ai-agent.js',
@@ -206,8 +205,7 @@ const CSS_FILES = [
   'css/ai-assistant-features.css',
   'css/ui-shell.css',
   'css/photo-preview.css',
-  'css/chat-groups.css',
-  'css/ios-app.css'
+  'css/chat-groups.css'
 ];
 
 function minifyJS(filePath, optional) {

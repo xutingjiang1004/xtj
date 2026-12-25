@@ -34,21 +34,16 @@ struct ContentView: View {
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: showsTabBar)
         .preferredColorScheme(model.statusBarDark ? .dark : .light)
-        .overlay {
-            if model.photoChooserVisible {
-                NativePhotoChooser(
-                    dark: model.statusBarDark,
-                    offersCamera: model.photoChooserOffersCamera,
-                    offersFiles: model.photoChooserOffersFiles,
-                    onCamera: { model.openPhotoSource(camera: true) },
-                    onLibrary: { model.openPhotoSource(camera: false) },
-                    onFiles: { model.openFileSource() },
-                    onCancel: { model.cancelPhotoChooser() }
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+        .confirmationDialog("选择照片", isPresented: $model.photoChooserVisible, titleVisibility: .visible) {
+            if model.photoChooserOffersCamera {
+                Button("拍照") { model.openPhotoSource(camera: true) }
             }
+            Button("照片图库") { model.openPhotoSource(camera: false) }
+            if model.photoChooserOffersFiles {
+                Button("选取文件") { model.openFileSource() }
+            }
+            Button("取消", role: .cancel) { model.cancelPhotoChooser() }
         }
-        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: model.photoChooserVisible)
         .onChange(of: model.photoChooserVisible) { visible in
             if !visible && !model.photoPicker.isBusy && model.pendingPhotoSource == nil {
                 model.nativeModalVisible = model.webModalVisible
@@ -94,71 +89,6 @@ struct ContentView: View {
             Button("重试") { model.reload() }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(red: 0.02, green: 0.59, blue: 0.41))
-        }
-    }
-}
-
-private struct NativePhotoChooser: View {
-    let dark: Bool
-    let offersCamera: Bool
-    let offersFiles: Bool
-    let onCamera: () -> Void
-    let onLibrary: () -> Void
-    let onFiles: () -> Void
-    let onCancel: () -> Void
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.28)
-                .ignoresSafeArea()
-                .onTapGesture(perform: onCancel)
-            VStack(spacing: 8) {
-                VStack(spacing: 0) {
-                    if offersCamera {
-                        chooserButton("拍照", action: onCamera)
-                        Divider()
-                    }
-                    chooserButton("照片图库", action: onLibrary)
-                    if offersFiles {
-                        Divider()
-                        chooserButton("选取文件", action: onFiles)
-                    }
-                }
-                .modifier(ChooserGlass(dark: dark))
-                Button("取消", action: onCancel)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .modifier(ChooserGlass(dark: dark))
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
-        }
-    }
-
-    private func chooserButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-    }
-}
-
-private struct ChooserGlass: ViewModifier {
-    let dark: Bool
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
-        } else {
-            content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(dark ? 0.16 : 0.7), lineWidth: 0.5)
-                }
         }
     }
 }

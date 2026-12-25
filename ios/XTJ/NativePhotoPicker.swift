@@ -9,22 +9,28 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
     var onFinished: (() -> Void)?
     var onFailure: ((String) -> Void)?
 
+    struct PendingFile {
+        let name: String
+        let type: String
+        let data: Data
+    }
+
     private var inputId = ""
     private var selectionLimit = 1
     private var accept = "image/*"
     private var delivering = false
+    private var presenting = false
     private var retainedPicker: UIViewController?
+    private var tempFiles: [URL] = []
 
-    var isBusy: Bool { delivering }
+    var isBusy: Bool { presenting || delivering }
 
     func present(inputId: String, camera: Bool, multiple: Bool, accept: String, files: Bool = false, from presenter: UIViewController) {
-        guard !delivering else {
-            onFailure?("上一批照片还在处理，请稍后再选。")
-            return
-        }
+        guard !isBusy else { return }
         self.inputId = inputId
         self.selectionLimit = multiple ? 0 : 1
         self.accept = accept
+        presenting = true
         onVisibilityChange?(true)
         if camera {
             presentCamera(from: presenter)
@@ -80,6 +86,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
+        presenting = false
         guard !results.isEmpty else {
             finishPresentation()
             return
@@ -90,164 +97,228 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
 
     func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
         picker.dismiss(animated: true)
+        presenting = false
         finishPresentation()
     }
 
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
         picker.dismiss(animated: true)
+        presenting = false
         guard let image = info[.originalImage] as? UIImage else {
             failAndRelease("没有读到拍摄的照片。")
             return
         }
         delivering = true
-        deliverCompressed([(name: "camera.jpg", image: image)])
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self, let jpeg = Self.compressedJPEG(image) else {
+                DispatchQueue.main.async { self?.failAndRelease("照片压缩失败，请重新选择。") }
+                return
+            }
+            self.deliverFiles([PendingFile(name: "camera.jpg", type: "image/jpeg", data: jpeg)])
+        }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        presenting = false
         finishPresentation()
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard !urls.isEmpty else {
+            presenting = false
             finishPresentation()
             return
         }
+        presenting = false
         delivering = true
-        var items: [[String: String]] = []
-        for url in urls {
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                failAndRelease("有文件读不出来，请重新选择。")
-                return
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            var files: [PendingFile] = []
+            for url in urls {
+                let accessed = url.startAccessingSecurityScopedResource()
+                let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+                let fileSize = (attrs?[.size] as? NSNumber)?.intValue ?? Int.max
+                guard fileSize <= 50 * 1024 * 1024,
+                      let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else {
+                    if accessed { url.stopAccessingSecurityScopedResource() }
+                    DispatchQueue.main.async { self.failAndRelease("文件读不出来或超过 50MB，请换一个再发。") }
+                    return
+                }
+                if accessed { url.stopAccessingSecurityScopedResource() }
+                let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                if type.hasPrefix("image/"), let image = UIImage(data: data), let jpeg = Self.compressedJPEG(image) {
+                    files.append(PendingFile(name: url.deletingPathExtension().lastPathComponent + ".jpg", type: "image/jpeg", data: jpeg))
+                } else {
+                    files.append(PendingFile(name: url.lastPathComponent, type: type, data: data))
+                }
             }
-            if data.count > 50 * 1024 * 1024 {
-                failAndRelease("单个文件超过 50MB，请换一个再发。")
-                return
-            }
-            let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            if type.hasPrefix("image/"), let image = UIImage(data: data), let jpeg = Self.compressedJPEG(image) {
-                items.append([
-                    "name": url.deletingPathExtension().lastPathComponent + ".jpg",
-                    "type": "image/jpeg",
-                    "data": jpeg.base64EncodedString()
-                ])
-            } else {
-                items.append([
-                    "name": url.lastPathComponent,
-                    "type": type,
-                    "data": data.base64EncodedString()
-                ])
-            }
+            self.deliverFiles(files)
         }
-        deliverBatches(items)
     }
 
     private func loadOrdered(_ results: [PHPickerResult]) {
-        var slots: [[String: String]?] = Array(repeating: nil, count: results.count)
+        var slots: [PendingFile?] = Array(repeating: nil, count: results.count)
         let group = DispatchGroup()
         let lock = NSLock()
         var failure: String?
+
+        func recordFailure(_ message: String) {
+            lock.lock()
+            if failure == nil { failure = message }
+            lock.unlock()
+        }
+
         for (index, result) in results.enumerated() {
-            group.enter()
             let provider = result.itemProvider
             if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-                provider.loadDataRepresentation(forTypeIdentifier: UTType.movie.identifier) { data, _ in
+                group.enter()
+                provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
                     defer { group.leave() }
+                    guard let url else {
+                        recordFailure("有视频没有读出来，请重新选择。")
+                        return
+                    }
+                    let copied = self.copyToTemp(url, extension: "mov")
+                    guard let copied, let data = try? Data(contentsOf: copied, options: [.mappedIfSafe]), data.count <= 50 * 1024 * 1024 else {
+                        recordFailure("视频读不出来或超过 50MB，请换一个再发。")
+                        return
+                    }
                     lock.lock()
-                    defer { lock.unlock() }
-                    guard let data else {
-                        failure = "有视频没有读出来，请重新选择。"
-                        return
-                    }
-                    if data.count > 50 * 1024 * 1024 {
-                        failure = "单个视频超过 50MB，请换一个再发。"
-                        return
-                    }
-                    slots[index] = [
-                        "name": "video-\(index + 1).mov",
-                        "type": "video/quicktime",
-                        "data": data.base64EncodedString()
-                    ]
+                    slots[index] = PendingFile(name: "video-\(index + 1).mov", type: "video/quicktime", data: data)
+                    lock.unlock()
                 }
             } else {
+                group.enter()
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                     defer { group.leave() }
-                    lock.lock()
-                    defer { lock.unlock() }
-                    guard let data, let image = UIImage(data: data), let jpeg = Self.compressedJPEG(image) else {
-                        failure = "有照片没有读出来，请重新选择。"
+                    guard let data, data.count <= 50 * 1024 * 1024,
+                          let image = UIImage(data: data), let jpeg = Self.compressedJPEG(image) else {
+                        recordFailure("有照片没有读出来，请重新选择。")
                         return
                     }
-                    slots[index] = [
-                        "name": "photo-\(index + 1).jpg",
-                        "type": "image/jpeg",
-                        "data": jpeg.base64EncodedString()
-                    ]
+                    lock.lock()
+                    slots[index] = PendingFile(name: "photo-\(index + 1).jpg", type: "image/jpeg", data: jpeg)
+                    lock.unlock()
                 }
             }
         }
-        group.notify(queue: .main) { [self] in
+        group.notify(queue: .main) { [weak self] in
+            guard let self else { return }
             if let failure {
                 self.failAndRelease(failure)
                 return
             }
-            let items = slots.compactMap { $0 }
-            if items.count != results.count {
+            let files = slots.compactMap { $0 }
+            if files.count != results.count {
                 self.failAndRelease("有照片没有读出来，请重新选择。")
                 return
             }
-            self.deliverBatches(items)
+            self.deliverFiles(files)
         }
     }
 
-    private func deliverCompressed(_ images: [(name: String, image: UIImage)]) {
-        var items: [[String: String]] = []
-        for image in images {
-            guard let jpeg = Self.compressedJPEG(image.image) else {
-                failAndRelease("照片压缩失败，请重新选择。")
-                return
+    private func copyToTemp(_ url: URL, extension ext: String) -> URL? {
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
+        do {
+            try FileManager.default.copyItem(at: url, to: destination)
+            lockTempFile(destination)
+            return destination
+        } catch {
+            return nil
+        }
+    }
+
+    private func lockTempFile(_ url: URL) {
+        lock.lock()
+        tempFiles.append(url)
+        lock.unlock()
+    }
+
+    private let lock = NSLock()
+
+    private func deliverFiles(_ files: [PendingFile]) {
+        deliverPayloads(files, inputId: inputId, to: webView) { [weak self] ok in
+            guard let self else { return }
+            if ok {
+                self.delivering = false
+                self.finishPresentation()
+            } else {
+                self.failAndRelease("照片没有送进页面，请重新选择。")
             }
-            items.append([
-                "name": image.name,
-                "type": "image/jpeg",
-                "data": jpeg.base64EncodedString()
-            ])
         }
-        deliverBatches(items)
     }
 
-    private func deliverBatches(_ items: [[String: String]]) {
-        guard !items.isEmpty, let webView else {
-            failAndRelease("页面还没准备好，照片没有送进去。")
+    func deliverPayloads(_ files: [PendingFile], inputId targetInput: String, to targetWebView: WKWebView?, completion: @escaping (Bool) -> Void) {
+        guard !files.isEmpty, let webView = targetWebView else {
+            completion(false)
             return
         }
-        let input = inputId
-        func send(from start: Int) {
-            let end = min(start + 1, items.count)
-            let batch = Array(items[start..<end])
-            let done = end >= items.count
-            guard let payload = try? JSONSerialization.data(withJSONObject: batch),
-                  let json = String(data: payload, encoding: .utf8) else {
-                self.failAndRelease("照片数据整理失败，请重新选择。")
+        let input = targetInput
+        let chunkSize = 3 * 1024 * 1024 // multiple of 3 keeps each base64 slice self-contained
+        struct Piece {
+            let file: Int
+            let offset: Int
+            let length: Int
+            let part: Int
+            let lastPart: Bool
+        }
+        var pieces: [Piece] = []
+        for (index, file) in files.enumerated() {
+            if file.data.isEmpty {
+                pieces.append(Piece(file: index, offset: 0, length: 0, part: 0, lastPart: true))
+                continue
+            }
+            var offset = 0
+            var part = 0
+            while offset < file.data.count {
+                let length = min(chunkSize, file.data.count - offset)
+                pieces.append(Piece(file: index, offset: offset, length: length, part: part, lastPart: offset + length >= file.data.count))
+                offset += length
+                part += 1
+            }
+        }
+
+        func sendPiece(_ position: Int) {
+            guard position < pieces.count else {
+                completion(false)
                 return
             }
-            let safeInput = input.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
-            let script = "window.xtjNativeDeliverPhotos && window.xtjNativeDeliverPhotos('\(safeInput)', \(json), \(done ? "true" : "false"));"
-            webView.evaluateJavaScript(script) { [self] _, error in
-                if error != nil {
-                    self.failAndRelease("照片没有送进页面，请重新选择。")
+            let piece = pieces[position]
+            let file = files[piece.file]
+            let isDone = position == pieces.count - 1
+            DispatchQueue.global(qos: .userInitiated).async {
+                let slice = piece.length > 0 ? file.data.subdata(in: piece.offset..<(piece.offset + piece.length)) : Data()
+                let payload: [String: Any] = [
+                    "index": piece.file,
+                    "part": piece.part,
+                    "lastPart": piece.lastPart,
+                    "name": file.name,
+                    "type": file.type,
+                    "data": slice.base64EncodedString()
+                ]
+                guard let jsonData = try? JSONSerialization.data(withJSONObject: [payload]),
+                      let json = String(data: jsonData, encoding: .utf8) else {
+                    DispatchQueue.main.async { completion(false) }
                     return
                 }
-                if done {
-                    self.delivering = false
-                    self.finishPresentation()
-                } else {
-                    send(from: end)
+                let safeInput = input.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+                let script = "(window.xtjNativeDeliverPhotos ? window.xtjNativeDeliverPhotos('\(safeInput)', \(json), \(isDone ? "true" : "false")) : false)"
+                DispatchQueue.main.async {
+                    webView.evaluateJavaScript(script) { value, error in
+                        if error != nil || (value as? Bool) != true {
+                            completion(false)
+                            return
+                        }
+                        if isDone {
+                            completion(true)
+                        } else {
+                            sendPiece(position + 1)
+                        }
+                    }
                 }
             }
         }
-        send(from: 0)
+        sendPiece(0)
     }
 
     private func failAndRelease(_ message: String) {
@@ -257,6 +328,10 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
     }
 
     private func finishPresentation() {
+        presenting = false
+        delivering = false
+        for url in tempFiles { try? FileManager.default.removeItem(at: url) }
+        tempFiles.removeAll()
         retainedPicker = nil
         onVisibilityChange?(false)
         onFinished?()

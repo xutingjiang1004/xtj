@@ -6,9 +6,8 @@ on:
       - main
 
   pull_request:
-    branches:
-      - main
-      - cursor/ios-app-native-feel-4205
+
+  workflow_dispatch:
 
 jobs:
   test:
@@ -74,9 +73,9 @@ jobs:
         run: echo "ALL SYNTAX CHECKS PASSED"
 
   ios:
-    name: iOS Compile
+    name: iOS Compile and Simulator Tests
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -91,13 +90,112 @@ jobs:
           xcodebuild -version | grep -E 'Xcode 26'
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
 
       - name: Generate and compile the iOS shell
-        working-directory: ios
         run: |
+          cd ios
           xcodegen generate
-          xcodebuild -scheme XTJ -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project XTJ.xcodeproj -scheme XTJ -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
+
+      - name: Boot simulator and run unit + UI tests with recording
+        run: |
+          set -e
+          mkdir -p build/evidence
+          UDID=$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
+          def os_version(key):
+              raw = key.split('iOS-')[-1].split('-')[0]
+              parts = [int(p) for p in raw.split('.') if p.isdigit()]
+              return tuple(parts) if parts else (0,)
+          keys = sorted([k for k in data if 'iOS-' in k], key=os_version, reverse=True)
+          for key in keys:
+              for dev in data[key]:
+                  if dev.get('name', '').startswith('iPhone') and dev.get('isAvailable', True):
+                      print(dev['udid'])
+                      raise SystemExit(0)
+          raise SystemExit('No available iPhone simulator')
+          PY
+          )
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$UDID" -b
+          echo "Using simulator $UDID"
+          xcrun simctl list devices | grep "$UDID"
+
+          node scripts/ios-sim-fixture-server.js > build/evidence/fixture.log 2>&1 &
+          echo $! > /tmp/xtj-fixture.pid
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:4173/health >/dev/null; then break; fi
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:4173/health
+
+          rm -f build/evidence/simulator-run.mp4
+          xcrun simctl io "$UDID" recordVideo --codec=h264 build/evidence/simulator-run.mp4 > build/evidence/record.log 2>&1 &
+          VIDEO_PID=$!
+          echo $VIDEO_PID > /tmp/xtj-video.pid
+          sleep 2
+
+          set +e
+          TEST_RUNNER_XTJ_FIXTURE_URL="http://127.0.0.1:4173/" xcodebuild test \
+            -project ios/XTJ.xcodeproj \
+            -scheme XTJ \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath build/evidence/XTJTests.xcresult \
+            > build/evidence/xcodebuild-test.log 2>&1
+          TEST_EXIT=$?
+          set -e
+          echo "xcodebuild test exit: $TEST_EXIT"
+          tail -n 80 build/evidence/xcodebuild-test.log
+
+          kill -INT "$VIDEO_PID" 2>/dev/null || true
+          for i in $(seq 1 30); do
+            if ! kill -0 "$VIDEO_PID" 2>/dev/null; then break; fi
+            sleep 0.5
+          done
+          kill -TERM "$VIDEO_PID" 2>/dev/null || true
+
+          # Also capture standalone PNG screenshots via simctl.
+          xcrun simctl terminate "$UDID" com.xtj.app 2>/dev/null || true
+          SIMCTL_CHILD_XTJ_HOME_URL="http://127.0.0.1:4173/" xcrun simctl launch "$UDID" com.xtj.app
+          sleep 7
+          xcrun simctl ui "$UDID" appearance light
+          xcrun simctl io "$UDID" screenshot build/evidence/standalone-light.png
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 2
+          xcrun simctl io "$UDID" screenshot build/evidence/standalone-dark.png
+
+          exit "$TEST_EXIT"
+
+      - name: Export XCTest screenshot attachments
+        if: always()
+        run: |
+          xcrun xcresulttool export attachments --help || true
+          if [ -d build/evidence/XTJTests.xcresult ]; then
+            mkdir -p build/evidence/attachments
+            xcrun xcresulttool export attachments --path build/evidence/XTJTests.xcresult --output-path build/evidence/attachments || echo "attachment export unavailable"
+            ls -la build/evidence/attachments || true
+          fi
+
+      - name: Upload simulator screenshots, video and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-evidence
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            build/evidence/standalone-*.png
+            build/evidence/simulator-run.mp4
+            build/evidence/attachments/**
+            build/evidence/xcodebuild-test.log
+            build/evidence/fixture.log
+            ios/XTJ.xcodeproj/project.pbxproj
 
   database:
     name: Database migrations and atomic APIs

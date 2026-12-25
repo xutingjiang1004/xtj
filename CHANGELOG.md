@@ -1,5 +1,13 @@
 # 更新日志
 
+## 2026-12-25 原生壳标签栏定稿、薄荷绿回归与网页端零改动收口
+
+- 标签栏回退到 `adc5853` 的 `matchedGeometryEffect` 弹簧胶囊（约 130 行），删除 `NativeTabBar` 里 339 行手算拖动、`UIGlassEffect` 透镜和 `highPriorityGesture`：2pt 拖动与竖滑不再抢点击、不再误切 tab，旋转/连点也不再有 SwiftUI↔UIKit frame 双动画失步。图标仍为原 Dock SVG；5 个标签补齐文字；字重固定 `.medium` 消除瞬时跳变，offset 随弹簧动画过渡；选中色回归品牌薄荷绿（`#16a085` / `#34d399`），外壳保留 iOS 26 `glassEffect(.regular)`。
+- 照片/文件选择不再弹自绘 HTML 底部小窗口（JS 不再创建 `#xtjIosSheet`），统一由原生 SwiftUI `confirmationDialog` 承接：支持下滑关闭、系统尺寸与 VoiceOver 模态隔离。Swift 侧拦截展示重入，等 confirmationDialog 收起动画结束再 present 选图器/相机/文件器；文件读取与压缩放到后台队列，大视频/非图片文件按 3MB 原始字节分片 base64 逐段 `evaluateJavaScript` 投递并在 JS 组装 `File`，以 JS 返回 `true` 作为投递成功确认。`isInspectable` 保持仅 `DEBUG` 开启。
+- `css/ios-app.css` 将登录/注册/发动态/按钮的 `#0a84ff` 苹果蓝全部改回薄荷品牌色，`!important` 从 131 处降到 52 处；保留深色变体。桥接层 MutationObserver 改为只处理触碰 modal 节点/祖先的 mutation 并做 180ms 节流 + 420ms 落定复报，流式输出不再反复跑全量弹层选择器；modal 选择器增加 `[role="dialog"]` 兜底。file input 劫持改为 12 个已知 ID 白名单 + `data-xtj-native-picker` 属性开关 + `window.XTJ_IOS_NATIVE_PICKER` 总开关。
+- 收回对普通网页的影响：恢复 `index.html` 无全局 `manifest` / `apple-touch-startup-image` / `xtj-standalone`、不引用 `ios-app` 的 min 文件；删除 `manifest.json`，`scripts/build-pages.js` 恢复不把 `img/` 打进 Pages 产物，`scripts/build.js` 不再生成 `ios-app.min.*`（App 直接打包源文件注入）。
+- 测试与 CI：移除 `ios-app-contract.test.js` 对 Swift 源码的字符串 grep 断言，改为 Playwright 计算样式/交互断言 + macOS CI 的 `XTJTests`（XCTest）与 `XTJUITests`（真实模拟器交互、截图附件与屏幕录制）；CI 去掉写死的 `pull_request` 临时目标分支限制并加 `workflow_dispatch`，iOS job 跑 Xcode 26 真编译和模拟器测试并上传截图/录屏产物。
+
 ## 2026-12-25 原生壳标签栏与选图
 
 - 原生 iOS 壳底部是自绘标签栏，图标沿用网页 Dock 的 SVG。选中胶囊按当前标签定位，切换时滑过去并拉长再收回，左右拖动时胶囊跟着走并拉长；iOS 26 及以上外壳使用液态玻璃，选中胶囊是透明 `UIGlassEffect` 透镜，带顶部高光和左右边缘折射，标签画在透镜上方保持清晰，切换和拖动时都能看见透镜滑动和拉长。滚动时标签栏收缩。网页底部玻璃胶囊不动。

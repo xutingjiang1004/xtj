@@ -66,9 +66,14 @@ test('native shell bridge runs in the page, ordinary browsers stay on the web do
     });
     await native.addInitScript(() => {
       window.__xtjNativeApp = { platform: 'ios', version: '1.1', nativeTabBar: true };
-      document.documentElement.classList.add('xtj-native-tabbar');
     });
     await native.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
+    await native.evaluate(() => {
+      const root = document.documentElement;
+      root.classList.add('xtj-ios-app', 'xtj-ios-native', 'xtj-ios-surface', 'xtj-native-tabbar');
+    });
+    await native.addStyleTag({ path: path.join(ROOT, 'css/ios-app.css') });
+    await native.addScriptTag({ path: path.join(ROOT, 'js/ios-app.js') });
     await native.waitForFunction(() => typeof window.xtjNativeSelectTab === 'function');
     const nativeState = await native.evaluate(() => ({
       app: document.documentElement.classList.contains('xtj-ios-app'),

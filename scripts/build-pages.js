@@ -16,11 +16,11 @@ const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'output', 'cloudflare-pages');
 // Current product decision retires the manual workbench from production assets.
 const RETIRED_FILES = new Set(['css/ai-workbench.css', 'css/ai-workbench.min.css', 'js/ai-core/tool-workbench.js', 'js/ai-core/tool-workbench.min.js']);
-const ROOT_FILES = new Set(['index.html', 'admin.html', 'icon.svg', 'manifest.json', 'media-digest.js', 'media-originals-sw.js', 'chat-notifications-sw.js']);
+const ROOT_FILES = new Set(['index.html', 'admin.html', 'icon.svg', 'media-digest.js', 'media-originals-sw.js', 'chat-notifications-sw.js']);
 function allowed(file) {
   if (RETIRED_FILES.has(file)) return false;
   if (file.split('/').some(segment => segment.startsWith('.'))) return false;
-  return ROOT_FILES.has(file) || /^(js|css|img)\/(?!.*(?:^|\/)\.)[a-zA-Z0-9_./-]+\.(?:js|mjs|css|png|svg|webp|jpg)$/.test(file);
+  return ROOT_FILES.has(file) || /^(js|css)\/(?!.*(?:^|\/)\.)[a-zA-Z0-9_./-]+\.(?:js|mjs|css)$/.test(file);
 }
 function buildPages() {
   const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(allowed);

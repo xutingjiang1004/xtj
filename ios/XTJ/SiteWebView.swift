@@ -19,6 +19,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     @Published var photoChooserOffersCamera = false
     @Published var photoError: String?
     private var pendingNativeTab: String?
+    var isTabSwitchPending: Bool { pendingNativeTab != nil }
     var pendingPhotoInputId = ""
     var pendingPhotoMultiple = true
     var pendingPhotoAccept = "image/*"
@@ -31,11 +32,15 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardHidden), name: UIResponder.keyboardWillHideNotification, object: nil)
         photoPicker.onVisibilityChange = { [weak self] visible in
-            self?.nativeModalVisible = visible || (self?.photoChooserVisible ?? false)
+            guard let self else { return }
+            self.nativeModalVisible = visible || self.photoChooserVisible
+            if !visible { self.pendingPhotoSource = nil }
         }
         photoPicker.onFailure = { [weak self] message in
-            self?.photoError = message
-            self?.nativeModalVisible = self?.webModalVisible ?? false
+            guard let self else { return }
+            self.pendingPhotoSource = nil
+            self.photoError = message
+            self.nativeModalVisible = self.webModalVisible
         }
         photoPicker.onFinished = { [weak self] in
             guard let self else { return }
@@ -116,6 +121,9 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     }
 
     func requestPhotoPick(inputId: String, multiple: Bool, accept: String, source: String?) {
+        guard !inputId.isEmpty else { return }
+        // Ignore repeated taps while the native chooser or a picker is already active.
+        guard !photoChooserVisible, pendingPhotoSource == nil, !photoPicker.isBusy else { return }
         pendingPhotoInputId = inputId
         pendingPhotoMultiple = multiple
         pendingPhotoAccept = accept
@@ -135,24 +143,11 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     }
 
     func openFileSource() {
+        guard !photoPicker.isBusy, pendingPhotoSource == nil else { return }
+        let wasChooserVisible = photoChooserVisible
         photoChooserVisible = false
         pendingPhotoSource = false
-        guard let presenter = Self.topViewController() else {
-            pendingPhotoSource = nil
-            nativeModalVisible = webModalVisible
-            photoError = "现在打不开文件选择，请再试一次。"
-            return
-        }
-        photoPicker.webView = webView
-        photoPicker.present(
-            inputId: pendingPhotoInputId,
-            camera: false,
-            multiple: pendingPhotoMultiple,
-            accept: pendingPhotoAccept,
-            files: true,
-            from: presenter
-        )
-        pendingPhotoSource = nil
+        presentPendingSource(camera: nil, afterChooserDismissal: wasChooserVisible, attempt: 0)
     }
 
     func cancelPhotoChooser() {
@@ -164,24 +159,60 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     }
 
     func openPhotoSource(camera: Bool) {
+        guard !photoPicker.isBusy, pendingPhotoSource == nil else { return }
+        let wasChooserVisible = photoChooserVisible
         photoChooserVisible = false
         pendingPhotoSource = camera
-        guard let presenter = Self.topViewController() else {
-            pendingPhotoSource = nil
-            nativeModalVisible = webModalVisible
-            photoError = "现在打不开选图，请再试一次。"
-            return
+        presentPendingSource(camera: camera, afterChooserDismissal: wasChooserVisible, attempt: 0)
+    }
+
+    private func presentPendingSource(camera: Bool?, afterChooserDismissal: Bool, attempt: Int) {
+        let initialDelay: TimeInterval = afterChooserDismissal ? 0.38 : 0.08
+        let delay: TimeInterval = attempt == 0 ? initialDelay : 0.3
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            guard !self.photoPicker.isBusy else {
+                self.pendingPhotoSource = nil
+                return
+            }
+            let presenter = Self.pickerPresenter()
+            let presentedOnPresenter = presenter?.presentedViewController
+            if presenter == nil || (presentedOnPresenter != nil && attempt < 2) {
+                if attempt < 2 {
+                    self.presentPendingSource(camera: camera, afterChooserDismissal: false, attempt: attempt + 1)
+                    return
+                }
+                self.pendingPhotoSource = nil
+                self.nativeModalVisible = self.webModalVisible
+                self.photoError = "现在打不开选图，请再试一次。"
+                return
+            }
+            guard let presenter else { return }
+            self.photoPicker.webView = self.webView
+            self.photoPicker.present(
+                inputId: self.pendingPhotoInputId,
+                camera: camera == true,
+                multiple: self.pendingPhotoMultiple,
+                accept: self.pendingPhotoAccept,
+                files: camera == nil,
+                from: presenter
+            )
+            self.pendingPhotoSource = nil
+            if !self.photoPicker.isBusy {
+                self.nativeModalVisible = self.webModalVisible
+            }
         }
-        photoPicker.webView = webView
-        photoPicker.present(
-            inputId: pendingPhotoInputId,
-            camera: camera,
-            multiple: pendingPhotoMultiple,
-            accept: pendingPhotoAccept,
-            files: false,
-            from: presenter
-        )
-        pendingPhotoSource = nil
+    }
+
+    static func pickerPresenter() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        var controller = window?.rootViewController
+        while let next = controller?.presentedViewController, !next.isBeingDismissed {
+            controller = next
+        }
+        if controller is UIAlertController || controller?.isBeingDismissed == true { return nil }
+        return controller
     }
 
     static func topViewController() -> UIViewController? {

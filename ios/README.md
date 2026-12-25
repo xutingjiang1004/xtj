@@ -4,7 +4,9 @@
 
 它和「添加到主屏幕」不同：这是真正的 App，有独立图标、启动页、麦克风/相册权限，以及站外链接处理。
 
-底部是自绘标签栏，图标沿用网页 Dock 的 SVG。选中胶囊可以左右滑动和拖动。iOS 26 及以上用 `glassEffect`，需要 **Xcode 26** 或更新的 SDK 编译。部署目标仍是 iOS 16；更早的系统退回毛玻璃材质。选照片时先出现底部小窗口。
+底部是 SwiftUI 自绘标签栏（不是 `UITabBar` / `TabView`），5 个入口图标沿用网页 Dock 原来的 SVG，均带文字标签。选中胶囊用 `matchedGeometryEffect` 弹簧滑动，不拦截拖动或竖滑手势。iOS 26 及以上外壳用 `glassEffect(.regular)`，需要 **Xcode 26** 或更新的 SDK 编译；部署目标仍是 iOS 16，更早的系统退回 `ultraThinMaterial` 毛玻璃。照片/文件入口弹出的是 SwiftUI `confirmationDialog`（系统操作菜单，支持下滑关闭），不是自绘底部小窗口。按钮与强调色为薄荷绿品牌色（`#16a085` / `#10b981`）。
+
+App 包内自带并注入 `js/ios-app.js` 与 `css/ios-app.css`；网页 `index.html` 不引用它们，也不新增 `manifest` / 启动图链接，普通 Safari 与「添加到主屏幕」保持网页原样。
 
 ## 在这台 Mac 上用模拟器运行
 
@@ -13,7 +15,7 @@
 ```bash
 cd ios
 xcodegen generate
-xcodebuild -scheme XTJ -destination 'platform=iOS Simulator,name=iPhone 26.5' -configuration Debug
+xcodebuild -scheme XTJ -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -configuration Debug
 ```
 
 然后用 Xcode 打开 `ios/XTJ.xcodeproj`，选模拟器点运行。

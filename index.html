@@ -8,15 +8,12 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="xtj" />
     <title>xtj</title>
     <meta name="theme-color" content="#eef7f3" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b1311" media="(prefers-color-scheme: dark)" />
-    <link rel="manifest" href="manifest.json" />
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="img/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="img/icon-180.png" />
-    <link rel="apple-touch-startup-image" href="img/icon-512.png" />
     <link rel="preconnect" href="https://ithowxqignlhkwaykglt.supabase.co" />
     <link rel="dns-prefetch" href="https://ithowxqignlhkwaykglt.supabase.co" />
     <script>
@@ -76,18 +73,6 @@
             }
         } catch (_) {}
     </script>
-    <script>
-        // 只有原生 iOS 壳做 App 适配。手机 Safari、添加到主屏幕和桌面网页都保持网页原样。
-        try {
-            var xtjRoot = document.documentElement;
-            var xtjStandalone = navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-            if (xtjStandalone) xtjRoot.classList.add('xtj-standalone');
-            if (xtjRoot.classList.contains('xtj-ios-app')) {
-                xtjRoot.classList.add('xtj-ios-native');
-                xtjRoot.classList.add('xtj-ios-surface');
-            }
-        } catch (_) {}
-    </script>
     <link rel="stylesheet" href="css/style.min.css?v=1ec62c6a42" />
     <!-- 次要样式异步加载，避免阻塞首屏（style.min.css 已可达 300KB+） -->
     <!-- ★ 2026-09-22 响应式修复：下面两个 CSS 是「media="print" onload 切 all」的异步加载，
@@ -105,7 +90,6 @@
     <link rel="stylesheet" media="(min-width: 768px) and (min-height: 480px)" href="css/desktop.min.css?v=a05e0a5a7c" />
     <link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="css/ui-shell.min.css?v=0ed5cc0896">
-    <link rel="stylesheet" href="css/ios-app.min.css?v=08f8ac0f8b">
     <link rel="stylesheet" href="css/post-feed.min.css?v=3358dd62c8">
     <!-- 非首屏子页面样式改为异步加载，避免阻塞首屏帖子绘制 -->
     <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb" media="print" onload="this.media='all'">
@@ -1343,7 +1327,6 @@
     <script defer src="js/theme-toggle.min.js?v=58b6549a05"></script>
     <script defer src="js/desktop-shell.min.js?v=a90a38dee8"></script>
     <script defer src="js/ux-features.min.js?v=3d8a41c430"></script>
-    <script defer src="js/ios-app.min.js?v=7e91fe762f"></script>
     <script defer src="js/chat-groups.min.js?v=38de07e9b5"></script>
     <script defer src="js/liquid-glass-engine.min.js?v=5d4370fa1b"></script>
 

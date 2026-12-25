@@ -183,79 +183,48 @@
     }, { passive: true });
   }
 
-  function closeSheet() {
-    var scrim = document.getElementById('xtjIosSheetScrim');
-    var sheet = document.getElementById('xtjIosSheet');
-    if (scrim) scrim.classList.remove('is-open');
-    if (sheet) sheet.classList.remove('is-open');
-    setTimeout(function () {
-      if (scrim && scrim.parentNode) scrim.parentNode.removeChild(scrim);
-      if (sheet && sheet.parentNode) sheet.parentNode.removeChild(sheet);
-    }, 280);
+  // 白名单内的现有媒体/附件入口才交给原生 confirmationDialog；新增入口默认走系统网页选文件，
+  // 可用 data-xtj-native-picker="on" 显式接入或 "off" 退出，window.XTJ_IOS_NATIVE_PICKER === false 可全局关闭。
+  var NATIVE_PICK_INPUTS = {
+    fileInp: true,
+    photoFileInput: true,
+    dockChatFileInp: true,
+    aiChatFileInp: true,
+    dtFileInp: true,
+    avatarUploadInput: true,
+    profileImageUpload: true,
+    postEditFileInput: true,
+    aiAvatarFileInput: true,
+    grpCreateAvatarInput: true,
+    groupImageInput: true,
+    grpAvatarUploadInput: true
+  };
+
+  function nativePickAllowed(input) {
+    if (!input || input.tagName !== 'INPUT' || input.type !== 'file' || !input.id || input.disabled) return false;
+    if (window.XTJ_IOS_NATIVE_PICKER === false) return false;
+    var mode = input.getAttribute('data-xtj-native-picker');
+    if (mode === 'off') return false;
+    if (mode === 'on') return true;
+    return !!NATIVE_PICK_INPUTS[input.id];
   }
 
-  function acceptsNonImages(accept) {
-    var value = String(accept || '').toLowerCase();
-    if (!value) return false;
-    return value.indexOf('*/*') !== -1 || value.indexOf('application/') !== -1 || value.indexOf('.pdf') !== -1 || value.indexOf('.zip') !== -1 || value.indexOf('text/') !== -1 || value.indexOf('audio/') !== -1 || value.indexOf('video/') !== -1;
-  }
-
-  function postNativePick(input, source) {
+  function postNativePick(input) {
     var picker = nativeBridge('xtjPhotoPick');
-    if (!picker || !input || !input.id) return false;
+    if (!picker || !nativePickAllowed(input)) return false;
     try {
-      picker.postMessage({
+      var payload = {
         inputId: input.id,
         multiple: !!input.multiple,
-        accept: input.getAttribute('accept') || '',
-        source: source
-      });
+        accept: input.getAttribute('accept') || ''
+      };
+      if (input.hasAttribute('capture')) payload.source = 'camera';
+      picker.postMessage(payload);
+      haptic('impact');
       return true;
     } catch (_) {
       return false;
     }
-  }
-
-  function openPhotoSheet(input) {
-    if (!input) return;
-    closeSheet();
-    var scrim = document.createElement('div');
-    scrim.id = 'xtjIosSheetScrim';
-    scrim.className = 'xtj-ios-sheet-scrim';
-    var sheet = document.createElement('div');
-    sheet.id = 'xtjIosSheet';
-    sheet.className = 'xtj-ios-sheet';
-    sheet.setAttribute('role', 'dialog');
-    sheet.setAttribute('aria-label', '选择照片');
-    function add(label, source, capture) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = label;
-      btn.addEventListener('click', function () {
-        if (capture) input.setAttribute('capture', 'environment');
-        else input.removeAttribute('capture');
-        closeSheet();
-        if (!postNativePick(input, source)) input.click();
-      });
-      sheet.appendChild(btn);
-    }
-    add('拍照', 'camera', true);
-    add('照片图库', 'library', false);
-    if (acceptsNonImages(input.getAttribute('accept'))) add('选取文件', 'files', false);
-    var cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.className = 'xtj-ios-sheet-cancel';
-    cancel.textContent = '取消';
-    cancel.addEventListener('click', closeSheet);
-    sheet.appendChild(cancel);
-    scrim.addEventListener('click', closeSheet);
-    document.body.appendChild(scrim);
-    document.body.appendChild(sheet);
-    requestAnimationFrame(function () {
-      scrim.classList.add('is-open');
-      sheet.classList.add('is-open');
-    });
-    haptic('impact');
   }
 
   function nativeBridge(name) {
@@ -300,8 +269,10 @@
     return rect.width > 2 && rect.height > 2;
   }
 
+  var MODAL_SELECTOR = '[aria-modal="true"], dialog[open], [role="dialog"], .modal-overlay, .announcement-modal-overlay, .report-modal-overlay, .pw-upload-sheet, .chat-social-sheet, .ai-dm-sheet, #aiPlusPanelShell, #aiSelectPopup, #xtjIosMsgMenu, .pp-confirm-overlay, .photo-preview-overlay, .pp-info-modal, #imgViewer, .pp-download-confirm-overlay, .xtj-prompt-overlay, #postShareOverlay, #postVisibilityModal, #postComposerVisPickerModal, #postEditModal, #aiSiteSearchPanel, .grp-sheet, .grp-viewer, [data-xtj-ai-modal], #panelAiChat .ai-process-sheet.is-open, #aiToolsMenu, #dockChatConversationMenu, .ai-chat-more-menu, .ai-study-sheet, #aiArtifactModal, .ai-auto-modal, .ai-invite-modal, .ai-rs-overlay.is-open, .ai-compare-modal';
+
   function webModalOpen() {
-    var nodes = document.querySelectorAll('[aria-modal="true"], dialog[open], .modal-overlay, .announcement-modal-overlay, .report-modal-overlay, .pw-upload-sheet, .chat-social-sheet, .ai-dm-sheet, #aiPlusPanelShell, #aiSelectPopup, #xtjIosSheet.is-open, #xtjIosMsgMenu, .pp-confirm-overlay, .photo-preview-overlay, .pp-info-modal, #imgViewer, .pp-download-confirm-overlay, .xtj-prompt-overlay, #postShareOverlay, #postVisibilityModal, #postComposerVisPickerModal, #postEditModal, #aiSiteSearchPanel, .grp-sheet, .grp-viewer, [data-xtj-ai-modal], #panelAiChat .ai-process-sheet.is-open, #aiToolsMenu, #dockChatConversationMenu, .ai-chat-more-menu, .ai-study-sheet, #aiArtifactModal, .ai-auto-modal, .ai-invite-modal, .ai-rs-overlay.is-open, .ai-compare-modal');
+    var nodes = document.querySelectorAll(MODAL_SELECTOR);
     for (var i = 0; i < nodes.length; i++) {
       if (nodeVisible(nodes[i])) return true;
     }
@@ -339,29 +310,49 @@
       reportNativeTab();
       return currentTab();
     };
-    var pendingPhotos = { inputId: '', files: [] };
+    var pendingPhotos = { inputId: '', partial: {}, files: {} };
+    function decodeBase64(raw) {
+      var binary = atob(String(raw || ''));
+      var bytes = new Uint8Array(binary.length);
+      for (var j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+      return bytes;
+    }
     window.xtjNativeDeliverPhotos = function (inputId, items, done) {
-      if (!inputId || !items || !items.length) return false;
-      if (pendingPhotos.inputId && pendingPhotos.inputId !== inputId) pendingPhotos.files = [];
-      pendingPhotos.inputId = inputId;
-      for (var i = 0; i < items.length; i++) {
-        var item = items[i] || {};
-        var raw = String(item.data || '');
-        var binary = atob(raw);
-        var bytes = new Uint8Array(binary.length);
-        for (var j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
-        pendingPhotos.files.push(new File([bytes], item.name || ('file-' + (pendingPhotos.files.length + 1)), { type: item.type || 'application/octet-stream' }));
+      try {
+        if (!inputId || !items || !items.length) return false;
+        if (pendingPhotos.inputId !== inputId) pendingPhotos = { inputId: inputId, partial: {}, files: {} };
+        for (var i = 0; i < items.length; i++) {
+          var item = items[i] || {};
+          var idx = typeof item.index === 'number' ? item.index : i;
+          var bytes = decodeBase64(item.data);
+          var openPart = pendingPhotos.partial[idx];
+          if (item.lastPart === false) {
+            if (!openPart) openPart = pendingPhotos.partial[idx] = { name: item.name || ('file-' + (idx + 1)), type: item.type || 'application/octet-stream', chunks: [] };
+            openPart.chunks.push(bytes);
+          } else if (openPart) {
+            openPart.chunks.push(bytes);
+            pendingPhotos.files[idx] = new File(openPart.chunks, item.name || openPart.name, { type: item.type || openPart.type });
+            delete pendingPhotos.partial[idx];
+          } else {
+            pendingPhotos.files[idx] = new File([bytes], item.name || ('file-' + (idx + 1)), { type: item.type || 'application/octet-stream' });
+          }
+        }
+        if (done === false) return true;
+        var input = document.getElementById(inputId);
+        var keys = Object.keys(pendingPhotos.files).map(Number).sort(function (a, b) { return a - b; });
+        var files = [];
+        for (var k = 0; k < keys.length; k++) files.push(pendingPhotos.files[keys[k]]);
+        pendingPhotos = { inputId: '', partial: {}, files: {} };
+        if (!input || !files.length || typeof DataTransfer !== 'function') return false;
+        var transfer = new DataTransfer();
+        for (var f = 0; f < files.length; f++) transfer.items.add(files[f]);
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      } catch (_) {
+        pendingPhotos = { inputId: '', partial: {}, files: {} };
+        return false;
       }
-      if (done === false) return true;
-      var input = document.getElementById(inputId);
-      var files = pendingPhotos.files;
-      pendingPhotos = { inputId: '', files: [] };
-      if (!input || !files.length || typeof DataTransfer !== 'function') return false;
-      var transfer = new DataTransfer();
-      for (var k = 0; k < files.length; k++) transfer.items.add(files[k]);
-      input.files = transfer.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
     };
     var tries = 0;
     var timer = setInterval(function () {
@@ -382,17 +373,55 @@
         clearInterval(timer);
       }
     }, 120);
-    var chromeRecheck = 0;
-    function reportNativeTabSoon() {
+    var modalThrottle = { lastAt: 0, timer: 0, settleTimer: 0 };
+    function runModalReport() {
+      if (modalThrottle.timer) { clearTimeout(modalThrottle.timer); modalThrottle.timer = 0; }
+      modalThrottle.lastAt = Date.now();
       reportNativeTab();
-      if (chromeRecheck) clearTimeout(chromeRecheck);
-      chromeRecheck = setTimeout(function () {
-        chromeRecheck = 0;
-        reportNativeTab();
-      }, 360);
     }
-    new MutationObserver(reportNativeTabSoon).observe(document.documentElement, { attributes: true, childList: true, subtree: true, attributeFilter: ['class', 'aria-hidden', 'hidden', 'inert', 'style', 'open'] });
-    document.addEventListener('transitionend', reportNativeTab, true);
+    function scheduleModalReport() {
+      var elapsed = Date.now() - modalThrottle.lastAt;
+      if (!modalThrottle.timer) {
+        if (elapsed >= 180) runModalReport();
+        else modalThrottle.timer = setTimeout(runModalReport, 180 - elapsed);
+      }
+      if (modalThrottle.settleTimer) clearTimeout(modalThrottle.settleTimer);
+      modalThrottle.settleTimer = setTimeout(function () {
+        modalThrottle.settleTimer = 0;
+        runModalReport();
+      }, 420);
+    }
+    function elementTouchesModal(node) {
+      if (!node || node.nodeType !== 1 || !node.matches) return false;
+      if (node.matches(MODAL_SELECTOR)) return true;
+      if (node.closest && node.closest(MODAL_SELECTOR)) return true;
+      return !!(node.querySelector && node.querySelector(MODAL_SELECTOR));
+    }
+    function mutationsTouchModal(records) {
+      for (var r = 0; r < records.length; r++) {
+        var record = records[r];
+        var target = record.target;
+        if (target === document.body || target === document.documentElement) {
+          if (record.type === 'attributes' && record.attributeName !== 'style') return true;
+        } else if (target && target.nodeType === 1 && target.matches && (target.matches(MODAL_SELECTOR) || (target.closest && target.closest(MODAL_SELECTOR)))) {
+          return true;
+        }
+        if (record.type === 'childList') {
+          var added = record.addedNodes || [];
+          var removed = record.removedNodes || [];
+          for (var a = 0; a < added.length; a++) if (elementTouchesModal(added[a])) return true;
+          for (var d = 0; d < removed.length; d++) if (elementTouchesModal(removed[d])) return true;
+        }
+      }
+      return false;
+    }
+    new MutationObserver(function (records) {
+      if (mutationsTouchModal(records)) scheduleModalReport();
+    }).observe(document.documentElement, { attributes: true, childList: true, subtree: true, attributeFilter: ['class', 'aria-hidden', 'hidden', 'inert', 'style', 'open', 'role', 'aria-modal'] });
+    document.addEventListener('transitionend', function (event) {
+      var target = event.target;
+      if (target && target.nodeType === 1 && target.closest && target.closest(MODAL_SELECTOR)) scheduleModalReport();
+    }, true);
     document.addEventListener('scroll', function (event) {
       var target = event.target;
       if (!target || target === document) target = scrollRoot(activePanel());
@@ -409,10 +438,7 @@
   }
 
   function requestNativePick(input) {
-    if (!input || input.tagName !== 'INPUT' || input.type !== 'file' || !input.id) return false;
-    if (!nativeBridge('xtjPhotoPick')) return false;
-    openPhotoSheet(input);
-    return true;
+    return postNativePick(input);
   }
 
   function bindPhotoPicker() {

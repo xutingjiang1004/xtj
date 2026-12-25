@@ -46,12 +46,19 @@ async function withPage(native, run) {
   if (native) {
     await page.addInitScript(() => {
       window.__xtjNativeApp = { platform: 'ios', version: '1.1', nativeTabBar: true };
-      document.documentElement.classList.add('xtj-native-tabbar');
     });
   }
   try {
     await page.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.getElementById('dockBar'));
+    if (native) {
+      await page.evaluate(() => {
+        const root = document.documentElement;
+        root.classList.add('xtj-ios-app', 'xtj-ios-native', 'xtj-ios-surface', 'xtj-native-tabbar');
+      });
+      await page.addStyleTag({ path: path.join(ROOT, 'css/ios-app.css') });
+      await page.addScriptTag({ path: path.join(ROOT, 'js/ios-app.js') });
+    }
     await run(page);
   } finally {
     await browser.close();
@@ -98,34 +105,33 @@ test('ordinary browser keeps the web dock and does not take the native tab-bar r
   });
 });
 
-test('native shell bundles and injects the iOS bridge even when the live page has not shipped it', () => {
-  const fs = require('node:fs');
-  const project = fs.readFileSync(path.join(ROOT, 'ios/project.yml'), 'utf8');
-  const config = fs.readFileSync(path.join(ROOT, 'ios/XTJ/AppConfig.swift'), 'utf8');
-  const webView = fs.readFileSync(path.join(ROOT, 'ios/XTJ/SiteWebView.swift'), 'utf8');
-  const bridge = fs.readFileSync(path.join(ROOT, 'js/ios-app.js'), 'utf8');
-  assert.match(project, /js\/ios-app\.js/);
-  assert.match(project, /css\/ios-app\.css/);
-  assert.match(config, /nativeStyleInjectionScript/);
-  assert.match(config, /nativeBridgeInjectionScript/);
-  assert.match(config, /nativeTabSwitchScript/);
-  assert.match(config, /switchDockTab/);
-  assert.match(webView, /nativeStyleInjectionScript/);
-  assert.match(webView, /nativeBridgeInjectionScript/);
-  assert.match(webView, /nativeTabSwitchScript/);
-  assert.match(bridge, /__xtjIosAppBooted/);
+test('web page does not expose manifest/startup links and /manifest.json is gone', { timeout: 60000 }, async () => {
+  const server = await startServer();
+  try {
+    const manifestRes = await fetch('http://127.0.0.1:' + server.port + '/manifest.json');
+    assert.equal(manifestRes.status, 404);
+    const html = await (await fetch('http://127.0.0.1:' + server.port + '/')).text();
+    assert.ok(!html.includes('ios-app.min.js'));
+    assert.ok(!html.includes('ios-app.min.css'));
+  } finally {
+    server.child.kill('SIGTERM');
+  }
+  await withPage(false, async (page) => {
+    const count = await page.evaluate(() => document.querySelectorAll('link[rel="manifest"], link[rel="apple-touch-startup-image"]').length);
+    assert.equal(count, 0);
+  });
 });
 
-test('native tab bar slides the glass lens with spring offset animation', () => {
-  const fs = require('node:fs');
-  const tabBar = fs.readFileSync(path.join(ROOT, 'ios/XTJ/NativeTabBar.swift'), 'utf8');
-  assert.match(tabBar, /glassEffect/);
-  assert.match(tabBar, /UIGlassEffect/);
-  assert.match(tabBar, /UIGlassEffect\(style: \.clear\)/);
-  assert.match(tabBar, /usingSpringWithDamping: 0\.72/);
-  assert.match(tabBar, /restX\(for: selected/);
-  assert.match(tabBar, /DragGesture/);
-  assert.match(tabBar, /withAnimation\(\.spring/);
-  assert.match(tabBar, /LiquidGlassLens/);
-  assert.match(tabBar, /pulseStretch/);
+test('native tab bridge switches all five allowed tabs and reports the landed tab', { timeout: 60000 }, async () => {
+  await withPage(true, async (page) => {
+    await page.waitForFunction(() => typeof window.xtjNativeSelectTab === 'function' && typeof window.switchDockTab === 'function');
+    for (const tab of ['chat', 'ai-chat', 'ai', 'profile', 'posts']) {
+      const landed = await page.evaluate((next) => window.xtjNativeSelectTab(next), tab);
+      assert.equal(landed, tab);
+      const active = await page.evaluate(() => document.querySelector('.dock-tab.active').getAttribute('data-tab'));
+      assert.equal(active, tab);
+    }
+    const unknown = await page.evaluate(() => window.xtjNativeSelectTab('not-a-tab'));
+    assert.equal(unknown, 'posts');
+  });
 });

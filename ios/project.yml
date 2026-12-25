@@ -37,3 +37,36 @@ targets:
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: false
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "iPhone Developer"
+  XTJTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: XTJTests
+    dependencies:
+      - target: XTJ
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xtj.tests
+        GENERATE_INFOPLIST_FILE: true
+  XTJUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: XTJUITests
+    dependencies:
+      - target: XTJ
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xtj.uitests
+        GENERATE_INFOPLIST_FILE: true
+schemes:
+  XTJ:
+    build:
+      targets:
+        XTJ: all
+    test:
+      targets:
+        - XTJTests
+        - XTJUITests
+    run:
+      config: Debug
