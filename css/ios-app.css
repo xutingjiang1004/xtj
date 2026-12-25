@@ -680,6 +680,8 @@ html.xtj-ios-native #panelPosts.active #publishBox #pubBtn svg {
   color: #fff !important;
 }
 
+html.xtj-ios-native .photo-wall-empty-cta,
+html.xtj-ios-native .ai-history-retry,
 html.xtj-ios-native .chat-guest-login,
 html.xtj-ios-native .chat-empty button {
   min-height: 44px !important;

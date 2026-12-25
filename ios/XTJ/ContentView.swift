@@ -127,7 +127,7 @@ private struct NativePhotoChooser: View {
                 .modifier(ChooserGlass(dark: dark))
                 Button("取消", action: onCancel)
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.04, green: 0.48, blue: 0.36))
+                    .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .modifier(ChooserGlass(dark: dark))
@@ -140,7 +140,7 @@ private struct NativePhotoChooser: View {
     private func chooserButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(Color(red: 0.04, green: 0.48, blue: 0.36))
+            .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
             .frame(maxWidth: .infinity)
             .frame(height: 52)
     }

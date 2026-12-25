@@ -59,9 +59,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         guard Self.allowedTabs.contains(tab) else { return }
         let previous = selectedTab
         pendingNativeTab = tab
-        withAnimation(.spring(response: 0.82, dampingFraction: 0.84)) {
-            selectedTab = tab
-        }
+        selectedTab = tab
         UISelectionFeedbackGenerator().selectionChanged()
         webView?.evaluateJavaScript(AppConfig.nativeTabSwitchScript(tab)) { [weak self] value, error in
             DispatchQueue.main.async {
@@ -69,9 +67,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
                 let landed = value as? String
                 if error != nil || landed != tab {
                     self.pendingNativeTab = nil
-                    withAnimation(.spring(response: 0.82, dampingFraction: 0.84)) {
-                        self.selectedTab = previous
-                    }
+                    self.selectedTab = previous
                     self.syncTabFromPage()
                 } else {
                     self.pendingNativeTab = nil
@@ -84,9 +80,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         guard Self.allowedTabs.contains(tab) else { return }
         if let pendingNativeTab, tab != pendingNativeTab { return }
         if selectedTab != tab {
-            withAnimation(.spring(response: 0.82, dampingFraction: 0.84)) {
-                selectedTab = tab
-            }
+            selectedTab = tab
         }
     }
 

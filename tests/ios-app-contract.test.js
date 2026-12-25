@@ -115,3 +115,17 @@ test('native shell bundles and injects the iOS bridge even when the live page ha
   assert.match(webView, /nativeTabSwitchScript/);
   assert.match(bridge, /__xtjIosAppBooted/);
 });
+
+test('native tab bar slides the glass lens with spring offset animation', () => {
+  const fs = require('node:fs');
+  const tabBar = fs.readFileSync(path.join(ROOT, 'ios/XTJ/NativeTabBar.swift'), 'utf8');
+  assert.match(tabBar, /glassEffect/);
+  assert.match(tabBar, /UIGlassEffect/);
+  assert.match(tabBar, /UIGlassEffect\(style: \.clear\)/);
+  assert.match(tabBar, /usingSpringWithDamping: 0\.72/);
+  assert.match(tabBar, /restX\(for: selected/);
+  assert.match(tabBar, /DragGesture/);
+  assert.match(tabBar, /withAnimation\(\.spring/);
+  assert.match(tabBar, /LiquidGlassLens/);
+  assert.match(tabBar, /pulseStretch/);
+});
