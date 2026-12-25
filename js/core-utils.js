@@ -194,6 +194,14 @@
 
     try { preference = localStorage.getItem(key); } catch (_) {}
 
+    function nativeHapticBridge() {
+        try {
+            return window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.xtjHaptic;
+        } catch (_) { return null; }
+    }
+    function supportsNativeHaptic() {
+        return !!nativeHapticBridge();
+    }
     function supportsVibrate() {
         return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
     }
@@ -217,6 +225,7 @@
         return false;
     }
     function mode() {
+        if (supportsNativeHaptic()) return 'native';
         if (supportsVibrate()) return 'vibrate';
         if (supportsIosSwitch()) return 'ios-switch';
         return 'none';
@@ -573,8 +582,8 @@
     }
 
     function play(kind, options) {
-        if (!enabled() || suspended || document.hidden ||
-            navigator.userActivation && !navigator.userActivation.hasBeenActive) return false;
+        if (!enabled() || suspended || document.hidden) return false;
+        if (!supportsNativeHaptic() && navigator.userActivation && !navigator.userActivation.hasBeenActive) return false;
         var isMilestone = !!(options && options.milestone);
         var pattern;
         if (kind === 'selection') pattern = isMilestone ? 14 : 6;
@@ -584,6 +593,14 @@
         var now = performance.now();
         // Never queue delayed pulses or restart the motor on every drag frame.
         if (now - lastPulse < 80) return false;
+        if (supportsNativeHaptic()) {
+            try {
+                nativeHapticBridge().postMessage({ kind: kind, milestone: isMilestone });
+                lastPulse = now;
+                activeUntil = now + 20;
+                return true;
+            } catch (_) { return false; }
+        }
         if (supportsVibrate()) {
             try {
                 if (!navigator.vibrate(pattern)) return false;

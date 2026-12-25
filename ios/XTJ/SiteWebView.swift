@@ -6,6 +6,7 @@ final class SiteWebViewModel: ObservableObject {
     @Published var isLoading = true
     @Published var hasLoadedOnce = false
     @Published var errorMessage: String?
+    @Published var statusBarDark = false
     weak var webView: WKWebView?
 
     func reload() {
@@ -40,6 +41,8 @@ struct SiteWebView: UIViewRepresentable {
             forMainFrameOnly: true
         )
         config.userContentController.addUserScript(userScript)
+        config.userContentController.add(context.coordinator, name: "xtjHaptic")
+        config.userContentController.add(context.coordinator, name: "xtjStatusBar")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -60,11 +63,34 @@ struct SiteWebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let model: SiteWebViewModel
 
         init(model: SiteWebViewModel) {
             self.model = model
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "xtjHaptic" {
+                let kind = (message.body as? [String: Any])?["kind"] as? String ?? "selection"
+                DispatchQueue.main.async {
+                    switch kind {
+                    case "success":
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    case "impact":
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    default:
+                        UISelectionFeedbackGenerator().selectionChanged()
+                    }
+                }
+                return
+            }
+            if message.name == "xtjStatusBar" {
+                let dark = (message.body as? [String: Any])?["dark"] as? Bool ?? false
+                DispatchQueue.main.async {
+                    self.model.statusBarDark = dark
+                }
+            }
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

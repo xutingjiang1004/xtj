@@ -32,6 +32,6 @@ struct ContentView: View {
                 .padding(24)
             }
         }
-        .preferredColorScheme(nil)
+        .preferredColorScheme(model.statusBarDark ? .dark : .light)
     }
 }
