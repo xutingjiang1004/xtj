@@ -193,6 +193,28 @@
     }, 280);
   }
 
+  function acceptsNonImages(accept) {
+    var value = String(accept || '').toLowerCase();
+    if (!value) return false;
+    return value.indexOf('*/*') !== -1 || value.indexOf('application/') !== -1 || value.indexOf('.pdf') !== -1 || value.indexOf('.zip') !== -1 || value.indexOf('text/') !== -1 || value.indexOf('audio/') !== -1 || value.indexOf('video/') !== -1;
+  }
+
+  function postNativePick(input, source) {
+    var picker = nativeBridge('xtjPhotoPick');
+    if (!picker || !input || !input.id) return false;
+    try {
+      picker.postMessage({
+        inputId: input.id,
+        multiple: !!input.multiple,
+        accept: input.getAttribute('accept') || '',
+        source: source
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function openPhotoSheet(input) {
     if (!input) return;
     closeSheet();
@@ -204,7 +226,7 @@
     sheet.className = 'xtj-ios-sheet';
     sheet.setAttribute('role', 'dialog');
     sheet.setAttribute('aria-label', '选择照片');
-    function add(label, capture) {
+    function add(label, source, capture) {
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = label;
@@ -212,12 +234,13 @@
         if (capture) input.setAttribute('capture', 'environment');
         else input.removeAttribute('capture');
         closeSheet();
-        setTimeout(function () { input.click(); }, 40);
+        if (!postNativePick(input, source)) input.click();
       });
       sheet.appendChild(btn);
     }
-    add('拍照', true);
-    add('照片图库', false);
+    add('拍照', 'camera', true);
+    add('照片图库', 'library', false);
+    if (acceptsNonImages(input.getAttribute('accept'))) add('选取文件', 'files', false);
     var cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'xtj-ios-sheet-cancel';
@@ -386,19 +409,9 @@
 
   function requestNativePick(input) {
     if (!input || input.tagName !== 'INPUT' || input.type !== 'file' || !input.id) return false;
-    var picker = nativeBridge('xtjPhotoPick');
-    if (!picker) return false;
-    haptic('impact');
-    try {
-      picker.postMessage({
-        inputId: input.id,
-        multiple: !!input.multiple,
-        accept: input.getAttribute('accept') || ''
-      });
-      return true;
-    } catch (_) {
-      return false;
-    }
+    if (!nativeBridge('xtjPhotoPick')) return false;
+    openPhotoSheet(input);
+    return true;
   }
 
   function bindPhotoPicker() {

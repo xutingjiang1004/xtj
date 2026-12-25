@@ -16,7 +16,9 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     @Published var tabBarCollapsed = false
     @Published var photoChooserVisible = false
     @Published var photoChooserOffersFiles = false
+    @Published var photoChooserOffersCamera = false
     @Published var photoError: String?
+    private var pendingNativeTab: String?
     var pendingPhotoInputId = ""
     var pendingPhotoMultiple = true
     var pendingPhotoAccept = "image/*"
@@ -56,7 +58,10 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     func selectTab(_ tab: String) {
         guard Self.allowedTabs.contains(tab) else { return }
         let previous = selectedTab
-        selectedTab = tab
+        pendingNativeTab = tab
+        withAnimation(.spring(response: 0.58, dampingFraction: 0.78)) {
+            selectedTab = tab
+        }
         UISelectionFeedbackGenerator().selectionChanged()
         let safe = tab.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
         webView?.evaluateJavaScript("window.xtjNativeSelectTab ? window.xtjNativeSelectTab('\(safe)') : ''") { [weak self] value, error in
@@ -64,8 +69,13 @@ final class SiteWebViewModel: NSObject, ObservableObject {
                 guard let self else { return }
                 let landed = value as? String
                 if error != nil || landed != tab {
-                    self.selectedTab = previous
+                    self.pendingNativeTab = nil
+                    withAnimation(.spring(response: 0.58, dampingFraction: 0.78)) {
+                        self.selectedTab = previous
+                    }
                     self.syncTabFromPage()
+                } else {
+                    self.pendingNativeTab = nil
                 }
             }
         }
@@ -73,7 +83,12 @@ final class SiteWebViewModel: NSObject, ObservableObject {
 
     func applyPageTab(_ tab: String) {
         guard Self.allowedTabs.contains(tab) else { return }
-        if selectedTab != tab { selectedTab = tab }
+        if let pendingNativeTab, tab != pendingNativeTab { return }
+        if selectedTab != tab {
+            withAnimation(.spring(response: 0.58, dampingFraction: 0.78)) {
+                selectedTab = tab
+            }
+        }
     }
 
     func syncTabFromPage() {
@@ -107,13 +122,23 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         NotificationCenter.default.removeObserver(self)
     }
 
-    func requestPhotoPick(inputId: String, multiple: Bool, accept: String) {
+    func requestPhotoPick(inputId: String, multiple: Bool, accept: String, source: String?) {
         pendingPhotoInputId = inputId
         pendingPhotoMultiple = multiple
         pendingPhotoAccept = accept
         photoChooserOffersFiles = NativePhotoPicker.acceptsNonImages(accept)
-        photoChooserVisible = true
-        nativeModalVisible = true
+        photoChooserOffersCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
+        switch source {
+        case "camera":
+            openPhotoSource(camera: true)
+        case "library":
+            openPhotoSource(camera: false)
+        case "files":
+            openFileSource()
+        default:
+            photoChooserVisible = true
+            nativeModalVisible = true
+        }
     }
 
     func openFileSource() {
@@ -272,9 +297,10 @@ struct SiteWebView: UIViewRepresentable {
                 let inputId = body?["inputId"] as? String ?? ""
                 let multiple = Self.boolValue(body?["multiple"]) ?? false
                 let accept = body?["accept"] as? String ?? ""
+                let source = body?["source"] as? String
                 guard !inputId.isEmpty else { return }
                 DispatchQueue.main.async {
-                    self.model.requestPhotoPick(inputId: inputId, multiple: multiple, accept: accept)
+                    self.model.requestPhotoPick(inputId: inputId, multiple: multiple, accept: accept, source: source)
                 }
             }
         }

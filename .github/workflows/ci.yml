@@ -40,6 +40,9 @@ jobs:
       - name: Run build consistency check
         run: npm run test:consistency
 
+      - name: Run native iOS shell behavior tests
+        run: node --test tests/ios-app-bridge.test.js tests/ios-app-contract.test.js tests/ios-app-surface.test.js
+
       - name: Run project tests
         run: npm test
 

@@ -534,6 +534,48 @@ html.xtj-ios-native #dockChatComposer {
   border-radius: 24px !important;
 }
 
+html.xtj-ios-native .modal-box button,
+html.xtj-ios-native .pp-confirm-dialog button,
+html.xtj-ios-native .xtj-prompt-dialog button,
+html.xtj-ios-native .post-share-dialog button,
+html.xtj-ios-native .post-vis-dialog button,
+html.xtj-ios-native .post-edit-dialog button,
+html.xtj-ios-native .announcement-modal button,
+html.xtj-ios-native .report-modal button,
+html.xtj-ios-native .ai-dm-sheet button,
+html.xtj-ios-native .pw-upload-sheet-card button,
+html.xtj-ios-native .chat-social-sheet button,
+html.xtj-ios-native .xtj-ios-sheet button,
+html.xtj-ios-native .xtj-ios-menu button,
+html.xtj-ios-native .post-tools-menu button,
+html.xtj-ios-native .ai-tools-menu button,
+html.xtj-ios-native .profile-image-menu button {
+  min-height: 44px;
+  border-radius: 12px !important;
+  font-family: var(--xtj-ios-font) !important;
+  font-weight: 590;
+  letter-spacing: -0.01em;
+}
+
+html.xtj-ios-native .modal-box button[type="submit"],
+html.xtj-ios-native .modal-box .btn-primary,
+html.xtj-ios-native .pp-confirm-dialog .btn-primary,
+html.xtj-ios-native .xtj-prompt-dialog .btn-primary {
+  background: #0a84ff !important;
+  color: #fff !important;
+  border: 0 !important;
+}
+
+html.xtj-ios-native select,
+html.xtj-ios-native .post-filter-panel button,
+html.xtj-ios-native .visibility-option,
+html.xtj-ios-native .post-vis-option {
+  min-height: 44px;
+  border-radius: 12px !important;
+  font-family: var(--xtj-ios-font) !important;
+  background: var(--xtj-ios-fill) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html.xtj-ios-surface :not(#dockBar):not(#dockBar *),
   html.xtj-ios-surface :not(#dockBar):not(#dockBar *)::before,

@@ -101,17 +101,48 @@ test('native bridge routes each file input and keeps delivered files in order', 
         window.__photoPosts = [];
         document.getElementById(inputId).click();
       }, id);
+      await page.waitForSelector('#xtjIosSheet.is-open');
+      const sheet = await page.evaluate(() => {
+        const node = document.getElementById('xtjIosSheet');
+        const rect = node.getBoundingClientRect();
+        return {
+          labels: Array.from(node.querySelectorAll('button')).map((button) => button.textContent),
+          height: rect.height,
+          bottom: window.innerHeight - rect.bottom,
+          posted: window.__photoPosts.length
+        };
+      });
+      assert.equal(sheet.posted, 0, id);
+      assert.ok(sheet.labels.includes('照片图库'), id);
+      assert.ok(sheet.labels.includes('取消'), id);
+      assert.ok(sheet.height < 360, id);
+      assert.ok(sheet.bottom < 80, id);
+      await page.evaluate(() => {
+        const library = Array.from(document.querySelectorAll('#xtjIosSheet button')).find((button) => button.textContent === '照片图库');
+        library.click();
+      });
+      await page.waitForFunction(() => window.__photoPosts.length === 1);
       const posted = await page.evaluate(() => window.__photoPosts.at(-1));
       assert.equal(posted && posted.inputId, id, id);
+      assert.equal(posted && posted.source, 'library', id);
+      await page.waitForFunction(() => !document.getElementById('xtjIosSheet'));
     }
     const chat = await page.evaluate(() => {
       window.__photoPosts = [];
       document.getElementById('dockChatFileInp').click();
-      return window.__photoPosts.at(-1);
+      return Array.from(document.querySelectorAll('#xtjIosSheet button')).map((button) => button.textContent);
     });
-    assert.match(chat.accept, /\.pdf/);
-    assert.match(chat.accept, /\.zip/);
-    assert.equal(chat.multiple, true);
+    assert.ok(chat.includes('选取文件'));
+    await page.evaluate(() => {
+      const files = Array.from(document.querySelectorAll('#xtjIosSheet button')).find((button) => button.textContent === '选取文件');
+      files.click();
+    });
+    await page.waitForFunction(() => window.__photoPosts.length === 1);
+    const chatPost = await page.evaluate(() => window.__photoPosts.at(-1));
+    assert.match(chatPost.accept, /\.pdf/);
+    assert.match(chatPost.accept, /\.zip/);
+    assert.equal(chatPost.multiple, true);
+    assert.equal(chatPost.source, 'files');
 
     const delivered = await page.evaluate(() => {
       const input = document.getElementById('photoFileInput');

@@ -2,55 +2,86 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const http = require('node:http');
 const { spawn } = require('node:child_process');
+const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 
-test('native shell assets are the ones the page loads, and ios sources stay private', { timeout: 30000 }, async () => {
+function startServer() {
   const port = 19000 + Math.floor(Math.random() * 1000);
-  const child = spawn(process.execPath, ['scripts/serve-static.js'], {
-    cwd: ROOT,
-    env: { ...process.env, PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('server timeout')), 15000);
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['scripts/serve-static.js'], {
+      cwd: ROOT,
+      env: { ...process.env, PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let output = '';
+    const timer = setTimeout(() => reject(new Error('static server did not start: ' + output)), 15000);
     const poll = setInterval(() => {
       fetch('http://127.0.0.1:' + port + '/').then((res) => {
         if (!res.ok) return;
         clearTimeout(timer);
         clearInterval(poll);
-        resolve();
+        resolve({ child, port });
       }).catch(() => {});
     }, 100);
+    child.stderr.on('data', (chunk) => { output += chunk; });
     child.on('exit', (code) => {
       clearTimeout(timer);
       clearInterval(poll);
-      reject(new Error('server exited ' + code));
+      reject(new Error('static server exited ' + code + ' ' + output));
     });
   });
+}
+
+test('native shell bridge runs in the page, ordinary browsers stay on the web dock, and ios sources stay private', { timeout: 60000 }, async () => {
+  const server = await startServer();
+  const browser = await chromium.launch();
   try {
-    const page = await get(port, '/');
-    assert.equal(page.status, 200);
-    assert.match(page.body, /js\/ios-app\.min\.js/);
-    assert.match(page.body, /css\/ios-app\.min\.css/);
-    const blocked = await get(port, '/ios/XTJ/NativeTabBar.swift');
+    const blocked = await fetch('http://127.0.0.1:' + server.port + '/ios/XTJ/NativeTabBar.swift');
     assert.equal(blocked.status, 403);
-    const script = await get(port, '/js/ios-app.min.js');
-    assert.equal(script.status, 200);
-    assert.match(script.body, /xtjNativeSelectTab/);
+
+    const web = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15'
+    });
+    await web.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
+    await web.waitForFunction(() => document.getElementById('dockBar'));
+    const webState = await web.evaluate(() => ({
+      app: document.documentElement.classList.contains('xtj-ios-app'),
+      surface: document.documentElement.classList.contains('xtj-ios-surface'),
+      nativeTab: document.documentElement.classList.contains('xtj-native-tabbar'),
+      dockDisplay: getComputedStyle(document.getElementById('dockBar')).display,
+      selectTab: typeof window.xtjNativeSelectTab
+    }));
+    assert.equal(webState.app, false);
+    assert.equal(webState.surface, false);
+    assert.equal(webState.nativeTab, false);
+    assert.notEqual(webState.dockDisplay, 'none');
+    assert.equal(webState.selectTab, 'undefined');
+
+    const native = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 XTJiOSApp/1.0'
+    });
+    await native.addInitScript(() => {
+      window.__xtjNativeApp = { platform: 'ios', version: '1.1', nativeTabBar: true };
+      document.documentElement.classList.add('xtj-native-tabbar');
+    });
+    await native.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
+    await native.waitForFunction(() => typeof window.xtjNativeSelectTab === 'function');
+    const nativeState = await native.evaluate(() => ({
+      app: document.documentElement.classList.contains('xtj-ios-app'),
+      surface: document.documentElement.classList.contains('xtj-ios-surface'),
+      dockDisplay: getComputedStyle(document.getElementById('dockBar')).display,
+      landed: window.xtjNativeSelectTab('chat')
+    }));
+    assert.equal(nativeState.app, true);
+    assert.equal(nativeState.surface, true);
+    assert.equal(nativeState.dockDisplay, 'none');
+    assert.equal(nativeState.landed, 'chat');
   } finally {
-    child.kill('SIGTERM');
+    await browser.close();
+    server.child.kill('SIGTERM');
   }
 });
-
-function get(port, pathname) {
-  return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: pathname }, (res) => {
-      let body = '';
-      res.on('data', (chunk) => { body += chunk; });
-      res.on('end', () => resolve({ status: res.statusCode, body }));
-    }).on('error', reject);
-  });
-}
