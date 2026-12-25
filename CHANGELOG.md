@@ -5,6 +5,10 @@
 - `ios/` 部署目标改为 iOS 27，仅 iPhone。Release 仍打开线上站点；Debug 可用 `XTJ_HOME_URL`、`-XTJUseMock` 或本地 `127.0.0.1:4173`。
 - 底部继续显示网页现有五键 Dock，不改 SVG、文字、胶囊、拖动和动画。
 - App 包内注入选图、保存相册、帖子工具系统菜单和原生触感。网页与安卓不加载这些脚本。
+- Debug 本地 mock 会记住登录名，杀进程后刷新会话不再因大小写不一致被清掉；私信发送会返回确认消息。
+- 相册保存会读取页面里的 blob 图片，避免 WebKit 拦截 blob 下载。
+- 选图入口改用系统动作菜单，取消按钮可见。
+- 相册里的 HEIC/HEIF/TIFF 会先转成 JPEG 再交给页面，避免网页拒收系统相册原图。
 - `isInspectable` 仅 Debug 开启。深色/着色 App Icon 已补上。
 
 ## 2026-12-22 原生 iOS App 壳

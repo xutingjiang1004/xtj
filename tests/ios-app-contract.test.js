@@ -61,6 +61,7 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.ok(fs.existsSync(path.join(ROOT, 'ios/XTJ/Assets.xcassets/AppIcon.appiconset/AppIcon.png')));
   assert.ok(fs.existsSync(path.join(ROOT, 'ios/XTJ/Web/ios-app.js')));
   assert.ok(fs.existsSync(path.join(ROOT, 'ios/XTJ/Web/ios-app.css')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/ios-app-mock-server.js')));
 });
 
 test('website recognizes the native iOS app and keeps ios/ off the public static tree', () => {
@@ -139,6 +140,218 @@ test('App user agent marks the document without hiding the current Dock', { time
     assert.equal(active, 'chat');
   } finally {
     await browser.close();
+    server.child.kill('SIGTERM');
+  }
+});
+
+function startMockServer() {
+  const port = 19000 + Math.floor(Math.random() * 1000);
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['scripts/ios-app-mock-server.js'], {
+      cwd: ROOT,
+      env: { ...process.env, PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let output = '';
+    const timer = setTimeout(() => reject(new Error('mock server did not start: ' + output)), 15000);
+    const poll = setInterval(() => {
+      fetch('http://127.0.0.1:' + port + '/health').then((res) => {
+        if (!res.ok) return;
+        clearTimeout(timer);
+        clearInterval(poll);
+        resolve({ child, port });
+      }).catch(() => {});
+    }, 100);
+    child.stderr.on('data', (chunk) => { output += chunk; });
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      clearInterval(poll);
+      reject(new Error('mock server exited ' + code + ' ' + output));
+    });
+  });
+}
+
+test('injected App bridge opens a native post menu payload and keeps Dock', { timeout: 60000 }, async () => {
+  const server = await startMockServer();
+  const browser = await chromium.launch();
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 XTJiOSApp/1.0'
+  });
+  try {
+    await page.addInitScript(() => {
+      window.__xtjNativeMessages = [];
+      window.webkit = {
+        messageHandlers: {
+          xtjNativeMenu: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjNativeMenu', payload }); } },
+          xtjHaptic: { postMessage() {} },
+          xtjStatusBar: { postMessage() {} },
+          xtjPhotoPick: { postMessage() {} },
+          xtjSaveImage: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjSaveImage', payload }); } },
+          xtjShare: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjShare', payload }); } }
+        }
+      };
+    });
+    await page.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#dockBar');
+    await page.evaluate(() => document.documentElement.classList.add('xtj-ios-app'));
+    await page.addStyleTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.css') });
+    await page.addScriptTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.js') });
+    await page.waitForSelector('.post-tools-trigger', { timeout: 20000 });
+    await page.click('.post-tools-trigger');
+    await page.waitForFunction(() => (window.__xtjNativeMessages || []).some((item) => item.name === 'xtjNativeMenu'), null, { timeout: 5000 });
+    const state = await page.evaluate(() => {
+      const menu = document.querySelector('.post-tools-menu');
+      return {
+        dockTabs: document.querySelectorAll('.dock-tab').length,
+        webMenuVisible: !!(menu && getComputedStyle(menu).display !== 'none' && getComputedStyle(menu).visibility !== 'hidden'),
+        native: (window.__xtjNativeMessages || []).find((item) => item.name === 'xtjNativeMenu')
+      };
+    });
+    assert.equal(state.dockTabs, 5);
+    assert.equal(state.webMenuVisible, false);
+    assert.ok(state.native.payload.items.some((item) => item.title.indexOf('分享') >= 0));
+  } finally {
+    await browser.close();
+    server.child.kill('SIGTERM');
+  }
+});
+
+test('injected App bridge saves blob downloads without fetching blob URLs', { timeout: 60000 }, async () => {
+  const server = await startMockServer();
+  const browser = await chromium.launch();
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 XTJiOSApp/1.0'
+  });
+  try {
+    await page.addInitScript(() => {
+      window.__xtjNativeMessages = [];
+      window.webkit = {
+        messageHandlers: {
+          xtjNativeMenu: { postMessage() {} },
+          xtjHaptic: { postMessage() {} },
+          xtjStatusBar: { postMessage() {} },
+          xtjPhotoPick: { postMessage() {} },
+          xtjSaveImage: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjSaveImage', payload }); } },
+          xtjShare: { postMessage() {} }
+        }
+      };
+    });
+    await page.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => document.documentElement.classList.add('xtj-ios-app'));
+    await page.addStyleTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.css') });
+    await page.addScriptTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.js') });
+    await page.evaluate(async () => {
+      const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+      const blob = new Blob([png], { type: 'image/png' });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = 'photo_test.png';
+      document.body.appendChild(link);
+      link.click();
+    });
+    await page.waitForFunction(() => (window.__xtjNativeMessages || []).some((item) => item.name === 'xtjSaveImage' && item.payload && item.payload.data), null, { timeout: 5000 });
+    const saved = await page.evaluate(() => (window.__xtjNativeMessages || []).find((item) => item.name === 'xtjSaveImage'));
+    assert.ok(saved.payload.data.length > 20);
+    assert.equal(saved.payload.type, 'image/png');
+  } finally {
+    await browser.close();
+    server.child.kill('SIGTERM');
+  }
+});
+
+test('injected App bridge shows the offline banner when the page goes offline', { timeout: 60000 }, async () => {
+  const server = await startMockServer();
+  const browser = await chromium.launch();
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 XTJiOSApp/1.0'
+  });
+  try {
+    await page.addInitScript(() => {
+      window.webkit = {
+        messageHandlers: {
+          xtjNativeMenu: { postMessage() {} },
+          xtjHaptic: { postMessage() {} },
+          xtjStatusBar: { postMessage() {} },
+          xtjPhotoPick: { postMessage() {} },
+          xtjSaveImage: { postMessage() {} },
+          xtjShare: { postMessage() {} }
+        }
+      };
+    });
+    await page.goto('http://127.0.0.1:' + server.port + '/', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => document.documentElement.classList.add('xtj-ios-app'));
+    await page.addStyleTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.css') });
+    await page.addScriptTag({ path: path.join(ROOT, 'ios/XTJ/Web/ios-app.js') });
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get() { return false; } });
+      window.dispatchEvent(new Event('offline'));
+    });
+    const offline = await page.evaluate(() => {
+      const banner = document.getElementById('xtjIosOffline');
+      return {
+        shown: document.documentElement.classList.contains('xtj-ios-offline'),
+        text: banner ? banner.textContent : '',
+        display: banner ? getComputedStyle(banner).display : ''
+      };
+    });
+    assert.equal(offline.shown, true);
+    assert.match(offline.text, /网络不可用/);
+    assert.notEqual(offline.display, 'none');
+  } finally {
+    await browser.close();
+    server.child.kill('SIGTERM');
+  }
+});
+
+test('mock login refresh keeps the same user name after cookie restore', { timeout: 20000 }, async () => {
+  const server = await startMockServer();
+  try {
+    const login = await fetch('http://127.0.0.1:' + server.port + '/api/user/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_name: 'Mockuser', password: 'x' })
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get('set-cookie') || '';
+    assert.match(cookie, /xtj_ios_mock=1/);
+    assert.match(cookie, /Max-Age=7776000/);
+    const body = await login.json();
+    assert.equal(body.user_name, 'Mockuser');
+    const refresh = await fetch('http://127.0.0.1:' + server.port + '/api/user/refresh', {
+      method: 'POST',
+      headers: { cookie: 'xtj_ios_mock=1', 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    const refreshed = await refresh.json();
+    assert.equal(refreshed.user_name, 'Mockuser');
+    const iosDir = await fetch('http://127.0.0.1:' + server.port + '/ios/XTJ/AppConfig.swift');
+    assert.equal(iosDir.status, 403);
+    const sent = await fetch('http://127.0.0.1:' + server.port + '/api/dm/send', {
+      method: 'POST',
+      headers: { cookie: 'xtj_ios_mock=1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target_user: 'xxz',
+        content: JSON.stringify({ type: 'dm', text: 'hello', read_at: null })
+      })
+    });
+    assert.equal(sent.status, 200);
+    const sentBody = await sent.json();
+    assert.equal(sentBody.ok, true);
+    assert.equal(sentBody.message.user_name, 'Mockuser');
+    assert.equal(sentBody.message.media_url, 'xxz');
+    const history = await fetch('http://127.0.0.1:' + server.port + '/api/dm/messages?target=xxz', {
+      headers: { cookie: 'xtj_ios_mock=1' }
+    });
+    const historyBody = await history.json();
+    assert.equal(historyBody.ok, true);
+    assert.equal(historyBody.data.length, 1);
+    assert.equal(historyBody.data[0].id, sentBody.message.id);
+  } finally {
     server.child.kill('SIGTERM');
   }
 });

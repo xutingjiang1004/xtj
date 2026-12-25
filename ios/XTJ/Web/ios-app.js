@@ -162,14 +162,68 @@
   };
 
   var pendingMenu = null;
+  function finishNativePostMenu() {
+    pendingMenu = null;
+    root.classList.remove('xtj-ios-native-menu');
+    if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
+  }
+
   window.xtjNativeMenuPick = function (id) {
     if (!pendingMenu) return;
     var item = pendingMenu[id];
     pendingMenu = null;
+    root.classList.remove('xtj-ios-native-menu');
     if (item && typeof item.click === 'function') item.click();
+    if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
+  };
+
+  window.xtjNativeMenuCancel = function () {
+    finishNativePostMenu();
   };
 
   var openingNativeMenu = false;
+  function collectPostToolsMenu() {
+    var menu = document.querySelector('.post-tools-menu');
+    if (!menu) return null;
+    menu.style.setProperty('display', 'none', 'important');
+    var buttons = menu.querySelectorAll('[role="menuitem"]');
+    if (!buttons.length) return null;
+    var items = [];
+    pendingMenu = {};
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      var id = btn.getAttribute('data-post-tool') || ('item-' + i);
+      pendingMenu[id] = btn;
+      items.push({
+        id: id,
+        title: (btn.textContent || '').trim() || id,
+        destructive: btn.getAttribute('data-destructive') === '1'
+      });
+    }
+    return items;
+  }
+
+  function presentNativePostMenu() {
+    var tries = 0;
+    (function waitForMenu() {
+      var items = collectPostToolsMenu();
+      if (items && items.length) {
+        openingNativeMenu = false;
+        setTimeout(function () {
+          post('xtjNativeMenu', { title: '帖子', items: items });
+        }, 280);
+        return;
+      }
+      tries += 1;
+      if (tries < 25) {
+        setTimeout(waitForMenu, 32);
+        return;
+      }
+      openingNativeMenu = false;
+      root.classList.remove('xtj-ios-native-menu');
+    }());
+  }
+
   function bindPostToolsMenu() {
     document.addEventListener('click', function (event) {
       var trigger = event.target && event.target.closest && event.target.closest('.post-tools-trigger');
@@ -177,27 +231,9 @@
       event.preventDefault();
       event.stopPropagation();
       openingNativeMenu = true;
+      root.classList.add('xtj-ios-native-menu');
       trigger.click();
-      setTimeout(function () {
-        openingNativeMenu = false;
-        var menu = document.querySelector('.post-tools-menu');
-        if (!menu) return;
-        var buttons = menu.querySelectorAll('[role="menuitem"]');
-        var items = [];
-        pendingMenu = {};
-        for (var i = 0; i < buttons.length; i++) {
-          var btn = buttons[i];
-          var id = btn.getAttribute('data-post-tool') || ('item-' + i);
-          pendingMenu[id] = btn;
-          items.push({
-            id: id,
-            title: (btn.textContent || '').trim() || id,
-            destructive: btn.getAttribute('data-destructive') === '1'
-          });
-        }
-        if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
-        post('xtjNativeMenu', { title: '帖子', items: items });
-      }, 40);
+      presentNativePostMenu();
     }, true);
   }
 
@@ -221,17 +257,89 @@
     });
   }
 
+  var blobByUrl = {};
+  function rememberBlobUrls() {
+    var urlApi = window.URL || window.webkitURL;
+    if (!urlApi || typeof urlApi.createObjectURL !== 'function' || urlApi.createObjectURL.__xtjNativeSave) return;
+    var originalCreate = urlApi.createObjectURL.bind(urlApi);
+    var originalRevoke = typeof urlApi.revokeObjectURL === 'function' ? urlApi.revokeObjectURL.bind(urlApi) : null;
+    var wrappedCreate = function (obj) {
+      var url = originalCreate(obj);
+      if (url && obj) blobByUrl[url] = obj;
+      return url;
+    };
+    wrappedCreate.__xtjNativeSave = true;
+    urlApi.createObjectURL = wrappedCreate;
+    if (originalRevoke) {
+      urlApi.revokeObjectURL = function (url) {
+        if (url) delete blobByUrl[url];
+        return originalRevoke(url);
+      };
+    }
+  }
+
+  function dataUrlToBlob(href) {
+    var comma = href.indexOf(',');
+    if (comma < 0) throw new Error('bad data url');
+    var header = href.slice(0, comma);
+    var payload = href.slice(comma + 1);
+    var mime = 'application/octet-stream';
+    var mimeMatch = header.match(/^data:([^;,]+)/i);
+    if (mimeMatch && mimeMatch[1]) mime = mimeMatch[1];
+    var binary = /;base64/i.test(header) ? atob(payload) : decodeURIComponent(payload);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
+  function readHrefBlob(href) {
+    if (href.indexOf('blob:') === 0 && blobByUrl[href]) {
+      return Promise.resolve(blobByUrl[href]);
+    }
+    if (href.indexOf('data:') === 0) {
+      try { return Promise.resolve(dataUrlToBlob(href)); } catch (err) { return Promise.reject(err); }
+    }
+    return fetch(href, { credentials: 'include' }).then(function (res) {
+      if (!res || !res.ok) throw new Error('fetch failed');
+      return res.blob();
+    }).catch(function () {
+      return new Promise(function (resolve, reject) {
+        try {
+          var xhr = new XMLHttpRequest();
+          xhr.open('GET', href);
+          xhr.responseType = 'blob';
+          xhr.onload = function () {
+            if (xhr.response) resolve(xhr.response);
+            else reject(new Error('empty blob'));
+          };
+          xhr.onerror = reject;
+          xhr.send();
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+  }
+
   function bindDownloads() {
     function handleAnchor(link, event) {
       if (!link || !bridge('xtjSaveImage')) return false;
       var href = link.getAttribute('href') || '';
       if (!href) return false;
+      var downloadName = link.getAttribute('download') || '';
+      var maybeImage = href.indexOf('blob:') === 0 || href.indexOf('data:image') === 0 || href.indexOf('/media') >= 0 || /\.(png|jpe?g|gif|webp|heic|heif|bmp)(\?|$)/i.test(downloadName + ' ' + href);
+      if (!maybeImage) return false;
       if (event) {
         event.preventDefault();
         event.stopPropagation();
       }
-      fetch(href).then(function (res) { return res.blob(); }).then(saveBlob).catch(function () {
-        post('xtjSaveImage', { url: href });
+      readHrefBlob(href).then(function (blob) {
+        if (blob && blob.type && blob.type.indexOf('image/') !== 0 && blob.type !== 'application/octet-stream' && blob.type !== '') {
+          return false;
+        }
+        return saveBlob(blob);
+      }).catch(function () {
+        if (href.indexOf('blob:') !== 0) post('xtjSaveImage', { url: href });
       });
       return true;
     }
@@ -252,9 +360,18 @@
   }
 
   function bindShare() {
+    function sharePayload(text, url) {
+      return post('xtjShare', { text: text || '', url: url || '' });
+    }
     document.addEventListener('click', function (event) {
-      var shareBtn = event.target && event.target.closest && event.target.closest('.pp-share-btn, [data-post-tool="share"]');
+      var shareBtn = event.target && event.target.closest && event.target.closest('.pp-share-btn, #ppShareBtn, [data-post-tool="share"]');
       if (!shareBtn || !bridge('xtjShare')) return;
+      var postId = shareBtn.getAttribute('data-post-id') || '';
+      var url = postId ? (location.origin + '/share/posts/' + encodeURIComponent(postId)) : location.href;
+      if (sharePayload(document.title || 'xtj', url)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     }, true);
   }
 
@@ -262,6 +379,7 @@
     wrapHaptics();
     ensureOffline();
     syncTheme();
+    rememberBlobUrls();
     bindPhotoPicker();
     bindPostToolsMenu();
     bindDownloads();

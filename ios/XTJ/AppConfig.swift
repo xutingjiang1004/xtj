@@ -46,6 +46,7 @@ enum AppConfig {
     (function () {
       try {
         document.documentElement.classList.add('xtj-ios-app');
+        document.documentElement.setAttribute('data-xtj-native-boot', '1');
         window.__xtjNativeApp = { platform: 'ios', version: '1.1' };
       } catch (_) {}
     })();

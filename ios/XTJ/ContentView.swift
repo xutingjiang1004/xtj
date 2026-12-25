@@ -35,16 +35,6 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(model.statusBarDark ? .dark : .light)
-        .confirmationDialog("选择照片", isPresented: $model.photoChooserVisible, titleVisibility: .visible) {
-            if model.photoChooserOffersCamera {
-                Button("拍照") { model.openPhotoSource(camera: true) }
-            }
-            Button("照片图库") { model.openPhotoSource(camera: false) }
-            if model.photoChooserOffersFiles {
-                Button("选取文件") { model.openFileSource() }
-            }
-            Button("取消", role: .cancel) { model.cancelPhotoChooser() }
-        }
         .alert("没能选上", isPresented: Binding(
             get: { model.photoError != nil },
             set: { if !$0 { model.photoError = nil } }

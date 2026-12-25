@@ -19,3 +19,7 @@ html.xtj-ios-app .xtj-ios-offline {
 }
 
 html.xtj-ios-app.xtj-ios-offline .xtj-ios-offline { display: block; }
+
+html.xtj-ios-app.xtj-ios-native-menu .post-tools-menu {
+  display: none !important;
+}

@@ -19,8 +19,8 @@ xcodebuild -scheme XTJ -destination 'platform=iOS Simulator,name=iPhone 27.2' -c
 本地测试页（仅 Debug，不影响 Release 生产地址）：
 
 ```bash
-# 先在仓库根目录启动静态服务
-PORT=4173 node scripts/serve-static.js
+# 先在仓库根目录启动 Debug mock（含本地登录/信息流桩，不影响 Release）
+PORT=4173 node scripts/ios-app-mock-server.js
 
 SIMCTL_CHILD_XTJ_HOME_URL=http://127.0.0.1:4173/ xcrun simctl launch booted com.xtj.app
 # 或

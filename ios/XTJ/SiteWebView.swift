@@ -92,7 +92,35 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         default:
             photoChooserVisible = true
             nativeModalVisible = true
+            presentPhotoChooser()
         }
+    }
+
+    func presentPhotoChooser() {
+        guard let presenter = Self.pickerPresenter() else {
+            photoChooserVisible = false
+            nativeModalVisible = false
+            photoError = "现在打不开选图，请再试一次。"
+            return
+        }
+        let sheet = UIAlertController(title: "选择照片", message: nil, preferredStyle: .actionSheet)
+        if photoChooserOffersCamera {
+            sheet.addAction(UIAlertAction(title: "拍照", style: .default) { [weak self] _ in
+                self?.openPhotoSource(camera: true)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "照片图库", style: .default) { [weak self] _ in
+            self?.openPhotoSource(camera: false)
+        })
+        if photoChooserOffersFiles {
+            sheet.addAction(UIAlertAction(title: "选取文件", style: .default) { [weak self] _ in
+                self?.openFileSource()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
+            self?.cancelPhotoChooser()
+        })
+        presenter.present(sheet, animated: true)
     }
 
     func openFileSource() {
@@ -266,16 +294,26 @@ struct SiteWebView: UIViewRepresentable {
         }
 
         private func presentNativeMenu(_ body: [String: Any]?) {
-            guard let presenter = SiteWebViewModel.topViewController() else { return }
             let rawItems = body?["items"] as? [[String: Any]] ?? []
             let items = rawItems.compactMap { item -> (id: String, title: String, destructive: Bool)? in
                 guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
                 return (id, title, (item["destructive"] as? Bool) ?? false)
             }
             guard !items.isEmpty else { return }
-            NativeMediaActions.presentMenu(title: body?["title"] as? String, items: items, from: presenter, source: nil) { [weak self] id in
-                let safe = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
-                self?.model.webView?.evaluateJavaScript("window.xtjNativeMenuPick && window.xtjNativeMenuPick('\(safe)')", completionHandler: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+                guard var presenter = window?.rootViewController else { return }
+                while let next = presenter.presentedViewController, !(next is UIAlertController) {
+                    presenter = next
+                }
+                if presenter.presentedViewController is UIAlertController { return }
+                NativeMediaActions.presentMenu(title: body?["title"] as? String, items: items, from: presenter, source: nil, onPick: { id in
+                    let safe = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+                    self?.model.webView?.evaluateJavaScript("window.xtjNativeMenuPick && window.xtjNativeMenuPick('\(safe)')", completionHandler: nil)
+                }, onCancel: {
+                    self?.model.webView?.evaluateJavaScript("window.xtjNativeMenuCancel && window.xtjNativeMenuCancel()", completionHandler: nil)
+                })
             }
         }
 
@@ -287,6 +325,10 @@ struct SiteWebView: UIViewRepresentable {
                 return
             }
             if let urlString = body?["url"] as? String, let url = URL(string: urlString) {
+                if url.scheme?.lowercased() == "blob" || url.scheme?.lowercased() == "data" {
+                    finishSave(ok: false, message: "图片下载失败，请重试。")
+                    return
+                }
                 URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
                     guard let data else {
                         DispatchQueue.main.async { self?.finishSave(ok: false, message: "图片下载失败，请重试。") }

@@ -29,18 +29,16 @@ enum NativeMediaActions {
         presenter.present(activity, animated: true)
     }
 
-    static func presentMenu(title: String?, items: [(id: String, title: String, destructive: Bool)], from presenter: UIViewController, source: CGRect?, onPick: @escaping (String) -> Void) {
+    static func presentMenu(title: String?, items: [(id: String, title: String, destructive: Bool)], from presenter: UIViewController, source: CGRect?, onPick: @escaping (String) -> Void, onCancel: (() -> Void)? = nil) {
         let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
         for item in items {
             sheet.addAction(UIAlertAction(title: item.title, style: item.destructive ? .destructive : .default) { _ in
                 onPick(item.id)
             })
         }
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = presenter.view
-            popover.sourceRect = source ?? CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.maxY - 80, width: 1, height: 1)
-        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+            onCancel?()
+        })
         presenter.present(sheet, animated: true)
     }
 }

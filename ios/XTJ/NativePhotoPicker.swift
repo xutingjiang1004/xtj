@@ -47,7 +47,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
         configuration.selectionLimit = selectionLimit
         configuration.filter = Self.libraryFilter(accept)
         configuration.selection = .ordered
-        configuration.preferredAssetRepresentationMode = .current
+        configuration.preferredAssetRepresentationMode = .compatible
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
         retainedPicker = picker
@@ -109,7 +109,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
         if let url = info[.imageURL] as? URL, let data = try? Data(contentsOf: url) {
             delivering = true
             let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "image/jpeg"
-            deliverFiles([PendingFile(name: url.lastPathComponent, type: type, data: data)])
+            deliverFiles([Self.webSafeImage(PendingFile(name: url.lastPathComponent, type: type, data: data))])
             return
         }
         guard let image = info[.originalImage] as? UIImage, let data = image.jpegData(compressionQuality: 0.95) else {
@@ -148,7 +148,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
                 }
                 if accessed { url.stopAccessingSecurityScopedResource() }
                 let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                files.append(PendingFile(name: url.lastPathComponent, type: type, data: data))
+                files.append(Self.webSafeImage(PendingFile(name: url.lastPathComponent, type: type, data: data)))
             }
             self.deliverFiles(files)
         }
@@ -197,8 +197,9 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
                     let uti = UTType(typeId)
                     let ext = uti?.preferredFilenameExtension ?? "jpg"
                     let mime = uti?.preferredMIMEType ?? "image/jpeg"
+                    let safe = Self.webSafeImage(PendingFile(name: "photo-\(index + 1).\(ext)", type: mime, data: data))
                     self.lock.lock()
-                    slots[index] = PendingFile(name: "photo-\(index + 1).\(ext)", type: mime, data: data)
+                    slots[index] = safe
                     self.lock.unlock()
                 }
             }
@@ -216,6 +217,19 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
             }
             self.deliverFiles(files)
         }
+    }
+
+    static func webSafeImage(_ file: PendingFile) -> PendingFile {
+        let mime = file.type.lowercased()
+        let ext = (file.name as NSString).pathExtension.lowercased()
+        let unsupported = mime.contains("heic") || mime.contains("heif") || mime.contains("tiff")
+            || ["heic", "heif", "tif", "tiff"].contains(ext)
+        guard unsupported, let image = UIImage(data: file.data), let jpeg = image.jpegData(compressionQuality: 0.92) else {
+            return file
+        }
+        let base = (file.name as NSString).deletingPathExtension
+        let name = (base.isEmpty ? "photo" : base) + ".jpg"
+        return PendingFile(name: name, type: "image/jpeg", data: jpeg)
     }
 
     private func copyToTemp(_ url: URL, extension ext: String) -> URL? {
