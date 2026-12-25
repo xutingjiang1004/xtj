@@ -48,6 +48,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xtj.tests
         GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/xtj.app/xtj"
   XTJUITests:
     type: bundle.ui-testing
     platform: iOS

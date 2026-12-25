@@ -101,7 +101,7 @@ jobs:
         run: |
           cd ios
           xcodegen generate
-          xcodebuild -project XTJ.xcodeproj -scheme XTJ -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project XTJ.xcodeproj -scheme XTJ -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO -derivedDataPath ../build/DerivedData build
 
       - name: Boot simulator and run unit + UI tests with recording
         run: |
@@ -150,6 +150,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath build/DerivedData \
             -resultBundlePath build/evidence/XTJTests.xcresult \
             > build/evidence/xcodebuild-test.log 2>&1
           TEST_EXIT=$?
@@ -165,14 +166,20 @@ jobs:
           kill -TERM "$VIDEO_PID" 2>/dev/null || true
 
           # Also capture standalone PNG screenshots via simctl.
-          xcrun simctl terminate "$UDID" com.xtj.app 2>/dev/null || true
-          SIMCTL_CHILD_XTJ_HOME_URL="http://127.0.0.1:4173/" xcrun simctl launch "$UDID" com.xtj.app
-          sleep 7
-          xcrun simctl ui "$UDID" appearance light
-          xcrun simctl io "$UDID" screenshot build/evidence/standalone-light.png
-          xcrun simctl ui "$UDID" appearance dark
-          sleep 2
-          xcrun simctl io "$UDID" screenshot build/evidence/standalone-dark.png
+          APP_PATH=$(find build/DerivedData/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -n 1)
+          echo "Standalone app path: $APP_PATH"
+          if [ -n "$APP_PATH" ] && [ -d "$APP_PATH" ]; then
+            xcrun simctl terminate "$UDID" com.xtj.app 2>/dev/null || true
+            xcrun simctl install "$UDID" "$APP_PATH"
+            SIMCTL_CHILD_XTJ_HOME_URL="http://127.0.0.1:4173/" xcrun simctl launch "$UDID" com.xtj.app
+            sleep 8
+            xcrun simctl ui "$UDID" appearance light
+            sleep 1
+            xcrun simctl io "$UDID" screenshot build/evidence/standalone-light.png
+            xcrun simctl ui "$UDID" appearance dark
+            sleep 2
+            xcrun simctl io "$UDID" screenshot build/evidence/standalone-dark.png
+          fi
 
           exit "$TEST_EXIT"
 
