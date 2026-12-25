@@ -39,6 +39,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { checkedResult, checkedData, checkedRpc, patchReport, reportNotification, mediaGatewayUrl, adminPostPayload, emailOutcome, sendAdminDbFailure, recoverEmailJob } = require('./admin-operations');
 const { createAdminAuditTrail } = require('./admin-audit-trail');
 const { createPhotoRecord, inspectPhotoOriginal, validatePhotoCreatePayload } = require('./photo-create');
+const { MAX_POST_IMAGES } = require('../js/post-media');
 const { validatePostAttachments, loadPostAttachments, createPostWithAttachments } = require('./post-attachments');
 const { installPostMedia, createPostWithMedia, parsePostMediaUrl, isOssMediaUrl, isLocalUploadUrl, retireAccountPostMediaUploads, deleteQueuedAccountPostMediaUploads } = require('./post-media');
 const { PHOTO_BUCKET, PHOTO_COOKIE, POST_MEDIA_COOKIE, setPhotoSession, photoMediaUrl, photoPayload, safePhotoPath, createPhotoAccess } = require('./photo-access');
@@ -14777,7 +14778,7 @@ app.get('/api/report/notifications', authenticateUser, rateLimit(60000, 60), asy
       .eq('media_type', '__report__')
       .order('created_at', { ascending: false })
       .limit(160);
-    if (error) return res.status(400).json({ error: sanitizeError(error) });
+    if (error) return res.status(400).json({ error: sanitizeError(error), code: 'database_error' });
     var unread = 0;
     (data || []).forEach(function(p) {
       try {
@@ -14803,7 +14804,7 @@ app.post('/api/report/notifications/mark-read', authenticateUser, rateLimit(6000
       .eq('media_type', '__report__')
       .order('created_at', { ascending: false })
       .limit(160);
-    if (error) return res.status(400).json({ error: sanitizeError(error) });
+    if (error) return res.status(400).json({ error: sanitizeError(error), code: 'database_error' });
     var marked = 0;
     var failed = 0;
     for (var i=0; i<(data || []).length; i++) {
@@ -16266,8 +16267,8 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
     // ── 完整媒体编辑（仅作者本人可增删/重排自己帖子的图片/视频/音频） ──
     var editMedia = req.body && req.body.edit_media === true;
     var finalAttachmentRows = null; // null = 不改 post_attachments; [] = 清空; [...] = 替换
-    var newlyAttachedUploadIds = [];
-    var newlyAttachedStoragePaths = [];
+    var curRows = [];
+    var newlyAttachedUploads = [];
     if (editMedia) {
       if (post.user_name !== req.userName) {
         return res.status(403).json({ error: '只有帖子作者可以编辑帖子媒体', code: 'author_only' });
@@ -16279,21 +16280,32 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
       if (curAttachRes.error) {
         return res.status(503).json({ error: '附件读取失败，请稍后重试', code: 'attachments_lookup_failed', retryable: true });
       }
-      var curRows = curAttachRes.data || [];
+      curRows = curAttachRes.data || [];
       var existingByUrl = new Map();
-      curRows.forEach(function(r) {
-        if (r && r.media_url) existingByUrl.set(String(r.media_url), r);
+      var existingByPos = new Map();
+      function registerExistingMedia(row, pos) {
+        if (!row) return;
+        if (row.media_url) existingByUrl.set(String(row.media_url), row);
+        if (Number.isInteger(pos) && pos >= 0) {
+          existingByPos.set(pos, row);
+          existingByUrl.set('/api/post/' + postId + '/media/' + pos, row);
+        }
+      }
+      curRows.forEach(function(r, idx) {
+        var pos = (r && Number.isInteger(r.position)) ? r.position : idx;
+        registerExistingMedia(r, pos);
       });
       if (post.media_url && !existingByUrl.has(String(post.media_url))) {
         var legacyPath = parsePostMediaUrl(post.media_url, SUPABASE_URL);
-        existingByUrl.set(String(post.media_url), {
+        var legacyRow = {
           media_type: (postMediaType === 'video' || postMediaType === 'audio') ? postMediaType : 'image',
           media_url: String(post.media_url),
           storage_path: legacyPath || '',
           width: null,
           height: null,
           file_size: 1
-        });
+        };
+        registerExistingMedia(legacyRow, curRows.length ? -1 : 0);
       }
 
       var nextMediaType = String(req.body.media_type == null ? '' : req.body.media_type).trim().toLowerCase();
@@ -16331,8 +16343,8 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
         var newByUploadId = new Map();
         newAtts.forEach(function(a) { newByUploadId.set(String(a.upload_id), a); });
         var mediaOrder = Array.isArray(req.body.media_order) ? req.body.media_order : [];
-        if (!mediaOrder.length || mediaOrder.length > 9) {
-          return res.status(400).json({ error: '图片数量无效（1~9 张）', code: 'invalid_attachments' });
+        if (!mediaOrder.length || mediaOrder.length > MAX_POST_IMAGES) {
+          return res.status(400).json({ error: '图片数量无效（1~' + MAX_POST_IMAGES + ' 张）', code: 'invalid_attachments' });
         }
         var builtRows = [];
         var usedPaths = new Set();
@@ -16340,7 +16352,10 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
           var entry = mediaOrder[oi];
           if (!entry || typeof entry !== 'object') return res.status(400).json({ error: '媒体顺序参数无效', code: 'invalid_attachments' });
           if (entry.kind === 'existing') {
-            var ex = existingByUrl.get(String(entry.media_url || ''));
+            var rawEntryUrl = String(entry.media_url || '');
+            var strippedEntryUrl = rawEntryUrl.split('?')[0];
+            var ex = existingByUrl.get(rawEntryUrl) || existingByUrl.get(strippedEntryUrl) ||
+              (Number.isInteger(entry.position) ? existingByPos.get(entry.position) : null);
             if (!ex || ex.media_type !== 'image' || !ex.storage_path) {
               return res.status(400).json({ error: '引用的原图不存在或不属于本帖', code: 'media_ownership' });
             }
@@ -16361,8 +16376,7 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
             if (!nw) return res.status(400).json({ error: '新增图片信息缺失', code: 'invalid_attachments' });
             if (usedPaths.has(nw.storage_path)) continue;
             usedPaths.add(nw.storage_path);
-            newlyAttachedUploadIds.push(nw.upload_id);
-            newlyAttachedStoragePaths.push(nw.storage_path);
+            newlyAttachedUploads.push({ upload_id: nw.upload_id, media_url: nw.media_url, storage_path: nw.storage_path });
             builtRows.push({
               post_id: postId,
               position: builtRows.length,
@@ -16405,8 +16419,7 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
             var singleOss = await verifyPostOssMedia([{ path: editMediaPath, kind: nextMediaType }]);
             if (!singleOss.ok) return res.status(singleOss.status || 400).json({ error: singleOss.error, code: singleOss.code, retryable: singleOss.retryable || undefined });
           }
-          newlyAttachedUploadIds.push(editUploadId);
-          newlyAttachedStoragePaths.push(editMediaPath);
+          newlyAttachedUploads.push({ upload_id: editUploadId, media_url: editMediaUrl, storage_path: editMediaPath });
           updates.media_url = editMediaUrl;
           updates.media_type = nextMediaType;
         }
@@ -16442,7 +16455,7 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
       updates.content = stampPostEditedAt(contentForStamp, nowIso);
     }
     var { data: updatedPost, error } = await supabase.from('posts').update(updates).eq('id', postId).select('*').maybeSingle();
-    if (error) return res.status(400).json({ error: sanitizeError(error) });
+    if (error) return res.status(400).json({ error: sanitizeError(error), code: 'database_error' });
     if (!updatedPost) return res.status(500).json({ error: '更新失败：未返回数据' });
 
     // 同步 post_attachments & 标记新增媒体为 attached
@@ -16450,24 +16463,51 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
       var delAtt = await supabase.from('post_attachments').delete().eq('post_id', postId);
       if (delAtt && delAtt.error) {
         console.error('[API] post update delete old attachments failed:', delAtt.error.message);
+        return res.status(500).json({ error: '附件更新失败，请重试', code: 'attachments_update_failed' });
       }
       if (finalAttachmentRows.length) {
         var insAtt = await supabase.from('post_attachments').insert(finalAttachmentRows);
         if (insAtt && insAtt.error) {
           console.error('[API] post update insert attachments failed:', insAtt.error.message);
+          if (curRows.length) {
+            try {
+              var restoreRows = curRows.map(function(r, idx) {
+                return {
+                  post_id: postId,
+                  position: typeof r.position === 'number' ? r.position : idx,
+                  media_type: r.media_type || 'image',
+                  media_url: r.media_url,
+                  storage_path: r.storage_path || '',
+                  width: r.width || null,
+                  height: r.height || null,
+                  file_size: Number(r.file_size) > 0 ? Number(r.file_size) : 1
+                };
+              });
+              await supabase.from('post_attachments').insert(restoreRows);
+            } catch (restoreErr) {
+              console.error('[API] post update restore old attachments failed:', restoreErr && restoreErr.message);
+            }
+          }
           return res.status(500).json({ error: '附件保存失败，请重试', code: 'attachments_update_failed' });
         }
       }
-      if (newlyAttachedUploadIds.length) {
+      if (newlyAttachedUploads.length) {
         try {
-          await supabase.from('post_media_uploads')
-            .update({ status: 'attached', post_id: postId })
-            .eq('user_name', req.userName)
-            .in('upload_id', newlyAttachedUploadIds);
-        } catch (_) {}
+          await Promise.all(newlyAttachedUploads.map(function(item) {
+            return supabase.from('post_media_uploads')
+              .update({ status: 'attached', attached_post_id: postId, media_url: item.media_url, updated_at: nowIso })
+              .eq('user_name', req.userName)
+              .eq('upload_id', item.upload_id)
+              .then(function(r) {
+                if (r && r.error) console.warn('[API] post update mark upload attached failed:', item.upload_id, r.error.message);
+              });
+          }));
+        } catch (upMarkErr) {
+          console.warn('[API] post update mark uploads attached error:', upMarkErr && upMarkErr.message);
+        }
       }
       try {
-        if (typeof markAuxAttached === 'function') await markAuxAttached(supabase, req.userName, updatedPost.content);
+        if (typeof markAuxAttached === 'function') await markAuxAttached(supabase, req.userName, postId, updatedPost.content);
       } catch (_) {}
     }
 
@@ -16749,7 +16789,7 @@ app.get('/api/likes/user/:userName', authenticateUser, rateLimit(60000, 60), asy
       .eq('user_name', targetUser)
       .order('created_at', { ascending: false })
       .limit(limit);
-    if (error) return res.status(400).json({ error: sanitizeError(error) });
+    if (error) return res.status(400).json({ error: sanitizeError(error), code: 'database_error' });
     return res.json({ ok: true, data: data || [] });
   } catch (e) { console.error('[API] likes get:', e.message); return res.status(500).json({ error: '查询失败' }); }
 });
@@ -16767,7 +16807,7 @@ app.delete('/api/likes/user/:userName/post/:postId', authenticateUser, rateLimit
       .delete()
       .eq('post_id', postId)
       .eq('user_name', targetUser);
-    if (error) return res.status(400).json({ error: sanitizeError(error) });
+    if (error) return res.status(400).json({ error: sanitizeError(error), code: 'database_error' });
     invalidateAnonFeedCache();
     return res.json({ ok: true });
   } catch (e) { console.error('[API] unlike:', e.message); return res.status(500).json({ error: '取消点赞失败' }); }
@@ -17449,7 +17489,7 @@ app.get('/api/photos/wall/:userName', authenticateUser, rateLimit(60000, 120), a
       query = query.eq('visibility', 'public');
     }
     const { data, error } = await query;
-    if (error) return res.status(400).json({ error: sanitizeError(error) });
+    if (error) return res.status(400).json({ error: sanitizeError(error), code: 'database_error' });
     return res.json({ ok: true, data: (data || []).map(function(row) { return photoPayload(row); }) });
   } catch (e) { console.error('[API] photo wall get:', e.message); return res.status(500).json({ error: '查询失败' }); }
 });
@@ -17519,7 +17559,7 @@ app.get('/api/avatar/:userName', authenticateUser, async (req, res) => {
     if (!mediaUrl) return res.json({ ok: true, avatar_url: null });
     return res.json({ ok: true, avatar_url: avatarImageUrl(targetUser, mediaUrl) || null });
   } catch (e) {
-    if (e && e.supabaseError) return res.status(400).json({ error: sanitizeError(e.supabaseError) });
+    if (e && e.supabaseError) return res.status(400).json({ error: sanitizeError(e.supabaseError), code: 'database_error' });
     console.error('[API] avatar get:', e.message); return res.status(500).json({ error: '查询失败' });
   }
 });
@@ -17537,7 +17577,7 @@ app.get('/api/avatar/public/:userName', rateLimit(60000, 300), async (req, res) 
     if (!mediaUrl) return res.json({ ok: true, avatar_url: null });
     return res.json({ ok: true, avatar_url: avatarImageUrl(targetUser, mediaUrl) || null });
   } catch (e) {
-    if (e && e.supabaseError) return res.status(400).json({ error: sanitizeError(e.supabaseError) });
+    if (e && e.supabaseError) return res.status(400).json({ error: sanitizeError(e.supabaseError), code: 'database_error' });
     console.error('[API] public avatar get:', e.message); return res.status(500).json({ error: '查询失败' });
   }
 });
@@ -17570,7 +17610,7 @@ app.post('/api/avatar/batch', rateLimit(60000, 60), async (req, res) => {
         .eq('actor_key', '__avatar__')
         .in('user_name', missing)
         .order('created_at', { ascending: false });
-      if (error) return res.status(400).json({ error: sanitizeError(error) });
+      if (error) return res.status(400).json({ error: sanitizeError(error), code: 'database_error' });
       var seen = Object.create(null);
       (data || []).forEach(function(row) {
         if (row.media_url && !seen[row.user_name]) {
@@ -18502,19 +18542,28 @@ app.post('/api/dm/upload', authenticateUser, rateLimit(3600000, 60), dmUploadRes
     //    改名成 video/mp4 上传这类最典型的手脚。
     if (kindResult.kind === 'image') {
       let realFormat = null;
+      let realCompression = null;
       try {
         const meta = await sharp(buf, { animated: false, limitInputPixels: 100000000 }).metadata();
         realFormat = meta && meta.format ? String(meta.format).toLowerCase() : null;
+        realCompression = meta && meta.compression ? String(meta.compression).toLowerCase() : null;
       } catch (sharpErr) {
         console.warn('[dm-upload] sharp decode failed:', sharpErr && sharpErr.message);
         return res.status(400).json({ error: '无法识别为有效图片，请重新选择', code: 'INVALID_IMAGE' });
       }
+      if (realFormat === 'heif' && realCompression === 'av1') realFormat = 'avif';
       const REAL_FORMAT_OK = { jpeg: 1, jpg: 1, png: 1, webp: 1, gif: 1, avif: 1, heic: 1, heif: 1, bmp: 1, tif: 1, tiff: 1 };
       if (!realFormat || !REAL_FORMAT_OK[realFormat]) {
         return res.status(400).json({ error: '不支持的图片内容', code: 'INVALID_IMAGE' });
       }
-      const claimed = String(kindResult.mimeType).split('/')[1] || '';
-      const normalize = function (x) { return x === 'jpg' ? 'jpeg' : (x === 'tif' ? 'tiff' : x); };
+      const claimed = (String(kindResult.mimeType).split('/')[1] || '').toLowerCase();
+      const normalize = function (x) {
+        if (x === 'jpg') return 'jpeg';
+        if (x === 'tif') return 'tiff';
+        if (x === 'x-ms-bmp') return 'bmp';
+        if (x === 'heic') return 'heif';
+        return x;
+      };
       if (claimed && normalize(claimed) !== normalize(realFormat)) {
         return res.status(400).json({ error: '图片内容与声明类型不符', code: 'INVALID_INPUT' });
       }
@@ -19607,8 +19656,8 @@ async function deactivateAccount(userName, actor) {
     var revokeOk = true;
     try { revokeOk = await revokeAllUserRefreshTokens(userName); }
     catch (eRevoke) { revokeOk = false; console.error('[admin] 注销账号：撤销 refresh token 失败:', eRevoke && eRevoke.message); }
-    invalidateActiveSessionCacheForUser(userName);
-    invalidateAvatarMetaCache(userName);
+    if (typeof invalidateActiveSessionCacheForUser === 'function') invalidateActiveSessionCacheForUser(userName);
+    if (typeof invalidateAvatarMetaCache === 'function') invalidateAvatarMetaCache(userName);
 
     // 3) 个人资料与遥测、自定义模型密钥。
     var delPrivate = await supabase.from('posts').delete({ count: 'exact' }).eq('user_name', userName).in('media_type', PRIVATE_POST_TYPES);
@@ -19673,6 +19722,7 @@ async function deactivateAccount(userName, actor) {
       }
       partialDeleted[accountCleanupItem.key] = accountCleanupResult.count || (accountCleanupItem.key === 'comment_requests' ? Number(accountCleanupResult.data) || 0 : 0);
     }
+    try { await supabase.from('ai_scheduled_tasks').delete().eq('owner_name', userName); } catch (_) {}
 
     // 5) 注销后校验：不能还有可登录的账号记录，也不能还有应清掉的私有数据。内容不在校验范围内（本来就要保留）。
     var after;
@@ -19928,7 +19978,7 @@ app.post('/admin/report/:id/delete-post', verifyToken, securityRateLimit(60000, 
           isAdmin: true,
           expectPhoto: expectPhoto,
           actorKey: post.actor_key || ('admin_' + Date.now()),
-          storagePaths: expectPhoto ? collectPhotoStoragePaths(post) : postCleanupPaths.storage
+          storagePaths: expectPhoto ? collectPhotoStoragePaths(post) : (function() { var p = parsePostMediaUrl(post.media_url, SUPABASE_URL); return (p && !isOssMediaUrl(post.media_url) ? [p] : []).concat(postCleanupPaths.storage); })()
         });
         if (deletion.error) return res.status(500).json({ error: sanitizeError(deletion.error), code: 'delete_failed' });
         if (!deletion.result || !deletion.result.ok) {
@@ -19936,6 +19986,7 @@ app.post('/admin/report/:id/delete-post', verifyToken, securityRateLimit(60000, 
         }
         if (expectPhoto) await processStorageCleanupJobs();
         if (ossPathsToClean.length && deletion.result.deleted === true) deleteOssObjects(ossPathsToClean).catch(function() {});
+        if (typeof invalidateAnonFeedCache === 'function') invalidateAnonFeedCache();
       }
     }
     // 标记举报已处理
@@ -20100,7 +20151,7 @@ app.post('/api/report', rateLimit(60000, 5), authenticateUser, async (req, res) 
     media_type: REPORT_MARKER,
     actor_key: REPORT_MARKER + ':' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '_' + Math.random().toString(36).slice(2))
   }]);
-  if (error) return res.status(400).json({ error: sanitizeError(error) });
+  if (error) return res.status(400).json({ error: sanitizeError(error), code: 'database_error' });
   return res.json({ ok: true });
   } catch (e) {
     console.error('Unhandled route error:', e.message);
@@ -20117,7 +20168,7 @@ app.get('/api/my-reports', rateLimit(60000, 20), authenticateUser, async (req, r
     .eq('user_name', userName)
     .order('created_at', { ascending: false })
     .limit(160);
-  if (error) return res.status(400).json({ error: sanitizeError(error) });
+  if (error) return res.status(400).json({ error: sanitizeError(error), code: 'database_error' });
   const reports = (data || []).map(function(p) {
     var c = {};
     try { c = JSON.parse(p.content || '{}'); } catch(e) {}
@@ -22522,13 +22573,21 @@ async function runScheduledTask(task) {
   var stIsGuest = stOwner.indexOf('guest:') === 0;
   // ★ 游客任务只在 15 天限时开放窗口内运行：窗口一关立即停用，避免变成永久免费自动化
   if (stIsGuest && !guestAiPublicWindowOpen()) {
-    await supabase.from('ai_scheduled_tasks')
-      .update({ enabled: false, last_status: 'expired', last_error: '游客限时开放已结束，任务自动停用' })
-      .eq('id', task.id);
-    return { summary: '' };
+    return { disabled: true, status: 'expired', error: '游客限时开放已结束，任务自动停用', summary: '' };
   }
   var stPrompt = String(task.prompt || '').trim().slice(0, 4000);
   if (!stPrompt) throw new Error('任务提示词为空');
+  // 已注销账号在调模型和联网检索前直接停用，避免每轮白烧 2 次模型 + 3 次搜索
+  var stAccount = null;
+  if (!stIsGuest && stOwner) {
+    try { stAccount = await readAccountIdentity(supabase, stOwner, ADMIN_USERNAME); } catch (eAcct) {
+      throw new Error('校验任务所属账号失败，稍后重试');
+    }
+    if (!stAccount || !stAccount.id) {
+      console.warn('[SCHEDULER] 停用已注销账号的定时任务:', stOwner, task.id);
+      return { disabled: true, status: 'disabled', error: '账号已注销，任务自动停用', summary: '' };
+    }
+  }
   // 登录非管理员用户的定时任务受账号配额约束并计量，防止借自动化无限刷额度。
   if (!stIsGuest && stOwner && stOwner !== ADMIN_USERNAME) {
     var stGate = await enforceAiChatAccess(stOwner, { needSearch: false, promptChars: stPrompt.length });
@@ -22623,8 +22682,6 @@ async function runScheduledTask(task) {
   var stSearchMeta = { count: stItems.length, query: stQueries[0], queries: stQueries, results: stItems, expires_at: Date.now() + 86400000 };
   var stNowTs = Date.now();
   var stReportFull = stSummary + (stItems.length ? '\n\n---\n来源：\n' + stItems.slice(0, 10).map(function(it, i) { return (i + 1) + '. ' + (it.title || it.url); }).join('\n') : '');
-  var stAccount = null;
-  try { stAccount = await readAccountIdentity(supabase, stOwner, ADMIN_USERNAME); } catch (_) { stAccount = null; }
   var stSaved = false;
   if (stAccount && stAccount.id) {
     var stAccountId = String(stAccount.id);
@@ -31287,54 +31344,75 @@ app.get('/api/music/resolve', rateLimit(60000, 60), async (req, res) => {
 });
 
 var anonAuthorsCache = { data: null, expiresAt: 0, inflight: null };
+async function getCachedAnonAuthors() {
+  var nowAnon = Date.now();
+  if (anonAuthorsCache.data && nowAnon < anonAuthorsCache.expiresAt) {
+    return anonAuthorsCache.data;
+  }
+  if (!anonAuthorsCache.inflight) {
+    anonAuthorsCache.inflight = (async function() {
+      var anonResult = await supabase.from('posts').select('user_name,created_at,visibility')
+        .or('media_type.is.null,media_type.eq."",media_type.in.(text,image,video,audio,photo,album)')
+        .eq('visibility', 'public')
+        .not('is_deleted', 'is', true)
+        .order('created_at', { ascending: false }).limit(1000);
+      if (anonResult.error) throw anonResult.error;
+      var anonSeen = new Set();
+      var anonAuthors = (anonResult.data || []).map(function(row) {
+        return String(row && row.user_name || '').trim();
+      }).filter(function(name) {
+        if (!name || anonSeen.has(name)) return false;
+        anonSeen.add(name);
+        return true;
+      }).sort(function(a, b) { return a.localeCompare(b, 'zh-Hans-CN'); });
+      anonAuthorsCache.data = anonAuthors;
+      anonAuthorsCache.expiresAt = Date.now() + 30000;
+      return anonAuthors;
+    })().finally(function() { anonAuthorsCache.inflight = null; });
+  }
+  return anonAuthorsCache.inflight;
+}
 app.get('/api/feed/authors', optionalAuth, rateLimit(60000, 60), async (req, res) => {
   try {
-    var isAnon = !req.userName;
-    if (isAnon) {
-      var nowAnon = Date.now();
-      if (anonAuthorsCache.data && nowAnon < anonAuthorsCache.expiresAt) {
-        return res.json({ ok: true, authors: anonAuthorsCache.data });
-      }
-      if (!anonAuthorsCache.inflight) {
-        anonAuthorsCache.inflight = (async function() {
-          var anonResult = await supabase.from('posts').select('user_name,created_at,visibility')
-            .or('media_type.is.null,media_type.eq."",media_type.in.(text,image,video,audio,photo,album)')
-            .eq('visibility', 'public')
-            .not('is_deleted', 'is', true)
-            .order('created_at', { ascending: false }).limit(1000);
-          if (anonResult.error) throw anonResult.error;
-          var anonSeen = new Set();
-          var anonAuthors = (anonResult.data || []).map(function(row) {
-            return String(row && row.user_name || '').trim();
-          }).filter(function(name) {
-            if (!name || anonSeen.has(name)) return false;
-            anonSeen.add(name);
-            return true;
-          }).sort(function(a, b) { return a.localeCompare(b, 'zh-Hans-CN'); });
-          anonAuthorsCache.data = anonAuthors;
-          anonAuthorsCache.expiresAt = Date.now() + 30000;
-          return anonAuthors;
-        })().finally(function() { anonAuthorsCache.inflight = null; });
-      }
-      var cachedAuthors = await anonAuthorsCache.inflight;
-      return res.json({ ok: true, authors: cachedAuthors });
+    var publicAuthors = await getCachedAnonAuthors();
+    if (!req.userName) {
+      return res.json({ ok: true, authors: publicAuthors });
     }
-    // ★ 修复：不再对已登录用户连续追加 .or('visibility...')——PostgREST 连续 .or()
-    // 可能互相覆盖（post-query.js 自注），白名单一旦丢失即扩大作者枚举范围。
-    // 改为 JS 侧可见性过滤，语义与 /api/feed 一致且无 .or() 覆盖风险。
-    var query = supabase.from('posts').select('user_name,created_at,visibility,content,is_deleted')
-      .or('media_type.is.null,media_type.eq."",media_type.in.(text,image,video,audio,photo,album)')
-      .not('is_deleted', 'is', true);
-    var result = await query.order('created_at', { ascending: false }).limit(1000);
-    if (result.error) return res.status(500).json({ error: 'authors_query_failed' });
-    var seen = new Set();
-    var authors = (result.data || []).filter(function(row) {
-      return row && row.is_deleted !== true && canUserViewPost(row, req.userName);
-    }).map(function(row) { return String(row.user_name || '').trim(); }).filter(function(name) {
-      if (!name || seen.has(name)) return false;
-      seen.add(name);
-      return true;
-    }).sort(function(a, b) { return a.localeCompare(b, 'zh-Hans-CN'); });
+    // ★ 性能与流量优化：复用 30 秒缓存的公开作者列表，不再对全量 1000 条帖子拉取大体积 content；
+    //   仅额外检查当前用户自己是否有私密/未公开帖子，以及 visibility='unlisted' 的受众定向帖子（JS 侧过滤，无连续 .or() 覆盖风险）。
+    var seen = new Set(publicAuthors);
+    var extraQueries = [
+      supabase.from('posts').select('user_name,visibility,content,is_deleted')
+        .or('media_type.is.null,media_type.eq."",media_type.in.(text,image,video,audio,photo,album)')
+        .eq('visibility', 'unlisted')
+        .not('is_deleted', 'is', true)
+        .order('created_at', { ascending: false }).limit(500)
+    ];
+    if (!seen.has(req.userName)) {
+      extraQueries.push(
+        supabase.from('posts').select('user_name')
+          .or('media_type.is.null,media_type.eq."",media_type.in.(text,image,video,audio,photo,album)')
+          .eq('user_name', req.userName)
+          .not('is_deleted', 'is', true)
+          .limit(1)
+      );
+    }
+    var extraResults = await Promise.all(extraQueries);
+    var unlistedRes = extraResults[0];
+    var ownRes = extraResults[1] || null;
+    if ((unlistedRes && unlistedRes.error) || (ownRes && ownRes.error)) {
+      return res.status(500).json({ error: 'authors_query_failed' });
+    }
+    (unlistedRes.data || []).forEach(function(row) {
+      if (row && row.is_deleted !== true && canUserViewPost(row, req.userName)) {
+        var name = String(row.user_name || '').trim();
+        if (name) seen.add(name);
+      }
+    });
+    if (ownRes && Array.isArray(ownRes.data) && ownRes.data.length) {
+      seen.add(req.userName);
+    }
+    var authors = Array.from(seen).sort(function(a, b) { return a.localeCompare(b, 'zh-Hans-CN'); });
     return res.json({ ok: true, authors: authors });
   } catch (e) {
     return res.status(500).json({ error: 'authors_query_failed' });
@@ -31672,8 +31750,21 @@ app.post('/api/agent/scheduled-tasks/:id/toggle', guestAiAuth, guestAwareRateLim
     var stOwner = scheduledOwnerOf(req);
     if (!stOwner) return res.status(401).json({ ok: false, error: '请登录后再操作' });
     var stEnabled = !(req.body && req.body.enabled === false);
+    var now = new Date();
+    var patch = { enabled: stEnabled, updated_at: now.toISOString() };
+    if (stEnabled) {
+      var stFind = await supabase.from('ai_scheduled_tasks')
+        .select('*').eq('id', req.params.id).eq('owner_name', stOwner).maybeSingle();
+      if (stFind.error) return res.status(503).json({ ok: false, error: '操作失败' });
+      if (!stFind.data) return res.status(404).json({ ok: false, error: '任务不存在' });
+      var nextRun = aiScheduler.computeNextRun(stFind.data, now);
+      if (stFind.data.schedule_kind === 'once' && !nextRun) {
+        return res.status(400).json({ ok: false, error: '单次任务时间已过，无法重新开启' });
+      }
+      patch.next_run_at = nextRun ? nextRun.toISOString() : null;
+    }
     var stUpd = await supabase.from('ai_scheduled_tasks')
-      .update({ enabled: stEnabled, updated_at: new Date().toISOString() })
+      .update(patch)
       .eq('id', req.params.id).eq('owner_name', stOwner).select('*');
     if (stUpd.error) return res.status(503).json({ ok: false, error: '操作失败' });
     if (!stUpd.data || !stUpd.data.length) return res.status(404).json({ ok: false, error: '任务不存在' });
@@ -32516,8 +32607,8 @@ app.get('/admin/ai-agent/usage-summary', verifyToken, securityRateLimit(60000, 3
       if (days > 365) days = 365; // 防止恶意查询过长时间范围
     }
 
-    // 性能优化：与 /admin/ai-agent/users 共享 20 秒窗口缓存与并发合并，消除前端并行拉取时的双倍大扫描
-    var fetched = await fetchAdminAiMsgWindowRows(useAll, days, 50000);
+    // 性能优化：与窗口缓存/并发合并复用；usage-summary 只统计 assistant 行且最多 10000 条，直接跳过 user 行避免拉取带大图的 user 记录
+    var fetched = await fetchAdminAiMsgWindowRows(useAll, days, 10000, { assistantOnly: true });
     if (fetched.error) {
       console.error('[ADMIN-AI] usage-summary query error:', fetched.error.message);
       return res.status(500).json({ error: '查询失败' });
@@ -32639,9 +32730,11 @@ function pruneAdminAiMsgWindowCache(nowMs) {
     }
   }
 }
-function fetchAdminAiMsgWindowRows(useAll, days, rowLimit) {
+function fetchAdminAiMsgWindowRows(useAll, days, rowLimit, options) {
+  var opts = options || {};
+  var assistantOnly = !!opts.assistantOnly;
   var maxRows = Math.max(1000, Math.min(parseInt(rowLimit, 10) || 50000, 50000));
-  var key = (useAll ? 'all' : String(days || 30)) + '::' + String(maxRows);
+  var key = (useAll ? 'all' : String(days || 30)) + '::' + String(maxRows) + (assistantOnly ? '::assistant' : '');
   var now = Date.now();
   var entry = _adminAiMsgWindowCache[key];
   if (entry && entry.result && (now - entry.ts) < ADMIN_AI_MSG_WINDOW_CACHE_TTL) {
@@ -32657,7 +32750,11 @@ function fetchAdminAiMsgWindowRows(useAll, days, rowLimit) {
     for (var offset = 0; offset < maxRows; offset += pageSize) {
       var query = supabase.from('posts')
         .select('user_name, media_url, created_at', offset === 0 ? { count: 'exact' } : undefined)
-        .eq('media_type', AI_AGENT_MESSAGE_MARKER)
+        .eq('media_type', AI_AGENT_MESSAGE_MARKER);
+      if (assistantOnly && typeof query.not === 'function') {
+        query = query.not('actor_key', 'like', 'ai_msg_conv_%\\_user\\_%');
+      }
+      query = query
         .order('created_at', { ascending: false })
         .order('id', { ascending: false });
       var supportsRange = typeof query.range === 'function';

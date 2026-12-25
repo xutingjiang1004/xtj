@@ -203,12 +203,24 @@ function createScheduler(opts) {
         ran++;
         try {
           var result = await runTask(task) || {};
-          await supabase.from('ai_scheduled_tasks').update({
-            last_status: 'success', last_error: null, enabled: next ? true : false,
-            last_summary: String(result.summary || '').slice(0, 2000),
-            conversation_id: result.conversation_id || task.conversation_id,
-            updated_at: nowFn().toISOString()
-          }).eq('id', task.id);
+          if (result && result.disabled === true) {
+            await supabase.from('ai_scheduled_tasks').update({
+              enabled: false,
+              next_run_at: null,
+              last_status: String(result.status || 'disabled').slice(0, 40),
+              last_error: result.error ? String(result.error).slice(0, 500) : null,
+              updated_at: nowFn().toISOString()
+            }).eq('id', task.id);
+          } else {
+            var donePatch = {
+              last_status: 'success', last_error: null,
+              last_summary: String(result.summary || '').slice(0, 2000),
+              conversation_id: result.conversation_id || task.conversation_id,
+              updated_at: nowFn().toISOString()
+            };
+            if (!next) donePatch.enabled = false;
+            await supabase.from('ai_scheduled_tasks').update(donePatch).eq('id', task.id);
+          }
         } catch (e) {
           logger.warn('[scheduler] 任务执行失败', task.id, e && e.message);
           var failPatch = {

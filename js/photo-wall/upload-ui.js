@@ -938,18 +938,24 @@
     }
   }
 
-  function classifyFiles(files){
+  function classifyFiles(files, existingFiles){
     var accepted = [];
     var skipped = [];
-    var totalBytes = 0;
+    var existingList = Array.isArray(existingFiles) ? existingFiles : [];
+    var existingCount = existingList.length;
+    var existingSigs = new Set(existingList.map(function(f){ return f.name + '|' + f.size + '|' + f.lastModified; }));
+    var totalBytes = existingList.reduce(function(sum, f){ return sum + (Number(f && f.size) || 0); }, 0);
     for (var i = 0; i < files.length; i++) {
       var f = files[i];
       if (needsPhotoConversion(f)) { skipped.push({ file: f, reason: '暂不支持 HEIC/HEIF/TIFF，请转换为 JPG 或 PNG' }); continue; }
       if (!isPhotoWallImage(f)) { skipped.push({ file: f, reason: '文件类型不支持' }); continue; }
       var size = Number(f.size) || 0;
       if (size > MAX_PHOTO_UPLOAD_BYTES) { skipped.push({ file: f, reason: '超过单张 50MB 限制' }); continue; }
-      if (accepted.length >= MAX_BATCH_COUNT) { skipped.push({ file: f, reason: '超过每批 12 张限制' }); continue; }
+      var sig = f.name + '|' + f.size + '|' + f.lastModified;
+      if (existingSigs.has(sig)) continue;
+      if (existingCount + accepted.length >= MAX_BATCH_COUNT) { skipped.push({ file: f, reason: '超过每批 12 张限制' }); continue; }
       if (totalBytes + size > MAX_BATCH_BYTES) { skipped.push({ file: f, reason: '超过每批 120MB 总大小' }); continue; }
+      existingSigs.add(sig);
       accepted.push(f);
       totalBytes += size;
     }
@@ -1141,10 +1147,18 @@
     var append = !!state.appendNextSelection;
     state.appendNextSelection = false;
     var files = input && input.files ? Array.prototype.slice.call(input.files) : [];
-    var c = classifyFiles(files);
+    var sheet = byId('pwUploadSheet');
+    var existingForAppend = (append && sheet && sheet.classList.contains('active') && state.photoFiles.length) ? state.photoFiles : null;
+    var c = classifyFiles(files, existingForAppend);
     if (!c.accepted.length) {
-      if (c.skipped.length) toast('没有可上传的图片：' + c.skipped[0].reason);
-      else toast('请选择照片');
+      if (c.skipped.length) {
+        if (existingForAppend) openSheet([], c.skipped, true);
+        toast('没有可上传的图片：' + c.skipped[0].reason);
+      } else if (existingForAppend && files.length) {
+        toast('这些照片已在列表中');
+      } else {
+        toast('请选择照片');
+      }
       return;
     }
     openSheet(c.accepted, c.skipped, append);

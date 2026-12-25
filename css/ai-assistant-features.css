@@ -736,7 +736,7 @@ html[data-theme="dark"] #panelAiChat .ai-msg.assistant .ai-msg-bubble.ai-reply-p
   }
   html.xtj-keyboard-open #panelAiChat #aiChatRoot > .ai-chat-input-bar,
   #panelAiChat #aiChatRoot.ai-keyboard-open > .ai-chat-input-bar {
-    padding: 6px 12px max(8px, env(safe-area-inset-bottom, 0px)) !important;
+    padding: 6px 12px 8px !important;
   }
 }
 #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill {
@@ -1725,6 +1725,9 @@ html[data-theme="dark"] #panelAiChat .ai-dm-drawer-search-inp {
   }
   #panelAiChat .ai-conv-page-card.ai-dm-drawer {
     padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  html.xtj-ios-app #panelAiChat .ai-conv-page-card.ai-dm-drawer {
+    padding-bottom: calc(var(--xtj-dock-reserve, 96px) + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 

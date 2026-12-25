@@ -491,7 +491,10 @@ const ADMIN_NAME = "xxz";
                     // 需要 token 的模块直接调 window.getUserToken()。
                     try {
                         window.__xtjAuthReady = true;
-                        window.dispatchEvent(new CustomEvent('auth-ready', { detail: { authenticated: true, user_name: String(window.currentUser || window._lastKnownUser || ''), media_session_ready: true } }));
+                        var _authUser = String(window.currentUser || window._lastKnownUser || '');
+                        window.dispatchEvent(new CustomEvent('auth-ready', { detail: { authenticated: true, user_name: _authUser, media_session_ready: true } }));
+                        window.dispatchEvent(new CustomEvent('xtj:auth-changed', { detail: { user: _authUser, epoch: _authStateEpoch } }));
+                        window.dispatchEvent(new CustomEvent('xtj-auth-changed', { detail: { user: _authUser, epoch: _authStateEpoch } }));
                     } catch(e) {}
                 }
             }
@@ -628,6 +631,10 @@ const ADMIN_NAME = "xxz";
                 if (typeof window.resetUserRestrictionsState === 'function') {
                     try { window.resetUserRestrictionsState(); } catch (eResetRestrictions) {}
                 }
+                try {
+                    window.dispatchEvent(new CustomEvent('xtj:auth-changed', { detail: { user: '', epoch: _authStateEpoch } }));
+                    window.dispatchEvent(new CustomEvent('xtj-auth-changed', { detail: { user: '', epoch: _authStateEpoch } }));
+                } catch (_) {}
             }
             window.clearAllAuthState = clearAllAuthState;
 
@@ -4496,6 +4503,10 @@ function isAdmin() {
                 catch (eBodyLock) { document.body.style.overflow = ''; }
 
                 try { if (typeof window.__xtjBroadcastLogout === 'function') window.__xtjBroadcastLogout('manual'); } catch(e) {}
+                try {
+                    window.dispatchEvent(new CustomEvent('xtj:auth-changed', { detail: { user: '', epoch: _authStateEpoch } }));
+                    window.dispatchEvent(new CustomEvent('xtj-auth-changed', { detail: { user: '', epoch: _authStateEpoch } }));
+                } catch (_) {}
                 try { if (typeof window.queueBehavior === 'function') window.queueBehavior('logout', '用户退出登录'); } catch(e) {}
 
                 showToast('已退出登录');
@@ -4983,6 +4994,14 @@ function renderProfileActivityList(kind) {
                     profileActivityState.loading = false;
                     profileActivityState.loadingUser = '';
                     profileActivityState.lastLoadedAt = 0;
+                    renderProfileActivity();
+                    return;
+                }
+                var likesListEl = document.getElementById('profileLikesList');
+                var commentsListEl = document.getElementById('profileCommentsList');
+                if (likesListEl && likesListEl.hidden && commentsListEl && commentsListEl.hidden) {
+                    profileActivityState.loadedUser = username;
+                    profileActivityState.lastLoadedAt = Date.now();
                     renderProfileActivity();
                     return;
                 }
@@ -14200,22 +14219,33 @@ function renderProfileActivityList(kind) {
             // ── 微信朋友圈式「30 分钟内删除支持重新编辑」 ──
             function resolvePostMediaUrlsForReedit(normalized) {
                 var urls = [];
-                if (Array.isArray(normalized.attachments) && normalized.attachments.length) {
-                    normalized.attachments.forEach(function(att) {
-                        var u = att && (att.media_url || att.url);
+                var maxImgs = (window.XtjPostMedia && window.XtjPostMedia.MAX_POST_IMAGES) || 18;
+                var list = (Array.isArray(normalized.media_items) && normalized.media_items.length)
+                    ? normalized.media_items
+                    : (Array.isArray(normalized.attachments) && normalized.attachments.length ? normalized.attachments : null);
+                if (list) {
+                    list.forEach(function(att) {
+                        if (!att || att.__poster) return;
+                        var u = att.media_url || att.url;
                         if (u) urls.push({ url: String(u), type: String(att.media_type || 'image') });
                     });
                 } else if (normalized.media_url) {
                     urls.push({ url: String(normalized.media_url), type: String(normalized.media_type || 'image') });
                 }
-                return urls.slice(0, 9);
+                return urls.slice(0, maxImgs);
             }
 
             async function fetchUrlAsFileForReedit(url, mediaType, idx) {
                 var controller = typeof AbortController === 'function' ? new AbortController() : null;
                 var timer = setTimeout(function() { if (controller) try { controller.abort(); } catch (_) {} }, 5000);
                 try {
-                    var resp = await fetch(url, { signal: controller ? controller.signal : undefined, credentials: 'omit' });
+                    var targetUrl = String(url || '');
+                    var isSameOrigin = targetUrl.indexOf('/') === 0 || (typeof location !== 'undefined' && location.origin && targetUrl.indexOf(location.origin) === 0);
+                    var isApiOrigin = typeof API_BASE === 'string' && API_BASE && targetUrl.indexOf(API_BASE) === 0;
+                    var resp = await fetch(targetUrl, {
+                        signal: controller ? controller.signal : undefined,
+                        credentials: isApiOrigin ? 'include' : (isSameOrigin ? 'same-origin' : 'omit')
+                    });
                     if (!resp.ok) return null;
                     var blob = await resp.blob();
                     if (!blob || !blob.size) return null;
@@ -14339,19 +14369,29 @@ function renderProfileActivityList(kind) {
                 var saving = false;
                 var createdObjectUrls = [];
 
-                // 初始化媒体列表
+                // 初始化媒体列表（优先读取规范化后的 media_items / 原始 post.media_items，避免多图帖丢失第 2~N 张）
                 var mediaItems = [];
                 var existingThumbs = (normalized._contentMeta && Array.isArray(normalized._contentMeta.thumbs)) ? normalized._contentMeta.thumbs : [];
                 var existingPosterUrl = (normalized._contentMeta && normalized._contentMeta.poster_url) ? String(normalized._contentMeta.poster_url) : '';
-                if (Array.isArray(normalized.attachments) && normalized.attachments.length) {
-                    normalized.attachments.forEach(function(att, idx) {
-                        if (!att || !att.media_url) return;
+                var rawMediaList = (Array.isArray(post.media_items) && post.media_items.length)
+                    ? post.media_items
+                    : ((Array.isArray(normalized.media_items) && normalized.media_items.length)
+                        ? normalized.media_items
+                        : (Array.isArray(normalized.attachments) && normalized.attachments.length ? normalized.attachments : null));
+                var normMediaList = Array.isArray(normalized.media_items) ? normalized.media_items : [];
+                if (rawMediaList && rawMediaList.length) {
+                    rawMediaList.forEach(function(att, idx) {
+                        if (!att || att.__poster || !att.media_url) return;
+                        var pos = Number.isInteger(att.position) ? att.position : idx;
+                        var normItem = normMediaList[idx];
+                        var preview = (normItem && normItem.preview_url) || att.preview_url || existingThumbs[pos] || existingThumbs[idx] || att.media_url;
                         mediaItems.push({
                             kind: 'existing',
+                            position: pos,
                             media_type: String(att.media_type || 'image'),
                             media_url: String(att.media_url),
-                            previewUrl: String(existingThumbs[idx] || att.media_url),
-                            thumb_url: existingThumbs[idx] || null
+                            previewUrl: String(preview),
+                            thumb_url: existingThumbs[pos] || existingThumbs[idx] || null
                         });
                     });
                 } else if (normalized.media_url) {
@@ -14359,8 +14399,9 @@ function renderProfileActivityList(kind) {
                     if (mt === 'album') mt = 'image';
                     mediaItems.push({
                         kind: 'existing',
+                        position: 0,
                         media_type: (mt === 'video' || mt === 'audio') ? mt : 'image',
-                        media_url: String(normalized.media_url),
+                        media_url: String(post.media_url || normalized.media_url),
                         previewUrl: String(existingThumbs[0] || normalized.media_url),
                         thumb_url: existingThumbs[0] || null
                     });
@@ -14513,8 +14554,12 @@ function renderProfileActivityList(kind) {
                     });
                     if (nonImage) {
                         if (window.XtjPostMedia && window.XtjPostMedia.validateSelection) {
-                            var vSingle = window.XtjPostMedia.validateSelection([nonImage]);
-                            if (!vSingle.ok) { showToast(vSingle.error || '不支持该文件'); return; }
+                            try {
+                                window.XtjPostMedia.validateSelection([nonImage]);
+                            } catch (valErr) {
+                                showToast((valErr && valErr.message) || '不支持该文件');
+                                return;
+                            }
                         }
                         var nt = (window.XtjPostMedia && window.XtjPostMedia.effectiveType) ? window.XtjPostMedia.effectiveType(nonImage) : String(nonImage.type || '');
                         var kindType = nt.startsWith('video/') ? 'video' : 'audio';
@@ -14524,16 +14569,21 @@ function renderProfileActivityList(kind) {
                         renderEditMediaGrid();
                         return;
                     }
-                    // 仅图片：若当前已有视频/音频则先替换；否则追加至最多 9 张
+                    // 仅图片：若当前已有视频/音频则先替换；否则追加至最多 MAX_POST_IMAGES 张
                     if (mediaItems.some(function(it) { return it.media_type !== 'image'; })) {
                         mediaItems = [];
                     }
-                    var remain = Math.max(0, 9 - mediaItems.length);
-                    if (!remain) { showToast('最多支持 9 张图片'); return; }
+                    var maxEditImages = (window.XtjPostMedia && window.XtjPostMedia.MAX_POST_IMAGES) || 18;
+                    var remain = Math.max(0, maxEditImages - mediaItems.length);
+                    if (!remain) { showToast('最多支持 ' + maxEditImages + ' 张图片'); return; }
                     var toAdd = picked.slice(0, remain);
                     if (window.XtjPostMedia && window.XtjPostMedia.validateSelection) {
-                        var vImgs = window.XtjPostMedia.validateSelection(toAdd);
-                        if (!vImgs.ok) { showToast(vImgs.error || '图片格式或大小不支持'); return; }
+                        try {
+                            window.XtjPostMedia.validateSelection(toAdd);
+                        } catch (imgErr) {
+                            showToast((imgErr && imgErr.message) || '图片格式或大小不支持');
+                            return;
+                        }
                     }
                     toAdd.forEach(function(file) {
                         var url = URL.createObjectURL(file);
@@ -14613,7 +14663,9 @@ function renderProfileActivityList(kind) {
                             for (var i = 0; i < mediaItems.length; i++) {
                                 var it = mediaItems[i];
                                 if (it.kind === 'existing') {
-                                    mediaOrder.push({ kind: 'existing', media_url: it.media_url });
+                                    var orderItem = { kind: 'existing', media_url: it.media_url };
+                                    if (Number.isInteger(it.position)) orderItem.position = it.position;
+                                    mediaOrder.push(orderItem);
                                     nextThumbs.push(it.thumb_url || null);
                                 } else {
                                     var upImg = await uploadSingleEditFile(it.file, identity.owner, identity.epoch);
@@ -14630,15 +14682,14 @@ function renderProfileActivityList(kind) {
                         }
 
                         var existingMeta = Object.assign({}, normalized._contentMeta || {});
-                        var nextMeta = {
+                        var nextMeta = Object.assign({}, existingMeta, {
                             visibility: normalized.visibility || 'public',
                             visibility_mode: normalized.visibility_mode || (normalized.visibility === 'private' ? 'private' : 'public'),
                             visibility_users: Array.isArray(normalized.visibility_users) ? normalized.visibility_users.slice() : [],
-                            location: normalized.location || null,
+                            location: normalized.location || existingMeta.location || null,
                             poster_url: nextPosterUrl || '',
-                            thumbs: nextThumbs.some(Boolean) ? nextThumbs : [],
-                            edited_at: existingMeta.edited_at || undefined
-                        };
+                            thumbs: nextThumbs.some(Boolean) ? nextThumbs : []
+                        });
                         bodyPayload.content = buildPostContentPayload(plainText, nextMeta);
 
                         var resp = await window.xtjProtectedFetch('/api/post/update', {
@@ -14653,7 +14704,7 @@ function renderProfileActivityList(kind) {
                         }
                         uploadedPending.forEach(function(item) { forgetPendingPostMedia(identity.owner, item.storage_path); });
 
-                        var updatedRaw = data.post || Object.assign({}, post, {
+                        var updatedRaw = data.data || data.post || Object.assign({}, post, {
                             content: bodyPayload.content,
                             updated_at: new Date().toISOString()
                         });
@@ -16464,6 +16515,7 @@ function renderProfileActivityList(kind) {
                             if (Math.abs(probeRatio - boxRatio) / boxRatio > 0.02) {
                                 // 比例不符：退回本地图，清监听但不释放 blob（本地图还要继续显示）
                                 cleanupListeners();
+                                if (localSrc) { try { img.src = localSrc; } catch (eLs) {} }
                                 try { img.style.backgroundImage = ''; img.style.backgroundSize = ''; } catch (ePr) {}
                                 return;
                             }
@@ -19298,6 +19350,7 @@ function renderProfileActivityList(kind) {
                 }
                 return window.xtjProtectedFetch('/api/avatar/batch', {
                     method: 'POST',
+                    background: true,
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ users: uncached })
                 })
@@ -23066,8 +23119,7 @@ function renderProfileActivityList(kind) {
             }
             function dockChatComposerLocked() {
                 var input = document.getElementById('dockChatInput');
-                var notice = document.getElementById('dockChatRelationshipNotice');
-                return !!(input && input.disabled) || !!(notice && !notice.hidden);
+                return !!(input && input.disabled);
             }
             function restoreDockChatSendAvailability() {
                 var input = document.getElementById('dockChatInput');
@@ -23075,7 +23127,7 @@ function renderProfileActivityList(kind) {
                 if (send) send.disabled = !!(input && input.disabled);
             }
             function selectChatAttachments(files) {
-                if (dockChatComposerLocked()) { syncChatAttachmentInput(); showToast('成为好友后才能发送附件'); return false; }
+                if (dockChatComposerLocked()) { syncChatAttachmentInput(); showToast('当前无法向该用户发送附件'); return false; }
                 if(dockChatSending || _chatBatchSending){syncChatAttachmentInput();showToast('请等待当前附件发送完成');return false;}
                 var valid=Array.from(files||[]).map(normalizeDockChatMediaFile).filter(function(f){return f && getChatUploadKind(f) && !isBlockedDmFile(f) && f.size>0 && f.size<=50*1024*1024;});
                 if(valid.length!==files.length)showToast('部分附件类型或大小不支持，已跳过');
@@ -23419,7 +23471,7 @@ function renderProfileActivityList(kind) {
             function syncChatFlashButton(file){var b=document.getElementById('chatFlashSendBtn');if(b){b.hidden=!file||!/^image\//.test(file.type)||isBlockedDmFile(file);b.disabled=_flashSending;paintChatFlashQuota();if(!b.hidden)void refreshChatFlashQuota(false);}}
             window.sendChatFlash=async function(){
                 if(_flashSending||dockChatSending||_chatBatchSending)return;
-                if(dockChatComposerLocked()){showToast('成为好友后才能发送闪图');return;}
+                if(dockChatComposerLocked()){showToast('当前无法向该用户发送闪图');return;}
                 if(isUserMuted()){showToast('您已被禁言，无法发送消息');return;}
                 var file=_chatAttachmentQueue[0]||(document.getElementById('dockChatFileInp').files||[])[0],owner=currentUser,peer=dockChatActiveUser,epoch=_authStateEpoch,original=isDmOriginalSendEnabled();
                 if(!owner||!peer||!file||!/^image\//.test(file.type))return;
@@ -24531,6 +24583,9 @@ function renderProfileActivityList(kind) {
                 if (action === 'block-remove') {
                     try {
                         await requestDockChatSocial('/blocks/' + encodeURIComponent(peer), { method: 'DELETE' });
+                        invalidateChatGroupsFriendsCache();
+                        refreshChatSocialBadge(true);
+                        if (dockChatActiveUser === peer) updateDockChatComposerPermission(peer);
                         showToast('已解除拉黑');
                         renderDockChatSocialTab('blocks');
                     } catch (e) { showToast(e && e.message || '解除拉黑失败'); }
@@ -24641,6 +24696,7 @@ function renderProfileActivityList(kind) {
                     if (input) input.disabled = false;
                     if (send) send.disabled = false;
                     if (attach) attach.disabled = false;
+                    if (notice) notice.hidden = false;
                     if (message) message.textContent = '暂时无法确认好友关系，发送时将由服务端确认。';
                     if (actionButton) {
                         actionButton.hidden = false;
@@ -27152,23 +27208,37 @@ function renderProfileActivityList(kind) {
         //   （信息流、帖子详情）补进列表：目标帖置顶，直连查询不可用时整个列表退回到已加载的帖子。
         function reportItemFromPost(p) {
             var txt = p.content || '';
+            var parsedContent = null;
             try {
                 var j = JSON.parse(txt);
+                if (j && typeof j === 'object') parsedContent = j;
                 txt = j.content || j.title || j.caption || j.text || (typeof j === 'object' ? '' : txt) || '';
             } catch(e) {}
             txt = String(txt == null ? '' : txt);
             var mediaType = String(p.media_type || '').toLowerCase();
-            var hasRenderableThumb = !!p.media_url && /^(https?:|data:|blob:)/i.test(String(p.media_url || ''));
-            if (!txt && hasRenderableThumb) txt = mediaType === 'video' ? '(视频)' : '(图片)';
+            var thumbUrl = '';
+            if (mediaType === 'video') {
+                var poster = p.poster_url || (parsedContent && parsedContent.meta && parsedContent.meta.poster_url) || (parsedContent && parsedContent.poster_url) || '';
+                if (poster && /^(?:https?:|\/(?!\/)|data:|blob:)/i.test(String(poster))) thumbUrl = String(poster);
+            } else if (mediaType !== 'audio') {
+                var mediaList = (window.XtjPostMedia && typeof window.XtjPostMedia.getPostMediaItems === 'function')
+                    ? window.XtjPostMedia.getPostMediaItems(p)
+                    : [];
+                var firstImg = mediaList.find(function(it) { return it && !it.__poster && it.media_type !== 'video' && it.media_type !== 'audio'; });
+                var candidate = (firstImg && (firstImg.preview_url || firstImg.media_url)) || p.media_url || '';
+                if (candidate && /^(?:https?:|\/(?!\/)|data:|blob:)/i.test(String(candidate))) thumbUrl = String(candidate);
+            }
+            var hasMedia = !!thumbUrl || !!p.media_url || (Array.isArray(p.media_items) && p.media_items.length > 0);
+            if (!txt && hasMedia) txt = mediaType === 'video' ? '(视频)' : (mediaType === 'audio' ? '(音频)' : '(图片)');
             if (txt.length > 72) txt = txt.substring(0, 72) + '...';
             return {
                 id: p.id,
                 user_name: p.user_name,
                 text: txt,
-                thumb: hasRenderableThumb ? p.media_url : '',
+                thumb: thumbUrl,
                 type: 'post',
                 created_at: p.created_at,
-                kindLabel: hasRenderableThumb ? (mediaType === 'video' ? '视频帖' : '图片帖') : '文字帖'
+                kindLabel: hasMedia ? (mediaType === 'video' ? '视频帖' : (mediaType === 'audio' ? '音频帖' : '图片帖')) : '文字帖'
             };
         }
         function reportLoadedFeedPosts() {

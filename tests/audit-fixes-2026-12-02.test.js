@@ -331,7 +331,8 @@ test('P1/P2 frontend & HTML/MCP guards: markdown XSS, photo-wall URL, chat catch
   // admin.html: #dashboard div balance check
   const adminHtml = read('admin.html');
   const dashIdx = adminHtml.indexOf('<div class="dashboard" id="dashboard">');
-  const scriptIdx = adminHtml.indexOf('<script src="js/ip-city-data');
+  const scriptMatch = adminHtml.match(/<script(?:\s+defer)?\s+src="js\/ip-city-data/);
+  const scriptIdx = scriptMatch ? scriptMatch.index : -1;
   assert.ok(dashIdx > 0 && scriptIdx > dashIdx);
   const dashSlice = adminHtml.slice(dashIdx, scriptIdx);
   const opens = (dashSlice.match(/<div\b/g) || []).length;

@@ -757,6 +757,7 @@
                             if (Math.abs(probeRatio - boxRatio) / boxRatio > 0.02) {
                                 // 比例不符：退回本地图，清监听但不释放 blob（本地图还要继续显示）
                                 cleanupListeners();
+                                if (localSrc) { try { img.src = localSrc; } catch (eLs) {} }
                                 try { img.style.backgroundImage = ''; img.style.backgroundSize = ''; } catch (ePr) {}
                                 return;
                             }

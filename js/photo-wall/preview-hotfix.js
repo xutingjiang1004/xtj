@@ -1833,12 +1833,12 @@
       clearInteractionState();
     }, true);
 
-    window.addEventListener('mouseleave', function () {
+    document.documentElement.addEventListener('mouseleave', function () {
       var r = overlay();
-      if (!r || !r.classList.contains('active')) return;
+      if (!r || !r.classList.contains('active') || !state.mouseDown) return;
       state.mouseDown = false;
       clearInteractionState();
-    }, true);
+    }, false);
 
     window.addEventListener('blur', function () {
       var r = overlay();

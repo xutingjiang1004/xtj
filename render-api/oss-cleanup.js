@@ -93,7 +93,9 @@ async function unreferencedElsewhere(supabase, postId, paths) {
       const variants = Array.from(new Set([name, encodeURIComponent(name)]));
       let safeToDelete = true;
       for (const variant of variants) {
-        const result = await supabase.from('posts').select('id').neq('id', postId).ilike('content', '%' + variant + '%').limit(1);
+        let q = supabase.from('posts').select('id').neq('id', postId);
+        if (typeof q.in === 'function') q = q.in('media_type', ['text', 'image', 'video', 'audio', 'photo', 'album']);
+        const result = await q.ilike('content', '%' + variant + '%').limit(1);
         if (!result || result.error || !Array.isArray(result.data) || result.data.length > 0) {
           safeToDelete = false;
           break;
@@ -151,7 +153,9 @@ async function referencedElsewhere(supabase, paths, postId) {
     // 内容里的地址是 URL 编码过的（作者名可能含中文），两种写法都要查。
     const forms = path => Array.from(new Set([path, path.split('/').map(encodeURIComponent).join('/'), encodeURIComponent(path)]));
     const filter = pending.flatMap(path => forms(path).map(form => 'content.ilike.' + quote('%' + form + '%'))).join(',');
-    const content = await supabase.from('posts').select('id,content').neq('id', postId).or(filter).limit(50);
+    let contentQuery = supabase.from('posts').select('id,content').neq('id', postId);
+    if (typeof contentQuery.in === 'function') contentQuery = contentQuery.in('media_type', ['text', 'image', 'video', 'audio', 'photo', 'album']);
+    const content = await contentQuery.or(filter).limit(50);
     if (!content || content.error) throw (content && content.error) || new Error('reference_lookup_failed');
     for (const row of content.data || []) {
       const text = String(row.content || '');

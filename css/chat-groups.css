@@ -161,11 +161,16 @@
 @media (max-width: 768px) {
     #panelChat .grp-compose.grp-compose.grp-compose { padding: 6px 10px 7px; }
 }
-html.xtj-ios-viewport.xtj-keyboard-open .grp-compose.grp-compose.grp-compose { padding-bottom: 8px; }
-html.xtj-ios-viewport.xtj-keyboard-open .grp-jump.grp-jump.grp-jump { bottom: 82px; }
+html.xtj-ios-viewport.xtj-keyboard-open .grp-compose.grp-compose.grp-compose,
+html.xtj-ios-app.xtj-keyboard-open .grp-compose.grp-compose.grp-compose { padding-bottom: 8px; }
+html.xtj-ios-viewport.xtj-keyboard-open .grp-jump.grp-jump.grp-jump,
+html.xtj-ios-app.xtj-keyboard-open .grp-jump.grp-jump.grp-jump { bottom: 82px; }
 .grp-compose.grp-compose.grp-compose[hidden] { display: none; }
 .grp-compose-row.grp-compose-row.grp-compose-row { display: flex; align-items: flex-end; gap: 6px; }
 .grp-compose.grp-compose.grp-compose textarea { flex: 1; min-width: 0; min-height: 42px; max-height: 120px; resize: none; padding: 10px 12px; border: 1px solid var(--grp-line); border-radius: 14px; background: var(--grp-card); color: var(--grp-ink); font: inherit; font-size: 15px; line-height: 1.4; outline: none; transition: border-color .15s ease; }
+@media (max-width: 768px), (pointer: coarse) {
+    .grp-compose.grp-compose.grp-compose textarea { font-size: 16px; }
+}
 .grp-compose.grp-compose.grp-compose textarea:focus { border-color: rgba(33, 157, 114, .5); }
 .grp-send.grp-send.grp-send { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 42px; padding: 0; border: 0; border-radius: 14px; background: var(--grp-accent); color: #fff; cursor: pointer; transition: transform .14s ease, opacity .14s ease; }
 .grp-send.grp-send.grp-send svg { width: 20px; height: 20px; stroke-width: 2.1; }

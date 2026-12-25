@@ -801,10 +801,22 @@
     var timeoutId = setTimeout(function() { controller.abort(); }, 20000);
     try {
       var response = await fetch(apiUrl('/api/photo/delete'), {
-        method:'POST', headers:Object.assign({ 'Content-Type':'application/json' }, authHeaders || {}),
+        method:'POST', credentials:'include', headers:Object.assign({ 'Content-Type':'application/json' }, authHeaders || {}),
         body:JSON.stringify({ photoId:id }), signal:controller.signal
       });
-      var result = await response.json();
+      if (response.status === 401 && typeof window.refreshUserToken === 'function') {
+        var refreshed = await window.refreshUserToken(true);
+        assertIdentity();
+        if (refreshed) {
+          authHeaders = typeof window.getUserAuthHeaders === 'function' ? await window.getUserAuthHeaders() : {};
+          assertIdentity();
+          response = await fetch(apiUrl('/api/photo/delete'), {
+            method:'POST', credentials:'include', headers:Object.assign({ 'Content-Type':'application/json' }, authHeaders || {}),
+            body:JSON.stringify({ photoId:id }), signal:controller.signal
+          });
+        }
+      }
+      var result = await response.json().catch(function() { return {}; });
       assertIdentity();
       if (!response.ok || !result.ok) throw new Error(result.error || 'cloud_delete_failed');
       return result;
@@ -816,9 +828,9 @@
         var statusTimeoutId = setTimeout(function() { statusController.abort(); }, 12000);
         try {
           var statusResponse = await fetch(apiUrl('/api/photo/delete-status?photo_id=' + encodeURIComponent(id)), {
-            method:'GET', headers:Object.assign({}, authHeaders || {}), signal:statusController.signal
+            method:'GET', credentials:'include', headers:Object.assign({}, authHeaders || {}), signal:statusController.signal
           });
-          var statusResult = await statusResponse.json();
+          var statusResult = await statusResponse.json().catch(function() { return {}; });
           assertIdentity();
           if (statusResponse.ok && statusResult.status === 'deleted') return { ok:true, already_deleted:true };
           throw new Error('delete_status_uncertain');

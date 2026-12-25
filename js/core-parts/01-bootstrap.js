@@ -485,7 +485,10 @@ const ADMIN_NAME = "xxz";
                     // 需要 token 的模块直接调 window.getUserToken()。
                     try {
                         window.__xtjAuthReady = true;
-                        window.dispatchEvent(new CustomEvent('auth-ready', { detail: { authenticated: true, user_name: String(window.currentUser || window._lastKnownUser || ''), media_session_ready: true } }));
+                        var _authUser = String(window.currentUser || window._lastKnownUser || '');
+                        window.dispatchEvent(new CustomEvent('auth-ready', { detail: { authenticated: true, user_name: _authUser, media_session_ready: true } }));
+                        window.dispatchEvent(new CustomEvent('xtj:auth-changed', { detail: { user: _authUser, epoch: _authStateEpoch } }));
+                        window.dispatchEvent(new CustomEvent('xtj-auth-changed', { detail: { user: _authUser, epoch: _authStateEpoch } }));
                     } catch(e) {}
                 }
             }
@@ -622,6 +625,10 @@ const ADMIN_NAME = "xxz";
                 if (typeof window.resetUserRestrictionsState === 'function') {
                     try { window.resetUserRestrictionsState(); } catch (eResetRestrictions) {}
                 }
+                try {
+                    window.dispatchEvent(new CustomEvent('xtj:auth-changed', { detail: { user: '', epoch: _authStateEpoch } }));
+                    window.dispatchEvent(new CustomEvent('xtj-auth-changed', { detail: { user: '', epoch: _authStateEpoch } }));
+                } catch (_) {}
             }
             window.clearAllAuthState = clearAllAuthState;
 

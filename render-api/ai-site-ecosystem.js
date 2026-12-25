@@ -393,11 +393,16 @@ function createAiSiteEcosystem(deps) {
     if (!me || !supabase) return null;
     const winDays = Math.min(90, Math.max(1, Number(days) || 30));
     const since = new Date(Date.now() - winDays * 86400000).toISOString();
-    const res = await supabase.from('posts')
+    let spendQuery = supabase.from('posts')
       .select('media_url, created_at', { count: 'exact' })
       .eq('user_name', me)
       .eq('media_type', d.aiMsgMarker || '__ai_agent_msg__')
-      .gte('created_at', since)
+      .gte('created_at', since);
+    // Exclude user turns (which carry base64 vision_urls / attachment_context) at DB level.
+    if (typeof spendQuery.not === 'function') {
+      spendQuery = spendQuery.not('actor_key', 'like', 'ai_msg_conv_%\\_user\\_%');
+    }
+    const res = await spendQuery
       .order('created_at', { ascending: false })
       .limit(3000);
     if (res.error || !Array.isArray(res.data)) return null;

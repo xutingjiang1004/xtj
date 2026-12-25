@@ -9464,6 +9464,9 @@ html[data-xtj-motion="weak"] .ai-settled > :not(.ai-ink) { animation: none; }
   #panelAiChat .ai-process-sheet {
     padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   }
+  html.xtj-ios-app #panelAiChat .ai-process-sheet {
+    padding-bottom: calc(var(--xtj-dock-reserve, 96px) + env(safe-area-inset-bottom, 0px));
+  }
 }
 #panelAiChat .ai-process-sheet.is-open { transform: translateY(0); }
 #panelAiChat .ai-process-sheet.is-dragging { transition: none !important; }

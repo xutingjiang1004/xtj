@@ -19,7 +19,9 @@ function validExtraPath(value) {
 // 文件名里的下划线在 LIKE 里是单字符通配，只会让匹配更宽、更保守（宁可少删）。
 async function extraPathReferenced(supabase, path) {
   const name = path.slice(path.indexOf('/') + 1);
-  const rows = await checked(supabase.from('posts').select('id').ilike('content', '%' + name + '%').limit(1));
+  let q = supabase.from('posts').select('id');
+  if (typeof q.in === 'function') q = q.in('media_type', ['text', 'image', 'video', 'audio', 'photo', 'album']);
+  const rows = await checked(q.ilike('content', '%' + name + '%').limit(1));
   return Array.isArray(rows) && rows.length > 0;
 }
 // OSS 上的对象不归 Supabase 清理队列管；删除只是尽力而为（未配置 OSS 时什么也不做，404 视为已删）。

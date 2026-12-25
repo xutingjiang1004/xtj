@@ -7566,6 +7566,7 @@
         #postStatsModal,
         #postShareOverlay,
         #postVisibilityModal,
+        #postComposerVisPickerModal,
         .post-tools-menu {
             --button-glass-blur: none;
         }
@@ -15046,7 +15047,7 @@ html[data-xtj-motion="off"] #postShareOverlay .post-share-dialog { animation: no
   background: rgba(14, 20, 18, 0.2) !important;
   backdrop-filter: blur(8px) saturate(128%) !important;
   -webkit-backdrop-filter: blur(8px) saturate(128%) !important;
-  z-index: 140 !important;
+  z-index: 1150 !important;
   transition: opacity 0.08s ease !important;
 }
 
@@ -17582,7 +17583,7 @@ html.perf-lite .profile-detail-info-item {
 }
 
 /* 帖子权限设置弹窗（公开 / 私密 / 仅谁可见 / 仅谁不可见）—— 精致半透玻璃质感 */
-#postVisibilityModal {
+:is(#postVisibilityModal, #postComposerVisPickerModal) {
   position: fixed;
   inset: 0;
   z-index: 10060;
@@ -17594,7 +17595,7 @@ html.perf-lite .profile-detail-info-item {
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
 }
-#postVisibilityModal .post-vis-dialog {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-dialog {
   position: relative;
   width: min(420px, 100%);
   max-height: min(86vh, 660px);
@@ -17610,31 +17611,31 @@ html.perf-lite .profile-detail-info-item {
   color: #141a22;
   overflow: hidden;
 }
-#postVisibilityModal .post-vis-head {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   margin: 0 0 14px;
 }
-#postVisibilityModal .post-vis-title-group {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-title-group {
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
-#postVisibilityModal .post-vis-dialog h3 {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-dialog h3 {
   margin: 0;
   font-size: 17px;
   font-weight: 650;
   letter-spacing: -0.015em;
   color: inherit;
 }
-#postVisibilityModal .post-vis-sub {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-sub {
   margin: 0;
   font-size: 12.5px;
   color: #6b7688;
 }
-#postVisibilityModal .post-vis-close {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-close {
   width: 32px;
   height: 32px;
   min-width: 32px !important;
@@ -17652,29 +17653,29 @@ html.perf-lite .profile-detail-info-item {
   -webkit-backdrop-filter: none !important;
   transition: background-color 0.16s ease, transform 0.16s ease;
 }
-#postVisibilityModal .post-vis-close::before,
-#postVisibilityModal .post-vis-close::after,
-#postVisibilityModal .post-vis-actions button::before,
-#postVisibilityModal .post-vis-actions button::after,
-#postVisibilityModal .post-vis-user-row::before,
-#postVisibilityModal .post-vis-user-row::after,
-#postVisibilityModal .post-vis-chip-rm::before,
-#postVisibilityModal .post-vis-chip-rm::after {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-close::before,
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-close::after,
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-actions button::before,
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-actions button::after,
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row::before,
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row::after,
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-chip-rm::before,
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-chip-rm::after {
   content: none !important;
   display: none !important;
 }
-#postVisibilityModal .post-vis-close:hover {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-close:hover {
   background: rgba(15, 23, 42, 0.1) !important;
 }
-#postVisibilityModal .post-vis-close:active {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-close:active {
   transform: scale(0.93);
 }
-#postVisibilityModal .post-vis-modes {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-modes {
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
-#postVisibilityModal .post-vis-option {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option {
   position: relative;
   display: flex;
   align-items: center;
@@ -17686,19 +17687,19 @@ html.perf-lite .profile-detail-info-item {
   cursor: pointer;
   transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
 }
-#postVisibilityModal .post-vis-option:hover {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option:hover {
   background: rgba(240, 244, 247, 0.95);
   border-color: rgba(15, 23, 42, 0.12);
 }
-#postVisibilityModal .post-vis-option:active {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option:active {
   transform: scale(0.99);
 }
-#postVisibilityModal .post-vis-option.is-selected {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option.is-selected {
   border-color: rgba(31, 148, 108, 0.45);
   background: rgba(31, 148, 108, 0.075);
   box-shadow: 0 2px 10px rgba(31, 148, 108, 0.08);
 }
-#postVisibilityModal .post-vis-option input[type="radio"] {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option input[type="radio"] {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -17707,7 +17708,7 @@ html.perf-lite .profile-detail-info-item {
   margin: 0;
   cursor: pointer;
 }
-#postVisibilityModal .post-vis-icon {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-icon {
   width: 36px;
   height: 36px;
   border-radius: 11px;
@@ -17718,31 +17719,31 @@ html.perf-lite .profile-detail-info-item {
   color: #4b5563;
   transition: background-color 0.16s ease, color 0.16s ease;
 }
-#postVisibilityModal .post-vis-icon svg {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-icon svg {
   width: 18px;
   height: 18px;
 }
-#postVisibilityModal .post-vis-option.is-selected .post-vis-icon {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option.is-selected .post-vis-icon {
   background: rgba(31, 148, 108, 0.16);
   color: #17825d;
 }
-#postVisibilityModal .post-vis-opt-body {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-opt-body {
   flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
-#postVisibilityModal .post-vis-opt-body strong {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-opt-body strong {
   font-size: 14.5px;
   font-weight: 600;
   color: inherit;
 }
-#postVisibilityModal .post-vis-opt-body small {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-opt-body small {
   font-size: 12px;
   color: #6b7688;
 }
-#postVisibilityModal .post-vis-radio-mark {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-radio-mark {
   position: relative;
   width: 20px;
   height: 20px;
@@ -17751,12 +17752,12 @@ html.perf-lite .profile-detail-info-item {
   flex-shrink: 0;
   transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
 }
-#postVisibilityModal .post-vis-option.is-selected .post-vis-radio-mark {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option.is-selected .post-vis-radio-mark {
   border-color: #1f946c;
   background: #1f946c;
   box-shadow: 0 2px 6px rgba(31, 148, 108, 0.32);
 }
-#postVisibilityModal .post-vis-option.is-selected .post-vis-radio-mark::after {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option.is-selected .post-vis-radio-mark::after {
   content: '';
   position: absolute;
   left: 6px;
@@ -17767,11 +17768,11 @@ html.perf-lite .profile-detail-info-item {
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
-#postVisibilityModal .post-vis-option input[type="radio"]:focus-visible ~ .post-vis-radio-mark {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option input[type="radio"]:focus-visible ~ .post-vis-radio-mark {
   outline: 2px solid #1f946c;
   outline-offset: 2px;
 }
-#postVisibilityModal .post-vis-picker {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-picker {
   margin-top: 13px;
   display: flex;
   flex-direction: column;
@@ -17779,10 +17780,10 @@ html.perf-lite .profile-detail-info-item {
   min-height: 0;
   flex: 1;
 }
-#postVisibilityModal .post-vis-picker[hidden] {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-picker[hidden] {
   display: none;
 }
-#postVisibilityModal .post-vis-picker-head {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-picker-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -17791,11 +17792,11 @@ html.perf-lite .profile-detail-info-item {
   color: #6b7688;
   padding: 0 2px;
 }
-#postVisibilityModal .post-vis-picker-count {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-picker-count {
   color: #1f946c;
   font-variant-numeric: tabular-nums;
 }
-#postVisibilityModal .post-vis-search-wrap {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-search-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -17806,12 +17807,12 @@ html.perf-lite .profile-detail-info-item {
   color: #6b7688;
   transition: border-color 0.16s ease, background-color 0.16s ease;
 }
-#postVisibilityModal .post-vis-search-wrap:focus-within {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-search-wrap:focus-within {
   border-color: rgba(31, 148, 108, 0.55);
   background: #ffffff;
 }
-#postVisibilityModal .post-vis-search,
-[data-theme="dark"] #postVisibilityModal .post-vis-search {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-search,
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-search {
   flex: 1;
   min-width: 0;
   box-sizing: border-box;
@@ -17824,17 +17825,17 @@ html.perf-lite .profile-detail-info-item {
   font-size: 13.5px;
   outline: none;
 }
-#postVisibilityModal .post-vis-chips {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   max-height: 70px;
   overflow-y: auto;
 }
-#postVisibilityModal .post-vis-chips[hidden] {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-chips[hidden] {
   display: none;
 }
-#postVisibilityModal .post-vis-chip {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -17845,7 +17846,7 @@ html.perf-lite .profile-detail-info-item {
   font-size: 12px;
   font-weight: 600;
 }
-#postVisibilityModal .post-vis-chip-rm {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-chip-rm {
   border: 0 !important;
   background: transparent !important;
   color: inherit !important;
@@ -17857,7 +17858,7 @@ html.perf-lite .profile-detail-info-item {
   cursor: pointer;
   box-shadow: none !important;
 }
-#postVisibilityModal .post-vis-user-list {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-list {
   display: flex;
   flex-direction: column;
   max-height: 184px;
@@ -17866,7 +17867,7 @@ html.perf-lite .profile-detail-info-item {
   border: 1px solid rgba(15, 23, 42, 0.08);
   background: rgba(248, 250, 252, 0.85);
 }
-#postVisibilityModal .post-vis-user-row {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -17885,17 +17886,17 @@ html.perf-lite .profile-detail-info-item {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-#postVisibilityModal .post-vis-user-row + .post-vis-user-row {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row + .post-vis-user-row {
   border-top: 1px solid rgba(15, 23, 42, 0.06) !important;
 }
-#postVisibilityModal .post-vis-user-row:hover {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row:hover {
   background: rgba(15, 23, 42, 0.035) !important;
 }
-#postVisibilityModal .post-vis-user-row.is-selected {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row.is-selected {
   background: rgba(31, 148, 108, 0.08) !important;
   font-weight: 600;
 }
-#postVisibilityModal .post-vis-user-avatar {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-avatar {
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -17907,14 +17908,14 @@ html.perf-lite .profile-detail-info-item {
   font-size: 12px;
   font-weight: 700;
 }
-#postVisibilityModal .post-vis-user-name {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#postVisibilityModal .post-vis-user-check {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-check {
   width: 19px;
   height: 19px;
   border-radius: 50%;
@@ -17925,17 +17926,17 @@ html.perf-lite .profile-detail-info-item {
   color: #ffffff;
   flex-shrink: 0;
 }
-#postVisibilityModal .post-vis-user-row.is-selected .post-vis-user-check {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row.is-selected .post-vis-user-check {
   background: #1f946c;
   border-color: #1f946c;
 }
-#postVisibilityModal .post-vis-empty {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-empty {
   padding: 18px 12px;
   text-align: center;
   font-size: 13px;
   color: #6b7688;
 }
-#postVisibilityModal .post-vis-retry {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-retry {
   border: 1px solid rgba(15, 23, 42, 0.14) !important;
   border-radius: 8px !important;
   background: #ffffff !important;
@@ -17946,12 +17947,12 @@ html.perf-lite .profile-detail-info-item {
   cursor: pointer;
   box-shadow: none !important;
 }
-#postVisibilityModal .post-vis-actions {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-actions {
   display: flex;
   gap: 10px;
   margin-top: 16px;
 }
-#postVisibilityModal .post-vis-actions button {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-actions button {
   flex: 1;
   min-height: 44px !important;
   padding: 10px 14px !important;
@@ -17965,111 +17966,111 @@ html.perf-lite .profile-detail-info-item {
   -webkit-backdrop-filter: none !important;
   transition: opacity 0.15s ease, transform 0.14s ease, background-color 0.15s ease;
 }
-#postVisibilityModal .post-vis-actions button:active:not(:disabled) {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-actions button:active:not(:disabled) {
   transform: scale(0.98);
 }
-#postVisibilityModal .post-vis-cancel {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-cancel {
   border: 1px solid rgba(15, 23, 42, 0.08) !important;
   background: rgba(15, 23, 42, 0.05) !important;
   color: #334155 !important;
 }
-#postVisibilityModal .post-vis-cancel:hover {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-cancel:hover {
   background: rgba(15, 23, 42, 0.09) !important;
 }
-#postVisibilityModal .post-vis-save {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-save {
   border: 0 !important;
   background: #1f946c !important;
   color: #ffffff !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px rgba(31, 148, 108, 0.26) !important;
 }
-#postVisibilityModal .post-vis-save:disabled {
+:is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-save:disabled {
   opacity: 0.55;
   cursor: default;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-dialog {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-dialog {
   background: rgba(20, 23, 32, 0.94);
   border-color: rgba(255, 255, 255, 0.1);
   box-shadow: 0 28px 72px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: #eef1f7;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-sub,
-[data-theme="dark"] #postVisibilityModal .post-vis-opt-body small,
-[data-theme="dark"] #postVisibilityModal .post-vis-picker-head,
-[data-theme="dark"] #postVisibilityModal .post-vis-empty {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-sub,
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-opt-body small,
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-picker-head,
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-empty {
   color: #8c95a6;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-retry {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-retry {
   background: rgba(255, 255, 255, 0.08) !important;
   border-color: rgba(255, 255, 255, 0.14) !important;
   color: #eef1f7 !important;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-close {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-close {
   background: rgba(255, 255, 255, 0.08) !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
   color: #cbd5e1 !important;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-option {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option {
   background: rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.07);
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-option:hover {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option:hover {
   background: rgba(255, 255, 255, 0.07);
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-option.is-selected {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option.is-selected {
   background: rgba(39, 165, 121, 0.14);
   border-color: rgba(56, 200, 148, 0.48);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-icon {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-icon {
   background: rgba(255, 255, 255, 0.07);
   color: #9ba5b8;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-option.is-selected .post-vis-icon {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-option.is-selected .post-vis-icon {
   background: rgba(39, 165, 121, 0.22);
   color: #62dfb1;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-radio-mark,
-[data-theme="dark"] #postVisibilityModal .post-vis-user-check {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-radio-mark,
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-check {
   border-color: rgba(255, 255, 255, 0.24);
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-search-wrap,
-[data-theme="dark"] #postVisibilityModal .post-vis-user-list {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-search-wrap,
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-list {
   background: rgba(255, 255, 255, 0.045);
   border-color: rgba(255, 255, 255, 0.08);
   color: #eef1f7;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-search-wrap:focus-within {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-search-wrap:focus-within {
   background: rgba(255, 255, 255, 0.07);
   border-color: rgba(56, 200, 148, 0.5);
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-user-avatar {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-avatar {
   background: rgba(39, 165, 121, 0.2);
   color: #7ee3be;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-user-row + .post-vis-user-row {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row + .post-vis-user-row {
   border-top-color: rgba(255, 255, 255, 0.06) !important;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-user-row:hover {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row:hover {
   background: rgba(255, 255, 255, 0.05) !important;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-user-row.is-selected {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-user-row.is-selected {
   background: rgba(39, 165, 121, 0.16) !important;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-chip {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-chip {
   background: rgba(39, 165, 121, 0.2);
   color: #8ee8c6;
 }
-[data-theme="dark"] #postVisibilityModal .post-vis-cancel {
+[data-theme="dark"] :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-cancel {
   border-color: rgba(255, 255, 255, 0.09) !important;
   background: rgba(255, 255, 255, 0.07) !important;
   color: #e2e8f0 !important;
 }
 @media (max-width: 520px) {
-  #postVisibilityModal {
+  :is(#postVisibilityModal, #postComposerVisPickerModal) {
     align-items: flex-end;
     padding: 0;
   }
-  #postVisibilityModal .post-vis-dialog {
+  :is(#postVisibilityModal, #postComposerVisPickerModal) .post-vis-dialog {
     width: 100%;
     max-height: 86dvh;
     border-radius: 22px 22px 0 0;

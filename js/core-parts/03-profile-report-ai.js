@@ -721,6 +721,10 @@
                 catch (eBodyLock) { document.body.style.overflow = ''; }
 
                 try { if (typeof window.__xtjBroadcastLogout === 'function') window.__xtjBroadcastLogout('manual'); } catch(e) {}
+                try {
+                    window.dispatchEvent(new CustomEvent('xtj:auth-changed', { detail: { user: '', epoch: _authStateEpoch } }));
+                    window.dispatchEvent(new CustomEvent('xtj-auth-changed', { detail: { user: '', epoch: _authStateEpoch } }));
+                } catch (_) {}
                 try { if (typeof window.queueBehavior === 'function') window.queueBehavior('logout', '用户退出登录'); } catch(e) {}
 
                 showToast('已退出登录');
@@ -1208,6 +1212,14 @@ function renderProfileActivityList(kind) {
                     profileActivityState.loading = false;
                     profileActivityState.loadingUser = '';
                     profileActivityState.lastLoadedAt = 0;
+                    renderProfileActivity();
+                    return;
+                }
+                var likesListEl = document.getElementById('profileLikesList');
+                var commentsListEl = document.getElementById('profileCommentsList');
+                if (likesListEl && likesListEl.hidden && commentsListEl && commentsListEl.hidden) {
+                    profileActivityState.loadedUser = username;
+                    profileActivityState.lastLoadedAt = Date.now();
                     renderProfileActivity();
                     return;
                 }

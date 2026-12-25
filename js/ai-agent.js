@@ -964,7 +964,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     var quotaOwner = customModelIdentity();
     var inflight = (async function() {
       try {
-        var r = await apiRequest('GET', '/quota');
+        var r = await apiRequest('GET', '/quota', null, { background: true });
         if (!customModelIdentityCurrent(quotaOwner)) return null;
         // 若请求在途期间已有更新的额度落袋（例如 SSE done 刚回传扣费后额度或新的强制刷新），
         // 丢弃本次旧快照，避免把已扣减的新额度回滚成旧值。
@@ -13152,14 +13152,27 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
     S._interruptChat = { reqId: reqId, stop: preserveInterruptedTurn };
 
     function preserveFailedTurn() {
-      if (turnSettled) return;
-      if (!isTurnOwned()) return;
-      userMsg.interrupted = true;
-      if (interruptedFinalizer && (aiContent || aiReasoning || assistantNode.querySelector('.ai-thinking, .ai-process-timeline, .ai-content-segment'))) interruptedFinalizer();
-      else if (!keepInterruptedPlaceholder(stopNoteKind)) {
-        try { assistantNode.remove(); } catch (eFailedNode) {}
-        try { setAiHistoryCache(S.conversationId, S.messages); } catch (eFailedCache) {}
+      if (turnSettled) return true;
+      if (!isTurnOwned()) return true;
+      var hasRealThinking = Array.prototype.some.call(
+        assistantNode.querySelectorAll('.ai-thinking'),
+        function(n) { return !n.hasAttribute('data-phase') && !!String(n.textContent || '').trim(); }
+      );
+      var hasRealContent = !!(aiContent || aiReasoning || (sealedContents && sealedContents.length) ||
+        hasRealThinking || assistantNode.querySelector('.ai-process-timeline, .ai-content-segment'));
+      if (interruptedFinalizer && hasRealContent) {
+        userMsg.interrupted = true;
+        interruptedFinalizer();
+        return true;
       }
+      if (keepInterruptedPlaceholder(stopNoteKind)) {
+        userMsg.interrupted = true;
+        return true;
+      }
+      try { assistantNode.remove(); } catch (eFailedNode) {}
+      removeThisUserMessage();
+      try { setAiHistoryCache(S.conversationId, S.messages); } catch (eFailedCache) {}
+      return false;
     }
 
     // Available before fetch() returns an HTTP error, so a rejected request
@@ -15601,8 +15614,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
             } else {
               // 没有内容，回退
               notify(errMsg);
-              preserveFailedTurn();
-              restoreInputText();
+              if (!preserveFailedTurn()) restoreInputText();
             }
             
             resetSendingIfCurrent();
@@ -15625,8 +15637,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
               finishAiMessage(assistantNode, aiContent, aiReasoning, evt);
             } else {
               notify(errMsg2);
-              preserveFailedTurn();
-              restoreInputText();
+              if (!preserveFailedTurn()) restoreInputText();
             }
             
             resetSendingIfCurrent();
@@ -16030,8 +16041,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           appendStoppedNote(assistantNode, 'timeout');
           try { attachContinueGenerateBtn(assistantNode, messagesEl); } catch (eC1) {}
         } else {
-          preserveFailedTurn();
-          restoreInputText();
+          if (!preserveFailedTurn()) restoreInputText();
           notify('请求超时，可点击继续');
         }
         cleanupRenderers();
@@ -16073,8 +16083,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
         cleanupRenderers();
       } else if (!doneReceived && !turnSettled) {
         cleanupRenderers();
-        preserveFailedTurn();
-        restoreInputText();
+        if (!preserveFailedTurn()) restoreInputText();
         notify('AI 连接中断或长时间未响应，请重试');
       }
       if (sseTruncated && assistantNode && assistantNode.isConnected !== false) {
@@ -16093,8 +16102,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           try { attachContinueGenerateBtn(assistantNode, messagesEl); } catch (eC2t) {}
         } else {
           stopNoteKind = 'timeout';
-          preserveFailedTurn();
-          restoreInputText();
+          if (!preserveFailedTurn()) restoreInputText();
           notify('请求超时，可点击继续');
         }
         cleanupRenderers();
@@ -16120,8 +16128,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           finishAiMessage(assistantNode, aiContent, aiReasoning, null);
           try { attachContinueGenerateBtn(assistantNode, messagesEl); } catch (eC2) {}
         } else {
-          preserveFailedTurn();
-          restoreInputText();
+          if (!preserveFailedTurn()) restoreInputText();
           var netErrMsg = '网络连接异常，请检查网络后重试';
           if (window.XtjAiCore && window.XtjAiCore.Errors && window.XtjAiCore.RequestController && window.XtjAiCore.RequestController.FEATURE_FLAG) {
             var netClassified = window.XtjAiCore.Errors.classify(fetchErr, { phase: 'stream_read', requestId: reqId });
@@ -16148,8 +16155,7 @@ if (typeof window.throttleRAF !== 'function') window.throttleRAF = function(fn) 
           try { attachContinueGenerateBtn(assistantNode, messagesEl); } catch (eStopLate) {}
         } else {
           hideAssistantTyping();
-          preserveFailedTurn();
-          restoreInputText();
+          if (!preserveFailedTurn()) restoreInputText();
           if (timedOutAbs) notify('请求超时，可点击继续');
         }
       }

@@ -2442,7 +2442,12 @@ html.xtj-wechat.xtj-ios-viewport .dock-bar {
     padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
     scroll-padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
   }
-  html.xtj-ios-viewport.xtj-keyboard-open #panelChat {
+  html.xtj-ios-app #panelChat {
+    padding-bottom: calc(var(--xtj-dock-reserve, 96px) + env(safe-area-inset-bottom, 0px)) !important;
+    scroll-padding-bottom: calc(var(--xtj-dock-reserve, 96px) + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  html.xtj-ios-viewport.xtj-keyboard-open #panelChat,
+  html.xtj-ios-app.xtj-keyboard-open #panelChat {
     padding-bottom: 0 !important;
     scroll-padding-bottom: 0 !important;
   }

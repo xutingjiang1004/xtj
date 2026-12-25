@@ -733,9 +733,12 @@
     try {
       var data = await api('/' + conv.id + '/messages?limit=40', { owner: conv.owner, epoch: conv.epoch });
       if (state.active !== conv) return false;
-      $('groupStream').innerHTML = '';
+      var streamEl = $('groupStream');
+      if (streamEl) streamEl.querySelectorAll('.grp-loading, .grp-load-error').forEach(function (n) { n.remove(); });
       conv.hasMore = !!data.has_more;
-      mergeMessages(conv, data.messages, 'replace');
+      var incoming = Array.isArray(data.messages) ? data.messages : [];
+      conv._lastFetchReceived = incoming.length;
+      mergeMessages(conv, incoming, 'replace');
       scrollToBottom(true);
       return true;
     } catch (error) {
@@ -746,20 +749,27 @@
   }
 
   async function fetchNewer(conv) {
-    if (!conv || conv.fetching) { if (conv) conv.refetch = true; return; }
+    if (!conv || conv.fetching) { if (conv) conv.refetch = true; return false; }
     var last = lastServerMessage(conv);
-    if (!last) return fetchLatest(conv);
+    if (!last) {
+      var ok = await fetchLatest(conv);
+      return !!(ok && conv._lastFetchReceived > 0);
+    }
     conv.fetching = true;
+    var receivedNew = false;
     try {
       for (var round = 0; round < 5; round++) {
         var data = await api('/' + conv.id + '/messages?limit=100' + cursorQuery(last, 'after'), { owner: conv.owner, epoch: conv.epoch });
-        if (state.active !== conv) return;
+        if (state.active !== conv) return receivedNew;
+        var incoming = Array.isArray(data.messages) ? data.messages : [];
+        if (incoming.length) receivedNew = true;
         var nearBottom = isNearBottom();
-        mergeMessages(conv, data.messages, 'append');
-        if (nearBottom) scrollToBottom(false); else if (data.messages.some(function (m) { return m.sender !== me(); })) $('groupJumpLatest').hidden = false;
+        mergeMessages(conv, incoming, 'append');
+        if (nearBottom) scrollToBottom(false); else if (incoming.some(function (m) { return m.sender !== me(); })) $('groupJumpLatest').hidden = false;
         if (!data.has_more) break;
         last = lastServerMessage(conv);
       }
+      return receivedNew;
     } catch (error) {
       // F-M4：之前是 catch(_){} 静默吞掉 —— 新消息拉不到，界面上毫无提示。
       // 轮询 tick（4s/12s）本来就会重试，这里只记日志并 30 秒内最多提示一次，
@@ -767,12 +777,13 @@
       console.warn('[group] fetchNewer failed:', error && error.message);
       if (error && error.code === 'not_member') {
         if (state.active === conv) { toast('你已不在该群聊中'); closeGroup(); scheduleListRefresh(0); }
-        return;
+        return false;
       }
       if (state.active === conv && Date.now() - (conv.fetchFailedToastAt || 0) > 30000) {
         conv.fetchFailedToastAt = Date.now();
         toast('群消息同步失败，稍后自动重试');
       }
+      return receivedNew;
     } finally {
       conv.fetching = false;
       if (conv.refetch && state.active === conv) { conv.refetch = false; fetchNewer(conv); }
@@ -827,10 +838,11 @@
     });
   }
 
-  function markRead(conv) {
+  function markRead(conv, force) {
     if (!conv || document.visibilityState !== 'visible' || !isChatVisible()) return;
     var group = findGroup(conv.id);
     var hadUnread = !!(group && group.unread);
+    if (!hadUnread && conv.markReadSent && !force) return;
     if (hadUnread) {
       group.unread = 0; group.mentioned = false; renderGroupList();
       if (typeof window.__xtjSetGroupUnread === 'function') window.__xtjSetGroupUnread(groupUnreadTotal());
@@ -1057,6 +1069,8 @@
         }, 3000);
       }
       conv.nodes.set(msg.id, node);
+      var streamHost = $('groupStream');
+      if (streamHost && !node.isConnected) streamHost.appendChild(node);
     }
   }
 
@@ -2146,7 +2160,11 @@
       var conv = state.active;
       if (!conv) return;
       var visible = document.visibilityState === 'visible' && isChatVisible();
-      if (visible) fetchNewer(conv).then(function () { if (state.active === conv) markRead(conv); });
+      if (visible) fetchNewer(conv).then(function (hadNew) {
+        if (state.active !== conv) return;
+        var g = findGroup(conv.id);
+        if (hadNew || (g && g.unread) || !conv.markReadSent) markRead(conv, !!hadNew);
+      });
       // Realtime pushes usually arrive first; polling is the safety net.
       var realtimeFresh = Date.now() - state.realtimeAt < 60000;
       state.pollTimer = setTimeout(tick, visible ? (realtimeFresh ? 12000 : 4000) : 15000);
@@ -2184,7 +2202,11 @@
           payload.kind === 'set_nickname' || payload.kind === 'request' || payload.kind === 'avatar') {
         refreshDetail(conv);
       }
-      fetchNewer(conv).then(function () { if (state.active === conv) markRead(conv); });
+      fetchNewer(conv).then(function (hadNew) {
+        if (state.active !== conv) return;
+        var g = findGroup(conv.id);
+        if (hadNew || (g && g.unread) || !conv.markReadSent) markRead(conv, !!hadNew);
+      });
     }
     scheduleListRefresh(conv && payload.group_id === conv.id ? 600 : 250, payload.kind === 'message');
   };
@@ -2217,7 +2239,7 @@
     syncAccount();
     handleJoinLink();
     // Account changes: the core bumps _authStateEpoch and fires auth events.
-    ['auth-ready', 'xtj-auth-changed', 'storage'].forEach(function (name) { window.addEventListener(name, function () { setTimeout(syncAccount, 0); }); });
+    ['auth-ready', 'xtj-auth-changed', 'storage', 'xtj:auth-changed'].forEach(function (name) { window.addEventListener(name, function () { setTimeout(syncAccount, 0); }); });
     // F-M7：之前每 1.5 秒空转一次 syncAccount，整个页面生命周期不停。
     // 账号变化本来就有 auth-ready / xtj-auth-changed / storage 事件即时
     // 触发同步，这里的定时器只是防漏网的兜底；改成 10 秒一次、页面隐藏

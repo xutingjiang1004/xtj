@@ -1386,6 +1386,7 @@
                 }
                 return window.xtjProtectedFetch('/api/avatar/batch', {
                     method: 'POST',
+                    background: true,
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ users: uncached })
                 })
@@ -5154,8 +5155,7 @@
             }
             function dockChatComposerLocked() {
                 var input = document.getElementById('dockChatInput');
-                var notice = document.getElementById('dockChatRelationshipNotice');
-                return !!(input && input.disabled) || !!(notice && !notice.hidden);
+                return !!(input && input.disabled);
             }
             function restoreDockChatSendAvailability() {
                 var input = document.getElementById('dockChatInput');
@@ -5163,7 +5163,7 @@
                 if (send) send.disabled = !!(input && input.disabled);
             }
             function selectChatAttachments(files) {
-                if (dockChatComposerLocked()) { syncChatAttachmentInput(); showToast('成为好友后才能发送附件'); return false; }
+                if (dockChatComposerLocked()) { syncChatAttachmentInput(); showToast('当前无法向该用户发送附件'); return false; }
                 if(dockChatSending || _chatBatchSending){syncChatAttachmentInput();showToast('请等待当前附件发送完成');return false;}
                 var valid=Array.from(files||[]).map(normalizeDockChatMediaFile).filter(function(f){return f && getChatUploadKind(f) && !isBlockedDmFile(f) && f.size>0 && f.size<=50*1024*1024;});
                 if(valid.length!==files.length)showToast('部分附件类型或大小不支持，已跳过');
@@ -5507,7 +5507,7 @@
             function syncChatFlashButton(file){var b=document.getElementById('chatFlashSendBtn');if(b){b.hidden=!file||!/^image\//.test(file.type)||isBlockedDmFile(file);b.disabled=_flashSending;paintChatFlashQuota();if(!b.hidden)void refreshChatFlashQuota(false);}}
             window.sendChatFlash=async function(){
                 if(_flashSending||dockChatSending||_chatBatchSending)return;
-                if(dockChatComposerLocked()){showToast('成为好友后才能发送闪图');return;}
+                if(dockChatComposerLocked()){showToast('当前无法向该用户发送闪图');return;}
                 if(isUserMuted()){showToast('您已被禁言，无法发送消息');return;}
                 var file=_chatAttachmentQueue[0]||(document.getElementById('dockChatFileInp').files||[])[0],owner=currentUser,peer=dockChatActiveUser,epoch=_authStateEpoch,original=isDmOriginalSendEnabled();
                 if(!owner||!peer||!file||!/^image\//.test(file.type))return;
@@ -6619,6 +6619,9 @@
                 if (action === 'block-remove') {
                     try {
                         await requestDockChatSocial('/blocks/' + encodeURIComponent(peer), { method: 'DELETE' });
+                        invalidateChatGroupsFriendsCache();
+                        refreshChatSocialBadge(true);
+                        if (dockChatActiveUser === peer) updateDockChatComposerPermission(peer);
                         showToast('已解除拉黑');
                         renderDockChatSocialTab('blocks');
                     } catch (e) { showToast(e && e.message || '解除拉黑失败'); }
@@ -6729,6 +6732,7 @@
                     if (input) input.disabled = false;
                     if (send) send.disabled = false;
                     if (attach) attach.disabled = false;
+                    if (notice) notice.hidden = false;
                     if (message) message.textContent = '暂时无法确认好友关系，发送时将由服务端确认。';
                     if (actionButton) {
                         actionButton.hidden = false;
@@ -9240,23 +9244,37 @@
         //   （信息流、帖子详情）补进列表：目标帖置顶，直连查询不可用时整个列表退回到已加载的帖子。
         function reportItemFromPost(p) {
             var txt = p.content || '';
+            var parsedContent = null;
             try {
                 var j = JSON.parse(txt);
+                if (j && typeof j === 'object') parsedContent = j;
                 txt = j.content || j.title || j.caption || j.text || (typeof j === 'object' ? '' : txt) || '';
             } catch(e) {}
             txt = String(txt == null ? '' : txt);
             var mediaType = String(p.media_type || '').toLowerCase();
-            var hasRenderableThumb = !!p.media_url && /^(https?:|data:|blob:)/i.test(String(p.media_url || ''));
-            if (!txt && hasRenderableThumb) txt = mediaType === 'video' ? '(视频)' : '(图片)';
+            var thumbUrl = '';
+            if (mediaType === 'video') {
+                var poster = p.poster_url || (parsedContent && parsedContent.meta && parsedContent.meta.poster_url) || (parsedContent && parsedContent.poster_url) || '';
+                if (poster && /^(?:https?:|\/(?!\/)|data:|blob:)/i.test(String(poster))) thumbUrl = String(poster);
+            } else if (mediaType !== 'audio') {
+                var mediaList = (window.XtjPostMedia && typeof window.XtjPostMedia.getPostMediaItems === 'function')
+                    ? window.XtjPostMedia.getPostMediaItems(p)
+                    : [];
+                var firstImg = mediaList.find(function(it) { return it && !it.__poster && it.media_type !== 'video' && it.media_type !== 'audio'; });
+                var candidate = (firstImg && (firstImg.preview_url || firstImg.media_url)) || p.media_url || '';
+                if (candidate && /^(?:https?:|\/(?!\/)|data:|blob:)/i.test(String(candidate))) thumbUrl = String(candidate);
+            }
+            var hasMedia = !!thumbUrl || !!p.media_url || (Array.isArray(p.media_items) && p.media_items.length > 0);
+            if (!txt && hasMedia) txt = mediaType === 'video' ? '(视频)' : (mediaType === 'audio' ? '(音频)' : '(图片)');
             if (txt.length > 72) txt = txt.substring(0, 72) + '...';
             return {
                 id: p.id,
                 user_name: p.user_name,
                 text: txt,
-                thumb: hasRenderableThumb ? p.media_url : '',
+                thumb: thumbUrl,
                 type: 'post',
                 created_at: p.created_at,
-                kindLabel: hasRenderableThumb ? (mediaType === 'video' ? '视频帖' : '图片帖') : '文字帖'
+                kindLabel: hasMedia ? (mediaType === 'video' ? '视频帖' : (mediaType === 'audio' ? '音频帖' : '图片帖')) : '文字帖'
             };
         }
         function reportLoadedFeedPosts() {

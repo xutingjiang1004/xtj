@@ -523,11 +523,6 @@
     }
     function D(e, t, forceReload) {
         if (e) {
-            // 2026-12-06 照片墙 P0-3：原来把邻图槽直接置 null → 左右滑动时相邻图永远是纯黑空槽，
-            // 等 260ms 动画停了才「啪」地闪出来。改为绑定轻量预览图（?preview=1），绝不自动下原图。
-            if (e.id !== 'photoPreviewImage' && window.xtjMediaSaveData && window.xtjMediaSaveData() && t) {
-                t = window.xtjMediaPreviewUrl ? window.xtjMediaPreviewUrl(t) : t;
-            }
             if (!t) {
                 clearPreviewImageLoad(e, !0);
                 e.style.opacity = "0";
@@ -598,6 +593,12 @@
             forceReload && forgetBlob(t);
             var displaySource = originalDisplayUrl(t);
             var firstSource = forceReload || loadedOriginals[t] ? "" : previewFirstUrl(t);
+            // 2026-12-06 照片墙 P0-3：省流模式下邻图槽仍用轻量预览图（?preview=1），但保留原始 t 作为 _ppUrl，
+            // 避免邻图提升为当前图时因 _ppUrl 不匹配而触发整槽重载黑屏闪烁。
+            if (!firstSource && e.id !== 'photoPreviewImage' && window.xtjMediaSaveData && window.xtjMediaSaveData() && window.xtjMediaPreviewUrl) {
+                var neighborPreview = window.xtjMediaPreviewUrl(t);
+                if (neighborPreview && neighborPreview !== t) firstSource = neighborPreview;
+            }
             if (firstSource) {
                 // 2026-12-01 按需加载原图（省流量）：先加载并展示预览图，不自动下载原图；
                 // 用户点击底部 50% 透明度的「查看原图」按钮后再下载原图并显示樱花加载进度条。

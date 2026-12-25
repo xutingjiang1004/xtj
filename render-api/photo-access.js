@@ -107,21 +107,37 @@ async function storedFileExists(bucket, path) {
   if (result.data === false && [400,404].includes(status)) return false;
   throw Error('photo_storage_probe_failed');
 }
-async function protectPhotoPath(supabase, path) {
+const verifiedProtectedPaths = new WeakMap();
+function getVerifiedProtectedSet(supabase) {
+  let set = verifiedProtectedPaths.get(supabase);
+  if (!set) verifiedProtectedPaths.set(supabase, set = new Set());
+  return set;
+}
+function markProtectedPathVerified(supabase, path) {
+  const set = getVerifiedProtectedSet(supabase);
+  if (set.size >= 5000 && !set.has(path)) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+  set.add(path);
+}
+async function protectPhotoPath(supabase, path, options) {
   if (!safePhotoPath(path)) throw Error('invalid_photo_storage_path');
+  const useCache = !!(options && options.useCache);
+  if (useCache && getVerifiedProtectedSet(supabase).has(path)) return;
   let moves = pendingMoves.get(supabase); if (!moves) pendingMoves.set(supabase, moves = new Map());
   if (moves.has(path)) return moves.get(path);
   const work = (async () => {
     const source = supabase.storage.from('uploads'), target = supabase.storage.from(PHOTO_BUCKET);
     const old = await storedFileExists(source, path);
-    if (!old) return;
+    if (!old) { markProtectedPathVerified(supabase, path); return; }
     const dest = await storedFileExists(target, path);
     if (!dest) {
       const moved = await source.move(path, path, { destinationBucket: PHOTO_BUCKET });
-      if (moved && !moved.error) return;
+      if (moved && !moved.error) { markProtectedPathVerified(supabase, path); return; }
       // Another instance may have moved this exact source while we waited.
       const [after, ready] = await Promise.all([storedFileExists(source,path),storedFileExists(target,path)]);
-      if (after === false && ready === true) return;
+      if (after === false && ready === true) { markProtectedPathVerified(supabase, path); return; }
       throw Error('photo_storage_move_failed');
     }
     const info = await Promise.all([source.info(path), target.info(path)]);
@@ -134,6 +150,7 @@ async function protectPhotoPath(supabase, path) {
     if (!removed || removed.error) throw Error('photo_public_copy_remove_failed');
     const remains = await storedFileExists(source, path);
     if (remains !== false) throw Error('photo_public_copy_remove_failed');
+    markProtectedPathVerified(supabase, path);
   })().finally(() => moves.delete(path));
   moves.set(path, work); return work;
 }
@@ -255,7 +272,7 @@ function createPhotoAccess({ app, supabase, supabaseUrl, secret, authenticateUse
       if (!canReadPhoto(row, req.userName, adminName)) return missing(res);
       const path = originalPhotoPath(row, supabaseUrl);
       if (!path) return missing(res);
-      await protectPhotoPath(supabase, path);
+      await protectPhotoPath(supabase, path, { useCache: true });
       await streamOriginal(req,res,{supabase,bucket:PHOTO_BUCKET,path,fetchImpl,previews});
     } catch (_) { unavailable(res); }
   });
@@ -279,7 +296,7 @@ function createPhotoAccess({ app, supabase, supabaseUrl, secret, authenticateUse
       if (!canReadSharedPhoto(row, grant)) return missing(res);
       const path = originalPhotoPath(row, supabaseUrl);
       if (!path) return missing(res);
-      await protectPhotoPath(supabase,path);
+      await protectPhotoPath(supabase, path, { useCache: true });
       await streamOriginal(req,res,{supabase,bucket:PHOTO_BUCKET,path,fetchImpl,previews});
     } catch (_) { unavailable(res); }
   });

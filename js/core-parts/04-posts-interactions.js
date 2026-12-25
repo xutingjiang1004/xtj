@@ -8155,22 +8155,33 @@
             // ── 微信朋友圈式「30 分钟内删除支持重新编辑」 ──
             function resolvePostMediaUrlsForReedit(normalized) {
                 var urls = [];
-                if (Array.isArray(normalized.attachments) && normalized.attachments.length) {
-                    normalized.attachments.forEach(function(att) {
-                        var u = att && (att.media_url || att.url);
+                var maxImgs = (window.XtjPostMedia && window.XtjPostMedia.MAX_POST_IMAGES) || 18;
+                var list = (Array.isArray(normalized.media_items) && normalized.media_items.length)
+                    ? normalized.media_items
+                    : (Array.isArray(normalized.attachments) && normalized.attachments.length ? normalized.attachments : null);
+                if (list) {
+                    list.forEach(function(att) {
+                        if (!att || att.__poster) return;
+                        var u = att.media_url || att.url;
                         if (u) urls.push({ url: String(u), type: String(att.media_type || 'image') });
                     });
                 } else if (normalized.media_url) {
                     urls.push({ url: String(normalized.media_url), type: String(normalized.media_type || 'image') });
                 }
-                return urls.slice(0, 9);
+                return urls.slice(0, maxImgs);
             }
 
             async function fetchUrlAsFileForReedit(url, mediaType, idx) {
                 var controller = typeof AbortController === 'function' ? new AbortController() : null;
                 var timer = setTimeout(function() { if (controller) try { controller.abort(); } catch (_) {} }, 5000);
                 try {
-                    var resp = await fetch(url, { signal: controller ? controller.signal : undefined, credentials: 'omit' });
+                    var targetUrl = String(url || '');
+                    var isSameOrigin = targetUrl.indexOf('/') === 0 || (typeof location !== 'undefined' && location.origin && targetUrl.indexOf(location.origin) === 0);
+                    var isApiOrigin = typeof API_BASE === 'string' && API_BASE && targetUrl.indexOf(API_BASE) === 0;
+                    var resp = await fetch(targetUrl, {
+                        signal: controller ? controller.signal : undefined,
+                        credentials: isApiOrigin ? 'include' : (isSameOrigin ? 'same-origin' : 'omit')
+                    });
                     if (!resp.ok) return null;
                     var blob = await resp.blob();
                     if (!blob || !blob.size) return null;
@@ -8294,19 +8305,29 @@
                 var saving = false;
                 var createdObjectUrls = [];
 
-                // 初始化媒体列表
+                // 初始化媒体列表（优先读取规范化后的 media_items / 原始 post.media_items，避免多图帖丢失第 2~N 张）
                 var mediaItems = [];
                 var existingThumbs = (normalized._contentMeta && Array.isArray(normalized._contentMeta.thumbs)) ? normalized._contentMeta.thumbs : [];
                 var existingPosterUrl = (normalized._contentMeta && normalized._contentMeta.poster_url) ? String(normalized._contentMeta.poster_url) : '';
-                if (Array.isArray(normalized.attachments) && normalized.attachments.length) {
-                    normalized.attachments.forEach(function(att, idx) {
-                        if (!att || !att.media_url) return;
+                var rawMediaList = (Array.isArray(post.media_items) && post.media_items.length)
+                    ? post.media_items
+                    : ((Array.isArray(normalized.media_items) && normalized.media_items.length)
+                        ? normalized.media_items
+                        : (Array.isArray(normalized.attachments) && normalized.attachments.length ? normalized.attachments : null));
+                var normMediaList = Array.isArray(normalized.media_items) ? normalized.media_items : [];
+                if (rawMediaList && rawMediaList.length) {
+                    rawMediaList.forEach(function(att, idx) {
+                        if (!att || att.__poster || !att.media_url) return;
+                        var pos = Number.isInteger(att.position) ? att.position : idx;
+                        var normItem = normMediaList[idx];
+                        var preview = (normItem && normItem.preview_url) || att.preview_url || existingThumbs[pos] || existingThumbs[idx] || att.media_url;
                         mediaItems.push({
                             kind: 'existing',
+                            position: pos,
                             media_type: String(att.media_type || 'image'),
                             media_url: String(att.media_url),
-                            previewUrl: String(existingThumbs[idx] || att.media_url),
-                            thumb_url: existingThumbs[idx] || null
+                            previewUrl: String(preview),
+                            thumb_url: existingThumbs[pos] || existingThumbs[idx] || null
                         });
                     });
                 } else if (normalized.media_url) {
@@ -8314,8 +8335,9 @@
                     if (mt === 'album') mt = 'image';
                     mediaItems.push({
                         kind: 'existing',
+                        position: 0,
                         media_type: (mt === 'video' || mt === 'audio') ? mt : 'image',
-                        media_url: String(normalized.media_url),
+                        media_url: String(post.media_url || normalized.media_url),
                         previewUrl: String(existingThumbs[0] || normalized.media_url),
                         thumb_url: existingThumbs[0] || null
                     });
@@ -8468,8 +8490,12 @@
                     });
                     if (nonImage) {
                         if (window.XtjPostMedia && window.XtjPostMedia.validateSelection) {
-                            var vSingle = window.XtjPostMedia.validateSelection([nonImage]);
-                            if (!vSingle.ok) { showToast(vSingle.error || '不支持该文件'); return; }
+                            try {
+                                window.XtjPostMedia.validateSelection([nonImage]);
+                            } catch (valErr) {
+                                showToast((valErr && valErr.message) || '不支持该文件');
+                                return;
+                            }
                         }
                         var nt = (window.XtjPostMedia && window.XtjPostMedia.effectiveType) ? window.XtjPostMedia.effectiveType(nonImage) : String(nonImage.type || '');
                         var kindType = nt.startsWith('video/') ? 'video' : 'audio';
@@ -8479,16 +8505,21 @@
                         renderEditMediaGrid();
                         return;
                     }
-                    // 仅图片：若当前已有视频/音频则先替换；否则追加至最多 9 张
+                    // 仅图片：若当前已有视频/音频则先替换；否则追加至最多 MAX_POST_IMAGES 张
                     if (mediaItems.some(function(it) { return it.media_type !== 'image'; })) {
                         mediaItems = [];
                     }
-                    var remain = Math.max(0, 9 - mediaItems.length);
-                    if (!remain) { showToast('最多支持 9 张图片'); return; }
+                    var maxEditImages = (window.XtjPostMedia && window.XtjPostMedia.MAX_POST_IMAGES) || 18;
+                    var remain = Math.max(0, maxEditImages - mediaItems.length);
+                    if (!remain) { showToast('最多支持 ' + maxEditImages + ' 张图片'); return; }
                     var toAdd = picked.slice(0, remain);
                     if (window.XtjPostMedia && window.XtjPostMedia.validateSelection) {
-                        var vImgs = window.XtjPostMedia.validateSelection(toAdd);
-                        if (!vImgs.ok) { showToast(vImgs.error || '图片格式或大小不支持'); return; }
+                        try {
+                            window.XtjPostMedia.validateSelection(toAdd);
+                        } catch (imgErr) {
+                            showToast((imgErr && imgErr.message) || '图片格式或大小不支持');
+                            return;
+                        }
                     }
                     toAdd.forEach(function(file) {
                         var url = URL.createObjectURL(file);
@@ -8568,7 +8599,9 @@
                             for (var i = 0; i < mediaItems.length; i++) {
                                 var it = mediaItems[i];
                                 if (it.kind === 'existing') {
-                                    mediaOrder.push({ kind: 'existing', media_url: it.media_url });
+                                    var orderItem = { kind: 'existing', media_url: it.media_url };
+                                    if (Number.isInteger(it.position)) orderItem.position = it.position;
+                                    mediaOrder.push(orderItem);
                                     nextThumbs.push(it.thumb_url || null);
                                 } else {
                                     var upImg = await uploadSingleEditFile(it.file, identity.owner, identity.epoch);
@@ -8585,15 +8618,14 @@
                         }
 
                         var existingMeta = Object.assign({}, normalized._contentMeta || {});
-                        var nextMeta = {
+                        var nextMeta = Object.assign({}, existingMeta, {
                             visibility: normalized.visibility || 'public',
                             visibility_mode: normalized.visibility_mode || (normalized.visibility === 'private' ? 'private' : 'public'),
                             visibility_users: Array.isArray(normalized.visibility_users) ? normalized.visibility_users.slice() : [],
-                            location: normalized.location || null,
+                            location: normalized.location || existingMeta.location || null,
                             poster_url: nextPosterUrl || '',
-                            thumbs: nextThumbs.some(Boolean) ? nextThumbs : [],
-                            edited_at: existingMeta.edited_at || undefined
-                        };
+                            thumbs: nextThumbs.some(Boolean) ? nextThumbs : []
+                        });
                         bodyPayload.content = buildPostContentPayload(plainText, nextMeta);
 
                         var resp = await window.xtjProtectedFetch('/api/post/update', {
@@ -8608,7 +8640,7 @@
                         }
                         uploadedPending.forEach(function(item) { forgetPendingPostMedia(identity.owner, item.storage_path); });
 
-                        var updatedRaw = data.post || Object.assign({}, post, {
+                        var updatedRaw = data.data || data.post || Object.assign({}, post, {
                             content: bodyPayload.content,
                             updated_at: new Date().toISOString()
                         });

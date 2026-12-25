@@ -39,25 +39,36 @@ function installUploadAccess(app, { supabase, supabaseUrl, optionalAuth, rateLim
         // 原来用 ilike 模糊扫 posts / post_attachments 两张表，数据量一大就慢到超时，
         // 接口只能回 503 —— 用户看到的就是「图片一直转圈，点重试也没用」。
         // 改成按完整 URL 精确匹配，命中就走，不再全表扫描。
-        const full = String(supabaseUrl || '').replace(/\/+$/, '') + '/storage/v1/object/public/uploads/' + path;
+        const baseUploadUrl = String(supabaseUrl || '').replace(/\/+$/, '') + '/storage/v1/object/public/uploads/';
+        const full = baseUploadUrl + path;
+        const encodedFull = baseUploadUrl + path.split('/').map(encodeURIComponent).join('/');
+        const fullCandidates = encodedFull !== full ? [full, encodedFull] : [full];
         const readable = row => isNormalPost(row) && canUserViewPost(row, req.userName);
-        const exact = await checked(supabase.from('posts').select('id,user_name,media_type,media_url,visibility,is_deleted,content').eq('media_url', full).limit(20));
+        const postsMatchQuery = supabase.from('posts').select('id,user_name,media_type,media_url,visibility,is_deleted,content');
+        const exact = await checked((fullCandidates.length > 1 && typeof postsMatchQuery.in === 'function' ? postsMatchQuery.in('media_url', fullCandidates) : postsMatchQuery.eq('media_url', full)).limit(20));
         allowed = (exact || []).some(readable);
         if (!allowed) {
-          const linked = await checked(supabase.from('post_attachments').select('post_id').eq('media_url', full).limit(20));
+          const attMatchQuery = supabase.from('post_attachments').select('post_id');
+          const linked = await checked((fullCandidates.length > 1 && typeof attMatchQuery.in === 'function' ? attMatchQuery.in('media_url', fullCandidates) : attMatchQuery.eq('media_url', full)).limit(20));
           if (linked && linked.length) {
             const rows = await checked(supabase.from('posts').select('id,user_name,media_type,visibility,is_deleted,content').in('id', linked.map(x => x.post_id)));
             allowed = (rows || []).some(readable);
           }
         }
-        // 视频封面存在帖子内容里（既不是 media_url 也不是附件），上面两条都查不到。
-        // 老帖的封面还在 posts/ 下，这里只对封面文件名做一次内容匹配；新帖已改存 posters/。
+        // 视频封面与 Supabase 回退信息流缩略图（posts/thumb_<32hex>.jpg）存在帖子内容里，上面两条都查不到。
+        const thumbOk = () => { try { return require('./aux-media').THUMB_PATH.test(path); } catch (_) { return false; } };
         if (!allowed && /^posts\/[^/]*_poster-[\w.-]+\.(?:jpe?g|png|webp)$/i.test(path)) {
           // PostgREST 的 ilike 通配符是 *（不是 SQL 的 %）：传 % 只会被当成普通字符，
           // 匹配永远为空，封面便一直 404。这里统一用 *，并转义文件名里的 _ 与 *。
           const posterRows = await checked(supabase.from('posts').select('id,user_name,media_type,visibility,is_deleted,content')
             .eq('media_type', 'video').ilike('content', '*' + path.replace(/[\\%_*]/g, '\\$&') + '*').limit(10));
           allowed = (posterRows || []).some(readable);
+        }
+        if (!allowed && thumbOk()) {
+          let thumbQuery = supabase.from('posts').select('id,user_name,media_type,visibility,is_deleted,content');
+          if (typeof thumbQuery.in === 'function') thumbQuery = thumbQuery.in('media_type', ['image', 'album', 'photo']);
+          const thumbRows = await checked(thumbQuery.ilike('content', '*' + path.replace(/[\\%_*]/g, '\\$&') + '*').limit(10));
+          allowed = (thumbRows || []).some(readable);
         }
         if (!allowed && req.userName && path.startsWith('chat/')) {
           const messages = await checked(supabase.rpc('read_visible_dm_posts',{p_actor:req.userName,p_pattern:'%' + path.replace(/[\\%_]/g,'\\$&') + '%',p_limit:100}));
