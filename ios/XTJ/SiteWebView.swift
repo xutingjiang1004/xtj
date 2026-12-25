@@ -130,7 +130,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
             inputId: pendingPhotoInputId,
             camera: false,
             multiple: pendingPhotoMultiple,
-            accept: "image/*",
+            accept: pendingPhotoAccept,
             files: true,
             from: presenter
         )
@@ -159,7 +159,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
             inputId: pendingPhotoInputId,
             camera: camera,
             multiple: pendingPhotoMultiple,
-            accept: "image/*",
+            accept: pendingPhotoAccept,
             files: false,
             from: presenter
         )

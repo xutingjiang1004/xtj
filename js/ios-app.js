@@ -251,12 +251,22 @@
     return DOCK_TABS[tab] ? tab : '';
   }
 
+  function overlayClosed(node) {
+    if (!node || !node.classList) return false;
+    if (node.classList.contains('modal-overlay') || node.classList.contains('announcement-modal-overlay') || node.classList.contains('report-modal-overlay') || node.classList.contains('post-edit-overlay') || node.classList.contains('post-vis-overlay') || node.classList.contains('post-share-overlay')) {
+      return !node.classList.contains('active');
+    }
+    return false;
+  }
+
   function nodeVisible(node) {
     if (!node || node.nodeType !== 1) return false;
-    if (node.hidden || node.getAttribute('aria-hidden') === 'true' || node.hasAttribute('inert')) return false;
-    if (node.classList.contains('hidden')) return false;
-    if (node.classList.contains('modal-overlay') || node.classList.contains('announcement-modal-overlay') || node.classList.contains('report-modal-overlay') || node.classList.contains('post-edit-overlay') || node.classList.contains('post-vis-overlay') || node.classList.contains('post-share-overlay')) {
-      return node.classList.contains('active');
+    var current = node;
+    while (current && current.nodeType === 1) {
+      if (current.hidden || current.getAttribute('aria-hidden') === 'true' || current.hasAttribute('inert')) return false;
+      if (current.classList.contains('hidden')) return false;
+      if (overlayClosed(current)) return false;
+      current = current.parentElement;
     }
     if (node.classList.contains('grp-sheet')) return node.classList.contains('open');
     if (node.id === 'aiSiteSearchPanel') return node.classList.contains('active') && !node.classList.contains('hidden');
@@ -267,7 +277,7 @@
   }
 
   function webModalOpen() {
-    var nodes = document.querySelectorAll('[aria-modal="true"], dialog[open], .modal-overlay, .announcement-modal-overlay, .report-modal-overlay, .pw-upload-sheet, .chat-social-sheet, .ai-dm-sheet, #aiPlusPanelShell, #aiSelectPopup, #xtjIosSheet.is-open, #xtjIosMsgMenu, .pp-confirm-overlay, .photo-preview-overlay, .pp-info-modal, #imgViewer, .pp-download-confirm-overlay, .xtj-prompt-overlay, #postShareOverlay, #postVisibilityModal, #postComposerVisPickerModal, #postEditModal, #aiSiteSearchPanel, .grp-sheet, .grp-viewer, [data-xtj-ai-modal], #panelAiChat .ai-process-sheet.is-open, #aiToolsMenu, #dockChatConversationMenu, .ai-chat-more-menu');
+    var nodes = document.querySelectorAll('[aria-modal="true"], dialog[open], .modal-overlay, .announcement-modal-overlay, .report-modal-overlay, .pw-upload-sheet, .chat-social-sheet, .ai-dm-sheet, #aiPlusPanelShell, #aiSelectPopup, #xtjIosSheet.is-open, #xtjIosMsgMenu, .pp-confirm-overlay, .photo-preview-overlay, .pp-info-modal, #imgViewer, .pp-download-confirm-overlay, .xtj-prompt-overlay, #postShareOverlay, #postVisibilityModal, #postComposerVisPickerModal, #postEditModal, #aiSiteSearchPanel, .grp-sheet, .grp-viewer, [data-xtj-ai-modal], #panelAiChat .ai-process-sheet.is-open, #aiToolsMenu, #dockChatConversationMenu, .ai-chat-more-menu, .ai-study-sheet, #aiArtifactModal, .ai-auto-modal, .ai-invite-modal, .ai-rs-overlay.is-open, .ai-compare-modal');
     for (var i = 0; i < nodes.length; i++) {
       if (nodeVisible(nodes[i])) return true;
     }
@@ -291,8 +301,12 @@
   function bindNativeTabBar() {
     if (!root.classList.contains('xtj-native-tabbar') && !(window.__xtjNativeApp && window.__xtjNativeApp.nativeTabBar)) return;
     root.classList.add('xtj-native-tabbar');
-    root.style.setProperty('--xtj-dock-reserve', '68px');
-    root.style.setProperty('--dock-reserve', '68px');
+    function pinDockReserve() {
+      root.style.setProperty('--xtj-dock-reserve', '68px');
+      root.style.setProperty('--dock-reserve', '68px');
+    }
+    pinDockReserve();
+    window.addEventListener('xtj:visual-viewport-change', pinDockReserve);
     window.xtjNativeSelectTab = function (tab) {
       if (!DOCK_TABS[tab]) return currentTab();
       if (typeof window.switchDockTab === 'function') {
@@ -344,7 +358,17 @@
         clearInterval(timer);
       }
     }, 120);
-    new MutationObserver(reportNativeTab).observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['class', 'aria-hidden', 'hidden', 'inert', 'style'] });
+    var chromeRecheck = 0;
+    function reportNativeTabSoon() {
+      reportNativeTab();
+      if (chromeRecheck) clearTimeout(chromeRecheck);
+      chromeRecheck = setTimeout(function () {
+        chromeRecheck = 0;
+        reportNativeTab();
+      }, 360);
+    }
+    new MutationObserver(reportNativeTabSoon).observe(document.documentElement, { attributes: true, childList: true, subtree: true, attributeFilter: ['class', 'aria-hidden', 'hidden', 'inert', 'style', 'open'] });
+    document.addEventListener('transitionend', reportNativeTab, true);
     document.addEventListener('scroll', function (event) {
       var target = event.target;
       if (!target || target === document) target = scrollRoot(activePanel());

@@ -11,7 +11,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
 
     private var inputId = ""
     private var selectionLimit = 1
-    private var wantsFiles = false
+    private var accept = "image/*"
     private var delivering = false
     private var retainedPicker: UIViewController?
 
@@ -24,11 +24,11 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
         }
         self.inputId = inputId
         self.selectionLimit = multiple ? 0 : 1
-        self.wantsFiles = files || Self.acceptsNonImages(accept)
+        self.accept = accept
         onVisibilityChange?(true)
         if camera {
             presentCamera(from: presenter)
-        } else if files || Self.acceptsNonImages(accept) {
+        } else if files {
             presentDocuments(from: presenter)
         } else {
             presentLibrary(from: presenter)
@@ -38,7 +38,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
     private func presentLibrary(from presenter: UIViewController) {
         var configuration = PHPickerConfiguration(photoLibrary: .shared())
         configuration.selectionLimit = selectionLimit
-        configuration.filter = .images
+        configuration.filter = Self.libraryFilter(accept)
         configuration.selection = .ordered
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
@@ -121,8 +121,8 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
                 failAndRelease("有文件读不出来，请重新选择。")
                 return
             }
-            if data.count > 12 * 1024 * 1024 {
-                failAndRelease("单个文件超过 12MB，请换一个再发。")
+            if data.count > 50 * 1024 * 1024 {
+                failAndRelease("单个文件超过 50MB，请换一个再发。")
                 return
             }
             let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
@@ -144,37 +144,60 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
     }
 
     private func loadOrdered(_ results: [PHPickerResult]) {
-        var slots: [Data?] = Array(repeating: nil, count: results.count)
+        var slots: [[String: String]?] = Array(repeating: nil, count: results.count)
         let group = DispatchGroup()
         let lock = NSLock()
-        var failed = false
+        var failure: String?
         for (index, result) in results.enumerated() {
             group.enter()
-            result.itemProvider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                defer { group.leave() }
-                lock.lock()
-                if let data {
-                    slots[index] = data
-                } else {
-                    failed = true
+            let provider = result.itemProvider
+            if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.movie.identifier) { data, _ in
+                    defer { group.leave() }
+                    lock.lock()
+                    defer { lock.unlock() }
+                    guard let data else {
+                        failure = "有视频没有读出来，请重新选择。"
+                        return
+                    }
+                    if data.count > 50 * 1024 * 1024 {
+                        failure = "单个视频超过 50MB，请换一个再发。"
+                        return
+                    }
+                    slots[index] = [
+                        "name": "video-\(index + 1).mov",
+                        "type": "video/quicktime",
+                        "data": data.base64EncodedString()
+                    ]
                 }
-                lock.unlock()
+            } else {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    defer { group.leave() }
+                    lock.lock()
+                    defer { lock.unlock() }
+                    guard let data, let image = UIImage(data: data), let jpeg = Self.compressedJPEG(image) else {
+                        failure = "有照片没有读出来，请重新选择。"
+                        return
+                    }
+                    slots[index] = [
+                        "name": "photo-\(index + 1).jpg",
+                        "type": "image/jpeg",
+                        "data": jpeg.base64EncodedString()
+                    ]
+                }
             }
         }
         group.notify(queue: .main) { [self] in
-            if failed || slots.contains(where: { $0 == nil }) {
+            if let failure {
+                self.failAndRelease(failure)
+                return
+            }
+            let items = slots.compactMap { $0 }
+            if items.count != results.count {
                 self.failAndRelease("有照片没有读出来，请重新选择。")
                 return
             }
-            var prepared: [(name: String, image: UIImage)] = []
-            for (index, data) in slots.enumerated() {
-                guard let data, let image = UIImage(data: data) else {
-                    self.failAndRelease("有照片无法解码，请重新选择。")
-                    return
-                }
-                prepared.append((name: "photo-\(index + 1).jpg", image: image))
-            }
-            self.deliverCompressed(prepared)
+            self.deliverBatches(items)
         }
     }
 
@@ -237,6 +260,15 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
         retainedPicker = nil
         onVisibilityChange?(false)
         onFinished?()
+    }
+
+    static func libraryFilter(_ accept: String) -> PHPickerFilter {
+        let lowered = accept.lowercased()
+        let wantsVideo = lowered.contains("video")
+        let wantsImage = lowered.isEmpty || lowered.contains("image")
+        if wantsVideo && wantsImage { return .any(of: [.images, .videos]) }
+        if wantsVideo { return .videos }
+        return .images
     }
 
     static func acceptsNonImages(_ accept: String) -> Bool {

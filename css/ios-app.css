@@ -489,6 +489,30 @@ html.xtj-ios-native[data-theme="dark"] body #ppConfirmOverlay .pp-confirm-dialog
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36) !important;
 }
 
+html.xtj-ios-native body .ai-study-sheet-panel,
+html.xtj-ios-native body .ai-artifact-modal-box,
+html.xtj-ios-native body .ai-auto-box,
+html.xtj-ios-native body .ai-invite-modal-box,
+html.xtj-ios-native body .ai-rs-sheet,
+html.xtj-ios-native body .ai-compare-dialog {
+  border-radius: 22px !important;
+  background: rgba(255, 255, 255, 0.78) !important;
+  backdrop-filter: blur(28px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+  box-shadow: 0 18px 48px rgba(36, 84, 82, 0.16) !important;
+}
+
+html.xtj-ios-native[data-theme="dark"] body .ai-study-sheet-panel,
+html.xtj-ios-native[data-theme="dark"] body .ai-artifact-modal-box,
+html.xtj-ios-native[data-theme="dark"] body .ai-auto-box,
+html.xtj-ios-native[data-theme="dark"] body .ai-invite-modal-box,
+html.xtj-ios-native[data-theme="dark"] body .ai-rs-sheet,
+html.xtj-ios-native[data-theme="dark"] body .ai-compare-dialog {
+  background: rgba(22, 28, 32, 0.82) !important;
+  color: #f5f5f7 !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36) !important;
+}
+
 html.xtj-ios-native input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
 html.xtj-ios-native textarea,
 html.xtj-ios-native select {

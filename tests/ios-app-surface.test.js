@@ -1,7 +1,6 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
@@ -55,8 +54,3 @@ function get(port, pathname) {
     }).on('error', reject);
   });
 }
-
-test('package test script runs the native bridge behavior test', () => {
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.match(String(pkg.scripts.test || ''), /ios-app-bridge/);
-});

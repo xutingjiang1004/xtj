@@ -165,6 +165,19 @@ test('native tab bridge rejects announcement tabs and reports an open modal', { 
     assert.notEqual(chrome.background, 'rgb(251, 253, 252)');
     assert.match(String(chrome.filter), /blur/);
 
+    const closedWhileFading = await page.evaluate(() => {
+      window.__chromePosts = [];
+      window.closeModal('loginModal');
+      const box = document.querySelector('#loginModal .modal-box');
+      return {
+        opacity: Number(getComputedStyle(box).opacity),
+        active: document.getElementById('loginModal').classList.contains('active')
+      };
+    });
+    assert.equal(closedWhileFading.active, false);
+    assert.ok(closedWhileFading.opacity > 0);
+    await page.waitForFunction(() => window.__chromePosts.some((item) => item.modal === false));
+
     await page.evaluate(() => {
       window.__chromePosts = [];
       const login = document.getElementById('loginModal');
@@ -189,5 +202,38 @@ test('native tab bridge rejects announcement tabs and reports an open modal', { 
     assert.equal(announcement.modal, true);
     assert.match(announcement.background, /rgba?\(/);
     assert.notEqual(announcement.background, 'rgb(251, 253, 252)');
+
+    const sheets = await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      const specs = [
+        ['ai-study-sheet-panel', 'ai-study-sheet'],
+        ['ai-artifact-modal-box', 'ai-artifact-modal'],
+        ['ai-auto-box', 'ai-auto-modal'],
+        ['ai-invite-modal-box', 'ai-invite-modal'],
+        ['ai-rs-sheet', 'ai-rs-overlay is-open'],
+        ['ai-compare-dialog', 'ai-compare-modal']
+      ];
+      return specs.map(([cardClass, shellClass]) => {
+        const shell = document.createElement('div');
+        shell.className = shellClass;
+        shell.setAttribute('aria-modal', 'true');
+        const card = document.createElement('div');
+        card.className = cardClass;
+        shell.appendChild(card);
+        document.body.appendChild(shell);
+        const style = getComputedStyle(card);
+        return {
+          cardClass,
+          background: style.backgroundColor,
+          filter: style.backdropFilter || style.webkitBackdropFilter
+        };
+      });
+    });
+    await page.waitForFunction(() => window.__chromePosts.some((item) => item.modal === true));
+    for (const sheet of sheets) {
+      assert.notEqual(sheet.background, 'rgb(251, 253, 252)', sheet.cardClass);
+      assert.notEqual(sheet.background, 'rgb(255, 255, 255)', sheet.cardClass);
+      assert.match(String(sheet.filter), /blur/, sheet.cardClass);
+    }
   });
 });
