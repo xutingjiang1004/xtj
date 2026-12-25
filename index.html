@@ -77,14 +77,13 @@
         } catch (_) {}
     </script>
     <script>
-        // App 端范围：原生壳、添加到主屏幕、iPhone/iPad。桌面网页不挂这个标记。
+        // 只有原生 iOS 壳做 App 适配。手机 Safari、添加到主屏幕和桌面网页都保持网页原样。
         try {
             var xtjRoot = document.documentElement;
-            var xtjUa = navigator.userAgent || '';
-            var xtjIos = /iP(hone|ad|od)/.test(xtjUa) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
             var xtjStandalone = navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
             if (xtjStandalone) xtjRoot.classList.add('xtj-standalone');
-            if (xtjRoot.classList.contains('xtj-ios-app') || xtjStandalone || xtjIos) {
+            if (xtjRoot.classList.contains('xtj-ios-app')) {
+                xtjRoot.classList.add('xtj-ios-native');
                 xtjRoot.classList.add('xtj-ios-surface');
             }
         } catch (_) {}
@@ -106,7 +105,7 @@
     <link rel="stylesheet" media="(min-width: 768px) and (min-height: 480px)" href="css/desktop.min.css?v=a05e0a5a7c" />
     <link rel="stylesheet" href="css/ui-enhance.min.css?v=4458010354" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="css/ui-shell.min.css?v=0ed5cc0896">
-    <link rel="stylesheet" href="css/ios-app.min.css?v=b27aab1fbd">
+    <link rel="stylesheet" href="css/ios-app.min.css?v=c15f16d4e2">
     <link rel="stylesheet" href="css/post-feed.min.css?v=3358dd62c8">
     <!-- 非首屏子页面样式改为异步加载，避免阻塞首屏帖子绘制 -->
     <link rel="stylesheet" href="css/profile-settings.min.css?v=5c673b31fb" media="print" onload="this.media='all'">
@@ -117,7 +116,7 @@
          DCL 因此推迟到 4s 量级。preload 只提前「下载」，不改变执行顺序
          （defer 仍按文档顺序执行），构建脚本会同步刷新 ?v= 指纹。 -->
     <link rel="preload" as="script" href="js/vendor/supabase.min.js?v=e8c548fa1b" />
-    <link rel="preload" as="script" href="js/core.min.js?v=9a23e7da25" />
+    <link rel="preload" as="script" href="js/core.min.js?v=8249af99f3" />
     <!-- 修复(P0-01)：删除 ai-agent.js 未压缩版的强制 preload（1MB 阻塞首屏，
          且指向源文件而非构建产物，与构建一致性校验冲突）。小猫AI 仍由模块加载器按需加载，
          使用低优先级 prefetch 在空闲时提前进缓存，不抢占首屏连接。 -->
@@ -1329,7 +1328,7 @@
     <script defer src="js/core-utils.min.js?v=9210f5e57b"></script>
     <script defer src="js/photo-wall/story.min.js?v=ddc57e9127"></script>
     <script defer src="js/voice-transcription.min.js?v=bcd5497d33"></script>
-    <script defer src="js/core.min.js?v=9a23e7da25"></script>
+    <script defer src="js/core.min.js?v=8249af99f3"></script>
     <script defer src="js/ai-core/errors.min.js?v=6c29359562"></script>
     <script defer src="js/ai-core/request-controller.min.js?v=b064f8e5bf"></script>
     <script defer src="js/ai-core/transport.min.js?v=3b1144db43"></script>
@@ -1344,7 +1343,7 @@
     <script defer src="js/theme-toggle.min.js?v=58b6549a05"></script>
     <script defer src="js/desktop-shell.min.js?v=a90a38dee8"></script>
     <script defer src="js/ux-features.min.js?v=3d8a41c430"></script>
-    <script defer src="js/ios-app.min.js?v=fefa06cea9"></script>
+    <script defer src="js/ios-app.min.js?v=4cf96d244e"></script>
     <script defer src="js/chat-groups.min.js?v=38de07e9b5"></script>
     <script defer src="js/liquid-glass-engine.min.js?v=5d4370fa1b"></script>
 

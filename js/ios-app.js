@@ -1,8 +1,8 @@
-/* iOS App 端交互。仅在 html.xtj-ios-surface 下启用，桌面网页直接返回。 */
+/* 原生 iOS 壳交互。手机 Safari、添加到主屏幕和桌面网页直接返回。 */
 (function () {
   'use strict';
   var root = document.documentElement;
-  if (!root.classList.contains('xtj-ios-surface')) return;
+  if (!root.classList.contains('xtj-ios-app')) return;
 
   var ptr = { startY: 0, pulling: false, armed: false, busy: false };
   var swipe = { x: 0, y: 0, active: false };
@@ -36,7 +36,7 @@
       offline.textContent = '网络不可用，恢复后会自动重试';
       document.body.appendChild(offline);
     }
-    if (!document.getElementById('xtjIosLaunch') && (root.classList.contains('xtj-standalone') || root.classList.contains('xtj-ios-app'))) {
+    if (!document.getElementById('xtjIosLaunch') && root.classList.contains('xtj-ios-app')) {
       var launch = document.createElement('div');
       launch.id = 'xtjIosLaunch';
       launch.className = 'xtj-ios-launch';
@@ -255,9 +255,72 @@
     return String(bubble.innerText || bubble.textContent || '').trim();
   }
 
-  function closeMenu() {
+  var ICONS = {
+    copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 16V5h11"/></svg>',
+    regen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v6h-6"/></svg>',
+    share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M5 13v6h14v-6"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>',
+    more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>',
+    bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>',
+    moon: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.8 14.1A8.4 8.4 0 0 1 9.9 4.2a8.4 8.4 0 1 0 9.9 9.9Z"/></svg>',
+    spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.5 13.7 9l5.3 1.7-5.3 1.7L12 18l-1.7-5.6L5 10.7 10.3 9 12 3.5Z"/></svg>',
+    photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m5 17 4.5-4 3.2 3 2.3-2.1 4 3.1"/></svg>',
+    pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+    album: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5v-9Z"/></svg>',
+    chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
+  };
+
+  function closeMenu(immediate) {
     var menu = document.getElementById('xtjIosMsgMenu');
-    if (menu && menu.parentNode) menu.parentNode.removeChild(menu);
+    if (!menu) return;
+    if (immediate || menu.classList.contains('is-closing')) {
+      if (menu.parentNode) menu.parentNode.removeChild(menu);
+      return;
+    }
+    menu.classList.add('is-closing');
+    setTimeout(function () {
+      if (menu.parentNode) menu.parentNode.removeChild(menu);
+    }, 170);
+  }
+
+  function menuOpen() {
+    var menu = document.getElementById('xtjIosMsgMenu');
+    return !!(menu && !menu.classList.contains('is-closing'));
+  }
+
+  function addMenuItem(menu, label, icon, run) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('role', 'menuitem');
+    var text = document.createElement('span');
+    text.textContent = label;
+    var mark = document.createElement('span');
+    mark.className = 'xtj-ios-menu-icon';
+    mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML = icon || '';
+    btn.appendChild(text);
+    btn.appendChild(mark);
+    btn.addEventListener('click', function () { closeMenu(); run(); });
+    menu.appendChild(btn);
+  }
+
+  function placeMenu(menu, anchor, x, y) {
+    document.body.appendChild(menu);
+    var rect = menu.getBoundingClientRect();
+    var left;
+    var top;
+    if (anchor && anchor.getBoundingClientRect) {
+      var box = anchor.getBoundingClientRect();
+      left = Math.max(12, Math.min(box.right - rect.width, window.innerWidth - rect.width - 12));
+      top = Math.max(12, Math.min(box.bottom + 8, window.innerHeight - rect.height - 12));
+      menu.style.transformOrigin = 'top right';
+    } else {
+      left = Math.max(12, Math.min(x - 20, window.innerWidth - rect.width - 12));
+      top = Math.max(12, Math.min(y - 8, window.innerHeight - rect.height - 12));
+    }
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
   }
 
   function openMessageMenu(node, x, y) {
@@ -268,34 +331,22 @@
     menu.id = 'xtjIosMsgMenu';
     menu.className = 'xtj-ios-menu';
     menu.setAttribute('role', 'menu');
-    function item(label, run) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = label;
-      btn.addEventListener('click', function () { closeMenu(); run(); });
-      menu.appendChild(btn);
-    }
-    item('复制', function () {
+    addMenuItem(menu, '复制', ICONS.copy, function () {
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function () {});
       haptic('selection');
     });
     if (node.classList.contains('assistant') || node.closest('.ai-msg.assistant')) {
-      item('重新生成', function () {
+      addMenuItem(menu, '重新生成', ICONS.regen, function () {
         var regen = node.querySelector('.ai-msg-act-regen, [data-ai-action="regen"]');
         if (regen) regen.click();
         else node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: x, clientY: y }));
       });
     }
-    item('分享', function () {
+    addMenuItem(menu, '分享', ICONS.share, function () {
       if (navigator.share) navigator.share({ text: text }).catch(function () {});
       else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function () {});
     });
-    document.body.appendChild(menu);
-    var rect = menu.getBoundingClientRect();
-    var left = Math.max(12, Math.min(x - 20, window.innerWidth - rect.width - 12));
-    var top = Math.max(12, Math.min(y - 8, window.innerHeight - rect.height - 12));
-    menu.style.left = left + 'px';
-    menu.style.top = top + 'px';
+    placeMenu(menu, null, x, y);
     haptic('impact');
   }
 
@@ -315,7 +366,9 @@
     document.addEventListener('touchend', cancel, { passive: true });
     document.addEventListener('scroll', closeMenu, true);
     document.addEventListener('click', function (event) {
-      if (!event.target.closest || !event.target.closest('#xtjIosMsgMenu')) closeMenu();
+      if (!event.target.closest) return;
+      if (event.target.closest('#xtjIosMsgMenu, .xtj-ios-nav-btn')) return;
+      closeMenu();
     });
   }
 
@@ -327,7 +380,186 @@
     }, true);
   }
 
+  function makeNavButton(id, label, icon, onClick) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = id;
+    btn.className = 'xtj-ios-nav-btn';
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML = icon;
+    btn.addEventListener('click', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      onClick(btn);
+    });
+    return btn;
+  }
+
+  function ensureNavActions(host, plusId, moreId, onPlus, onMore) {
+    if (!host || host.querySelector('.xtj-ios-nav-actions')) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'xtj-ios-nav-actions';
+    wrap.appendChild(makeNavButton(plusId, '新建', ICONS.plus, onPlus));
+    wrap.appendChild(makeNavButton(moreId, '更多', ICONS.more, onMore));
+    var auth = host.querySelector('.nav-auth');
+    if (auth) host.insertBefore(wrap, auth);
+    else host.appendChild(wrap);
+  }
+
+  function openPlusMenu(anchor) {
+    if (menuOpen()) { closeMenu(); return; }
+    closeMenu(true);
+    var menu = document.createElement('div');
+    menu.id = 'xtjIosMsgMenu';
+    menu.className = 'xtj-ios-menu';
+    menu.setAttribute('role', 'menu');
+    addMenuItem(menu, '发动态', ICONS.pen, function () {
+      if (typeof window.switchDockTab === 'function') window.switchDockTab('posts', true, { source: 'ios-nav', animate: false });
+      var input = document.getElementById('postInp');
+      if (input) {
+        input.focus();
+        input.scrollIntoView({ block: 'center' });
+      }
+    });
+    addMenuItem(menu, '上传照片', ICONS.photo, function () {
+      if (typeof window.switchDockTab === 'function') window.switchDockTab('ai', true, { source: 'ios-nav', animate: false });
+      var upload = document.getElementById('photoUploadBtn');
+      if (upload) setTimeout(function () { upload.click(); }, 40);
+    });
+    addMenuItem(menu, '问小猫', ICONS.chat, function () {
+      if (typeof window.switchDockTab === 'function') window.switchDockTab('ai-chat', true, { source: 'ios-nav', animate: false });
+    });
+    placeMenu(menu, anchor);
+    haptic('impact');
+  }
+
+  function openMoreMenu(anchor) {
+    if (menuOpen()) { closeMenu(); return; }
+    closeMenu(true);
+    var menu = document.createElement('div');
+    menu.id = 'xtjIosMsgMenu';
+    menu.className = 'xtj-ios-menu';
+    menu.setAttribute('role', 'menu');
+    var panel = activePanel();
+    var id = panel && panel.id;
+    var aiHeader = anchor && anchor.closest && anchor.closest('.ai-chat-header');
+    var photoHeader = anchor && anchor.closest && anchor.closest('.photo-wall-header');
+    var chatHeader = anchor && anchor.closest && anchor.closest('.chat-header');
+    var profileHeader = anchor && anchor.closest && anchor.closest('.profile-header');
+    if (photoHeader || (id === 'panelAi' && !aiHeader && !chatHeader && !profileHeader)) {
+      addMenuItem(menu, '相册视图', ICONS.album, function () {
+        var toggle = document.getElementById('pwAlbumToggle');
+        if (toggle) toggle.click();
+      });
+      addMenuItem(menu, '按日期排序', ICONS.search, function () {
+        var sort = document.getElementById('pwAlbumSort');
+        if (sort) {
+          sort.value = sort.value === 'date_asc' ? 'date_desc' : 'date_asc';
+          if (typeof window.switchPhotoWallView === 'function') window.switchPhotoWallView();
+        }
+      });
+    } else if (aiHeader || id === 'panelAiChat' || window.__xtjAiChatActive) {
+      addMenuItem(menu, '历史对话', ICONS.chat, function () {
+        var hist = document.querySelector('.ai-chat-hist-btn');
+        if (hist) hist.click();
+      });
+      addMenuItem(menu, '新对话', ICONS.plus, function () {
+        var neu = document.querySelector('.ai-chat-new-btn, #aiChatNewBtn');
+        if (neu) neu.click();
+      });
+    } else if (chatHeader || id === 'panelChat') {
+      addMenuItem(menu, '联系人与好友', ICONS.chat, function () {
+        var social = document.getElementById('dockChatSocialBtn');
+        if (social) social.click();
+      });
+      addMenuItem(menu, '搜索用户与聊天记录', ICONS.search, function () {
+        var search = document.getElementById('chatSearchButton');
+        if (search) search.click();
+      });
+      addMenuItem(menu, '聊天记录与附件', ICONS.chat, function () {
+        var media = document.getElementById('chatMediaButton');
+        if (media) media.click();
+      });
+    } else if (profileHeader || id === 'panelProfile') {
+      addMenuItem(menu, '公告', ICONS.bell, function () {
+        if (typeof window.openAnnouncementModal === 'function') window.openAnnouncementModal();
+      });
+    } else {
+      addMenuItem(menu, '搜索与筛选', ICONS.search, function () {
+        var filter = document.getElementById('filterToggleBtn');
+        if (filter) filter.click();
+        else if (typeof window.toggleFilterPanel === 'function') window.toggleFilterPanel();
+      });
+      addMenuItem(menu, '公告', ICONS.bell, function () {
+        if (typeof window.openAnnouncementModal === 'function') window.openAnnouncementModal();
+      });
+      addMenuItem(menu, 'AI 工具', ICONS.spark, function () {
+        var tools = document.getElementById('aiToolsBtn');
+        if (tools) tools.click();
+      });
+    }
+    addMenuItem(menu, '切换主题', ICONS.moon, function () {
+      var theme = document.getElementById('themeToggle');
+      if (theme) theme.click();
+    });
+    placeMenu(menu, anchor);
+    haptic('impact');
+  }
+
+  var nativeChromeBound = false;
+
+  function bindNativeChrome() {
+    var photoLabel = document.querySelector('#dockBar .dock-tab[data-tab="ai"] .dt-label');
+    if (photoLabel) photoLabel.textContent = '照片';
+    ensureNavActions(document.querySelector('#panelPosts .posts-nav'), 'xtjIosPostsPlus', 'xtjIosPostsMore', openPlusMenu, openMoreMenu);
+    ensureNavActions(document.querySelector('#panelChat .chat-header'), 'xtjIosChatPlus', 'xtjIosChatMore', openPlusMenu, openMoreMenu);
+    ensureNavActions(document.querySelector('#panelProfile .profile-header'), 'xtjIosProfilePlus', 'xtjIosProfileMore', openPlusMenu, openMoreMenu);
+    ensureNavActions(document.querySelector('#panelAi .photo-wall-header'), 'xtjIosPhotoPlus', 'xtjIosPhotoMore', function () {
+      var upload = document.getElementById('photoUploadBtn');
+      if (upload) upload.click();
+    }, openMoreMenu);
+    var aiHeader = document.querySelector('.ai-chat-header');
+    if (aiHeader) {
+      ensureNavActions(aiHeader, 'xtjIosAiPlus', 'xtjIosAiMore', function () {
+        var neu = document.querySelector('.ai-chat-new-btn, #aiChatNewBtn');
+        if (neu) neu.click();
+      }, openMoreMenu);
+    }
+    var dock = document.getElementById('dockBar');
+    if (dock && !nativeChromeBound) {
+      var keepOpen = function () {
+        dock.classList.remove('is-scroll-collapsed', 'is-scroll-expanding');
+      };
+      keepOpen();
+      new MutationObserver(keepOpen).observe(dock, { attributes: true, attributeFilter: ['class'] });
+      var aiPanel = document.getElementById('panelAiChat');
+      if (aiPanel) new MutationObserver(bindNativeChrome).observe(aiPanel, { childList: true, subtree: true });
+      nativeChromeBound = true;
+    }
+    if (typeof window.switchDockTab === 'function' && !window.switchDockTab.__xtjIosNative) {
+      var original = window.switchDockTab;
+      var wrapped = function (tab, skipReturn, options) {
+        closeMenu(true);
+        options = options || {};
+        options.animate = false;
+        return original.call(this, tab, skipReturn, options);
+      };
+      wrapped.__xtjIosNative = true;
+      window.switchDockTab = wrapped;
+    }
+  }
+
+  function releaseNativeDockRail() {
+    if (!root.classList.contains('xtj-ios-native')) return;
+    var dock = document.getElementById('dockBar');
+    if (dock && dock.__xtjSelectionRail && typeof dock.__xtjSelectionRail.dispose === 'function') {
+      dock.__xtjSelectionRail.dispose();
+    }
+  }
+
   function boot() {
+    releaseNativeDockRail();
+    setTimeout(releaseNativeDockRail, 500);
     ensureChrome();
     syncOffline();
     syncThemeColor();
@@ -336,6 +568,8 @@
     bindPhotoPicker();
     bindMessageMenu();
     bindScrollChrome();
+    bindNativeChrome();
+    setTimeout(bindNativeChrome, 400);
     setTimeout(hideLaunch, 700);
     window.addEventListener('online', syncOffline);
     window.addEventListener('offline', syncOffline);
