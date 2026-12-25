@@ -17194,6 +17194,7 @@ function invalidateAnonFeedCache() {
   if (typeof anonAuthorsCache === 'object' && anonAuthorsCache) {
     anonAuthorsCache.data = null;
     anonAuthorsCache.expiresAt = 0;
+    anonAuthorsCache.inflight = null;
   }
 }
 
@@ -31350,7 +31351,8 @@ async function getCachedAnonAuthors() {
     return anonAuthorsCache.data;
   }
   if (!anonAuthorsCache.inflight) {
-    anonAuthorsCache.inflight = (async function() {
+    var genAtStart = anonFeedCacheGen;
+    var reqPromise = (async function() {
       var anonResult = await supabase.from('posts').select('user_name,created_at,visibility')
         .or('media_type.is.null,media_type.eq."",media_type.in.(text,image,video,audio,photo,album)')
         .eq('visibility', 'public')
@@ -31365,10 +31367,15 @@ async function getCachedAnonAuthors() {
         anonSeen.add(name);
         return true;
       }).sort(function(a, b) { return a.localeCompare(b, 'zh-Hans-CN'); });
-      anonAuthorsCache.data = anonAuthors;
-      anonAuthorsCache.expiresAt = Date.now() + 30000;
+      if (genAtStart === anonFeedCacheGen) {
+        anonAuthorsCache.data = anonAuthors;
+        anonAuthorsCache.expiresAt = Date.now() + 30000;
+      }
       return anonAuthors;
-    })().finally(function() { anonAuthorsCache.inflight = null; });
+    })().finally(function() {
+      if (anonAuthorsCache.inflight === reqPromise) anonAuthorsCache.inflight = null;
+    });
+    anonAuthorsCache.inflight = reqPromise;
   }
   return anonAuthorsCache.inflight;
 }

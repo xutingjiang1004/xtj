@@ -95,6 +95,8 @@ test('backend: oss-cleanup, post-media, ai-site-ecosystem, and server.js elimina
 
   // /api/feed/authors & /admin/ai-agent/usage-summary egress fixes
   assert.match(serverSrc, /async function getCachedAnonAuthors\(\)/);
+  assert.match(serverSrc, /anonAuthorsCache\.inflight = null;\s*\}/);
+  assert.match(serverSrc, /if \(genAtStart === anonFeedCacheGen\) \{\s*anonAuthorsCache\.data = anonAuthors;/);
   assert.match(serverSrc, /fetchAdminAiMsgWindowRows\(useAll, days, 10000, \{ assistantOnly: true \}\)/);
 
   // scheduled tasks: toggle recomputes next_run_at, runScheduledTask checks account before LLM, deactivate cleans tasks
