@@ -13,6 +13,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
     private var selectionLimit = 1
     private var wantsFiles = false
     private var delivering = false
+    private var retainedPicker: UIViewController?
 
     var isBusy: Bool { delivering }
 
@@ -41,6 +42,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
         configuration.selection = .ordered
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
+        retainedPicker = picker
         presenter.present(picker, animated: true) { [weak self] in
             if presenter.presentedViewController !== picker {
                 self?.failAndRelease("照片图库没有打开，请重试。")
@@ -56,6 +58,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
         let picker = UIImagePickerController()
         picker.sourceType = .camera
         picker.delegate = self
+        retainedPicker = picker
         presenter.present(picker, animated: true) { [weak self] in
             if presenter.presentedViewController !== picker {
                 self?.failAndRelease("相机没有打开，请重试。")
@@ -67,6 +70,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.allowsMultipleSelection = selectionLimit != 1
         picker.delegate = self
+        retainedPicker = picker
         presenter.present(picker, animated: true) { [weak self] in
             if presenter.presentedViewController !== picker {
                 self?.failAndRelease("文件选择没有打开，请重试。")
@@ -157,8 +161,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
                 lock.unlock()
             }
         }
-        group.notify(queue: .main) { [weak self] in
-            guard let self else { return }
+        group.notify(queue: .main) { [self] in
             if failed || slots.contains(where: { $0 == nil }) {
                 self.failAndRelease("有照片没有读出来，请重新选择。")
                 return
@@ -208,8 +211,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
             }
             let safeInput = input.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
             let script = "window.xtjNativeDeliverPhotos && window.xtjNativeDeliverPhotos('\(safeInput)', \(json), \(done ? "true" : "false"));"
-            webView.evaluateJavaScript(script) { [weak self] _, error in
-                guard let self else { return }
+            webView.evaluateJavaScript(script) { [self] _, error in
                 if error != nil {
                     self.failAndRelease("照片没有送进页面，请重新选择。")
                     return
@@ -232,6 +234,7 @@ final class NativePhotoPicker: NSObject, PHPickerViewControllerDelegate, UIImage
     }
 
     private func finishPresentation() {
+        retainedPicker = nil
         onVisibilityChange?(false)
         onFinished?()
     }

@@ -255,9 +255,11 @@
     if (!node || node.nodeType !== 1) return false;
     if (node.hidden || node.getAttribute('aria-hidden') === 'true' || node.hasAttribute('inert')) return false;
     if (node.classList.contains('hidden')) return false;
-    if (node.classList.contains('modal-overlay') || node.classList.contains('announcement-modal-overlay') || node.classList.contains('report-modal-overlay')) {
+    if (node.classList.contains('modal-overlay') || node.classList.contains('announcement-modal-overlay') || node.classList.contains('report-modal-overlay') || node.classList.contains('post-edit-overlay') || node.classList.contains('post-vis-overlay') || node.classList.contains('post-share-overlay')) {
       return node.classList.contains('active');
     }
+    if (node.classList.contains('grp-sheet')) return node.classList.contains('open');
+    if (node.id === 'aiSiteSearchPanel') return node.classList.contains('active') && !node.classList.contains('hidden');
     var style = window.getComputedStyle(node);
     if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
     var rect = node.getBoundingClientRect();
@@ -265,7 +267,7 @@
   }
 
   function webModalOpen() {
-    var nodes = document.querySelectorAll('[aria-modal="true"], .modal-overlay, .announcement-modal-overlay, .report-modal-overlay, .pw-upload-sheet, .chat-social-sheet, .ai-dm-sheet, #aiPlusPanelShell, #aiSelectPopup, #xtjIosSheet.is-open, #xtjIosMsgMenu, .pp-confirm-overlay, .photo-preview-overlay, .pp-info-modal');
+    var nodes = document.querySelectorAll('[aria-modal="true"], dialog[open], .modal-overlay, .announcement-modal-overlay, .report-modal-overlay, .pw-upload-sheet, .chat-social-sheet, .ai-dm-sheet, #aiPlusPanelShell, #aiSelectPopup, #xtjIosSheet.is-open, #xtjIosMsgMenu, .pp-confirm-overlay, .photo-preview-overlay, .pp-info-modal, #imgViewer, .pp-download-confirm-overlay, .xtj-prompt-overlay, #postShareOverlay, #postVisibilityModal, #postComposerVisPickerModal, #postEditModal, #aiSiteSearchPanel, .grp-sheet, .grp-viewer, [data-xtj-ai-modal], #panelAiChat .ai-process-sheet.is-open, #aiToolsMenu, #dockChatConversationMenu, .ai-chat-more-menu');
     for (var i = 0; i < nodes.length; i++) {
       if (nodeVisible(nodes[i])) return true;
     }

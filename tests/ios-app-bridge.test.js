@@ -79,6 +79,14 @@ test('ordinary mobile browser keeps the web dock and does not enter the native s
     assert.equal(state.app, false);
     assert.equal(state.native, false);
     assert.notEqual(state.dockDisplay, 'none');
+    const webLogin = await page.evaluate(() => {
+      const modal = document.getElementById('loginModal');
+      modal.classList.add('active');
+      modal.style.display = 'flex';
+      const card = document.querySelector('#loginModal .modal-box');
+      return getComputedStyle(card).backgroundColor;
+    });
+    assert.equal(webLogin, 'rgb(251, 253, 252)');
   });
 });
 
@@ -135,14 +143,51 @@ test('native tab bridge rejects announcement tabs and reports an open modal', { 
     await page.evaluate(() => {
       window.__chromePosts = [];
       const modal = document.getElementById('loginModal');
+      modal.classList.add('active');
       modal.classList.remove('hidden');
       modal.removeAttribute('inert');
       modal.setAttribute('aria-hidden', 'false');
       modal.style.display = 'flex';
     });
     await page.waitForFunction(() => window.__chromePosts.some((item) => item.modal === true));
-    const chrome = await page.evaluate(() => window.__chromePosts.at(-1));
+    const chrome = await page.evaluate(() => {
+      const card = document.querySelector('#loginModal .modal-box');
+      const style = getComputedStyle(card);
+      return {
+        modal: window.__chromePosts.at(-1).modal,
+        keyboard: Object.prototype.hasOwnProperty.call(window.__chromePosts.at(-1), 'keyboard'),
+        background: style.backgroundColor,
+        filter: style.backdropFilter || style.webkitBackdropFilter
+      };
+    });
     assert.equal(chrome.modal, true);
-    assert.equal(Object.prototype.hasOwnProperty.call(chrome, 'keyboard'), false);
+    assert.equal(chrome.keyboard, false);
+    assert.notEqual(chrome.background, 'rgb(251, 253, 252)');
+    assert.match(String(chrome.filter), /blur/);
+
+    await page.evaluate(() => {
+      window.__chromePosts = [];
+      const login = document.getElementById('loginModal');
+      login.classList.remove('active');
+      login.setAttribute('aria-hidden', 'true');
+      login.setAttribute('inert', '');
+      login.style.display = '';
+      const overlay = document.getElementById('announcementModal');
+      overlay.classList.add('active');
+      overlay.style.display = 'flex';
+    });
+    await page.waitForFunction(() => window.__chromePosts.some((item) => item.modal === true));
+    const announcement = await page.evaluate(() => {
+      const card = document.querySelector('#announcementModal .announcement-modal');
+      const style = getComputedStyle(card);
+      return {
+        modal: window.__chromePosts.at(-1).modal,
+        background: style.backgroundColor,
+        filter: style.backdropFilter || style.webkitBackdropFilter
+      };
+    });
+    assert.equal(announcement.modal, true);
+    assert.match(announcement.background, /rgba?\(/);
+    assert.notEqual(announcement.background, 'rgb(251, 253, 252)');
   });
 });
