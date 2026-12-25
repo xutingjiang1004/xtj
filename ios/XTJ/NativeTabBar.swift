@@ -38,12 +38,7 @@ struct NativeTabBar: View {
                     .frame(height: collapsed ? 44 : 54)
                     .background {
                         if selected == tab.id {
-                            Capsule(style: .continuous)
-                                .fill(selectedFill)
-                                .overlay {
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(mint.opacity(dark ? 0.32 : 0.24), lineWidth: 0.8)
-                                }
+                            selectionCapsule
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 3)
                                 .matchedGeometryEffect(id: "tab-capsule", in: selectionCapsule)
@@ -80,8 +75,18 @@ struct NativeTabBar: View {
         return dark ? Color(red: 158 / 255, green: 158 / 255, blue: 176 / 255) : Color(red: 102 / 255, green: 127 / 255, blue: 135 / 255)
     }
 
-    private var selectedFill: Color {
-        mint.opacity(dark ? 0.24 : 0.14)
+    @ViewBuilder
+    private var selectionCapsule: some View {
+        if #available(iOS 26.0, *) {
+            Capsule(style: .continuous)
+                .glassEffect(
+                    .clear.interactive().tint(dark ? mint.opacity(0.16) : mint.opacity(0.10)),
+                    in: .capsule
+                )
+        } else {
+            Capsule(style: .continuous)
+                .fill(mint.opacity(dark ? 0.24 : 0.14))
+        }
     }
 }
 

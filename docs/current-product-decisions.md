@@ -6,7 +6,7 @@
 
 - 只有原生 iOS 壳做 App 适配。手机 Safari、添加到主屏幕、桌面浏览器都算网页端，样式和行为保持原样，网页底部玻璃胶囊不动。网页 `index.html` 不链接 `ios-app.min.js` / `ios-app.min.css`，也不新增全局 `manifest` 或 `apple-touch-startup-image`；`manifest.json` 已撤回，`build-pages` 恢复不打包 `img/`。
 - 原生壳加上 `html.xtj-ios-app`、`html.xtj-ios-native`、`html.xtj-ios-surface`、`html.xtj-native-tabbar`。这些标记只在原生壳注入。`js/ios-app.js` 与 `css/ios-app.css` 打进 App 包并在原生壳内注入，不依赖网页先发版。
-- 原生壳底部是 SwiftUI 自绘标签栏，不是 `UITabBar` / `TabView`。5 个入口图标用网页 Dock 原来的 SVG（花朵保持原 SVG 的粉瓣/琥珀心配色），均显示文字标签。选中胶囊固定用 `matchedGeometryEffect` 弹簧滑动方案（约 130 行，定稿不再重写为拖动透镜或 UIKit UIViewRepresentable）：无拖动切 tab 手势、无拉伸变形，点击和竖滑互不抢占。iOS 26 及以上外壳用 `glassEffect(.regular)`，选中胶囊为薄荷色半透明填充（品牌色 `#16a085` / `#10b981`，不用苹果蓝）。滚动时标签栏收缩。网页 `#dockBar` 只在原生壳隐藏。
+- 原生壳底部是 SwiftUI 自绘标签栏，不是 `UITabBar` / `TabView`。5 个入口图标用网页 Dock 原来的 SVG（花朵保持原 SVG 的粉瓣/琥珀心配色），均显示文字标签。选中胶囊固定用 `matchedGeometryEffect` 弹簧滑动方案（约 130 行，定稿不再重写为拖动透镜或 UIKit UIViewRepresentable）：无拖动切 tab 手势、无拉伸变形，点击和竖滑互不抢占。iOS 26 及以上外壳用 `glassEffect(.regular)` 磨砂玻璃保证图标清晰，选中胶囊用系统 SwiftUI `glassEffect(.clear.interactive())` 液态玻璃（带少量薄荷色 tint）随 `matchedGeometryEffect` 一起滑动；不用 UIKit `UIGlassEffect` 手算 frame 透镜，不启用拖动手势。品牌色为 `#16a085` / `#10b981`，不用苹果蓝。滚动时标签栏收缩。网页 `#dockBar` 只在原生壳隐藏。
 - 原生壳里的弹层用半透明玻璃样式，登录/注册/发动态/工具按钮保留薄荷绿品牌色并削减 `!important`。网页端按钮保持原样。
 - 照片和文件入口由原生 SwiftUI `confirmationDialog`（系统操作菜单，支持下滑关闭与 VoiceOver 模态隔离）承接，不再画 HTML 底部小窗口。JS 只拦截白名单内的 file input（含头像、背景、帖子、照片墙、聊天、小猫、群文件、编辑附件），支持 `data-xtj-native-picker="on|off"` 与 `window.XTJ_IOS_NATIVE_PICKER === false` 开关；新 file input 默认不被劫持。照片图库、相机和文件选择器内文件按序分片投递，大文件后台读取，选图菜单与选图器展示期间防重入。网页端不出现这个菜单。
 - 原生壳保留触感、长按消息菜单、下拉刷新、左滑返回、断网提示和启动画面。网站原有按钮、模型切换和思考程度面板保留。`isInspectable` 只在 `DEBUG` 开启。
