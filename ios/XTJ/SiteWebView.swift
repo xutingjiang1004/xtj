@@ -2,11 +2,48 @@ import SwiftUI
 import WebKit
 import UIKit
 
-final class SiteWebViewModel: ObservableObject {
+final class SiteWebViewModel: NSObject, ObservableObject {
     @Published var isLoading = true
     @Published var hasLoadedOnce = false
     @Published var errorMessage: String?
+    @Published var statusBarDark = false
+    @Published var keyboardVisible = false
+    @Published var nativeModalVisible = false
+    @Published var photoChooserVisible = false
+    @Published var photoChooserOffersFiles = false
+    @Published var photoChooserOffersCamera = false
+    @Published var photoError: String?
+    @Published var toastMessage: String?
+
+    var pendingPhotoInputId = ""
+    var pendingPhotoMultiple = true
+    var pendingPhotoAccept = "image/*"
+    var pendingPhotoSource: Bool?
     weak var webView: WKWebView?
+    let photoPicker = NativePhotoPicker()
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardHidden), name: UIResponder.keyboardWillHideNotification, object: nil)
+        photoPicker.onVisibilityChange = { [weak self] visible in
+            guard let self else { return }
+            self.nativeModalVisible = visible || self.photoChooserVisible
+            if !visible { self.pendingPhotoSource = nil }
+        }
+        photoPicker.onFailure = { [weak self] message in
+            guard let self else { return }
+            self.pendingPhotoSource = nil
+            self.photoError = message
+            self.nativeModalVisible = false
+        }
+        photoPicker.onFinished = { [weak self] in
+            guard let self else { return }
+            if !self.photoPicker.isBusy {
+                self.nativeModalVisible = self.photoChooserVisible
+            }
+        }
+    }
 
     func reload() {
         errorMessage = nil
@@ -16,6 +53,129 @@ final class SiteWebViewModel: ObservableObject {
         } else {
             webView?.load(URLRequest(url: AppConfig.homeURL))
         }
+    }
+
+    @objc private func keyboardFrameChanged(_ note: Notification) {
+        applyKeyboardFrame(note)
+    }
+
+    @objc private func keyboardHidden() {
+        keyboardVisible = false
+    }
+
+    func applyKeyboardFrame(_ note: Notification) {
+        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let screen = webView?.window?.screen.bounds ?? UIScreen.main.bounds
+        let overlap = screen.maxY - frame.minY
+        keyboardVisible = overlap > 80 && frame.minY < screen.maxY - 40
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    func requestPhotoPick(inputId: String, multiple: Bool, accept: String, source: String?) {
+        guard !inputId.isEmpty else { return }
+        guard !photoChooserVisible, pendingPhotoSource == nil, !photoPicker.isBusy else { return }
+        pendingPhotoInputId = inputId
+        pendingPhotoMultiple = multiple
+        pendingPhotoAccept = accept
+        photoChooserOffersFiles = NativePhotoPicker.acceptsNonImages(accept)
+        photoChooserOffersCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
+        switch source {
+        case "camera":
+            openPhotoSource(camera: true)
+        case "library":
+            openPhotoSource(camera: false)
+        case "files":
+            openFileSource()
+        default:
+            photoChooserVisible = true
+            nativeModalVisible = true
+        }
+    }
+
+    func openFileSource() {
+        guard !photoPicker.isBusy, pendingPhotoSource == nil else { return }
+        let wasChooserVisible = photoChooserVisible
+        photoChooserVisible = false
+        pendingPhotoSource = false
+        presentPendingSource(camera: nil, afterChooserDismissal: wasChooserVisible, attempt: 0)
+    }
+
+    func cancelPhotoChooser() {
+        photoChooserVisible = false
+        pendingPhotoSource = nil
+        if !photoPicker.isBusy {
+            nativeModalVisible = false
+        }
+    }
+
+    func openPhotoSource(camera: Bool) {
+        guard !photoPicker.isBusy, pendingPhotoSource == nil else { return }
+        let wasChooserVisible = photoChooserVisible
+        photoChooserVisible = false
+        pendingPhotoSource = camera
+        presentPendingSource(camera: camera, afterChooserDismissal: wasChooserVisible, attempt: 0)
+    }
+
+    private func presentPendingSource(camera: Bool?, afterChooserDismissal: Bool, attempt: Int) {
+        let initialDelay: TimeInterval = afterChooserDismissal ? 0.38 : 0.08
+        let delay: TimeInterval = attempt == 0 ? initialDelay : 0.3
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            guard !self.photoPicker.isBusy else {
+                self.pendingPhotoSource = nil
+                return
+            }
+            let presenter = Self.pickerPresenter()
+            let presentedOnPresenter = presenter?.presentedViewController
+            if presenter == nil || (presentedOnPresenter != nil && attempt < 2) {
+                if attempt < 2 {
+                    self.presentPendingSource(camera: camera, afterChooserDismissal: false, attempt: attempt + 1)
+                    return
+                }
+                self.pendingPhotoSource = nil
+                self.nativeModalVisible = false
+                self.photoError = "现在打不开选图，请再试一次。"
+                return
+            }
+            guard let presenter else { return }
+            self.photoPicker.webView = self.webView
+            self.photoPicker.present(
+                inputId: self.pendingPhotoInputId,
+                camera: camera == true,
+                multiple: self.pendingPhotoMultiple,
+                accept: self.pendingPhotoAccept,
+                files: camera == nil,
+                from: presenter
+            )
+            self.pendingPhotoSource = nil
+            if !self.photoPicker.isBusy {
+                self.nativeModalVisible = false
+            }
+        }
+    }
+
+    static func pickerPresenter() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        var controller = window?.rootViewController
+        while let next = controller?.presentedViewController, !next.isBeingDismissed {
+            controller = next
+        }
+        if controller is UIAlertController || controller?.isBeingDismissed == true { return nil }
+        return controller
+    }
+
+    static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        var controller = window?.rootViewController
+        while let presented = controller?.presentedViewController {
+            controller = presented
+        }
+        return controller
     }
 }
 
@@ -40,6 +200,12 @@ struct SiteWebView: UIViewRepresentable {
             forMainFrameOnly: true
         )
         config.userContentController.addUserScript(userScript)
+        config.userContentController.add(context.coordinator, name: "xtjHaptic")
+        config.userContentController.add(context.coordinator, name: "xtjStatusBar")
+        config.userContentController.add(context.coordinator, name: "xtjPhotoPick")
+        config.userContentController.add(context.coordinator, name: "xtjNativeMenu")
+        config.userContentController.add(context.coordinator, name: "xtjSaveImage")
+        config.userContentController.add(context.coordinator, name: "xtjShare")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -50,21 +216,110 @@ struct SiteWebView: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = UIColor(named: "LaunchBackground")
         webView.scrollView.backgroundColor = UIColor(named: "LaunchBackground")
-        if #available(iOS 16.4, *) {
-            webView.isInspectable = true
-        }
+        #if DEBUG
+        webView.isInspectable = true
+        #endif
         model.webView = webView
+        model.photoPicker.webView = webView
         webView.load(URLRequest(url: AppConfig.homeURL))
         return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
         let model: SiteWebViewModel
 
         init(model: SiteWebViewModel) {
             self.model = model
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard Self.isTrusted(message) else { return }
+            let body = message.body as? [String: Any]
+            switch message.name {
+            case "xtjHaptic":
+                let kind = body?["kind"] as? String ?? "selection"
+                let milestone = (body?["milestone"] as? Bool) ?? false
+                DispatchQueue.main.async { NativeHaptics.play(kind: kind, milestone: milestone) }
+            case "xtjStatusBar":
+                let dark = body?["dark"] as? Bool ?? false
+                DispatchQueue.main.async { self.model.statusBarDark = dark }
+            case "xtjPhotoPick":
+                let inputId = body?["inputId"] as? String ?? ""
+                let multiple = (body?["multiple"] as? Bool) ?? false
+                let accept = body?["accept"] as? String ?? ""
+                let source = body?["source"] as? String
+                guard !inputId.isEmpty else { return }
+                DispatchQueue.main.async {
+                    self.model.requestPhotoPick(inputId: inputId, multiple: multiple, accept: accept, source: source)
+                }
+            case "xtjNativeMenu":
+                DispatchQueue.main.async { self.presentNativeMenu(body) }
+            case "xtjSaveImage":
+                DispatchQueue.main.async { self.saveImage(body) }
+            case "xtjShare":
+                DispatchQueue.main.async { self.share(body) }
+            default:
+                break
+            }
+        }
+
+        private func presentNativeMenu(_ body: [String: Any]?) {
+            guard let presenter = SiteWebViewModel.topViewController() else { return }
+            let rawItems = body?["items"] as? [[String: Any]] ?? []
+            let items = rawItems.compactMap { item -> (id: String, title: String, destructive: Bool)? in
+                guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
+                return (id, title, (item["destructive"] as? Bool) ?? false)
+            }
+            guard !items.isEmpty else { return }
+            NativeMediaActions.presentMenu(title: body?["title"] as? String, items: items, from: presenter, source: nil) { [weak self] id in
+                let safe = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+                self?.model.webView?.evaluateJavaScript("window.xtjNativeMenuPick && window.xtjNativeMenuPick('\(safe)')", completionHandler: nil)
+            }
+        }
+
+        private func saveImage(_ body: [String: Any]?) {
+            if let base64 = body?["data"] as? String, let data = Data(base64Encoded: base64) {
+                NativeMediaActions.saveImageData(data) { [weak self] ok, message in
+                    self?.finishSave(ok: ok, message: message)
+                }
+                return
+            }
+            if let urlString = body?["url"] as? String, let url = URL(string: urlString) {
+                URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+                    guard let data else {
+                        DispatchQueue.main.async { self?.finishSave(ok: false, message: "图片下载失败，请重试。") }
+                        return
+                    }
+                    NativeMediaActions.saveImageData(data) { ok, message in
+                        self?.finishSave(ok: ok, message: message)
+                    }
+                }.resume()
+                return
+            }
+            finishSave(ok: false, message: "没有可保存的图片。")
+        }
+
+        private func finishSave(ok: Bool, message: String) {
+            model.toastMessage = message
+            let flag = ok ? "true" : "false"
+            model.webView?.evaluateJavaScript("window.xtjNativeSaveDone && window.xtjNativeSaveDone(\(flag))", completionHandler: nil)
+        }
+
+        private func share(_ body: [String: Any]?) {
+            guard let presenter = SiteWebViewModel.topViewController() else { return }
+            var items: [Any] = []
+            if let text = body?["text"] as? String, !text.isEmpty { items.append(text) }
+            if let urlString = body?["url"] as? String, let url = URL(string: urlString) { items.append(url) }
+            guard !items.isEmpty else { return }
+            NativeMediaActions.presentShare(items: items, from: presenter)
+        }
+
+        private static func isTrusted(_ message: WKScriptMessage) -> Bool {
+            guard message.frameInfo.isMainFrame else { return false }
+            let origin = message.frameInfo.securityOrigin
+            return AppConfig.isTrustedBridgeHost(origin.host, scheme: origin.protocol)
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -75,6 +330,8 @@ struct SiteWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            webView.evaluateJavaScript(AppConfig.nativeStyleInjectionScript(), completionHandler: nil)
+            webView.evaluateJavaScript(AppConfig.nativeBridgeInjectionScript(), completionHandler: nil)
             DispatchQueue.main.async {
                 self.model.isLoading = false
                 self.model.hasLoadedOnce = true
@@ -106,6 +363,30 @@ struct SiteWebView: UIViewRepresentable {
             }
             decisionHandler(.allow)
         }
+
+        func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+            download.delegate = self
+        }
+
+        func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+            download.delegate = self
+        }
+
+        func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+            let dest = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-" + suggestedFilename)
+            downloadDestinations[ObjectIdentifier(download)] = dest
+            completionHandler(dest)
+        }
+
+        func downloadDidFinish(_ download: WKDownload) {
+            let dest = downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
+            guard let dest, let data = try? Data(contentsOf: dest), UIImage(data: data) != nil else { return }
+            NativeMediaActions.saveImageData(data) { [weak self] _, message in
+                self?.model.toastMessage = message
+            }
+        }
+
+        private var downloadDestinations: [ObjectIdentifier: URL] = [:]
 
         func webView(
             _ webView: WKWebView,
@@ -154,7 +435,7 @@ struct SiteWebView: UIViewRepresentable {
             completionHandler: @escaping (String?) -> Void
         ) {
             DispatchQueue.main.async {
-                guard let presenter = Self.topViewController() else {
+                guard let presenter = SiteWebViewModel.topViewController() else {
                     completionHandler(defaultText)
                     return
                 }
@@ -178,7 +459,7 @@ struct SiteWebView: UIViewRepresentable {
         ) {
             let host = origin.host.lowercased()
             if AppConfig.allowedHosts.contains(host) {
-                decisionHandler(.grant)
+                decisionHandler(.prompt)
             } else {
                 decisionHandler(.deny)
             }
@@ -200,7 +481,7 @@ struct SiteWebView: UIViewRepresentable {
             fallback: @escaping () -> Void
         ) {
             DispatchQueue.main.async {
-                guard let presenter = Self.topViewController() else {
+                guard let presenter = SiteWebViewModel.topViewController() else {
                     fallback()
                     return
                 }
@@ -208,16 +489,6 @@ struct SiteWebView: UIViewRepresentable {
                 actions.forEach { alert.addAction($0) }
                 presenter.present(alert, animated: true)
             }
-        }
-
-        private static func topViewController() -> UIViewController? {
-            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
-            var controller = window?.rootViewController
-            while let presented = controller?.presentedViewController {
-                controller = presented
-            }
-            return controller
         }
     }
 }

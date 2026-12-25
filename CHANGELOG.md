@@ -1,5 +1,12 @@
 # 更新日志
 
+## 2026-12-26 iPhone iOS 27 原生 App 壳
+
+- `ios/` 部署目标改为 iOS 27，仅 iPhone。Release 仍打开线上站点；Debug 可用 `XTJ_HOME_URL`、`-XTJUseMock` 或本地 `127.0.0.1:4173`。
+- 底部继续显示网页现有五键 Dock，不改 SVG、文字、胶囊、拖动和动画。
+- App 包内注入选图、保存相册、帖子工具系统菜单和原生触感。网页与安卓不加载这些脚本。
+- `isInspectable` 仅 Debug 开启。深色/着色 App Icon 已补上。
+
 ## 2026-12-22 原生 iOS App 壳
 
 - 新增 `ios/`：SwiftUI + WKWebView 全屏打开现有网站，带启动页、图标、麦克风/相册权限、站外链接跳转和加载失败重试。

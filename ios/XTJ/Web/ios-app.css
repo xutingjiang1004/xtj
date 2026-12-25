@@ -1,0 +1,21 @@
+/* 仅原生 iOS App 注入。网页与添加到主屏幕不会加载本文件。 */
+html.xtj-ios-app {
+  --xtj-ios-brand: #16a085;
+}
+
+html.xtj-ios-app .xtj-ios-offline {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  z-index: 13000;
+  display: none;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(28, 28, 30, 0.86);
+  color: #fff;
+  font-size: 14px;
+  text-align: center;
+}
+
+html.xtj-ios-app.xtj-ios-offline .xtj-ios-offline { display: block; }

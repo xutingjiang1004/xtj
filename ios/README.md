@@ -1,10 +1,14 @@
 # xtj iOS App
 
-这是 xtj 的原生 iPhone / iPad 壳：系统 WebKit 全屏打开 [https://xtj.onrender.com](https://xtj.onrender.com)，功能与网站一致。
+这是 xtj 的 iPhone 原生壳，面向 iOS 27。系统 WKWebView 打开现有网站，功能与网站同一份前端。网页端、添加到主屏幕和安卓保持原样。iPad 仍走网页，这版 App 只做 iPhone。
 
-它和「添加到主屏幕」不同：这是真正的 App，有独立图标、启动页、麦克风/相册权限，以及站外链接处理。
+底部五个入口继续使用网页现在的 Dock：原 SVG、文字、液态玻璃胶囊、点击、拖动和动画都不改。App 只在壳里补系统能力：选图、相册保存、系统菜单、分享、触感、离线提示。
 
-## 在这台 Mac 上用模拟器运行
+`js` / `css` 网页文件不会引用 App 注入脚本。`ios/XTJ/Web/ios-app.js` 与 `ios-app.css` 只打进 App 包，由 WKWebView 注入。
+
+## 模拟器运行
+
+需要 Xcode 27 与 iOS 27 模拟器。
 
 ```bash
 cd ios
@@ -12,25 +16,29 @@ xcodegen generate
 xcodebuild -scheme XTJ -destination 'platform=iOS Simulator,name=iPhone 27.2' -configuration Debug
 ```
 
-然后用 Xcode 打开 `ios/XTJ.xcodeproj`，选模拟器点运行。
-
-本地网页可用环境变量覆盖首页（仅开发）：
+本地测试页（仅 Debug，不影响 Release 生产地址）：
 
 ```bash
-SIMCTL_CHILD_XTJ_HOME_URL=http://127.0.0.1:4173 xcrun simctl launch booted com.xtj.app
+# 先在仓库根目录启动静态服务
+PORT=4173 node scripts/serve-static.js
+
+SIMCTL_CHILD_XTJ_HOME_URL=http://127.0.0.1:4173/ xcrun simctl launch booted com.xtj.app
+# 或
+xcrun simctl launch booted com.xtj.app -XTJUseMock
 ```
 
-## 装到自己的 iPhone（免费 Apple ID）
+线上 Supabase 额度不足返回 402 时，用上面的本地页继续验证壳、Dock、选图和保存流程。
+
+## 装到自己的 iPhone
 
 1. 用数据线连接 iPhone，打开 `ios/XTJ.xcodeproj`。
-2. 在 Signing & Capabilities 里选你的个人团队（免费 Apple ID 即可）。
-3. 选你的 iPhone，点运行。
-4. 第一次要在 iPhone 上信任开发者：设置 → 通用 → VPN 与设备管理。
+2. Signing & Capabilities 选你的团队。
+3. 选 iPhone，点运行。免费签名大约 7 天过期。
 
-免费签名大约 7 天过期，过期后用 Xcode 再装一次即可。这不能替代 App Store 上架；上架需要苹果开发者账号（每年 99 美元）。
+网页内容随线上站点更新。改了 Swift 或 App 内注入脚本后，需要重新用 Xcode 安装。
 
 ## 说明
 
-- 网站数据仍走现有后端。Supabase 流量额度用完时，App 里也会暂时看不到帖子和照片。
-- 麦克风、相册权限只在你使用对应功能时弹出。
-- `ios/` 目录不会被网站静态服务公开。
+- `webView.isInspectable` 只在 Debug 打开。
+- `ios/` 不会被网站静态服务公开。
+- 登录 Cookie 使用系统默认 `WKWebsiteDataStore`，杀进程后应保持。
