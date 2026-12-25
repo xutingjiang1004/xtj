@@ -7,8 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0B2BF85F3DA0CAAE9D20F4BB /* ios-app.js in Resources */ = {isa = PBXBuildFile; fileRef = FE3D9663D0D74FF0C7562835 /* ios-app.js */; };
 		2E390BD5BA7A78F87DDFE5A6 /* DockIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A14B6FE3979E5B75B420D600 /* DockIcons.swift */; };
 		44D66204C7FFE5DC7E48DEEB /* NativeTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 296CD3B04D1BB8512149D9BE /* NativeTabBar.swift */; };
+		669DD8D6CC13E7F2002249BD /* ios-app.css in Resources */ = {isa = PBXBuildFile; fileRef = E51650E51ECC85F8F652BE4A /* ios-app.css */; };
 		766AD7FB0CBFF43B10DFDD39 /* SiteWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B95889F48F2886EE93E4E10D /* SiteWebView.swift */; };
 		96291C059196B86FA8F41F6C /* NativePhotoPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17F677526260FC6C7B873AA3 /* NativePhotoPicker.swift */; };
 		9F9F801CCCCA4A2E5A28EA50 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E527A507A4444DFA4E58A6 /* ContentView.swift */; };
@@ -27,7 +29,9 @@
 		9EEAB6ADA0643BE372D2BC06 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A14B6FE3979E5B75B420D600 /* DockIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockIcons.swift; sourceTree = "<group>"; };
 		B95889F48F2886EE93E4E10D /* SiteWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteWebView.swift; sourceTree = "<group>"; };
+		E51650E51ECC85F8F652BE4A /* ios-app.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = "ios-app.css"; sourceTree = "<group>"; };
 		F2C65552CD0BA85E7D596C93 /* XTJ.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = XTJ.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FE3D9663D0D74FF0C7562835 /* ios-app.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "ios-app.js"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -35,6 +39,7 @@
 			isa = PBXGroup;
 			children = (
 				18895F340FB58DB21DDE163F /* XTJ */,
+				E1029E9F198AACC47E0799C0 /* xtj */,
 				D055468DDF521F611A55FB78 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -55,12 +60,38 @@
 			path = XTJ;
 			sourceTree = "<group>";
 		};
+		A57480DD691EAB0640B61322 /* css */ = {
+			isa = PBXGroup;
+			children = (
+				E51650E51ECC85F8F652BE4A /* ios-app.css */,
+			);
+			path = css;
+			sourceTree = "<group>";
+		};
 		D055468DDF521F611A55FB78 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				F2C65552CD0BA85E7D596C93 /* XTJ.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		E1029E9F198AACC47E0799C0 /* xtj */ = {
+			isa = PBXGroup;
+			children = (
+				A57480DD691EAB0640B61322 /* css */,
+				F29CE0EFD720BE13553CD5FB /* js */,
+			);
+			name = xtj;
+			path = ..;
+			sourceTree = "<group>";
+		};
+		F29CE0EFD720BE13553CD5FB /* js */ = {
+			isa = PBXGroup;
+			children = (
+				FE3D9663D0D74FF0C7562835 /* ios-app.js */,
+			);
+			path = js;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -123,6 +154,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				AC283237FDED623E44DDAF02 /* Assets.xcassets in Resources */,
+				669DD8D6CC13E7F2002249BD /* ios-app.css in Resources */,
+				0B2BF85F3DA0CAAE9D20F4BB /* ios-app.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

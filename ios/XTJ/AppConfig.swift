@@ -50,6 +50,74 @@ enum AppConfig {
         return false
     }
 
+    static func nativeStyleInjectionScript() -> String {
+        let css = bundledText(name: "ios-app", ext: "css")
+        return """
+        (function () {
+          try {
+            var root = document.documentElement;
+            root.classList.add('xtj-ios-app');
+            root.classList.add('xtj-ios-native');
+            root.classList.add('xtj-ios-surface');
+            root.classList.add('xtj-native-tabbar');
+            if (!document.getElementById('xtj-native-injected-css')) {
+              var style = document.createElement('style');
+              style.id = 'xtj-native-injected-css';
+              style.textContent = \(jsLiteral(css));
+              (document.head || root).appendChild(style);
+            }
+          } catch (_) {}
+        })();
+        """
+    }
+
+    static func nativeBridgeInjectionScript() -> String {
+        let js = bundledText(name: "ios-app", ext: "js")
+        return """
+        (function () {
+          try {
+            var root = document.documentElement;
+            root.classList.add('xtj-ios-app');
+            root.classList.add('xtj-ios-native');
+            root.classList.add('xtj-ios-surface');
+            root.classList.add('xtj-native-tabbar');
+          } catch (_) {}
+        })();
+        \(js)
+        """
+    }
+
+    static func nativeTabSwitchScript(_ tab: String) -> String {
+        let safe = tab.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        return """
+        (function () {
+          var tab = '\(safe)';
+          try {
+            if (typeof window.xtjNativeSelectTab === 'function') return window.xtjNativeSelectTab(tab) || '';
+            if (typeof window.switchDockTab === 'function') window.switchDockTab(tab, true, { source: 'native-tab', animate: false });
+            else {
+              var button = document.querySelector('.dock-tab[data-tab=\"' + tab + '\"]');
+              if (button) button.click();
+            }
+            var active = document.querySelector('.dock-tab.active');
+            return active ? (active.getAttribute('data-tab') || '') : '';
+          } catch (_) { return ''; }
+        })();
+        """
+    }
+
+    private static func bundledText(name: String, ext: String) -> String {
+        guard let url = Bundle.main.url(forResource: name, withExtension: ext),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return text
+    }
+
+    private static func jsLiteral(_ value: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
+              let text = String(data: data, encoding: .utf8) else { return "\"\"" }
+        return text
+    }
+
     static func shouldOpenExternally(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
         if scheme == "mailto" || scheme == "tel" || scheme == "sms" { return true }

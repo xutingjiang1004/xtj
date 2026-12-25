@@ -59,18 +59,17 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         guard Self.allowedTabs.contains(tab) else { return }
         let previous = selectedTab
         pendingNativeTab = tab
-        withAnimation(.spring(response: 0.58, dampingFraction: 0.78)) {
+        withAnimation(.spring(response: 0.82, dampingFraction: 0.84)) {
             selectedTab = tab
         }
         UISelectionFeedbackGenerator().selectionChanged()
-        let safe = tab.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
-        webView?.evaluateJavaScript("window.xtjNativeSelectTab ? window.xtjNativeSelectTab('\(safe)') : ''") { [weak self] value, error in
+        webView?.evaluateJavaScript(AppConfig.nativeTabSwitchScript(tab)) { [weak self] value, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 let landed = value as? String
                 if error != nil || landed != tab {
                     self.pendingNativeTab = nil
-                    withAnimation(.spring(response: 0.58, dampingFraction: 0.78)) {
+                    withAnimation(.spring(response: 0.82, dampingFraction: 0.84)) {
                         self.selectedTab = previous
                     }
                     self.syncTabFromPage()
@@ -85,7 +84,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         guard Self.allowedTabs.contains(tab) else { return }
         if let pendingNativeTab, tab != pendingNativeTab { return }
         if selectedTab != tab {
-            withAnimation(.spring(response: 0.58, dampingFraction: 0.78)) {
+            withAnimation(.spring(response: 0.82, dampingFraction: 0.84)) {
                 selectedTab = tab
             }
         }
@@ -223,6 +222,18 @@ struct SiteWebView: UIViewRepresentable {
             forMainFrameOnly: true
         )
         config.userContentController.addUserScript(userScript)
+        let styleScript = WKUserScript(
+            source: AppConfig.nativeStyleInjectionScript(),
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        )
+        let bridgeScript = WKUserScript(
+            source: AppConfig.nativeBridgeInjectionScript(),
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(styleScript)
+        config.userContentController.addUserScript(bridgeScript)
         config.userContentController.add(context.coordinator, name: "xtjHaptic")
         config.userContentController.add(context.coordinator, name: "xtjStatusBar")
         config.userContentController.add(context.coordinator, name: "xtjNativeChrome")
@@ -332,6 +343,8 @@ struct SiteWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            webView.evaluateJavaScript(AppConfig.nativeStyleInjectionScript(), completionHandler: nil)
+            webView.evaluateJavaScript(AppConfig.nativeBridgeInjectionScript(), completionHandler: nil)
             DispatchQueue.main.async {
                 self.model.isLoading = false
                 self.model.hasLoadedOnce = true

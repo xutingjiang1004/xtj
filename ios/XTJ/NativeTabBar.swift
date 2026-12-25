@@ -10,6 +10,7 @@ struct NativeTabBar: View {
     @State private var tabWidth: CGFloat = 64
     @State private var barWidth: CGFloat = 320
     @State private var dragStretch: CGFloat = 1
+    @State private var switchStretch: CGFloat = 1
 
     private let tabs: [(id: String, title: String, icon: DockIconKind, showsLabel: Bool)] = [
         ("posts", "帖子", .posts, true),
@@ -36,6 +37,13 @@ struct NativeTabBar: View {
                     barWidth = max(newWidth, 1)
                     tabWidth = max(newWidth, 1) / CGFloat(tabs.count)
                 }
+                .onChange(of: selected) { _ in
+                    guard dragX == nil else { return }
+                    switchStretch = 1.46
+                    withAnimation(.spring(response: 0.62, dampingFraction: 0.72)) {
+                        switchStretch = 1
+                    }
+                }
         }
         .frame(height: collapsed ? 52 : 62)
         .modifier(NativeGlassBar(dark: dark))
@@ -46,16 +54,21 @@ struct NativeTabBar: View {
     private func glassStack(slot: CGFloat, capsuleWidth: CGFloat, capsuleX: CGFloat) -> some View {
         let stack = ZStack(alignment: .leading) {
             selectionCapsule(width: capsuleWidth, height: collapsed ? 40 : 50)
-                .scaleEffect(x: dragStretch, y: dragX == nil ? 1 : 1.1, anchor: .center)
+                .scaleEffect(
+                    x: dragX == nil ? switchStretch : dragStretch,
+                    y: dragX == nil ? 1 + (switchStretch - 1) * 0.16 : 1.18,
+                    anchor: .center
+                )
                 .offset(x: capsuleX)
-                .animation(dragX == nil ? .spring(response: 0.58, dampingFraction: 0.78) : nil, value: capsuleX)
+                .animation(dragX == nil ? .spring(response: 0.82, dampingFraction: 0.84) : nil, value: capsuleX)
                 .animation(.spring(response: 0.28, dampingFraction: 0.78), value: dragStretch)
+                .animation(.spring(response: 0.62, dampingFraction: 0.72), value: switchStretch)
                 .allowsHitTesting(false)
 
             HStack(spacing: 0) {
                 ForEach(Array(tabs.enumerated()), id: \.element.id) { _, tab in
                     Button {
-                        withAnimation(.spring(response: 0.58, dampingFraction: 0.78)) {
+                        withAnimation(.spring(response: 0.82, dampingFraction: 0.84)) {
                             onSelect(tab.id)
                         }
                     } label: {
@@ -95,47 +108,26 @@ struct NativeTabBar: View {
             shape
                 .fill(.clear)
                 .frame(width: width, height: height)
-                .background {
-                    shape
-                        .fill(.ultraThinMaterial)
-                        .overlay {
-                            shape.fill(dark ? Color.white.opacity(dragging ? 0.18 : 0.12) : Color.white.opacity(dragging ? 0.42 : 0.30))
-                        }
-                        .overlay {
-                            shape.fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(dark ? 0.34 : 0.72),
-                                        Color.white.opacity(0.04),
-                                        Color.white.opacity(dark ? 0.10 : 0.22)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                        }
-                }
                 .glassEffect(
-                    .regular.interactive().tint(dark
-                        ? Color.white.opacity(dragging ? 0.22 : 0.14)
-                        : Color.white.opacity(dragging ? 0.46 : 0.32)),
+                    .clear.interactive().tint(dark
+                        ? Color.white.opacity(dragging ? 0.14 : 0.04)
+                        : Color.white.opacity(dragging ? 0.16 : 0.06)),
                     in: .capsule
                 )
                 .overlay {
                     shape.strokeBorder(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(dark ? 0.78 : 1),
-                                Color.white.opacity(dark ? 0.18 : 0.36)
+                                Color.white.opacity(dark ? 0.78 : 0.96),
+                                Color.white.opacity(dark ? 0.16 : 0.28)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: dragging ? 1.2 : 0.9
+                        lineWidth: dragging ? 1.4 : 0.9
                     )
                 }
-                .shadow(color: Color.white.opacity(dark ? 0.08 : 0.55), radius: dragging ? 10 : 6, y: 1)
-                .shadow(color: Color.black.opacity(dark ? 0.28 : 0.10), radius: dragging ? 14 : 8, y: 4)
+                .shadow(color: Color.black.opacity(dark ? 0.28 : 0.12), radius: dragging ? 14 : 8, y: 4)
         } else {
             shape
                 .fill(.ultraThinMaterial)
@@ -151,12 +143,12 @@ struct NativeTabBar: View {
     }
 
     private func dragGesture(capsuleWidth: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 8)
+        DragGesture(minimumDistance: 2)
             .onChanged { value in
                 let maxX = max(barWidth - capsuleWidth - 4, 4)
                 dragX = min(max(value.location.x - capsuleWidth / 2, 4), maxX)
-                let travel = min(abs(value.translation.width) / 56, 1)
-                dragStretch = 1 + travel * 0.36
+                let travel = min(abs(value.translation.width) / 48, 1)
+                dragStretch = 1 + travel * 0.52
             }
             .onEnded { value in
                 let index = Int((value.location.x / max(tabWidth, 1)).rounded(.down))

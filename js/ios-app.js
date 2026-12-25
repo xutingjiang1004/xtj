@@ -3,6 +3,7 @@
   'use strict';
   var root = document.documentElement;
   if (!root.classList.contains('xtj-ios-app')) return;
+  if (window.__xtjIosAppBooted) return;
 
   var ptr = { startY: 0, pulling: false, armed: false, busy: false };
   var swipe = { x: 0, y: 0, active: false };
@@ -566,6 +567,8 @@
   }
 
   function boot() {
+    if (window.__xtjIosAppBooted) return;
+    window.__xtjIosAppBooted = true;
     bindNativeTabBar();
     ensureChrome();
     syncOffline();

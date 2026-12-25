@@ -576,6 +576,136 @@ html.xtj-ios-native .post-vis-option {
   background: var(--xtj-ios-fill) !important;
 }
 
+html.xtj-ios-native .btn,
+html.xtj-ios-native .btn-primary,
+html.xtj-ios-native .btn-ghost,
+html.xtj-ios-native .af-btn,
+html.xtj-ios-native .af-link,
+html.xtj-ios-native .compose-tool,
+html.xtj-ios-native .compose-send,
+html.xtj-ios-native .profile-detail-switch-btn,
+html.xtj-ios-native .profile-detail-logout-btn,
+html.xtj-ios-native .visibility-option,
+html.xtj-ios-native .post-vis-option {
+  min-height: 44px;
+  border-radius: 12px !important;
+  font-family: var(--xtj-ios-font) !important;
+  font-weight: 590;
+  letter-spacing: -0.01em;
+}
+
+html.xtj-ios-native .btn-primary,
+html.xtj-ios-native .af-btn.btn-primary,
+html.xtj-ios-native #loginSubmitBtn,
+html.xtj-ios-native #registerSubmitBtn {
+  background: #0a84ff !important;
+  color: #fff !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+html.xtj-ios-native .btn-ghost,
+html.xtj-ios-native .af-link {
+  background: rgba(120, 120, 128, 0.16) !important;
+  color: #0a84ff !important;
+  border: 0 !important;
+}
+
+html.xtj-ios-native .compose-send,
+html.xtj-ios-native .compose-tool {
+  color: #0a84ff !important;
+}
+
+html.xtj-ios-native .btn:active,
+html.xtj-ios-native .af-btn:active,
+html.xtj-ios-native .compose-send:active,
+html.xtj-ios-native .compose-tool:active {
+  opacity: 0.72;
+}
+
+html.xtj-ios-native .nav-auth .btn-primary {
+  background: #0a84ff !important;
+  color: #fff !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+  min-height: 36px;
+  padding: 0 14px !important;
+  box-shadow: none !important;
+  font-family: var(--xtj-ios-font) !important;
+  font-weight: 590;
+}
+
+html.xtj-ios-native .nav-auth .btn-ghost {
+  background: rgba(120, 120, 128, 0.16) !important;
+  color: #0a84ff !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+  min-height: 36px;
+  padding: 0 14px !important;
+  box-shadow: none !important;
+  font-family: var(--xtj-ios-font) !important;
+  font-weight: 590;
+}
+
+html.xtj-ios-native #panelPosts.active #publishBox .compose-tool,
+html.xtj-ios-native #panelPosts.active #publishBox #postLocationAddBtn,
+html.xtj-ios-native #panelPosts.active #publishBox .file-label.compose-tool {
+  min-height: 48px !important;
+  padding: 6px 8px !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+  background: rgba(120, 120, 128, 0.16) !important;
+  color: #0a84ff !important;
+  box-shadow: none !important;
+  font-family: var(--xtj-ios-font) !important;
+  font-weight: 590;
+}
+
+html.xtj-ios-native #panelPosts.active #publishBox .compose-send,
+html.xtj-ios-native #panelPosts.active #publishBox #pubBtn {
+  min-height: 44px !important;
+  padding: 8px 14px !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+  background: #0a84ff !important;
+  color: #fff !important;
+  box-shadow: none !important;
+  font-family: var(--xtj-ios-font) !important;
+  font-weight: 590;
+}
+
+html.xtj-ios-native #panelPosts.active #publishBox .compose-send svg,
+html.xtj-ios-native #panelPosts.active #publishBox #pubBtn svg {
+  stroke: #fff !important;
+  color: #fff !important;
+}
+
+html.xtj-ios-native .chat-guest-login,
+html.xtj-ios-native .chat-empty button {
+  min-height: 44px !important;
+  padding: 0 18px !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+  background: #0a84ff !important;
+  color: #fff !important;
+  box-shadow: none !important;
+  font-family: var(--xtj-ios-font) !important;
+  font-weight: 590;
+}
+
+html.xtj-ios-native #panelPosts.active #publishBox #postVisibility,
+html.xtj-ios-native #panelProfile select,
+html.xtj-ios-native #panelPosts.active #publishBox .post-visibility-select {
+  min-height: 36px !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: rgba(120, 120, 128, 0.16) !important;
+  color: #0a84ff !important;
+  font-family: var(--xtj-ios-font) !important;
+  font-weight: 590;
+  box-shadow: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html.xtj-ios-surface :not(#dockBar):not(#dockBar *),
   html.xtj-ios-surface :not(#dockBar):not(#dockBar *)::before,

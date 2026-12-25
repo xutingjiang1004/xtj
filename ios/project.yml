@@ -21,6 +21,10 @@ targets:
     platform: iOS
     sources:
       - path: XTJ
+      - path: ../js/ios-app.js
+        buildPhase: resources
+      - path: ../css/ios-app.css
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xtj.app

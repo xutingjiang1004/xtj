@@ -97,3 +97,21 @@ test('ordinary browser keeps the web dock and does not take the native tab-bar r
     assert.notEqual(state.reserve, '68px');
   });
 });
+
+test('native shell bundles and injects the iOS bridge even when the live page has not shipped it', () => {
+  const fs = require('node:fs');
+  const project = fs.readFileSync(path.join(ROOT, 'ios/project.yml'), 'utf8');
+  const config = fs.readFileSync(path.join(ROOT, 'ios/XTJ/AppConfig.swift'), 'utf8');
+  const webView = fs.readFileSync(path.join(ROOT, 'ios/XTJ/SiteWebView.swift'), 'utf8');
+  const bridge = fs.readFileSync(path.join(ROOT, 'js/ios-app.js'), 'utf8');
+  assert.match(project, /js\/ios-app\.js/);
+  assert.match(project, /css\/ios-app\.css/);
+  assert.match(config, /nativeStyleInjectionScript/);
+  assert.match(config, /nativeBridgeInjectionScript/);
+  assert.match(config, /nativeTabSwitchScript/);
+  assert.match(config, /switchDockTab/);
+  assert.match(webView, /nativeStyleInjectionScript/);
+  assert.match(webView, /nativeBridgeInjectionScript/);
+  assert.match(webView, /nativeTabSwitchScript/);
+  assert.match(bridge, /__xtjIosAppBooted/);
+});
