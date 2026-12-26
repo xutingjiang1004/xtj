@@ -2,16 +2,18 @@ name: XTJ
 options:
   bundleIdPrefix: com.xtj
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "27.0"
   createIntermediateGroups: true
   developmentLanguage: zh-Hans
+  xcodeVersion: "27.0"
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    TARGETED_DEVICE_FAMILY: "1,2"
-    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    CURRENT_PROJECT_VERSION: 1
-    MARKETING_VERSION: 1.0.0
+    TARGETED_DEVICE_FAMILY: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+    CURRENT_PROJECT_VERSION: 2
+    MARKETING_VERSION: 1.1.0
+    CODE_SIGN_STYLE: Automatic
 targets:
   XTJ:
     type: application
@@ -26,6 +28,43 @@ targets:
         GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        TARGETED_DEVICE_FAMILY: "1,2"
+        TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: false
         CODE_SIGN_STYLE: Automatic
+        IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+  XTJTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: XTJTests
+    dependencies:
+      - target: XTJ
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xtj.tests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/xtj.app/xtj"
+        IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+  XTJUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: XTJUITests
+    dependencies:
+      - target: XTJ
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xtj.uitests
+        GENERATE_INFOPLIST_FILE: true
+        IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+schemes:
+  XTJ:
+    build:
+      targets:
+        XTJ: all
+    test:
+      targets:
+        - XTJTests
+        - XTJUITests
+    run:
+      config: Debug

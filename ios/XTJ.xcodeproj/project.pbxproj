@@ -7,20 +7,55 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		55CFFEFCAF5B416AFDDEB107 /* NativeHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2ECEB6D7B0F98D86B780451 /* NativeHaptics.swift */; };
+		65F8C105B87863E8AB237200 /* NativeMediaActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D1EFAE7150F475A4288A098 /* NativeMediaActions.swift */; };
+		6D2BF5A82726EDE610CA6482 /* ios-app.js in Resources */ = {isa = PBXBuildFile; fileRef = B869357F6C8CCE3A43E20FFB /* ios-app.js */; };
+		74579B2907C347C579B8498F /* ios-app.css in Resources */ = {isa = PBXBuildFile; fileRef = BE6B823ECC162D65DCD8313B /* ios-app.css */; };
 		766AD7FB0CBFF43B10DFDD39 /* SiteWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B95889F48F2886EE93E4E10D /* SiteWebView.swift */; };
+		8D3B642F3BC6C68D7D9E8D91 /* NativeShellModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E694ACEF423C844708824C4 /* NativeShellModelTests.swift */; };
+		94E5F09191BF712D463FD07D /* NativeDockTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 800042AC59251CF616C78848 /* NativeDockTabBar.swift */; };
+		96291C059196B86FA8F41F6C /* NativePhotoPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17F677526260FC6C7B873AA3 /* NativePhotoPicker.swift */; };
 		9F9F801CCCCA4A2E5A28EA50 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E527A507A4444DFA4E58A6 /* ContentView.swift */; };
 		AC283237FDED623E44DDAF02 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9EEAB6ADA0643BE372D2BC06 /* Assets.xcassets */; };
 		AC535380F80B59E0CDD970F5 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9691381B7FA9E38A5DE090F0 /* AppConfig.swift */; };
 		CD29F27401E507A1A3DC9B45 /* XTJApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47FE343CC1B797A9CFAF4A8F /* XTJApp.swift */; };
+		D96177451D8B92CCD6A8B1DD /* NativeShellUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88DE83B2B773DFB2FE165B47 /* NativeShellUITests.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4EECB0F070E301AAC9986FAD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0C3793D762697C69F96F5FD9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5D137C6AEE76E89830F997BF;
+			remoteInfo = XTJ;
+		};
+		BCA56F8CE1102571B9C9CE4D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0C3793D762697C69F96F5FD9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5D137C6AEE76E89830F997BF;
+			remoteInfo = XTJ;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		08E527A507A4444DFA4E58A6 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		17F677526260FC6C7B873AA3 /* NativePhotoPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePhotoPicker.swift; sourceTree = "<group>"; };
+		2D1EFAE7150F475A4288A098 /* NativeMediaActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMediaActions.swift; sourceTree = "<group>"; };
 		47FE343CC1B797A9CFAF4A8F /* XTJApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XTJApp.swift; sourceTree = "<group>"; };
+		4E694ACEF423C844708824C4 /* NativeShellModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShellModelTests.swift; sourceTree = "<group>"; };
 		70C93D75C85335EA804BB88E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		800042AC59251CF616C78848 /* NativeDockTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDockTabBar.swift; sourceTree = "<group>"; };
+		88DE83B2B773DFB2FE165B47 /* NativeShellUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShellUITests.swift; sourceTree = "<group>"; };
 		9691381B7FA9E38A5DE090F0 /* AppConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfig.swift; sourceTree = "<group>"; };
 		9EEAB6ADA0643BE372D2BC06 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B869357F6C8CCE3A43E20FFB /* ios-app.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "ios-app.js"; sourceTree = "<group>"; };
 		B95889F48F2886EE93E4E10D /* SiteWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteWebView.swift; sourceTree = "<group>"; };
+		BE6B823ECC162D65DCD8313B /* ios-app.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = "ios-app.css"; sourceTree = "<group>"; };
+		C9BD1F5B30EC8F5AF2329758 /* XTJTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = XTJTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D2ECEB6D7B0F98D86B780451 /* NativeHaptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHaptics.swift; sourceTree = "<group>"; };
+		EC892E5AE431B7D8A84760EA /* XTJUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = XTJUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F2C65552CD0BA85E7D596C93 /* XTJ.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = XTJ.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -29,6 +64,8 @@
 			isa = PBXGroup;
 			children = (
 				18895F340FB58DB21DDE163F /* XTJ */,
+				AD2AE96A974A4D0E31D31D46 /* XTJTests */,
+				4C7F985D220A44E574837DED /* XTJUITests */,
 				D055468DDF521F611A55FB78 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -40,23 +77,73 @@
 				9EEAB6ADA0643BE372D2BC06 /* Assets.xcassets */,
 				08E527A507A4444DFA4E58A6 /* ContentView.swift */,
 				70C93D75C85335EA804BB88E /* Info.plist */,
+				800042AC59251CF616C78848 /* NativeDockTabBar.swift */,
+				D2ECEB6D7B0F98D86B780451 /* NativeHaptics.swift */,
+				2D1EFAE7150F475A4288A098 /* NativeMediaActions.swift */,
+				17F677526260FC6C7B873AA3 /* NativePhotoPicker.swift */,
 				B95889F48F2886EE93E4E10D /* SiteWebView.swift */,
 				47FE343CC1B797A9CFAF4A8F /* XTJApp.swift */,
+				FF4F4889FC899A04A377F4C1 /* Web */,
 			);
 			path = XTJ;
+			sourceTree = "<group>";
+		};
+		4C7F985D220A44E574837DED /* XTJUITests */ = {
+			isa = PBXGroup;
+			children = (
+				88DE83B2B773DFB2FE165B47 /* NativeShellUITests.swift */,
+			);
+			path = XTJUITests;
+			sourceTree = "<group>";
+		};
+		AD2AE96A974A4D0E31D31D46 /* XTJTests */ = {
+			isa = PBXGroup;
+			children = (
+				4E694ACEF423C844708824C4 /* NativeShellModelTests.swift */,
+			);
+			path = XTJTests;
 			sourceTree = "<group>";
 		};
 		D055468DDF521F611A55FB78 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				F2C65552CD0BA85E7D596C93 /* XTJ.app */,
+				C9BD1F5B30EC8F5AF2329758 /* XTJTests.xctest */,
+				EC892E5AE431B7D8A84760EA /* XTJUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		FF4F4889FC899A04A377F4C1 /* Web */ = {
+			isa = PBXGroup;
+			children = (
+				BE6B823ECC162D65DCD8313B /* ios-app.css */,
+				B869357F6C8CCE3A43E20FFB /* ios-app.js */,
+			);
+			path = Web;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		3B2D20E9A069965E0627F11D /* XTJUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7DE060AA6D237F6BD2D29E4D /* Build configuration list for PBXNativeTarget "XTJUITests" */;
+			buildPhases = (
+				CE34CB663E5E75FAC9315513 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FAA3E702A6D2AE3C8FFBE28E /* PBXTargetDependency */,
+			);
+			name = XTJUITests;
+			packageProductDependencies = (
+			);
+			productName = XTJUITests;
+			productReference = EC892E5AE431B7D8A84760EA /* XTJUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		5D137C6AEE76E89830F997BF /* XTJ */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 67B85BC7BB7A4BD770966953 /* Build configuration list for PBXNativeTarget "XTJ" */;
@@ -75,6 +162,24 @@
 			productReference = F2C65552CD0BA85E7D596C93 /* XTJ.app */;
 			productType = "com.apple.product-type.application";
 		};
+		70CA9A2A44A4FBF8FB09B792 /* XTJTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D611D1615171D0C8C1F51C37 /* Build configuration list for PBXNativeTarget "XTJTests" */;
+			buildPhases = (
+				9FA49AF1BC73995F11B34A45 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				8E1ED77EB2BC5E0F767F9252 /* PBXTargetDependency */,
+			);
+			name = XTJTests;
+			packageProductDependencies = (
+			);
+			productName = XTJTests;
+			productReference = C9BD1F5B30EC8F5AF2329758 /* XTJTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -82,9 +187,16 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1600;
+				LastUpgradeCheck = 2700;
 				TargetAttributes = {
+					3B2D20E9A069965E0627F11D = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = 5D137C6AEE76E89830F997BF;
+					};
 					5D137C6AEE76E89830F997BF = {
+						ProvisioningStyle = Automatic;
+					};
+					70CA9A2A44A4FBF8FB09B792 = {
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -104,6 +216,8 @@
 			projectRoot = "";
 			targets = (
 				5D137C6AEE76E89830F997BF /* XTJ */,
+				70CA9A2A44A4FBF8FB09B792 /* XTJTests */,
+				3B2D20E9A069965E0627F11D /* XTJUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -114,24 +228,59 @@
 			buildActionMask = 2147483647;
 			files = (
 				AC283237FDED623E44DDAF02 /* Assets.xcassets in Resources */,
+				74579B2907C347C579B8498F /* ios-app.css in Resources */,
+				6D2BF5A82726EDE610CA6482 /* ios-app.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		9FA49AF1BC73995F11B34A45 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8D3B642F3BC6C68D7D9E8D91 /* NativeShellModelTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		B8C55619F58DAFB4FD820907 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				AC535380F80B59E0CDD970F5 /* AppConfig.swift in Sources */,
 				9F9F801CCCCA4A2E5A28EA50 /* ContentView.swift in Sources */,
+				94E5F09191BF712D463FD07D /* NativeDockTabBar.swift in Sources */,
+				55CFFEFCAF5B416AFDDEB107 /* NativeHaptics.swift in Sources */,
+				65F8C105B87863E8AB237200 /* NativeMediaActions.swift in Sources */,
+				96291C059196B86FA8F41F6C /* NativePhotoPicker.swift in Sources */,
 				766AD7FB0CBFF43B10DFDD39 /* SiteWebView.swift in Sources */,
 				CD29F27401E507A1A3DC9B45 /* XTJApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CE34CB663E5E75FAC9315513 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D96177451D8B92CCD6A8B1DD /* NativeShellUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		8E1ED77EB2BC5E0F767F9252 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5D137C6AEE76E89830F997BF /* XTJ */;
+			targetProxy = 4EECB0F070E301AAC9986FAD /* PBXContainerItemProxy */;
+		};
+		FAA3E702A6D2AE3C8FFBE28E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5D137C6AEE76E89830F997BF /* XTJ */;
+			targetProxy = BCA56F8CE1102571B9C9CE4D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		3320062AD3FB03D378A212C0 /* Release */ = {
@@ -143,6 +292,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = XTJ/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -151,7 +301,7 @@
 				PRODUCT_NAME = xtj;
 				SDKROOT = iphoneos;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -164,6 +314,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = XTJ/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -172,9 +323,27 @@
 				PRODUCT_NAME = xtj;
 				SDKROOT = iphoneos;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
+		};
+		511D775F8B52FD4A0B221424 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xtj.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = XTJ;
+			};
+			name = Release;
 		};
 		66CD265FB18B02B6E81366CC /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -209,8 +378,9 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -228,8 +398,8 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 1.0.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -238,9 +408,27 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
+		};
+		9C42BD5DC39763F2A21F5CF5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xtj.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/xtj.app/xtj";
+			};
+			name = Release;
 		};
 		BB6E7DFFE6C73F48C779213E /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -275,8 +463,9 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -288,8 +477,8 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 1.0.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -297,9 +486,45 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
+		};
+		C45CC820D195050B937B36D0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xtj.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = XTJ;
+			};
+			name = Debug;
+		};
+		E9AE20375D08BF476FB5AE17 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xtj.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/xtj.app/xtj";
+			};
+			name = Debug;
 		};
 /* End XCBuildConfiguration section */
 
@@ -313,11 +538,29 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		7DE060AA6D237F6BD2D29E4D /* Build configuration list for PBXNativeTarget "XTJUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C45CC820D195050B937B36D0 /* Debug */,
+				511D775F8B52FD4A0B221424 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		86F609417B38E92EB078CE8E /* Build configuration list for PBXProject "XTJ" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				66CD265FB18B02B6E81366CC /* Debug */,
 				BB6E7DFFE6C73F48C779213E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D611D1615171D0C8C1F51C37 /* Build configuration list for PBXNativeTarget "XTJTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E9AE20375D08BF476FB5AE17 /* Debug */,
+				9C42BD5DC39763F2A21F5CF5 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
