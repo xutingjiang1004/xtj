@@ -33,8 +33,8 @@ final class NativeShellUITests: XCTestCase {
         XCTAssertTrue(trigger.waitForExistence(timeout: 40), "post tools trigger should appear on the mock feed")
         trigger.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let share = app.buttons["分享帖子"]
-        XCTAssertTrue(share.waitForExistence(timeout: 8), "native action sheet should replace the web post menu")
-        XCTAssertTrue(app.buttons["取消"].exists)
-        app.buttons["取消"].tap()
+        XCTAssertTrue(share.waitForExistence(timeout: 8), "native compact menu should replace the web post menu")
+        XCTAssertFalse(app.buttons["取消"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
     }
 }

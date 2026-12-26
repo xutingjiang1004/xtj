@@ -20,6 +20,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     @Published var webHidesTabBar = false
     @Published var nativeDockReserve: CGFloat = 96
     @Published var nativeTabBarFrame: CGRect = CGRect(x: 16, y: 0, width: 360, height: 64)
+    @Published var nativeTabSlotFrames: [CGRect] = []
     @Published var dockOverlayReady = false
     var dockOverlayHitRect: CGRect = .zero
     weak var dockOverlayWebView: WKWebView?
@@ -28,6 +29,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         keyboardVisible || nativeModalVisible || webHidesTabBar || errorMessage != nil
     }
 
+    var lastMenuAnchor: CGRect?
     var pendingPhotoInputId = ""
     var pendingPhotoMultiple = true
     var pendingPhotoAccept = "image/*"
@@ -113,6 +115,17 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         }
     }
 
+    func updateNativeTabSlotFrames(_ frames: [CGRect]) {
+        guard frames.count == NativeDockTab.allCases.count else { return }
+        let changed = nativeTabSlotFrames.count != frames.count || zip(nativeTabSlotFrames, frames).contains { current, next in
+            abs(current.minX - next.minX) > 0.5
+                || abs(current.minY - next.minY) > 0.5
+                || abs(current.width - next.width) > 0.5
+                || abs(current.height - next.height) > 0.5
+        }
+        if changed { nativeTabSlotFrames = frames }
+    }
+
     func syncNativeDockReserve() {
         let reserve = tabBarHidden ? 0 : nativeDockReserve
         webView?.evaluateJavaScript("window.xtjNativeDockReserve && window.xtjNativeDockReserve(\(Int(reserve)))", completionHandler: nil)
@@ -168,24 +181,22 @@ final class SiteWebViewModel: NSObject, ObservableObject {
             photoError = "现在打不开选图，请再试一次。"
             return
         }
-        let sheet = UIAlertController(title: "选择照片", message: nil, preferredStyle: .actionSheet)
+        var items: [(id: String, title: String, destructive: Bool)] = []
         if photoChooserOffersCamera {
-            sheet.addAction(UIAlertAction(title: "拍照", style: .default) { [weak self] _ in
-                self?.openPhotoSource(camera: true)
-            })
+            items.append(("camera", "拍照", false))
         }
-        sheet.addAction(UIAlertAction(title: "照片图库", style: .default) { [weak self] _ in
-            self?.openPhotoSource(camera: false)
-        })
+        items.append(("library", "照片图库", false))
         if photoChooserOffersFiles {
-            sheet.addAction(UIAlertAction(title: "选取文件", style: .default) { [weak self] _ in
-                self?.openFileSource()
-            })
+            items.append(("files", "选取文件", false))
         }
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
+        let source = lastMenuAnchor.flatMap { rect in webView?.convert(rect, to: presenter.view) }
+        NativeMediaActions.presentMenu(title: nil, items: items, from: presenter, source: source, onPick: { [weak self] id in
+            if id == "camera" { self?.openPhotoSource(camera: true) }
+            else if id == "files" { self?.openFileSource() }
+            else { self?.openPhotoSource(camera: false) }
+        }, onCancel: { [weak self] in
             self?.cancelPhotoChooser()
         })
-        presenter.present(sheet, animated: true)
     }
 
     func openFileSource() {
@@ -369,6 +380,7 @@ struct SiteWebView: UIViewRepresentable {
                 let source = body?["source"] as? String
                 guard !inputId.isEmpty else { return }
                 DispatchQueue.main.async {
+                    self.model.lastMenuAnchor = Self.anchorRect(body)
                     self.model.requestPhotoPick(inputId: inputId, multiple: multiple, accept: accept, source: source)
                 }
             case "xtjNativeMenu":
@@ -401,13 +413,28 @@ struct SiteWebView: UIViewRepresentable {
                     presenter = next
                 }
                 if presenter.presentedViewController is UIAlertController { return }
-                NativeMediaActions.presentMenu(title: body?["title"] as? String, items: items, from: presenter, source: nil, onPick: { id in
+                let source = Self.menuSourceRect(body, in: presenter.view, webView: self?.model.webView)
+                NativeMediaActions.presentMenu(title: body?["title"] as? String, items: items, from: presenter, source: source, onPick: { id in
                     let safe = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
                     self?.model.webView?.evaluateJavaScript("window.xtjNativeMenuPick && window.xtjNativeMenuPick('\(safe)')", completionHandler: nil)
                 }, onCancel: {
                     self?.model.webView?.evaluateJavaScript("window.xtjNativeMenuCancel && window.xtjNativeMenuCancel()", completionHandler: nil)
                 })
             }
+        }
+
+        private static func anchorRect(_ body: [String: Any]?) -> CGRect? {
+            guard let anchor = body?["anchor"] as? [String: Any] else { return nil }
+            let x = CGFloat((anchor["x"] as? NSNumber)?.doubleValue ?? 0)
+            let y = CGFloat((anchor["y"] as? NSNumber)?.doubleValue ?? 0)
+            let width = max(1, CGFloat((anchor["width"] as? NSNumber)?.doubleValue ?? 36))
+            let height = max(1, CGFloat((anchor["height"] as? NSNumber)?.doubleValue ?? 36))
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
+
+        private static func menuSourceRect(_ body: [String: Any]?, in host: UIView?, webView: WKWebView?) -> CGRect? {
+            guard let host, let webView, let inWeb = anchorRect(body) else { return nil }
+            return webView.convert(inWeb, to: host)
         }
 
         private func presentNativeConfirm(_ body: [String: Any]?) {

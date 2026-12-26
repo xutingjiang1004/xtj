@@ -73,14 +73,49 @@
     if (state.tab) setActive(String(state.tab));
     setBadge('navChatBadge', state.chatBadge);
     setBadge('navReportBadge', state.profileBadge);
-    if (state.left != null) root.style.setProperty('--xtj-overlay-left', Number(state.left) + 'px');
-    if (state.width != null) root.style.setProperty('--xtj-overlay-width', Number(state.width) + 'px');
-    if (state.bottom != null) root.style.setProperty('--xtj-overlay-bottom', Number(state.bottom) + 'px');
-    if (state.height != null) root.style.setProperty('--xtj-overlay-height', Number(state.height) + 'px');
+    if (state.slots && state.slots.length) placeSlots(state.slots);
     reportHitRect();
   };
 
+  function placeSlots(slots) {
+    var left = Infinity;
+    var top = Infinity;
+    var right = -Infinity;
+    var bottom = -Infinity;
+    for (var i = 0; i < slots.length; i++) {
+      var slot = slots[i] || {};
+      var button = document.querySelector('.dock-tab[data-tab="' + String(slot.tab || '') + '"]');
+      if (!button) continue;
+      var x = Number(slot.left) || 0;
+      var y = Number(slot.top) || 0;
+      var w = Math.max(1, Number(slot.width) || 0);
+      var h = Math.max(1, Number(slot.height) || 0);
+      button.style.left = x + 'px';
+      button.style.top = y + 'px';
+      button.style.width = w + 'px';
+      button.style.height = h + 'px';
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x + w);
+      bottom = Math.max(bottom, y + h);
+    }
+    if (isFinite(left) && isFinite(top)) {
+      root.setAttribute('data-xtj-slot-box', [left, top, right - left, bottom - top].join(','));
+    }
+  }
+
   function reportHitRect() {
+    var box = (root.getAttribute('data-xtj-slot-box') || '').split(',').map(Number);
+    if (box.length === 4 && box[2] > 1 && box[3] > 1) {
+      post('xtjDockOverlay', {
+        kind: 'rect',
+        left: box[0],
+        top: box[1],
+        width: box[2],
+        height: box[3]
+      });
+      return;
+    }
     var bar = document.getElementById('dockBar');
     if (!bar) return;
     var rect = bar.getBoundingClientRect();

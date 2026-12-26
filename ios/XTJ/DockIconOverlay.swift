@@ -89,6 +89,7 @@ struct DockIconOverlay: UIViewRepresentable {
             let frame = model.nativeTabBarFrame
             let theme = model.statusBarDark ? "dark" : "light"
             let screenHeight = webView?.window?.bounds.height ?? 874
+            let slots = slotScript(model: model)
             let script = """
             window.xtjDockOverlayApply && window.xtjDockOverlayApply({
               tab: '\(model.selectedTab.rawValue)',
@@ -98,10 +99,23 @@ struct DockIconOverlay: UIViewRepresentable {
               left: \(Int(frame.minX.rounded())),
               width: \(Int(frame.width.rounded())),
               bottom: \(Int((screenHeight - frame.maxY).rounded())),
-              height: \(Int(frame.height.rounded()))
+              height: \(Int(frame.height.rounded())),
+              slots: \(slots)
             })
             """
             webView?.evaluateJavaScript(script, completionHandler: nil)
+        }
+
+        private func slotScript(model: SiteWebViewModel) -> String {
+            guard let webView, let window = webView.window, model.nativeTabSlotFrames.count == NativeDockTab.allCases.count else {
+                return "[]"
+            }
+            let tabs = NativeDockTab.allCases
+            let items = model.nativeTabSlotFrames.enumerated().map { index, windowFrame -> String in
+                let local = webView.convert(windowFrame, from: window)
+                return "{tab:'\(tabs[index].rawValue)',left:\(local.minX),top:\(local.minY),width:\(local.width),height:\(local.height)}"
+            }
+            return "[\(items.joined(separator: ","))]"
         }
     }
 }
