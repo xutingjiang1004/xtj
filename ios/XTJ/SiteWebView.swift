@@ -14,6 +14,15 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     @Published var photoChooserOffersCamera = false
     @Published var photoError: String?
     @Published var toastMessage: String?
+    @Published var selectedTab: NativeDockTab = .posts
+    @Published var chatBadgeCount = 0
+    @Published var profileBadgeCount = 0
+    @Published var webHidesTabBar = false
+    @Published var nativeDockReserve: CGFloat = 96
+
+    var tabBarHidden: Bool {
+        keyboardVisible || nativeModalVisible || webHidesTabBar || errorMessage != nil
+    }
 
     var pendingPhotoInputId = ""
     var pendingPhotoMultiple = true
@@ -26,6 +35,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardHidden), name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardHidden), name: UIResponder.keyboardDidHideNotification, object: nil)
         photoPicker.onVisibilityChange = { [weak self] visible in
             guard let self else { return }
             self.nativeModalVisible = visible || self.photoChooserVisible
@@ -61,6 +71,46 @@ final class SiteWebViewModel: NSObject, ObservableObject {
 
     @objc private func keyboardHidden() {
         keyboardVisible = false
+        syncNativeDockReserve()
+    }
+
+    func applyDockState(_ body: [String: Any]?) {
+        if let raw = body?["tab"] as? String, let tab = NativeDockTab(rawValue: raw) {
+            selectedTab = tab
+        }
+        chatBadgeCount = Self.badgeCount(body?["chatBadge"])
+        profileBadgeCount = Self.badgeCount(body?["profileBadge"])
+        webHidesTabBar = (body?["hidden"] as? Bool) ?? false
+        syncNativeDockReserve()
+    }
+
+    func selectTabFromNative(_ tab: NativeDockTab) {
+        let reselect = tab == selectedTab
+        selectedTab = tab
+        let flag = reselect ? "true" : "false"
+        webView?.evaluateJavaScript("window.xtjNativeSelectTab && window.xtjNativeSelectTab('\(tab.rawValue)', \(flag))", completionHandler: nil)
+    }
+
+    func updateNativeDockReserve(tabBarHeight: CGFloat) {
+        let measured = max(120, ceil(tabBarHeight) + 28)
+        if abs(measured - nativeDockReserve) > 0.5 {
+            nativeDockReserve = measured
+        }
+        syncNativeDockReserve()
+    }
+
+    func syncNativeDockReserve() {
+        let reserve = tabBarHidden ? 0 : nativeDockReserve
+        webView?.evaluateJavaScript("window.xtjNativeDockReserve && window.xtjNativeDockReserve(\(Int(reserve)))", completionHandler: nil)
+    }
+
+    private static func badgeCount(_ value: Any?) -> Int {
+        if let number = value as? Int { return max(0, number) }
+        if let number = value as? NSNumber { return max(0, number.intValue) }
+        let text = String(describing: value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || text == "0" { return 0 }
+        if text.hasSuffix("+") { return 99 }
+        return max(0, Int(text) ?? 0)
     }
 
     func applyKeyboardFrame(_ note: Notification) {
@@ -68,6 +118,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         let screen = webView?.window?.screen.bounds ?? UIScreen.main.bounds
         let overlap = screen.maxY - frame.minY
         keyboardVisible = overlap > 80 && frame.minY < screen.maxY - 40
+        syncNativeDockReserve()
     }
 
     deinit {
@@ -240,6 +291,7 @@ struct SiteWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "xtjNativeMenu")
         config.userContentController.add(context.coordinator, name: "xtjSaveImage")
         config.userContentController.add(context.coordinator, name: "xtjShare")
+        config.userContentController.add(context.coordinator, name: "xtjDockState")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -310,6 +362,8 @@ struct SiteWebView: UIViewRepresentable {
                 DispatchQueue.main.async { self.saveImage(body) }
             case "xtjShare":
                 DispatchQueue.main.async { self.share(body) }
+            case "xtjDockState":
+                DispatchQueue.main.async { self.model.applyDockState(body) }
             default:
                 break
             }
@@ -405,6 +459,7 @@ struct SiteWebView: UIViewRepresentable {
                 self.model.isLoading = false
                 self.model.hasLoadedOnce = true
                 self.model.errorMessage = nil
+                self.model.syncNativeDockReserve()
             }
         }
 

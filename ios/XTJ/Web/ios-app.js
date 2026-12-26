@@ -1,4 +1,4 @@
-/* 仅原生 iOS App。Safari / 添加到主屏幕 / 安卓不会执行。底部 Dock 保持网页原样。 */
+/* 仅原生 iOS App。Safari / 添加到主屏幕 / 安卓不会执行。底部导航由原生 iOS 27 标签栏接管。 */
 (function () {
   'use strict';
   var root = document.documentElement;
@@ -534,6 +534,104 @@
     }
   }
 
+  function badgeCount(id) {
+    var el = document.getElementById(id);
+    if (!el) return 0;
+    var shown = el.classList.contains('show') || ((el.textContent || '').trim() && getComputedStyle(el).display !== 'none');
+    if (!shown) return 0;
+    var text = String(el.textContent || '').trim();
+    if (!text || text === '0') return 0;
+    if (text.indexOf('+') >= 0) return 99;
+    var n = parseInt(text, 10);
+    return isFinite(n) ? Math.max(0, n) : 0;
+  }
+
+  function currentDockTab() {
+    if (window.__xtjAiChatActive) return 'ai-chat';
+    var active = document.querySelector('.dock-tab.active');
+    return (active && active.getAttribute('data-tab')) || 'posts';
+  }
+
+  function overlayHidesTabBar() {
+    if (root.classList.contains('xtj-keyboard-open')) return true;
+    var viewer = document.getElementById('imgViewer');
+    if (viewer && (viewer.classList.contains('active') || viewer.getAttribute('aria-hidden') === 'false')) return true;
+    var preview = document.getElementById('photoPreviewOverlay');
+    if (preview && preview.classList.contains('active')) return true;
+    var blocking = document.querySelector('#loginModal.active, #registerModal.active, #postDetailModal.active, #imgViewer.active, #photoPreviewOverlay.active, .chat-flash-viewer, .xtj-prompt-overlay');
+    if (blocking) return true;
+    return false;
+  }
+
+  function publishDockState() {
+    post('xtjDockState', {
+      tab: currentDockTab(),
+      chatBadge: badgeCount('navChatBadge'),
+      profileBadge: badgeCount('navReportBadge'),
+      hidden: overlayHidesTabBar()
+    });
+  }
+
+  function bindNativeDock() {
+    window.xtjNativeSelectTab = function (tab, reselect) {
+      tab = String(tab || '');
+      if (!tab) return;
+      var tries = 0;
+      (function run() {
+        if (typeof window.switchDockTab === 'function') {
+          window.switchDockTab(tab, reselect ? false : true, { animate: true, source: 'dock-click' });
+          publishDockState();
+          return;
+        }
+        tries += 1;
+        if (tries < 40) setTimeout(run, 100);
+      }());
+    };
+    window.xtjNativeDockReserve = function (px) {
+      var n = Math.max(0, parseInt(px, 10) || 0);
+      root.style.setProperty('--xtj-dock-reserve', n + 'px');
+      root.style.setProperty('--dock-reserve', n + 'px');
+    };
+    var hookTries = 0;
+    var hookTimer = setInterval(function () {
+      hookTries += 1;
+      if (typeof window.switchDockTab === 'function' && !window.switchDockTab.__xtjNativeDock) {
+        var original = window.switchDockTab;
+        var wrapped = function () {
+          var result = original.apply(this, arguments);
+          publishDockState();
+          return result;
+        };
+        wrapped.__xtjNativeDock = true;
+        window.switchDockTab = wrapped;
+      }
+      publishDockState();
+      if (hookTries > 40) clearInterval(hookTimer);
+    }, 150);
+    var dockBar = document.getElementById('dockBar');
+    if (dockBar) {
+      new MutationObserver(publishDockState).observe(dockBar, {
+        subtree: true,
+        attributes: true,
+        childList: true,
+        characterData: true,
+        attributeFilter: ['class', 'style']
+      });
+    }
+    new MutationObserver(publishDockState).observe(root, { attributes: true, attributeFilter: ['class'] });
+    if (document.body) {
+      new MutationObserver(publishDockState).observe(document.body, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'aria-hidden', 'hidden', 'style']
+      });
+    }
+    document.addEventListener('xtj:visual-viewport-change', publishDockState);
+    document.addEventListener('focusin', publishDockState);
+    document.addEventListener('focusout', function () { setTimeout(publishDockState, 80); });
+    publishDockState();
+  }
+
   function boot() {
     wrapHaptics();
     ensureOffline();
@@ -545,6 +643,7 @@
     bindChatLongPress();
     keepComposerFocus();
     bindShare();
+    bindNativeDock();
     window.addEventListener('online', ensureOffline);
     window.addEventListener('offline', ensureOffline);
     var tries = 0;

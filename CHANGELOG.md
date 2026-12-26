@@ -3,7 +3,7 @@
 ## 2026-12-26 iPhone iOS 27 原生 App 壳
 
 - `ios/` 部署目标改为 iOS 27，仅 iPhone。Release 仍打开线上站点；Debug 可用 `XTJ_HOME_URL`、`-XTJUseMock` 或本地 `127.0.0.1:4173`。
-- 底部继续显示网页现有五键 Dock，不改 SVG、文字、胶囊、拖动和动画。
+- 网页端底部仍是原来的五键 Dock。iPhone App 改用 iOS 27 系统液态玻璃标签栏胶囊，网页 Dock 只在 App 里隐藏。
 - App 包内注入选图、保存相册、帖子工具系统菜单和原生触感。网页与安卓不加载这些脚本。
 - Debug 本地 mock 会记住登录名，杀进程后刷新会话不再因大小写不一致被清掉；私信发送会返回确认消息。
 - 相册保存会读取页面里的 blob 图片，避免 WebKit 拦截 blob 下载。

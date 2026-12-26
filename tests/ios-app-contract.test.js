@@ -64,7 +64,12 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.match(read('ios/XTJ/Web/ios-app.css'), /chat-msg[\s\S]*-webkit-touch-callout:\s*none/);
   assert.match(read('ios/XTJ/Web/ios-app.js'), /bindChatLongPress/);
   assert.match(read('ios/XTJ/Web/ios-app.js'), /keepComposerFocus/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /xtjNativeSelectTab/);
+  assert.match(read('ios/XTJ/Web/ios-app.css'), /html\.xtj-ios-app #dockBar/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /UITabBarController/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /tabBarMinimizeBehavior/);
   assert.match(read('ios/XTJ/SiteWebView.swift'), /nativeStyleInjectionScript\(\)/);
+  assert.match(read('ios/XTJ/SiteWebView.swift'), /xtjDockState/);
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/ios-app-mock-server.js')));
 });
 
@@ -119,7 +124,7 @@ test('ordinary mobile browser keeps the current Dock and does not boot the App b
   }
 });
 
-test('App user agent marks the document without hiding the current Dock', { timeout: 60000 }, async () => {
+test('App user agent marks the document and hides the web Dock for the native tab bar', { timeout: 60000 }, async () => {
   const server = await startServer();
   const browser = await chromium.launch();
   const page = await browser.newPage({
@@ -137,9 +142,10 @@ test('App user agent marks the document without hiding the current Dock', { time
       tabs: document.querySelectorAll('.dock-tab').length
     }));
     assert.equal(state.app, true);
-    assert.notEqual(state.dockDisplay, 'none');
+    assert.equal(state.dockDisplay, 'none');
     assert.equal(state.tabs, 5);
-    await page.click('.dock-tab[data-tab="chat"]');
+    await page.evaluate(() => window.xtjNativeSelectTab && window.xtjNativeSelectTab('chat', false));
+    await page.waitForFunction(() => document.querySelector('.dock-tab.active') && document.querySelector('.dock-tab.active').getAttribute('data-tab') === 'chat');
     const active = await page.getAttribute('.dock-tab.active', 'data-tab');
     assert.equal(active, 'chat');
   } finally {
@@ -193,7 +199,8 @@ test('injected App bridge opens a native post menu payload and keeps Dock', { ti
           xtjStatusBar: { postMessage() {} },
           xtjPhotoPick: { postMessage() {} },
           xtjSaveImage: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjSaveImage', payload }); } },
-          xtjShare: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjShare', payload }); } }
+          xtjShare: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjShare', payload }); } },
+          xtjDockState: { postMessage() {} }
         }
       };
     });
@@ -239,7 +246,8 @@ test('injected App bridge shares the generated photo link instead of the home pa
           xtjStatusBar: { postMessage() {} },
           xtjPhotoPick: { postMessage() {} },
           xtjSaveImage: { postMessage() {} },
-          xtjShare: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjShare', payload }); } }
+          xtjShare: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjShare', payload }); } },
+          xtjDockState: { postMessage() {} }
         }
       };
     });
@@ -311,7 +319,8 @@ test('injected App bridge saves blob downloads without fetching blob URLs', { ti
           xtjStatusBar: { postMessage() {} },
           xtjPhotoPick: { postMessage() {} },
           xtjSaveImage: { postMessage(payload) { window.__xtjNativeMessages.push({ name: 'xtjSaveImage', payload }); } },
-          xtjShare: { postMessage() {} }
+          xtjShare: { postMessage() {} },
+          xtjDockState: { postMessage() {} }
         }
       };
     });
@@ -356,7 +365,8 @@ test('injected App bridge forwards haptic playback to the native handler', { tim
           xtjStatusBar: { postMessage() {} },
           xtjPhotoPick: { postMessage() {} },
           xtjSaveImage: { postMessage() {} },
-          xtjShare: { postMessage() {} }
+          xtjShare: { postMessage() {} },
+          xtjDockState: { postMessage() {} }
         }
       };
     });
@@ -391,7 +401,8 @@ test('injected App bridge shows the offline banner when the page goes offline', 
           xtjStatusBar: { postMessage() {} },
           xtjPhotoPick: { postMessage() {} },
           xtjSaveImage: { postMessage() {} },
-          xtjShare: { postMessage() {} }
+          xtjShare: { postMessage() {} },
+          xtjDockState: { postMessage() {} }
         }
       };
     });

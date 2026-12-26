@@ -1,6 +1,8 @@
 /* 仅原生 iOS App 注入。网页与添加到主屏幕不会加载本文件。 */
 html.xtj-ios-app {
   --xtj-ios-brand: #16a085;
+  --xtj-dock-reserve: 128px;
+  --dock-reserve: 128px;
 }
 
 html.xtj-ios-app .xtj-ios-offline {
@@ -19,6 +21,18 @@ html.xtj-ios-app .xtj-ios-offline {
 }
 
 html.xtj-ios-app.xtj-ios-offline .xtj-ios-offline { display: block; }
+
+/* App 使用 iOS 27 系统液态玻璃标签栏，网页 Dock 只在原生壳里隐藏。 */
+html.xtj-ios-app #dockBar {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+html.xtj-ios-app .dock-panel,
+html.xtj-ios-app #panelProfile .dock-profile-container {
+  padding-bottom: calc(var(--xtj-dock-reserve, 128px) + env(safe-area-inset-bottom, 0px)) !important;
+  scroll-padding-bottom: calc(var(--xtj-dock-reserve, 128px) + env(safe-area-inset-bottom, 0px));
+}
 
 html.xtj-ios-app.xtj-ios-native-menu .post-tools-menu {
   display: none !important;

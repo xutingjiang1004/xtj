@@ -8,6 +8,10 @@ struct ContentView: View {
             Color("LaunchBackground").ignoresSafeArea()
             SiteWebView(model: model)
                 .ignoresSafeArea()
+            if !model.tabBarHidden {
+                NativeDockTabBar(model: model)
+                    .ignoresSafeArea()
+            }
             if model.isLoading && !model.hasLoadedOnce {
                 ProgressView()
                     .progressViewStyle(.circular)
@@ -35,6 +39,9 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(model.statusBarDark ? .dark : .light)
+        .onChange(of: model.tabBarHidden) { _, _ in
+            model.syncNativeDockReserve()
+        }
         .alert("没能选上", isPresented: Binding(
             get: { model.photoError != nil },
             set: { if !$0 { model.photoError = nil } }
