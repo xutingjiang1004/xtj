@@ -72,6 +72,9 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.match(read('ios/XTJ/NativeMediaActions.swift'), /performPrimaryAction/);
   assert.match(read('ios/XTJ/Web/ios-app.css'), /#dockChatConversationMenu/);
   assert.match(read('ios/XTJ/Web/ios-app.js'), /dockChatConversationBtn[\s\S]*openingNativeMenu/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /xtj_ai_thinking_mode/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /kind === 'success' && milestone && thinkingModeOff\(\)/);
+  assert.match(read('ios/XTJ/NativeHaptics.swift'), /milestone \? heavy : medium/);
   assert.match(read('ios/XTJ/DockIconOverlay.swift'), /DockIconOverlay/);
   assert.match(read('ios/XTJ/AppConfig.swift'), /dockOverlayHTML/);
   assert.match(read('ios/XTJ/Web/ios-app.css'), /chat-msg[\s\S]*-webkit-touch-callout:\s*none/);

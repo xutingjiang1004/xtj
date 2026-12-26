@@ -25,16 +25,26 @@
     }
   }
 
+  function thinkingModeOff() {
+    try { return localStorage.getItem('xtj_ai_thinking_mode') === 'off'; } catch (_) { return false; }
+  }
+
   function wrapHaptics() {
     var api = window.XTJHaptics;
     if (!api || api.__xtjNativeWrapped) return;
     var original = typeof api.play === 'function' ? api.play.bind(api) : null;
+    var lastReplyPulseAt = 0;
     api.play = function (kind, options) {
       var enabled = true;
       try { enabled = typeof api.enabled === 'function' ? api.enabled() : true; } catch (_) {}
       if (!enabled) return false;
       var milestone = !!(options && options.milestone);
-      if (post('xtjHaptic', { kind: kind || 'selection', milestone: milestone })) return true;
+      var now = Date.now();
+      // 关闭思考时，正文整段出现。页面会连发「开始回复」和「回复完成」两次触感，手机上只留一次。
+      if (kind === 'success' && milestone && thinkingModeOff() && now - lastReplyPulseAt < 400) return true;
+      if (kind === 'selection' && milestone) lastReplyPulseAt = now;
+      var nativeKind = kind || 'selection';
+      if (post('xtjHaptic', { kind: nativeKind, milestone: milestone })) return true;
       return original ? original(kind, options) : false;
     };
     api.__xtjNativeWrapped = true;
