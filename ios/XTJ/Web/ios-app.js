@@ -81,13 +81,20 @@
     return !!NATIVE_PICK_INPUTS[input.id];
   }
 
+  var lastMenuAnchorEl = null;
+  var lastPostToolsTrigger = null;
+
   function requestNativePick(input) {
     if (!nativePickAllowed(input) || !bridge('xtjPhotoPick')) return false;
+    var anchorEl = lastMenuAnchorEl;
+    var inputRect = input.getBoundingClientRect ? input.getBoundingClientRect() : null;
+    if ((!anchorEl || !anchorEl.getBoundingClientRect) && inputRect && inputRect.width > 2) anchorEl = input;
     post('xtjPhotoPick', {
       inputId: input.id,
       multiple: !!input.multiple,
       accept: input.getAttribute('accept') || '',
-      source: input.hasAttribute('capture') ? 'camera' : ''
+      source: input.hasAttribute('capture') ? 'camera' : '',
+      anchor: anchorFrom(anchorEl || input)
     });
     return true;
   }
@@ -212,7 +219,7 @@
       if (items && items.length) {
         openingNativeMenu = false;
         setTimeout(function () {
-          post('xtjNativeMenu', { title: '帖子', items: items });
+          post('xtjNativeMenu', { title: '帖子', items: items, anchor: anchorFrom(lastPostToolsTrigger || document.querySelector('.post-tools-trigger[aria-expanded="true"]')) });
         }, 280);
         return;
       }
@@ -226,7 +233,18 @@
     }());
   }
 
-  function presentNativeItems(title, items) {
+  function anchorFrom(el) {
+    if (!el || !el.getBoundingClientRect) return null;
+    var rect = el.getBoundingClientRect();
+    return {
+      x: rect.left,
+      y: rect.top,
+      width: Math.max(1, rect.width),
+      height: Math.max(1, rect.height)
+    };
+  }
+
+  function presentNativeItems(title, items, anchorEl) {
     if (!items || !items.length || !bridge('xtjNativeMenu')) return false;
     pendingMenu = {};
     var payload = [];
@@ -234,12 +252,42 @@
       pendingMenu[items[i].id] = items[i].run;
       payload.push({ id: items[i].id, title: items[i].title, destructive: !!items[i].destructive });
     }
-    post('xtjNativeMenu', { title: title || '', items: payload });
+    post('xtjNativeMenu', { title: title || '', items: payload, anchor: anchorFrom(anchorEl) });
     return true;
   }
 
   function bindNativeAppMenus() {
     document.addEventListener('click', function (event) {
+      var hit = event.target && event.target.closest && event.target.closest('button, label, a, [role="button"], input[type="file"]');
+      if (hit) lastMenuAnchorEl = hit;
+    }, true);
+    document.addEventListener('click', function (event) {
+      var moreBtn = event.target && event.target.closest && event.target.closest('.ai-chat-more-btn');
+      if (moreBtn && bridge('xtjNativeMenu') && !openingNativeMenu) {
+        event.preventDefault();
+        event.stopPropagation();
+        openingNativeMenu = true;
+        moreBtn.click();
+        openingNativeMenu = false;
+        setTimeout(function () {
+          var buttons = document.querySelectorAll('.ai-chat-more-menu button, .ai-chat-more-menu [role="menuitem"]');
+          var items = [];
+          for (var i = 0; i < buttons.length; i++) {
+            (function (btn) {
+              items.push({
+                id: btn.getAttribute('data-ai-action') || ('more-' + i),
+                title: (btn.textContent || '').trim(),
+                destructive: /删除/.test(btn.textContent || ''),
+                run: function () { btn.click(); }
+              });
+            }(buttons[i]));
+          }
+          var menu = document.querySelector('.ai-chat-more-menu');
+          if (menu) menu.hidden = true;
+          presentNativeItems('', items, moreBtn);
+        }, 40);
+        return;
+      }
       var aiTrigger = event.target && event.target.closest && event.target.closest('#aiToolsBtn, .ai-tools-trigger');
       if (aiTrigger && bridge('xtjNativeMenu')) {
         event.preventDefault();
@@ -248,14 +296,43 @@
           { id: 'chat', title: '小猫AI', run: function () { var btn = document.querySelector('#aiToolsMenu [data-ai-tool="chat"]'); if (btn) btn.click(); } },
           { id: 'research', title: '深入研究', run: function () { var btn = document.querySelector('#aiToolsMenu [data-ai-tool="research"]'); if (btn) btn.click(); } },
           { id: 'search', title: '站内搜索', run: function () { var btn = document.querySelector('#aiToolsMenu [data-ai-tool="search"]'); if (btn) btn.click(); } }
-        ]);
+        ], aiTrigger);
+        return;
+      }
+      var imageRow = event.target && event.target.closest && event.target.closest('[data-image-kind]');
+      if (imageRow && bridge('xtjNativeMenu')) {
+        setTimeout(function () {
+          var menu = document.getElementById('profileImageMenu');
+          if (menu && menu.open) menu.close();
+          var clearBtn = menu && menu.querySelector('[data-profile-image-action="clear"]');
+          var items = [{
+            id: 'choose',
+            title: '更换照片',
+            run: function () {
+              var btn = document.querySelector('#profileImageMenu [data-profile-image-action="choose"]');
+              if (btn) btn.click();
+            }
+          }];
+          if (clearBtn && !clearBtn.hidden) {
+            items.push({
+              id: 'clear',
+              title: '移除图片',
+              destructive: true,
+              run: function () { clearBtn.click(); }
+            });
+          }
+          var titleEl = imageRow.querySelector('span');
+          presentNativeItems((titleEl && titleEl.textContent) || '更换照片', items, imageRow);
+        }, 0);
         return;
       }
       var conversation = event.target && event.target.closest && event.target.closest('#dockChatConversationBtn');
-      if (conversation && bridge('xtjNativeMenu')) {
+      if (conversation && bridge('xtjNativeMenu') && !openingNativeMenu) {
         event.preventDefault();
         event.stopPropagation();
+        openingNativeMenu = true;
         conversation.click();
+        openingNativeMenu = false;
         setTimeout(function () {
           var buttons = document.querySelectorAll('#dockChatConversationMenuActions [data-chat-conversation-action]');
           var items = [];
@@ -270,7 +347,7 @@
             }(buttons[i]));
           }
           if (typeof window.closeDockChatConversationMenu === 'function') window.closeDockChatConversationMenu(true);
-          presentNativeItems('会话设置', items);
+          presentNativeItems('会话设置', items, conversation);
         }, 80);
       }
     }, true);
@@ -311,6 +388,7 @@
       event.preventDefault();
       event.stopPropagation();
       openingNativeMenu = true;
+      lastPostToolsTrigger = trigger;
       root.classList.add('xtj-ios-native-menu');
       trigger.click();
       presentNativePostMenu();
@@ -493,7 +571,7 @@
             }
             var overlay = document.querySelector('.dm-action-overlay');
             if (overlay) overlay.style.setProperty('display', 'none', 'important');
-            presentNativeItems('消息操作', items);
+            presentNativeItems('消息操作', items, row);
           }, 40);
         } else {
           openChatActions(row);

@@ -66,6 +66,12 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.ok(fs.existsSync(path.join(ROOT, 'ios/XTJ/Web/dock-overlay.js')));
   assert.match(read('ios/XTJ/Web/dock-overlay.html'), /data-tab="posts"/);
   assert.match(read('ios/XTJ/Web/dock-overlay.js'), /anim-post/);
+  assert.match(read('ios/XTJ/Web/dock-overlay.js'), /placeSlots/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /tabSlotFrames/);
+  assert.match(read('ios/XTJ/NativeMediaActions.swift'), /showsMenuAsPrimaryAction/);
+  assert.match(read('ios/XTJ/NativeMediaActions.swift'), /performPrimaryAction/);
+  assert.match(read('ios/XTJ/Web/ios-app.css'), /#dockChatConversationMenu/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /dockChatConversationBtn[\s\S]*openingNativeMenu/);
   assert.match(read('ios/XTJ/DockIconOverlay.swift'), /DockIconOverlay/);
   assert.match(read('ios/XTJ/AppConfig.swift'), /dockOverlayHTML/);
   assert.match(read('ios/XTJ/Web/ios-app.css'), /chat-msg[\s\S]*-webkit-touch-callout:\s*none/);

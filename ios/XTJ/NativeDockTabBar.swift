@@ -110,6 +110,8 @@ final class NativeTabContainerController: UIViewController {
         let occupied = max(tabFrame.height, view.bounds.maxY - tabFrame.minY)
         coordinator?.model.updateNativeDockReserve(tabBarHeight: occupied)
         coordinator?.model.updateNativeTabBarFrame(tabFrame)
+        let slotFrames = tabs.tabSlotFrames(in: view).map { view.convert($0, to: view.window) }
+        coordinator?.model.updateNativeTabSlotFrames(slotFrames)
     }
 
     func apply(model: SiteWebViewModel) {
@@ -194,20 +196,40 @@ final class NativeTabHostController: UITabBarController {
     }
 
     func visibleCapsuleFrame(in view: UIView) -> CGRect {
-        var union = CGRect.null
-        collectTabButtonFrames(tabBar, into: view, union: &union)
-        if union.isNull {
-            return tabBar.convert(tabBar.bounds, to: view)
+        let slots = tabSlotFrames(in: view)
+        if slots.count == NativeDockTab.allCases.count {
+            let union = slots.reduce(CGRect.null) { $0.union($1) }
+            return union.insetBy(dx: -10, dy: -6)
         }
-        return union.insetBy(dx: -12, dy: -8)
+        return tabBar.convert(tabBar.bounds, to: view)
     }
 
-    private func collectTabButtonFrames(_ node: UIView, into view: UIView, union: inout CGRect) {
+    func tabSlotFrames(in view: UIView) -> [CGRect] {
+        var frames: [CGRect] = []
+        collectTabButtonFrames(tabBar, into: view, frames: &frames)
+        let unique = frames
+            .filter { $0.width > 8 && $0.height > 8 }
+            .sorted { $0.minX < $1.minX }
+        var deduped: [CGRect] = []
+        for frame in unique {
+            if let last = deduped.last, abs(last.midX - frame.midX) < 8 {
+                if frame.width * frame.height > last.width * last.height {
+                    deduped[deduped.count - 1] = frame
+                }
+            } else {
+                deduped.append(frame)
+            }
+        }
+        return deduped
+    }
+
+    private func collectTabButtonFrames(_ node: UIView, into view: UIView, frames: inout [CGRect]) {
         let name = String(describing: type(of: node))
         if name.contains("TabBarButton") || name.contains("TabButton") {
-            union = union.union(node.convert(node.bounds, to: view))
+            frames.append(node.convert(node.bounds, to: view))
+            return
         }
-        node.subviews.forEach { collectTabButtonFrames($0, into: view, union: &union) }
+        node.subviews.forEach { collectTabButtonFrames($0, into: view, frames: &frames) }
     }
 
     private func hideTabButtonChrome(_ node: UIView) {

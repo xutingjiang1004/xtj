@@ -34,7 +34,12 @@ html.xtj-ios-app #panelProfile .dock-profile-container {
   scroll-padding-bottom: calc(var(--xtj-dock-reserve, 128px) + env(safe-area-inset-bottom, 0px));
 }
 
-html.xtj-ios-app.xtj-ios-native-menu .post-tools-menu {
+html.xtj-ios-app.xtj-ios-native-menu .post-tools-menu,
+html.xtj-ios-app #aiToolsMenu,
+html.xtj-ios-app .ai-chat-more-menu,
+html.xtj-ios-app #profileImageMenu,
+html.xtj-ios-app #dockChatConversationMenu,
+html.xtj-ios-app .dm-action-overlay {
   display: none !important;
 }
 
