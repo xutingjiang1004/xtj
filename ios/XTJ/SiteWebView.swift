@@ -98,7 +98,8 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     }
 
     func updateNativeDockReserve(tabBarHeight: CGFloat) {
-        let measured = max(120, ceil(tabBarHeight) + 28)
+        // tabBarHeight 已是胶囊顶到屏幕底的距离，里面含底部安全区。只再留 8pt 缝，不再叠加安全区。
+        let measured = max(0, ceil(tabBarHeight) + 8)
         if abs(measured - nativeDockReserve) > 0.5 {
             nativeDockReserve = measured
         }

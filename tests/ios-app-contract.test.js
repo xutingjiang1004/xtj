@@ -108,6 +108,8 @@ test('native iOS shell keeps the AI composer above the Dock', () => {
   const css = read('css/ai-agent.css');
   assert.match(css, /html\.xtj-ios-app #panelAiChat\.ai-secondary-panel \.ai-chat-root/);
   assert.match(css, /--xtj-dock-reserve, 96px/);
+  assert.match(read('ios/XTJ/Web/ios-app.css'), /padding-bottom: var\(--xtj-dock-reserve, 96px\) !important/);
+  assert.match(read('ios/XTJ/SiteWebView.swift'), /ceil\(tabBarHeight\) \+ 8/);
 });
 
 test('ordinary mobile browser keeps the current Dock and does not boot the App bridge', { timeout: 60000 }, async () => {

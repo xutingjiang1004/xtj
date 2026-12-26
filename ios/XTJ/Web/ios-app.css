@@ -28,10 +28,21 @@ html.xtj-ios-app #dockBar {
   pointer-events: none !important;
 }
 
+/* 原生预留高度已经从胶囊顶量到屏幕底，这里不能再加一次底部安全区。 */
 html.xtj-ios-app .dock-panel,
-html.xtj-ios-app #panelProfile .dock-profile-container {
-  padding-bottom: calc(var(--xtj-dock-reserve, 128px) + env(safe-area-inset-bottom, 0px)) !important;
-  scroll-padding-bottom: calc(var(--xtj-dock-reserve, 128px) + env(safe-area-inset-bottom, 0px));
+html.xtj-ios-app #panelProfile .dock-profile-container,
+html.xtj-ios-app #panelChat,
+html.xtj-ios-app #panelAiChat.ai-secondary-panel .ai-chat-root,
+html.xtj-ios-app #panelAiChat .ai-process-sheet,
+html.xtj-ios-app #panelAiChat .ai-conv-page-card.ai-dm-drawer {
+  padding-bottom: var(--xtj-dock-reserve, 96px) !important;
+  scroll-padding-bottom: var(--xtj-dock-reserve, 96px);
+}
+
+html.xtj-ios-app.xtj-keyboard-open #panelChat,
+html.xtj-ios-app.xtj-keyboard-open #panelAiChat.ai-secondary-panel .ai-chat-root {
+  padding-bottom: 0 !important;
+  scroll-padding-bottom: 0;
 }
 
 html.xtj-ios-app.xtj-ios-native-menu .post-tools-menu,
