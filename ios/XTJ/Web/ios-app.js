@@ -173,8 +173,10 @@
     var item = pendingMenu[id];
     pendingMenu = null;
     root.classList.remove('xtj-ios-native-menu');
-    if (item && typeof item.click === 'function') item.click();
+    if (item && typeof item === 'function') item();
+    else if (item && typeof item.click === 'function') item.click();
     if (typeof window.closePostToolsMenu === 'function') window.closePostToolsMenu(true);
+    if (typeof window.closeDockChatConversationMenu === 'function') window.closeDockChatConversationMenu(true);
   };
 
   window.xtjNativeMenuCancel = function () {
@@ -223,6 +225,84 @@
       root.classList.remove('xtj-ios-native-menu');
     }());
   }
+
+  function presentNativeItems(title, items) {
+    if (!items || !items.length || !bridge('xtjNativeMenu')) return false;
+    pendingMenu = {};
+    var payload = [];
+    for (var i = 0; i < items.length; i++) {
+      pendingMenu[items[i].id] = items[i].run;
+      payload.push({ id: items[i].id, title: items[i].title, destructive: !!items[i].destructive });
+    }
+    post('xtjNativeMenu', { title: title || '', items: payload });
+    return true;
+  }
+
+  function bindNativeAppMenus() {
+    document.addEventListener('click', function (event) {
+      var aiTrigger = event.target && event.target.closest && event.target.closest('#aiToolsBtn, .ai-tools-trigger');
+      if (aiTrigger && bridge('xtjNativeMenu')) {
+        event.preventDefault();
+        event.stopPropagation();
+        presentNativeItems('AI 工具', [
+          { id: 'chat', title: '小猫AI', run: function () { var btn = document.querySelector('#aiToolsMenu [data-ai-tool="chat"]'); if (btn) btn.click(); } },
+          { id: 'research', title: '深入研究', run: function () { var btn = document.querySelector('#aiToolsMenu [data-ai-tool="research"]'); if (btn) btn.click(); } },
+          { id: 'search', title: '站内搜索', run: function () { var btn = document.querySelector('#aiToolsMenu [data-ai-tool="search"]'); if (btn) btn.click(); } }
+        ]);
+        return;
+      }
+      var conversation = event.target && event.target.closest && event.target.closest('#dockChatConversationBtn');
+      if (conversation && bridge('xtjNativeMenu')) {
+        event.preventDefault();
+        event.stopPropagation();
+        conversation.click();
+        setTimeout(function () {
+          var buttons = document.querySelectorAll('#dockChatConversationMenuActions [data-chat-conversation-action]');
+          var items = [];
+          for (var i = 0; i < buttons.length; i++) {
+            (function (btn) {
+              items.push({
+                id: btn.getAttribute('data-chat-conversation-action') || ('item-' + i),
+                title: (btn.textContent || '').replace('›', '').trim(),
+                destructive: btn.classList.contains('is-destructive'),
+                run: function () { btn.click(); }
+              });
+            }(buttons[i]));
+          }
+          if (typeof window.closeDockChatConversationMenu === 'function') window.closeDockChatConversationMenu(true);
+          presentNativeItems('会话设置', items);
+        }, 80);
+      }
+    }, true);
+  }
+
+  function wrapNativeConfirm() {
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      if (typeof window.xtjConfirm === 'function' && !window.xtjConfirm.__xtjNativeConfirm && bridge('xtjNativeConfirm')) {
+        var original = window.xtjConfirm;
+        var wrapped = function (title, message, okText) {
+          return new Promise(function (resolve) {
+            window.__xtjNativeConfirmResolve = resolve;
+            if (!post('xtjNativeConfirm', { title: title || '确认操作', message: message || '', okText: okText || '确认' })) {
+              resolve(original(title, message, okText));
+            }
+          });
+        };
+        wrapped.__xtjNativeConfirm = true;
+        window.xtjConfirm = wrapped;
+        clearInterval(timer);
+      }
+      if (tries > 40) clearInterval(timer);
+    }, 150);
+  }
+
+  window.xtjNativeConfirmDone = function (ok) {
+    var resolve = window.__xtjNativeConfirmResolve;
+    window.__xtjNativeConfirmResolve = null;
+    if (typeof resolve === 'function') resolve(!!ok);
+  };
 
   function bindPostToolsMenu() {
     document.addEventListener('click', function (event) {
@@ -397,7 +477,27 @@
       timer = setTimeout(function () {
         timer = 0;
         if (!row || document.querySelector('.dm-action-overlay')) return;
-        openChatActions(row);
+        if (bridge('xtjNativeMenu') && openChatActions(row)) {
+          setTimeout(function () {
+            var buttons = document.querySelectorAll('.dm-action-overlay .dm-action-item');
+            var items = [];
+            for (var i = 0; i < buttons.length; i++) {
+              (function (btn) {
+                items.push({
+                  id: btn.getAttribute('data-dm-action') || ('item-' + i),
+                  title: ((btn.querySelector('.dm-action-label') || btn).textContent || '').trim(),
+                  destructive: (btn.getAttribute('data-dm-action') || '') === 'delete',
+                  run: function () { btn.click(); }
+                });
+              }(buttons[i]));
+            }
+            var overlay = document.querySelector('.dm-action-overlay');
+            if (overlay) overlay.style.setProperty('display', 'none', 'important');
+            presentNativeItems('消息操作', items);
+          }, 40);
+        } else {
+          openChatActions(row);
+        }
       }, 520);
     }, true);
     document.addEventListener('touchmove', function (event) {
@@ -639,6 +739,8 @@
     rememberBlobUrls();
     bindPhotoPicker();
     bindPostToolsMenu();
+    bindNativeAppMenus();
+    wrapNativeConfirm();
     bindDownloads();
     bindChatLongPress();
     keepComposerFocus();

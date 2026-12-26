@@ -1,0 +1,69 @@
+/* App 专用：把原来的 Dock 图标和切页动画叠在系统液态玻璃胶囊上。网页不会加载本文件。 */
+html.xtj-dock-overlay,
+html.xtj-dock-overlay body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  overflow: visible;
+  pointer-events: none;
+}
+
+html.xtj-dock-overlay #dockBar {
+  display: flex !important;
+  pointer-events: none !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  left: var(--xtj-overlay-left, 16px) !important;
+  right: auto !important;
+  width: var(--xtj-overlay-width, calc(100% - 32px)) !important;
+  bottom: var(--xtj-overlay-bottom, 18px) !important;
+  height: var(--xtj-overlay-height, 64px) !important;
+  padding: 2px 6px !important;
+  gap: 0 !important;
+  justify-content: space-around !important;
+  align-items: center !important;
+  z-index: 2;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 1px !important;
+}
+
+html.xtj-dock-overlay #dockIndicator,
+html.xtj-dock-overlay .dock-liquid-lens,
+html.xtj-dock-overlay .dock-liquid-shine {
+  display: none !important;
+  opacity: 0 !important;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab {
+  pointer-events: auto !important;
+  flex: 1 1 0;
+  min-width: 0;
+  background: transparent !important;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab .dt-label {
+  font-size: 10px !important;
+  line-height: 1.1 !important;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab[data-tab="ai"] .dt-label {
+  height: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+}
+
+html.xtj-dock-overlay .nav-chat-badge.show {
+  display: inline-flex;
+}

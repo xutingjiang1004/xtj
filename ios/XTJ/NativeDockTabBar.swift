@@ -68,7 +68,10 @@ struct NativeDockTabBar: UIViewControllerRepresentable {
 final class TabBarPassThroughView: UIView {
     weak var tabBar: UITabBar?
 
+    var passThroughAllHits = false
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if passThroughAllHits { return nil }
         guard let tabBar, !tabBar.isHidden, tabBar.alpha > 0.01 else { return nil }
         let pointInTabBar = convert(point, to: tabBar)
         guard tabBar.point(inside: pointInTabBar, with: event) else { return nil }
@@ -95,21 +98,25 @@ final class NativeTabContainerController: UIViewController {
         view.addSubview(tabs.view)
         tabs.didMove(toParent: self)
         (view as? TabBarPassThroughView)?.tabBar = tabs.tabBar
+        (view as? TabBarPassThroughView)?.passThroughAllHits = coordinator?.model.dockOverlayReady == true
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         tabs.view.frame = view.bounds
         (view as? TabBarPassThroughView)?.tabBar = tabs.tabBar
-        let tabFrame = tabs.tabBar.convert(tabs.tabBar.bounds, to: view)
-        let occupied = max(tabs.tabBar.bounds.height, view.bounds.maxY - tabFrame.minY)
+        (view as? TabBarPassThroughView)?.passThroughAllHits = coordinator?.model.dockOverlayReady == true
+        let tabFrame = tabs.visibleCapsuleFrame(in: view)
+        let occupied = max(tabFrame.height, view.bounds.maxY - tabFrame.minY)
         coordinator?.model.updateNativeDockReserve(tabBarHeight: occupied)
+        coordinator?.model.updateNativeTabBarFrame(tabFrame)
     }
 
     func apply(model: SiteWebViewModel) {
         tabs.coordinator = coordinator
         tabs.apply(model: model)
         (view as? TabBarPassThroughView)?.tabBar = tabs.tabBar
+        (view as? TabBarPassThroughView)?.passThroughAllHits = model.dockOverlayReady
     }
 }
 
@@ -134,17 +141,20 @@ final class NativeTabHostController: UITabBarController {
             )
             return controller
         }
+        hideSystemIcons()
         clearChrome()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        hideSystemIcons()
         clearChrome()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         delegate = coordinator
+        hideSystemIcons()
         clearChrome()
     }
 
@@ -154,10 +164,67 @@ final class NativeTabHostController: UITabBarController {
             selectedIndex = index
         }
         if let items = tabBar.items, items.count == NativeDockTab.allCases.count {
-            items[1].badgeValue = badgeText(model.chatBadgeCount)
-            items[4].badgeValue = badgeText(model.profileBadgeCount)
+            items[1].badgeValue = model.dockOverlayReady ? nil : badgeText(model.chatBadgeCount)
+            items[4].badgeValue = model.dockOverlayReady ? nil : badgeText(model.profileBadgeCount)
         }
+        hideSystemIcons()
         clearChrome()
+    }
+
+    private func hideSystemIcons() {
+        let appearance = tabBar.standardAppearance.copy()
+        let clear = UIColor.clear
+        let item = UITabBarItemAppearance()
+        item.normal.iconColor = clear
+        item.selected.iconColor = clear
+        item.normal.titleTextAttributes = [.foregroundColor: clear]
+        item.selected.titleTextAttributes = [.foregroundColor: clear]
+        appearance.stackedLayoutAppearance = item
+        appearance.inlineLayoutAppearance = item
+        appearance.compactInlineLayoutAppearance = item
+        tabBar.standardAppearance = appearance
+        tabBar.scrollEdgeAppearance = appearance
+        let blank = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in }
+        tabBar.items?.forEach { tabItem in
+            tabItem.image = blank
+            tabItem.selectedImage = blank
+        }
+        hideTabButtonChrome(tabBar)
+        tabBar.subviews.forEach { hideLabelsAndImages($0) }
+    }
+
+    func visibleCapsuleFrame(in view: UIView) -> CGRect {
+        var union = CGRect.null
+        collectTabButtonFrames(tabBar, into: view, union: &union)
+        if union.isNull {
+            return tabBar.convert(tabBar.bounds, to: view)
+        }
+        return union.insetBy(dx: -12, dy: -8)
+    }
+
+    private func collectTabButtonFrames(_ node: UIView, into view: UIView, union: inout CGRect) {
+        let name = String(describing: type(of: node))
+        if name.contains("TabBarButton") || name.contains("TabButton") {
+            union = union.union(node.convert(node.bounds, to: view))
+        }
+        node.subviews.forEach { collectTabButtonFrames($0, into: view, union: &union) }
+    }
+
+    private func hideTabButtonChrome(_ node: UIView) {
+        let name = String(describing: type(of: node))
+        if name.contains("TabBarButton") || name.contains("TabButton") || name.contains("TabButton") {
+            hideLabelsAndImages(node)
+        }
+        node.subviews.forEach { hideTabButtonChrome($0) }
+    }
+
+    private func hideLabelsAndImages(_ node: UIView) {
+        if node is UIImageView || node is UILabel {
+            node.alpha = 0
+            node.isHidden = true
+            return
+        }
+        node.subviews.forEach { hideLabelsAndImages($0) }
     }
 
     private func clearChrome() {
