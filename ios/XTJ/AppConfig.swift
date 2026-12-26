@@ -93,6 +93,17 @@ enum AppConfig {
         bundledText(name: "ios-app", ext: "js")
     }
 
+    static func dockOverlayHTML() -> String {
+        var html = bundledText(name: "dock-overlay", ext: "html")
+        let css = bundledText(name: "dock-overlay", ext: "css")
+        let js = bundledText(name: "dock-overlay", ext: "js")
+        let origin = homeURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        html = html.replacingOccurrences(of: "href=\"css/", with: "href=\"\(origin)/css/")
+        html = html.replacingOccurrences(of: "<link rel=\"stylesheet\" href=\"dock-overlay.css\" />", with: "<style>\(css)</style>")
+        html = html.replacingOccurrences(of: "<script src=\"dock-overlay.js\"></script>", with: "<script>\(js)</script>")
+        return html
+    }
+
     static func isAllowedInApp(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
         if scheme == "about" || scheme == "blob" || scheme == "data" { return true }

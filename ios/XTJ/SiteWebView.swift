@@ -19,6 +19,10 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     @Published var profileBadgeCount = 0
     @Published var webHidesTabBar = false
     @Published var nativeDockReserve: CGFloat = 96
+    @Published var nativeTabBarFrame: CGRect = CGRect(x: 16, y: 0, width: 360, height: 64)
+    @Published var dockOverlayReady = false
+    var dockOverlayHitRect: CGRect = .zero
+    weak var dockOverlayWebView: WKWebView?
 
     var tabBarHidden: Bool {
         keyboardVisible || nativeModalVisible || webHidesTabBar || errorMessage != nil
@@ -97,6 +101,16 @@ final class SiteWebViewModel: NSObject, ObservableObject {
             nativeDockReserve = measured
         }
         syncNativeDockReserve()
+    }
+
+    func updateNativeTabBarFrame(_ frame: CGRect) {
+        guard frame.width > 1, frame.height > 1 else { return }
+        if abs(frame.minX - nativeTabBarFrame.minX) > 0.5
+            || abs(frame.minY - nativeTabBarFrame.minY) > 0.5
+            || abs(frame.width - nativeTabBarFrame.width) > 0.5
+            || abs(frame.height - nativeTabBarFrame.height) > 0.5 {
+            nativeTabBarFrame = frame
+        }
     }
 
     func syncNativeDockReserve() {
@@ -292,6 +306,7 @@ struct SiteWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "xtjSaveImage")
         config.userContentController.add(context.coordinator, name: "xtjShare")
         config.userContentController.add(context.coordinator, name: "xtjDockState")
+        config.userContentController.add(context.coordinator, name: "xtjNativeConfirm")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -364,6 +379,8 @@ struct SiteWebView: UIViewRepresentable {
                 DispatchQueue.main.async { self.share(body) }
             case "xtjDockState":
                 DispatchQueue.main.async { self.model.applyDockState(body) }
+            case "xtjNativeConfirm":
+                DispatchQueue.main.async { self.presentNativeConfirm(body) }
             default:
                 break
             }
@@ -391,6 +408,24 @@ struct SiteWebView: UIViewRepresentable {
                     self?.model.webView?.evaluateJavaScript("window.xtjNativeMenuCancel && window.xtjNativeMenuCancel()", completionHandler: nil)
                 })
             }
+        }
+
+        private func presentNativeConfirm(_ body: [String: Any]?) {
+            let title = body?["title"] as? String ?? "确认操作"
+            let message = body?["message"] as? String ?? ""
+            let okText = body?["okText"] as? String ?? "确认"
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+            guard var presenter = window?.rootViewController else { return }
+            while let next = presenter.presentedViewController { presenter = next }
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
+                self?.model.webView?.evaluateJavaScript("window.xtjNativeConfirmDone && window.xtjNativeConfirmDone(false)", completionHandler: nil)
+            })
+            alert.addAction(UIAlertAction(title: okText, style: .destructive) { [weak self] _ in
+                self?.model.webView?.evaluateJavaScript("window.xtjNativeConfirmDone && window.xtjNativeConfirmDone(true)", completionHandler: nil)
+            })
+            presenter.present(alert, animated: true)
         }
 
         private func saveImage(_ body: [String: Any]?) {

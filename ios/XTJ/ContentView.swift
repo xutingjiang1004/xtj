@@ -8,10 +8,16 @@ struct ContentView: View {
             Color("LaunchBackground").ignoresSafeArea()
             SiteWebView(model: model)
                 .ignoresSafeArea()
-            if !model.tabBarHidden {
-                NativeDockTabBar(model: model)
-                    .ignoresSafeArea()
-            }
+            NativeDockTabBar(model: model)
+                .ignoresSafeArea()
+                .opacity(model.tabBarHidden ? 0 : 1)
+                .allowsHitTesting(!model.tabBarHidden)
+            DockIconOverlay(model: model)
+                .frame(height: 220)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea()
+                .opacity(model.tabBarHidden ? 0 : 1)
+                .allowsHitTesting(!model.tabBarHidden && model.dockOverlayReady)
             if model.isLoading && !model.hasLoadedOnce {
                 ProgressView()
                     .progressViewStyle(.circular)
