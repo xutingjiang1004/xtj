@@ -13,6 +13,7 @@ struct DockIconOverlay: UIViewRepresentable {
         let container = DockOverlayHitView()
         container.backgroundColor = .clear
         container.isOpaque = false
+        container.isUserInteractionEnabled = false
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = false
@@ -23,6 +24,7 @@ struct DockIconOverlay: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
+        webView.isUserInteractionEnabled = false
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.navigationDelegate = context.coordinator
@@ -90,6 +92,7 @@ struct DockIconOverlay: UIViewRepresentable {
             let theme = model.statusBarDark ? "dark" : "light"
             let screenHeight = webView?.window?.bounds.height ?? 874
             let slots = slotScript(model: model)
+            let minimized = model.nativeTabSlotFrames.count == 1 ? "true" : "false"
             let script = """
             window.xtjDockOverlayApply && window.xtjDockOverlayApply({
               tab: '\(model.selectedTab.rawValue)',
@@ -100,6 +103,8 @@ struct DockIconOverlay: UIViewRepresentable {
               width: \(Int(frame.width.rounded())),
               bottom: \(Int((screenHeight - frame.maxY).rounded())),
               height: \(Int(frame.height.rounded())),
+              minimized: \(minimized),
+              shrunk: \(model.tabBarMinimized ? "true" : "false"),
               slots: \(slots)
             })
             """
@@ -107,11 +112,15 @@ struct DockIconOverlay: UIViewRepresentable {
         }
 
         private func slotScript(model: SiteWebViewModel) -> String {
-            guard let webView, let window = webView.window, model.nativeTabSlotFrames.count == NativeDockTab.allCases.count else {
-                return "[]"
+            guard let webView, let window = webView.window else { return "[]" }
+            let frames = model.nativeTabSlotFrames
+            if frames.count == 1, let windowFrame = frames.first {
+                let local = webView.convert(windowFrame, from: window)
+                return "[{tab:'\(model.selectedTab.rawValue)',left:\(local.minX),top:\(local.minY),width:\(local.width),height:\(local.height)}]"
             }
+            guard frames.count == NativeDockTab.allCases.count else { return "[]" }
             let tabs = NativeDockTab.allCases
-            let items = model.nativeTabSlotFrames.enumerated().map { index, windowFrame -> String in
+            let items = frames.enumerated().map { index, windowFrame -> String in
                 let local = webView.convert(windowFrame, from: window)
                 return "{tab:'\(tabs[index].rawValue)',left:\(local.minX),top:\(local.minY),width:\(local.width),height:\(local.height)}"
             }
@@ -125,7 +134,7 @@ final class DockOverlayHitView: UIView {
     var hitRect: CGRect = .zero
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard !isHidden, alpha > 0.01, hitRect.contains(point) else { return nil }
-        return super.hitTest(point, with: event)
+        // 图标只负责显示。左右拖动、点按和缩小后的单颗胶囊都交给系统标签栏。
+        nil
     }
 }

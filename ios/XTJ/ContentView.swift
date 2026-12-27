@@ -1,13 +1,25 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @StateObject private var model = SiteWebViewModel()
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
             Color("LaunchBackground").ignoresSafeArea()
             SiteWebView(model: model)
                 .ignoresSafeArea()
+            GeometryReader { geo in
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .frame(height: geo.safeAreaInsets.top)
+                    Spacer(minLength: 0)
+                }
+                .ignoresSafeArea()
+            }
+            .allowsHitTesting(false)
             NativeDockTabBar(model: model)
                 .ignoresSafeArea()
                 .opacity(model.tabBarHidden ? 0 : 1)
@@ -17,7 +29,7 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea()
                 .opacity(model.tabBarHidden ? 0 : 1)
-                .allowsHitTesting(!model.tabBarHidden && model.dockOverlayReady)
+                .allowsHitTesting(false)
             if model.isLoading && !model.hasLoadedOnce {
                 ProgressView()
                     .progressViewStyle(.circular)
@@ -44,7 +56,24 @@ struct ContentView: View {
                 }
             }
         }
-        .preferredColorScheme(model.statusBarDark ? .dark : .light)
+        .onAppear {
+            if !model.pageThemeReady {
+                model.statusBarDark = colorScheme == .dark
+            }
+            syncWindowChrome()
+        }
+        .onChange(of: colorScheme) { _, scheme in
+            if !model.pageThemeReady {
+                model.statusBarDark = scheme == .dark
+            }
+            syncWindowChrome()
+        }
+        .onChange(of: model.statusBarDark) { _, _ in
+            syncWindowChrome()
+        }
+        .onChange(of: model.pageThemeReady) { _, _ in
+            syncWindowChrome()
+        }
         .onChange(of: model.tabBarHidden) { _, _ in
             model.syncNativeDockReserve()
         }
@@ -55,6 +84,22 @@ struct ContentView: View {
             Button("好", role: .cancel) { model.photoError = nil }
         } message: {
             Text(model.photoError ?? "")
+        }
+    }
+
+    private func syncWindowChrome() {
+        // 状态栏和底部胶囊跟页面主题走。窗口本身不锁死浅色，页面才能继续跟随系统深色。
+        let style: UIUserInterfaceStyle
+        if model.pageThemeReady {
+            style = model.statusBarDark ? .dark : .light
+        } else {
+            style = .unspecified
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows where window.overrideUserInterfaceStyle != style {
+                window.overrideUserInterfaceStyle = style
+            }
         }
     }
 

@@ -3,6 +3,20 @@ html.xtj-ios-app {
   --xtj-ios-brand: #16a085;
   --xtj-dock-reserve: 128px;
   --dock-reserve: 128px;
+  --xtj-ios-glass: rgba(255, 255, 255, 0.42);
+  --xtj-ios-glass-strong: rgba(255, 255, 255, 0.58);
+  --xtj-ios-glass-sheet: rgba(255, 255, 255, 0.56);
+  --xtj-ios-glass-border: rgba(255, 255, 255, 0.66);
+  --xtj-ios-glass-shadow: 0 16px 40px rgba(15, 23, 28, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --xtj-ios-glass-blur: blur(32px) saturate(190%);
+}
+
+html.xtj-ios-app[data-theme="dark"] {
+  --xtj-ios-glass: rgba(28, 30, 34, 0.52);
+  --xtj-ios-glass-strong: rgba(28, 30, 34, 0.66);
+  --xtj-ios-glass-sheet: rgba(28, 30, 34, 0.68);
+  --xtj-ios-glass-border: rgba(255, 255, 255, 0.18);
+  --xtj-ios-glass-shadow: 0 16px 40px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 html.xtj-ios-app .xtj-ios-offline {
@@ -54,10 +68,859 @@ html.xtj-ios-app .dm-action-overlay {
   display: none !important;
 }
 
+/* App 内窗口、面板和输入条改用 iOS 27 液态玻璃。选择器压过站点里带两个 id 的不透明 !important。 */
+html.xtj-ios-app body .modal-overlay.active,
+html.xtj-ios-app body .modal-overlay,
+html.xtj-ios-app body .xtj-prompt-overlay,
+html.xtj-ios-app body .announcement-modal-overlay,
+html.xtj-ios-app body .report-modal-overlay,
+html.xtj-ios-app body #postShareOverlay,
+html.xtj-ios-app body #postVisibilityModal,
+html.xtj-ios-app body #postComposerVisPickerModal,
+html.xtj-ios-app body #postEditModal,
+html.xtj-ios-app body #profileDetailModal.modal-overlay,
+html.xtj-ios-app body #userProfileModal.modal-overlay,
+html.xtj-ios-app body #loginModal.modal-overlay:not(#xtj-scrim),
+html.xtj-ios-app body #registerModal.modal-overlay:not(#xtj-scrim),
+html.xtj-ios-app body #postDetailModal.modal-overlay:not(#xtj-scrim),
+html.xtj-ios-app body #delModal.modal-overlay:not(#xtj-scrim),
+html.xtj-ios-app body #statModal.modal-overlay:not(#xtj-scrim),
+html.xtj-ios-app body #profileActivityModal.modal-overlay:not(#xtj-scrim),
+html.xtj-ios-app body #profileDetailModal.modal-overlay:not(#xtj-scrim),
+html.xtj-ios-app body #userProfileModal.modal-overlay:not(#xtj-scrim),
+html.xtj-ios-app body .grp-sheet {
+  background: rgba(12, 16, 18, 0.22) !important;
+  backdrop-filter: blur(24px) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(170%) !important;
+}
+
+html.xtj-ios-app body .modal-box,
+html.xtj-ios-app body .modal-box.glass,
+html.xtj-ios-app body #profileDetailModal .modal-box.glass.profile-detail-modal,
+html.xtj-ios-app body #userProfileModal .modal-box.glass,
+html.xtj-ios-app body #loginModal .modal-box,
+html.xtj-ios-app body #registerModal .modal-box,
+html.xtj-ios-app body #postDetailModal .modal-box,
+html.xtj-ios-app body #delModal .modal-box,
+html.xtj-ios-app body #delModal .modal-box.glass.post-action-box.post-delete-modal,
+html.xtj-ios-app body .post-vis-dialog,
+html.xtj-ios-app body .post-share-dialog,
+html.xtj-ios-app body .post-edit-dialog,
+html.xtj-ios-app body .pp-confirm-dialog,
+html.xtj-ios-app body #ppConfirmOverlay .pp-confirm-dialog,
+html.xtj-ios-app body .pp-info-modal-content,
+html.xtj-ios-app body .xtj-prompt-dialog,
+html.xtj-ios-app body .announcement-modal,
+html.xtj-ios-app body .report-modal,
+html.xtj-ios-app body #profileDetailModal .modal-box,
+html.xtj-ios-app body #userProfileModal .modal-box,
+html.xtj-ios-app body #profileActivityModal .profile-activity-modal,
+html.xtj-ios-app body #profileActivityModal .modal-box,
+html.xtj-ios-app body #statModal .modal-box,
+html.xtj-ios-app body .ai-dm-sheet,
+html.xtj-ios-app body .ai-process-sheet,
+html.xtj-ios-app body .ai-invite-modal-box,
+html.xtj-ios-app body .ai-rs-sheet,
+html.xtj-ios-app body .chat-settings-sheet,
+html.xtj-ios-app body .chat-social-card,
+html.xtj-ios-app body .chat-conversation-menu-card,
+html.xtj-ios-app body .grp-sheet-card,
+html.xtj-ios-app body .pw-upload-sheet-card,
+html.xtj-ios-app body .post-location-panel,
+html.xtj-ios-app body #panelAiChat .ai-plus-panel-shell,
+html.xtj-ios-app body #panelAiChat .ai-conv-page-card,
+html.xtj-ios-app body .toast {
+  background: var(--xtj-ios-glass-sheet) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  border-radius: 28px !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: blur(36px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(190%) !important;
+}
+
+html.xtj-ios-app body #panelAiChat .ai-conv-page-card {
+  border-radius: 28px 0 0 28px !important;
+}
+
+html.xtj-ios-app body .toast {
+  border-radius: 18px !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body .modal-box,
+html.xtj-ios-app[data-theme="dark"] body #loginModal .modal-box,
+html.xtj-ios-app[data-theme="dark"] body #registerModal .modal-box,
+html.xtj-ios-app[data-theme="dark"] body #profileDetailModal .modal-box,
+html.xtj-ios-app[data-theme="dark"] body #userProfileModal .modal-box,
+html.xtj-ios-app[data-theme="dark"] body #delModal .modal-box,
+html.xtj-ios-app[data-theme="dark"] body .announcement-modal,
+html.xtj-ios-app[data-theme="dark"] body .report-modal,
+html.xtj-ios-app[data-theme="dark"] body .xtj-prompt-dialog,
+html.xtj-ios-app[data-theme="dark"] body #panelAiChat .ai-plus-panel-shell,
+html.xtj-ios-app[data-theme="dark"] body #panelAiChat .ai-conv-page-card,
+html.xtj-ios-app[data-theme="dark"] body .toast {
+  background: var(--xtj-ios-glass-sheet) !important;
+}
+
+html.xtj-ios-app body #panelPosts.active .posts-nav,
+html.xtj-ios-app body #panelPosts.active #feed > .post.post-feed-item,
+html.xtj-ios-app body #panelChat .chat-header,
+html.xtj-ios-app body #panelChat .chat-input-area,
+html.xtj-ios-app body #panelAi .photo-wall-header,
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-header,
+html.xtj-ios-app body #panelProfile .profile-user-card,
+html.xtj-ios-app body #panelProfile .profile-activity-card,
+html.xtj-ios-app body #panelProfile .profile-settings,
+html.xtj-ios-app body .user-pill,
+html.xtj-ios-app body .auth-form .af-input {
+  background: var(--xtj-ios-glass) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: var(--xtj-ios-glass-blur) !important;
+  -webkit-backdrop-filter: var(--xtj-ios-glass-blur) !important;
+  filter: none !important;
+}
+
+html.xtj-ios-app body #panelPosts.active .posts-nav,
+html.xtj-ios-app body #panelChat .chat-header,
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-header {
+  border-radius: 22px !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-header {
+  margin: 8px 10px 0 !important;
+  border-bottom-color: transparent !important;
+}
+
+html.xtj-ios-app body #panelPosts.active #publishBox.publish-box,
+html.xtj-ios-app body #panelPosts.active #feed > .post.post-feed-item,
+html.xtj-ios-app body #panelAi .photo-wall-header,
+html.xtj-ios-app body #panelProfile .profile-user-card,
+html.xtj-ios-app body #panelProfile .profile-activity-card,
+html.xtj-ios-app body #panelProfile .profile-settings {
+  border-radius: 24px !important;
+}
+
+html.xtj-ios-app body #panelPosts #feed {
+  gap: 12px !important;
+  padding: 2px 12px 16px !important;
+}
+
+html.xtj-ios-app body #panelPosts.active #feed > .post.post-feed-item {
+  margin: 0 !important;
+  border-bottom-color: transparent !important;
+  overflow: hidden;
+}
+
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar {
+  background: linear-gradient(180deg, rgba(246, 252, 249, 0) 0%, rgba(246, 252, 249, 0.28) 46%, rgba(246, 252, 249, 0.46) 100%) !important;
+  box-shadow: none !important;
+  backdrop-filter: blur(18px) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(170%) !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #panelAiChat #aiChatRoot > .ai-chat-input-bar {
+  background: linear-gradient(180deg, rgba(15, 19, 18, 0) 0%, rgba(15, 19, 18, 0.32) 46%, rgba(15, 19, 18, 0.52) 100%) !important;
+  box-shadow: none !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill,
+html.xtj-ios-app body #panelChat .chat-input-wrap {
+  background: var(--xtj-ios-glass-strong) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  border-radius: 24px !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: var(--xtj-ios-glass-blur) !important;
+  -webkit-backdrop-filter: var(--xtj-ios-glass-blur) !important;
+}
+
+html.xtj-ios-app body .modal-overlay.active .modal-box,
+html.xtj-ios-app body .grp-sheet.open .grp-sheet-card,
+html.xtj-ios-app body #panelAiChat .ai-plus-panel-shell.open {
+  animation: xtjIosGlassIn 420ms cubic-bezier(0.2, 0.86, 0.22, 1);
+}
+
+@keyframes xtjIosGlassIn {
+  from { opacity: 0.2; transform: translateY(16px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+html.xtj-ios-app body .modal-box .btn,
+html.xtj-ios-app body .modal-box button,
+html.xtj-ios-app body .post-vis-dialog button,
+html.xtj-ios-app body .pp-confirm-dialog button,
+html.xtj-ios-app body .posts-nav-icon-btn,
+html.xtj-ios-app body .photo-wall-btn,
+html.xtj-ios-app body .photo-wall-upload-btn,
+html.xtj-ios-app body .action-btn,
+html.xtj-ios-app body .post-tools-trigger,
+html.xtj-ios-app body .compose-tool,
+html.xtj-ios-app body .profile-activity-card,
+html.xtj-ios-app body .profile-user-card {
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 180ms ease, box-shadow 180ms ease;
+}
+
+html.xtj-ios-app body .modal-box button:active,
+html.xtj-ios-app body .post-vis-dialog button:active,
+html.xtj-ios-app body .pp-confirm-dialog button:active,
+html.xtj-ios-app body .posts-nav-icon-btn:active,
+html.xtj-ios-app body .photo-wall-btn:active,
+html.xtj-ios-app body .photo-wall-upload-btn:active,
+html.xtj-ios-app body .action-btn:active,
+html.xtj-ios-app body .post-tools-trigger:active,
+html.xtj-ios-app body .compose-tool:active,
+html.xtj-ios-app body .profile-activity-card:active,
+html.xtj-ios-app body .profile-user-card:active,
+html.xtj-ios-app body .auth-form .af-submit:active,
+html.xtj-ios-app body #panelAiChat .ai-chat-header button:active,
+html.xtj-ios-app body #panelAiChat .ai-plus-btn:active {
+  transform: scale(0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.xtj-ios-app body .modal-box button,
+  html.xtj-ios-app body .action-btn,
+  html.xtj-ios-app body .post-tools-trigger,
+  html.xtj-ios-app body .posts-nav-icon-btn,
+  html.xtj-ios-app body .compose-tool,
+  html.xtj-ios-app body .profile-activity-card,
+  html.xtj-ios-app body .profile-user-card,
+  html.xtj-ios-app body .modal-overlay.active .modal-box,
+  html.xtj-ios-app body .grp-sheet.open .grp-sheet-card,
+  html.xtj-ios-app body #panelAiChat .ai-plus-panel-shell.open {
+    transition: none;
+    animation: none;
+  }
+  html.xtj-ios-app body .modal-box button:active,
+  html.xtj-ios-app body .action-btn:active,
+  html.xtj-ios-app body .post-tools-trigger:active,
+  html.xtj-ios-app body .posts-nav-icon-btn:active,
+  html.xtj-ios-app body .compose-tool:active,
+  html.xtj-ios-app body .profile-activity-card:active,
+  html.xtj-ios-app body .profile-user-card:active {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html.xtj-ios-app body .modal-box,
+  html.xtj-ios-app body .publish-box,
+  html.xtj-ios-app body .post-filter-panel,
+  html.xtj-ios-app body .posts-nav,
+  html.xtj-ios-app body .profile-settings,
+  html.xtj-ios-app body .ai-dm-composer-pill,
+  html.xtj-ios-app body .chat-input-wrap {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #f7faf8 !important;
+  }
+  html.xtj-ios-app[data-theme="dark"] body .modal-box,
+  html.xtj-ios-app[data-theme="dark"] body .publish-box,
+  html.xtj-ios-app[data-theme="dark"] body .post-filter-panel,
+  html.xtj-ios-app[data-theme="dark"] body .posts-nav,
+  html.xtj-ios-app[data-theme="dark"] body .profile-settings,
+  html.xtj-ios-app[data-theme="dark"] body .ai-dm-composer-pill,
+  html.xtj-ios-app[data-theme="dark"] body .chat-input-wrap {
+    background: #1c1e22 !important;
+  }
+}
+
+/* 站点玻璃引擎会在面板里插入画布，并把底改成透明。App 改用自己的液态玻璃，画布会盖住文字。 */
+html.xtj-ios-app body .xtj-lg-surface-canvas {
+  display: none !important;
+}
+
+/* iOS WKWebView 里，固定且可滚动的面板只要自己或伪元素带 backdrop-filter，子节点就会整层不画。
+   面板本身不再模糊；模糊放到面板外面的兄弟层，文字和控件才能画出来。 */
+html.xtj-ios-app body #postFilterPanel,
+html.xtj-ios-app body #postFilterPanel.post-filter-panel,
+html.xtj-ios-app body #postFilterPanel.post-filter-panel[data-glass-ready="1"],
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel.post-filter-panel,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel.post-filter-panel[data-glass-ready="1"] {
+  background: rgba(255, 255, 255, 0.72) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  border-radius: 28px !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: #17313a !important;
+  isolation: isolate;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+}
+
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel.post-filter-panel,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel.post-filter-panel[data-glass-ready="1"] {
+  background: rgba(28, 30, 34, 0.78) !important;
+  color: #f4f7f6 !important;
+}
+
+html.xtj-ios-app body #postFilterPanel.post-filter-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.08));
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel.post-filter-panel::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02));
+}
+
+html.xtj-ios-app #xtj-filter-glass-plate {
+  position: fixed;
+  z-index: 89;
+  pointer-events: none;
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+html.xtj-ios-app[data-theme="dark"] #xtj-filter-glass-plate {
+  background: rgba(18, 20, 24, 0.22);
+}
+
+html.xtj-ios-app body #postFilterPanel.post-filter-panel > :not(.xtj-lg-surface-canvas) {
+  position: relative;
+  z-index: 1;
+  opacity: 1 !important;
+  visibility: visible !important;
+  color: inherit;
+}
+
+html.xtj-ios-app body #postFilterPanel .pfp-title,
+html.xtj-ios-app body #postFilterPanel .pfp-label,
+html.xtj-ios-app body #postFilterPanel .pfp-summary,
+html.xtj-ios-app body #postFilterPanel .pfp-switch-text,
+html.xtj-ios-app body #postFilterPanel .post-date-label,
+html.xtj-ios-app body #postFilterPanel .post-date-label span,
+html.xtj-ios-app body #postFilterPanel .pfp-search input,
+html.xtj-ios-app body #postFilterPanel .post-filter-input,
+html.xtj-ios-app body #postFilterPanel .pfp-seg button,
+html.xtj-ios-app body #postFilterPanel .post-user-chip,
+html.xtj-ios-app body #postFilterPanel .post-user-chip-name {
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+
+html.xtj-ios-app body #postFilterPanel .pfp-search,
+html.xtj-ios-app body #postFilterPanel .pfp-seg,
+html.xtj-ios-app body #postFilterPanel .post-filter-input,
+html.xtj-ios-app body #postFilterPanel .post-user-chip {
+  background: rgba(255, 255, 255, 0.55) !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .pfp-title,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .pfp-switch-text,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .post-date-label,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .post-date-label span,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .pfp-search input,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .post-filter-input,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .post-user-chip,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .post-user-chip-name {
+  color: #f4f7f6 !important;
+  -webkit-text-fill-color: #f4f7f6 !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .pfp-label,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .pfp-summary,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .pfp-seg button {
+  color: rgba(226, 234, 236, 0.82) !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .pfp-search,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .pfp-seg,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .post-filter-input,
+html.xtj-ios-app[data-theme="dark"] body #postFilterPanel .post-user-chip {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #f4f7f6 !important;
+}
+
+html.xtj-ios-app body #postFilterPanel .post-user-chip {
+  width: auto !important;
+  max-width: none !important;
+  flex: 0 0 auto !important;
+}
+
+html.xtj-ios-app body #postFilterPanel .post-user-chip-name {
+  max-width: none !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+
+html.xtj-ios-app body #panelProfile .profile-activity-board {
+  overflow: visible !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.xtj-ios-app body #panelProfile .profile-activity-card {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 6px 16px rgba(15, 23, 28, 0.05) !important;
+}
+
+/* 滚动后内容会钻到状态栏下面。顶栏贴在安全区下，状态栏底下再垫一层玻璃。 */
+html.xtj-ios-app body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top, 0px);
+  z-index: 80;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(244, 250, 248, 0.94), rgba(244, 250, 248, 0.55));
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+}
+
+html.xtj-ios-app[data-theme="dark"] body::before {
+  background: linear-gradient(180deg, rgba(8, 10, 12, 0.96), rgba(8, 10, 12, 0.62));
+}
+
+html.xtj-ios-app body #panelPosts .posts-nav,
+html.xtj-ios-app body #panelPosts .posts-nav.sticky-header,
+html.xtj-ios-app body #panelAi .photo-wall-header {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 42 !important;
+}
+
+html.xtj-ios-app body #panelAi .photo-wall-empty-cta,
+html.xtj-ios-app body #panelChat .chat-guest-login,
+html.xtj-ios-app body #panelAiChat .ai-history-retry {
+  background: var(--xtj-ios-glass-strong) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: var(--xtj-ios-glass-blur) !important;
+  -webkit-backdrop-filter: var(--xtj-ios-glass-blur) !important;
+}
+
+html.xtj-ios-app body #panelPosts.active,
+html.xtj-ios-app body #panelAi.dock-panel {
+  padding-top: env(safe-area-inset-top, 0px) !important;
+}
+
+html.xtj-ios-app body #panelProfile .dock-profile-container {
+  padding-bottom: calc(var(--xtj-dock-reserve, 128px) + 28px) !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #panelAiChat #aiChatRoot > .ai-chat-header,
+html.xtj-ios-app[data-theme="dark"] body #panelAiChat .ai-chat-header {
+  background: rgba(36, 38, 44, 0.78) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.18) !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: var(--xtj-ios-glass-blur) !important;
+  -webkit-backdrop-filter: var(--xtj-ios-glass-blur) !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #panelPosts .publish-box textarea::placeholder,
+html.xtj-ios-app[data-theme="dark"] body #panelPosts .compose-tool,
+html.xtj-ios-app[data-theme="dark"] body #panelProfile .profile-setting-item,
+html.xtj-ios-app[data-theme="dark"] body #panelProfile .profile-setting-item span,
+html.xtj-ios-app[data-theme="dark"] body #panelProfile .profile-setting-value,
+html.xtj-ios-app[data-theme="dark"] body #panelProfile .profile-image-value,
+html.xtj-ios-app[data-theme="dark"] body #panelProfile .profile-settings-status,
+html.xtj-ios-app[data-theme="dark"] body #panelProfile .profile-user-status {
+  color: rgba(236, 242, 244, 0.92) !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #panelPosts .publish-box textarea::placeholder,
+html.xtj-ios-app[data-theme="dark"] body #postInp::placeholder,
+html.xtj-ios-app[data-theme="dark"] body #postInp::-webkit-input-placeholder {
+  color: rgba(226, 232, 236, 0.88) !important;
+  -webkit-text-fill-color: rgba(226, 232, 236, 0.88) !important;
+  opacity: 1 !important;
+}
+
+html.xtj-ios-app body #toastContainer {
+  top: calc(env(safe-area-inset-top, 0px) + 118px) !important;
+}
+
+/* 帖子页提示条停在发布框下方，避免盖住占位字和发布按钮。 */
+html.xtj-ios-app[data-xtj-tab="posts"] body #toastContainer {
+  top: calc(env(safe-area-inset-top, 0px) + 268px) !important;
+}
+
+html.xtj-ios-app[data-xtj-tab="ai"] body #toastContainer {
+  top: calc(env(safe-area-inset-top, 0px) + 168px) !important;
+}
+
+html.xtj-ios-app[data-xtj-tab="ai-chat"] body #toastContainer {
+  top: calc(env(safe-area-inset-top, 0px) + 236px) !important;
+}
+
+html.xtj-ios-app.xtj-plus-open[data-xtj-tab="ai-chat"] body #toastContainer,
+html.xtj-ios-app.xtj-plus-open body #toastContainer,
+html.xtj-ios-app:has(#aiPlusPanelShell.open) body #toastContainer {
+  top: calc(env(safe-area-inset-top, 0px) + 124px) !important;
+  bottom: auto !important;
+  z-index: 100400 !important;
+}
+
+/* 页面会按输入条实测位置写 bottom。这里不能再用 !important 盖掉，否则面板会悬在输入条上方，中间空出一截。 */
+html.xtj-ios-app.xtj-plus-open body #panelAiChat #aiPlusPanelShell.open,
+html.xtj-ios-app:has(#aiPlusPanelShell.open) body #panelAiChat #aiPlusPanelShell.open {
+  bottom: calc(var(--xtj-dock-reserve, 128px) + 64px);
+}
+
+html.xtj-ios-app body #panelChat #dockChatContainer .chat-input-wrap,
+html.xtj-ios-app[data-theme="dark"] body #panelChat #dockChatContainer .chat-input-wrap {
+  background: var(--xtj-ios-glass-strong) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  border-radius: 24px !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: var(--xtj-ios-glass-blur) !important;
+  -webkit-backdrop-filter: var(--xtj-ios-glass-blur) !important;
+}
+
+/* WKWebView 里，发布框自己或伪元素一带 backdrop-filter，输入框占位字就不画。模糊放到框外面的兄弟层。 */
+html.xtj-ios-app body #panelPosts.active #publishBox.publish-box,
+html.xtj-ios-app body #panelPosts #publishBox.publish-box,
+html.xtj-ios-app body #panelPosts .publish-box.glass {
+  position: relative !important;
+  z-index: 2;
+  isolation: isolate;
+  background: transparent !important;
+  border: 0.5px solid transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.xtj-ios-app body #panelPosts #publishBox.publish-box::after {
+  content: none !important;
+  display: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.xtj-ios-app #xtj-publish-glass-plate {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 24px;
+  background: var(--xtj-ios-glass);
+  border: 0.5px solid var(--xtj-ios-glass-border);
+  box-shadow: var(--xtj-ios-glass-shadow);
+  backdrop-filter: var(--xtj-ios-glass-blur);
+  -webkit-backdrop-filter: var(--xtj-ios-glass-blur);
+}
+
+html.xtj-ios-app[data-theme="dark"] #xtj-publish-glass-plate {
+  background: var(--xtj-ios-glass);
+}
+
+html.xtj-ios-app body #panelPosts #publishBox.publish-box > *:not(#xtj-publish-placeholder) {
+  position: relative;
+  z-index: 1;
+}
+
+html.xtj-ios-app body #panelPosts #postInp,
+html.xtj-ios-app body #panelPosts #publishBox > textarea#postInp {
+  field-sizing: fixed !important;
+  height: 68px !important;
+  min-height: 68px !important;
+  max-height: 120px !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  color: #17313a !important;
+  caret-color: #17313a !important;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+}
+
+html.xtj-ios-app[data-theme="dark"] body #panelPosts #postInp {
+  color: #f4f7f6 !important;
+  caret-color: #f4f7f6 !important;
+}
+
+/* WKWebView 里给输入框设 -webkit-text-fill-color 后，占位字会整段不画。占位字单独上色。 */
+html.xtj-ios-app body #panelPosts #postInp::placeholder,
+html.xtj-ios-app body #panelPosts #postInp::-webkit-input-placeholder {
+  color: rgba(23, 49, 58, 0.62) !important;
+  -webkit-text-fill-color: rgba(23, 49, 58, 0.62) !important;
+  opacity: 1 !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #panelPosts #postInp::placeholder,
+html.xtj-ios-app[data-theme="dark"] body #panelPosts #postInp::-webkit-input-placeholder {
+  color: rgba(226, 232, 236, 0.88) !important;
+  -webkit-text-fill-color: rgba(226, 232, 236, 0.88) !important;
+  opacity: 1 !important;
+}
+
+/* 输入框聚焦后，占位字不能跟着正文变成实色，否则昵称、密码看起来像已经填好。 */
+html.xtj-ios-app body input::placeholder,
+html.xtj-ios-app body textarea::placeholder,
+html.xtj-ios-app body input::-webkit-input-placeholder,
+html.xtj-ios-app body textarea::-webkit-input-placeholder {
+  color: rgba(23, 49, 58, 0.55) !important;
+  -webkit-text-fill-color: rgba(23, 49, 58, 0.55) !important;
+  opacity: 1 !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body input::placeholder,
+html.xtj-ios-app[data-theme="dark"] body textarea::placeholder,
+html.xtj-ios-app[data-theme="dark"] body input::-webkit-input-placeholder,
+html.xtj-ios-app[data-theme="dark"] body textarea::-webkit-input-placeholder {
+  color: rgba(226, 232, 236, 0.62) !important;
+  -webkit-text-fill-color: rgba(226, 232, 236, 0.62) !important;
+  opacity: 1 !important;
+}
+
+/* WKWebView 冷启动时系统占位字经常不画。App 里改由自己的提示字显示，避免和系统占位字叠在一起。 */
+html.xtj-ios-app body #panelPosts #postInp::placeholder,
+html.xtj-ios-app body #panelPosts #postInp::-webkit-input-placeholder,
+html.xtj-ios-app[data-theme="dark"] body #panelPosts #postInp::placeholder,
+html.xtj-ios-app[data-theme="dark"] body #panelPosts #postInp::-webkit-input-placeholder {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+html.xtj-ios-app #xtj-publish-placeholder {
+  position: absolute !important;
+  z-index: 3 !important;
+  pointer-events: none;
+  margin: 0;
+  padding: 0;
+  color: rgba(23, 49, 58, 0.62);
+  font-size: 16px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html.xtj-ios-app[data-theme="dark"] #xtj-publish-placeholder {
+  color: rgba(226, 232, 236, 0.88);
+}
+
+html.xtj-ios-app #xtj-publish-placeholder[hidden] {
+  display: none !important;
+}
+
+html.xtj-ios-app body #panelPosts.active .posts-nav,
+html.xtj-ios-app body #panelPosts.active .posts-nav.sticky-header,
+html.xtj-ios-app body #panelAi .photo-wall-header {
+  background: rgba(255, 255, 255, 0.94) !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #panelPosts.active .posts-nav,
+html.xtj-ios-app[data-theme="dark"] body #panelPosts.active .posts-nav.sticky-header,
+html.xtj-ios-app[data-theme="dark"] body #panelAi .photo-wall-header {
+  background: rgba(16, 18, 22, 0.94) !important;
+}
+
+html.xtj-ios-app body #panelChat #dockChatContainer > .chat-header,
+html.xtj-ios-app[data-theme="dark"] body #panelChat #dockChatContainer > .chat-header {
+  margin: 8px 10px 0 !important;
+  border-radius: 22px !important;
+  background: var(--xtj-ios-glass) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: var(--xtj-ios-glass-blur) !important;
+  -webkit-backdrop-filter: var(--xtj-ios-glass-blur) !important;
+}
+
+html.xtj-ios-app body #panelProfile .dock-profile-container {
+  padding-bottom: calc(var(--xtj-dock-reserve, 128px) + 56px) !important;
+}
+
+html.xtj-ios-app body #panelProfile.dock-panel {
+  padding-top: 0 !important;
+}
+
+html.xtj-ios-app body #panelProfile .dock-profile-container {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 10px) !important;
+}
+
+html.xtj-ios-app body #panelProfile .profile-header {
+  position: sticky !important;
+  top: env(safe-area-inset-top, 0px) !important;
+  z-index: 42 !important;
+  margin: 0 0 10px !important;
+  padding: 10px 14px 12px !important;
+  border-radius: 22px !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: var(--xtj-ios-glass-blur) !important;
+  -webkit-backdrop-filter: var(--xtj-ios-glass-blur) !important;
+}
+
+html.xtj-ios-app[data-theme="dark"] body #panelProfile .profile-header {
+  background: rgba(22, 24, 28, 0.92) !important;
+}
+
+html.xtj-ios-app body #toastContainer .toast,
+html.xtj-ios-app[data-theme="dark"] body #toastContainer .toast {
+  background: var(--xtj-ios-glass-sheet) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  border-radius: 18px !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: blur(36px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(190%) !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiPlusPanelShell.open {
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiPlusPanelShell .ai-dm-sheet-head {
+  flex: 0 0 auto;
+}
+
+html.xtj-ios-app body #panelAiChat #aiPlusPanelShell .ai-plus-panel-content {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.xtj-ios-app body #panelAiChat #aiPlusPanelShell,
+html.xtj-ios-app body #panelAiChat #aiPlusPanelShell[data-glass-ready="1"],
+html.xtj-ios-app body #panelAiChat #aiChatInputBar .ai-dm-composer-pill,
+html.xtj-ios-app body #panelAiChat #aiChatInputBar .ai-dm-composer-pill[data-glass-ready="1"],
+html.xtj-ios-app body #ppConfirmOverlay .pp-confirm-dialog,
+html.xtj-ios-app body #ppConfirmOverlay .pp-confirm-dialog[data-glass-ready="1"],
+html.xtj-ios-app body .xtj-prompt-dialog,
+html.xtj-ios-app body .xtj-prompt-dialog[data-glass-ready="1"] {
+  background: var(--xtj-ios-glass-sheet) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: blur(36px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(190%) !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiChatInputBar .ai-dm-composer-pill,
+html.xtj-ios-app body #panelAiChat #aiChatInputBar .ai-dm-composer-pill[data-glass-ready="1"] {
+  border-radius: 24px !important;
+}
+
 /* WKWebView 长按会先弹出系统文字菜单，聊天 450ms 操作菜单到不了分享。只在 App 里关掉气泡的系统选字。 */
 html.xtj-ios-app .chat-msg,
 html.xtj-ios-app .chat-msg * {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* 历史会话抽屉铺满到底，底部账号行要停在系统标签栏上方。 */
+html.xtj-ios-app body #panelAiChat .ai-conv-page-card.ai-dm-drawer,
+html.xtj-ios-app[data-theme="dark"] body #panelAiChat .ai-conv-page-card.ai-dm-drawer {
+  padding-bottom: calc(var(--xtj-dock-reserve, 128px) + 16px) !important;
+  background: var(--xtj-ios-glass-sheet) !important;
+  border: 0.5px solid var(--xtj-ios-glass-border) !important;
+  box-shadow: var(--xtj-ios-glass-shadow) !important;
+  backdrop-filter: blur(36px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(190%) !important;
+}
+
+/* 键盘打开后，登录/注册卡片只占可见高度，提交按钮留在键盘上方，卡片内部可以滚动。 */
+html.xtj-ios-app.xtj-keyboard-open body #loginModal.modal-overlay,
+html.xtj-ios-app.xtj-keyboard-open body #registerModal.modal-overlay {
+  top: var(--xtj-visual-top, 0px) !important;
+  bottom: auto !important;
+  height: var(--xtj-app-height, var(--xtj-ios-visible-height, 100%)) !important;
+  max-height: var(--xtj-app-height, var(--xtj-ios-visible-height, 100%)) !important;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 10px) !important;
+  padding-bottom: 12px !important;
+  align-items: flex-start !important;
+  box-sizing: border-box !important;
+}
+
+html.xtj-ios-app.xtj-keyboard-open body #loginModal .modal-box,
+html.xtj-ios-app.xtj-keyboard-open body #registerModal .modal-box {
+  max-height: calc(var(--xtj-app-height, var(--xtj-ios-visible-height, 100dvh)) - env(safe-area-inset-top, 0px) - 22px) !important;
+  overflow: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* 原生键盘高度和页面视口可能不同步。App 自己把登录/注册卡片收进键盘上方。 */
+html.xtj-ios-app.xtj-ios-keyboard body #loginModal.modal-overlay,
+html.xtj-ios-app.xtj-ios-keyboard body #registerModal.modal-overlay {
+  top: var(--xtj-ios-kb-top, 0px) !important;
+  bottom: auto !important;
+  height: var(--xtj-ios-kb-height, var(--xtj-ios-visible-height, 100%)) !important;
+  max-height: var(--xtj-ios-kb-height, var(--xtj-ios-visible-height, 100%)) !important;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 8px) !important;
+  padding-bottom: 8px !important;
+  align-items: flex-start !important;
+  box-sizing: border-box !important;
+}
+
+html.xtj-ios-app.xtj-ios-keyboard body #loginModal .modal-box,
+html.xtj-ios-app.xtj-ios-keyboard body #registerModal .modal-box,
+html.xtj-ios-app.xtj-keyboard-open body #loginModal .modal-box,
+html.xtj-ios-app.xtj-keyboard-open body #registerModal .modal-box {
+  width: min(100%, 420px) !important;
+  padding: 12px 16px 10px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+html.xtj-ios-app.xtj-ios-keyboard body #loginModal .auth-form,
+html.xtj-ios-app.xtj-ios-keyboard body #registerModal .auth-form,
+html.xtj-ios-app.xtj-keyboard-open body #loginModal .auth-form,
+html.xtj-ios-app.xtj-keyboard-open body #registerModal .auth-form {
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+html.xtj-ios-app.xtj-ios-keyboard body #loginModal .af-title,
+html.xtj-ios-app.xtj-ios-keyboard body #registerModal .af-title,
+html.xtj-ios-app.xtj-keyboard-open body #loginModal .af-title,
+html.xtj-ios-app.xtj-keyboard-open body #registerModal .af-title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-bottom: 8px !important;
+  padding: 2px 0 6px;
+}
+
+html.xtj-ios-app.xtj-ios-keyboard body #loginModal .af-input,
+html.xtj-ios-app.xtj-ios-keyboard body #registerModal .af-input,
+html.xtj-ios-app.xtj-keyboard-open body #loginModal .af-input,
+html.xtj-ios-app.xtj-keyboard-open body #registerModal .af-input {
+  margin-bottom: 6px !important;
+  min-height: 44px !important;
+}
+
+html.xtj-ios-app.xtj-ios-keyboard body #loginModal .af-btn,
+html.xtj-ios-app.xtj-ios-keyboard body #registerModal .af-btn,
+html.xtj-ios-app.xtj-keyboard-open body #loginModal .af-btn,
+html.xtj-ios-app.xtj-keyboard-open body #registerModal .af-btn,
+html.xtj-ios-app.xtj-ios-keyboard body #loginModal .af-link,
+html.xtj-ios-app.xtj-ios-keyboard body #registerModal .af-link,
+html.xtj-ios-app.xtj-keyboard-open body #loginModal .af-link,
+html.xtj-ios-app.xtj-keyboard-open body #registerModal .af-link {
+  flex: 0 0 auto;
+}
+
+/* 手指滑过资料行后，网页悬停底色会留在原地。App 里保持原来的透明行。 */
+html.xtj-ios-app body #panelProfile .profile-setting-item:hover,
+html.xtj-ios-app body #panelProfile .profile-user-card:hover,
+html.xtj-ios-app[data-theme="dark"] body #panelProfile .profile-setting-item:hover,
+html.xtj-ios-app[data-theme="dark"] body #panelProfile .profile-user-card:hover {
+  background: transparent !important;
 }
