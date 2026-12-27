@@ -156,6 +156,8 @@ final class NativeTabContainerController: UIViewController {
         (view as? TabBarPassThroughView)?.passThroughAllHits = false
         let drag = UIPanGestureRecognizer(target: self, action: #selector(handleTabDrag(_:)))
         drag.maximumNumberOfTouches = 1
+        // Leave ordinary presses with the system tab bar so the liquid-glass
+        // lens can lift, follow the finger, and refract the page underneath.
         drag.cancelsTouchesInView = true
         drag.delegate = self
         view.addGestureRecognizer(drag)
@@ -260,6 +262,9 @@ extension NativeTabContainerController: UIGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        // The system tab bar draws the lifted refraction lens only while it owns
+        // the touch. Take the drag ourselves only after the capsule has shrunk.
+        guard coordinator?.model.tabBarMinimized == true else { return false }
         let capsule = (view as? TabBarPassThroughView)?.hitCapsule() ?? .zero
         let current = pan.location(in: view)
         let translation = pan.translation(in: view)

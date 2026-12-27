@@ -88,6 +88,7 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /UITabBarController/);
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /tabBarMinimizeBehavior/);
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /UIPanGestureRecognizer/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /tabBarMinimized == true else \{ return false \}/);
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /0\.84/);
   assert.match(read('ios/XTJ/SiteWebView.swift'), /xtjTabScroll/);
   assert.match(read('ios/XTJ/Web/ios-app.js'), /bindTabScroll/);
