@@ -17,7 +17,7 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea()
                 .opacity(model.tabBarHidden ? 0 : 1)
-                .allowsHitTesting(!model.tabBarHidden && model.dockOverlayReady)
+                .allowsHitTesting(false)
             if model.isLoading && !model.hasLoadedOnce {
                 ProgressView()
                     .progressViewStyle(.circular)

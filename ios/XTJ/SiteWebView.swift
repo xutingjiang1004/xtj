@@ -22,6 +22,9 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     @Published var nativeTabBarFrame: CGRect = CGRect(x: 16, y: 0, width: 360, height: 64)
     @Published var nativeTabSlotFrames: [CGRect] = []
     @Published var dockOverlayReady = false
+    @Published var tabBarMinimized = false
+    @Published var tabScrollTick = 0
+    var tabScrollOffset: CGFloat = 0
     var dockOverlayHitRect: CGRect = .zero
     weak var dockOverlayWebView: WKWebView?
 
@@ -87,7 +90,64 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         chatBadgeCount = Self.badgeCount(body?["chatBadge"])
         profileBadgeCount = Self.badgeCount(body?["profileBadge"])
         webHidesTabBar = (body?["hidden"] as? Bool) ?? false
+        if tabBarHidden { setTabBarMinimized(false) }
         syncNativeDockReserve()
+    }
+
+    func applyTabScroll(_ body: [String: Any]?) {
+        tabScrollOffset = CGFloat((body?["y"] as? NSNumber)?.doubleValue ?? 0)
+        let delta = tabScrollOffset - lastTabScrollOffset
+        lastTabScrollOffset = tabScrollOffset
+        if tabBarHidden || tabScrollOffset < 16 {
+            setTabBarMinimized(false)
+        } else if delta > 0.5 {
+            scrollDownAccum += delta
+            scrollUpAccum = 0
+            if scrollDownAccum > 36 { setTabBarMinimized(true) }
+        } else if delta < -0.5 {
+            scrollUpAccum += -delta
+            scrollDownAccum = 0
+            if scrollUpAccum > 22 { setTabBarMinimized(false) }
+        }
+        tabScrollTick &+= 1
+    }
+
+    func expandTabBarFromTap() {
+        scrollDownAccum = 0
+        scrollUpAccum = 0
+        beginTabSelectionBlock()
+        setTabBarMinimized(false)
+        tabScrollTick &+= 1
+    }
+
+    var blocksTabSelection: Bool {
+        tabBarMinimized || Date() < tabSelectionBlockedUntil
+    }
+
+    func consumeTabSelectionBlock() {
+        tabSelectionBlockedUntil = .distantPast
+    }
+
+    private func beginTabSelectionBlock() {
+        tabSelectionBlockGeneration += 1
+        let generation = tabSelectionBlockGeneration
+        tabSelectionBlockedUntil = Date().addingTimeInterval(0.45)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, self.tabSelectionBlockGeneration == generation else { return }
+            self.tabSelectionBlockedUntil = .distantPast
+        }
+    }
+
+    private var lastTabScrollOffset: CGFloat = 0
+    private var scrollDownAccum: CGFloat = 0
+    private var scrollUpAccum: CGFloat = 0
+    private var tabSelectionBlockedUntil = Date.distantPast
+    private var tabSelectionBlockGeneration = 0
+
+    private func setTabBarMinimized(_ minimized: Bool) {
+        guard tabBarMinimized != minimized else { return }
+        tabBarMinimized = minimized
+        tabScrollTick &+= 1
     }
 
     func selectTabFromNative(_ tab: NativeDockTab) {
@@ -95,6 +155,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         selectedTab = tab
         let flag = reselect ? "true" : "false"
         webView?.evaluateJavaScript("window.xtjNativeSelectTab && window.xtjNativeSelectTab('\(tab.rawValue)', \(flag))", completionHandler: nil)
+        dockOverlayWebView?.evaluateJavaScript("window.xtjDockOverlayPulse && window.xtjDockOverlayPulse('\(tab.rawValue)')", completionHandler: nil)
     }
 
     func updateNativeDockReserve(tabBarHeight: CGFloat) {
@@ -317,6 +378,7 @@ struct SiteWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "xtjSaveImage")
         config.userContentController.add(context.coordinator, name: "xtjShare")
         config.userContentController.add(context.coordinator, name: "xtjDockState")
+        config.userContentController.add(context.coordinator, name: "xtjTabScroll")
         config.userContentController.add(context.coordinator, name: "xtjNativeConfirm")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -391,6 +453,8 @@ struct SiteWebView: UIViewRepresentable {
                 DispatchQueue.main.async { self.share(body) }
             case "xtjDockState":
                 DispatchQueue.main.async { self.model.applyDockState(body) }
+            case "xtjTabScroll":
+                DispatchQueue.main.async { self.model.applyTabScroll(body) }
             case "xtjNativeConfirm":
                 DispatchQueue.main.async { self.presentNativeConfirm(body) }
             default:

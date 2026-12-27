@@ -31,6 +31,28 @@ enum NativeDockTab: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+enum TabBarMinimizeMotion {
+    static func apply(to view: UIView, minimized: Bool, animated: Bool) {
+        let scale: CGFloat = minimized ? 0.84 : 1
+        let height = max(view.bounds.height, 1)
+        let dy = height * (1 - scale) / 2 + (minimized ? 8 : 0)
+        let transform = CGAffineTransform(translationX: 0, y: dy).scaledBy(x: scale, y: scale)
+        let changes = { view.transform = transform }
+        if animated, view.window != nil {
+            UIView.animate(
+                withDuration: 0.42,
+                delay: 0,
+                usingSpringWithDamping: 0.84,
+                initialSpringVelocity: 0.2,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: changes
+            )
+        } else {
+            changes()
+        }
+    }
+}
+
 struct NativeDockTabBar: UIViewControllerRepresentable {
     @ObservedObject var model: SiteWebViewModel
 
@@ -46,6 +68,7 @@ struct NativeDockTabBar: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: NativeTabContainerController, context: Context) {
         context.coordinator.model = model
+        _ = model.tabScrollTick
         controller.apply(model: model)
     }
 
@@ -59,6 +82,17 @@ struct NativeDockTabBar: UIViewControllerRepresentable {
         func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
             guard let index = tabBarController.viewControllers?.firstIndex(of: viewController),
                   NativeDockTab.allCases.indices.contains(index) else { return true }
+            if model.blocksTabSelection {
+                if model.tabBarMinimized {
+                    model.expandTabBarFromTap()
+                } else {
+                    model.consumeTabSelectionBlock()
+                }
+                if let current = NativeDockTab.allCases.firstIndex(of: model.selectedTab) {
+                    tabBarController.selectedIndex = current
+                }
+                return false
+            }
             model.selectTabFromNative(NativeDockTab.allCases[index])
             return true
         }
@@ -67,15 +101,36 @@ struct NativeDockTabBar: UIViewControllerRepresentable {
 
 final class TabBarPassThroughView: UIView {
     weak var tabBar: UITabBar?
-
+    var capsuleFrame: CGRect = .zero
+    var minimized = false
     var passThroughAllHits = false
+
+    func hitCapsule() -> CGRect {
+        guard capsuleFrame.width > 8 else {
+            return CGRect(x: 0, y: bounds.maxY - 130, width: bounds.width, height: 130)
+        }
+        if !minimized {
+            return capsuleFrame.insetBy(dx: -12, dy: -16)
+        }
+        let scale: CGFloat = 0.84
+        let dy = capsuleFrame.height * (1 - scale) / 2 + 8
+        let visual = CGRect(
+            x: capsuleFrame.midX - capsuleFrame.width * scale / 2,
+            y: capsuleFrame.midY - capsuleFrame.height * scale / 2 + dy,
+            width: capsuleFrame.width * scale,
+            height: capsuleFrame.height * scale
+        )
+        return visual.insetBy(dx: -18, dy: -24)
+    }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if passThroughAllHits { return nil }
         guard let tabBar, !tabBar.isHidden, tabBar.alpha > 0.01 else { return nil }
+        let capsule = hitCapsule()
+        guard point.y >= bounds.maxY - 160, capsule.contains(point) else { return nil }
+        if minimized { return self }
         let pointInTabBar = convert(point, to: tabBar)
-        guard tabBar.point(inside: pointInTabBar, with: event) else { return nil }
-        return tabBar.hitTest(pointInTabBar, with: event)
+        return tabBar.hitTest(pointInTabBar, with: event) ?? tabBar
     }
 }
 
@@ -98,27 +153,128 @@ final class NativeTabContainerController: UIViewController {
         view.addSubview(tabs.view)
         tabs.didMove(toParent: self)
         (view as? TabBarPassThroughView)?.tabBar = tabs.tabBar
-        (view as? TabBarPassThroughView)?.passThroughAllHits = coordinator?.model.dockOverlayReady == true
+        (view as? TabBarPassThroughView)?.passThroughAllHits = false
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(handleTabDrag(_:)))
+        drag.maximumNumberOfTouches = 1
+        // Leave ordinary presses with the system tab bar so the liquid-glass
+        // lens can lift, follow the finger, and refract the page underneath.
+        drag.cancelsTouchesInView = true
+        drag.delegate = self
+        view.addGestureRecognizer(drag)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTabTap(_:)))
+        tap.cancelsTouchesInView = true
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
+    }
+
+    @objc private func handleTabTap(_ tap: UITapGestureRecognizer) {
+        guard coordinator?.model.tabBarMinimized == true || coordinator?.model.blocksTabSelection == true else { return }
+        coordinator?.model.expandTabBarFromTap()
+    }
+
+    @objc private func handleTabDrag(_ pan: UIPanGestureRecognizer) {
+        let point = pan.location(in: view)
+        switch pan.state {
+        case .began:
+            if coordinator?.model.tabBarMinimized == true {
+                coordinator?.model.expandTabBarFromTap()
+            }
+            selectDraggedTab(at: point, haptic: false)
+        case .changed:
+            selectDraggedTab(at: point, haptic: true)
+        case .ended, .cancelled:
+            selectDraggedTab(at: point, haptic: false)
+        default:
+            break
+        }
+    }
+
+    private func selectDraggedTab(at point: CGPoint, haptic: Bool) {
+        let slots = dragSlotFrames()
+        guard slots.count == NativeDockTab.allCases.count else { return }
+        var index = 0
+        var best = CGFloat.greatestFiniteMagnitude
+        for (slotIndex, slot) in slots.enumerated() {
+            let distance = abs(slot.midX - point.x)
+            if distance < best {
+                best = distance
+                index = slotIndex
+            }
+        }
+        guard tabs.selectedIndex != index else { return }
+        tabs.selectedIndex = index
+        coordinator?.model.selectTabFromNative(NativeDockTab.allCases[index])
+        if haptic { NativeHaptics.play(kind: "selection", milestone: false) }
+    }
+
+    private func dragSlotFrames() -> [CGRect] {
+        let slots = tabs.tabSlotFrames(in: view)
+        if slots.count == NativeDockTab.allCases.count { return slots }
+        let capsule = (view as? TabBarPassThroughView)?.capsuleFrame ?? .zero
+        guard capsule.width > 40 else { return slots }
+        let width = capsule.width / CGFloat(NativeDockTab.allCases.count)
+        return NativeDockTab.allCases.indices.map { index in
+            CGRect(x: capsule.minX + CGFloat(index) * width, y: capsule.minY, width: width, height: capsule.height)
+        }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         tabs.view.frame = view.bounds
         (view as? TabBarPassThroughView)?.tabBar = tabs.tabBar
-        (view as? TabBarPassThroughView)?.passThroughAllHits = coordinator?.model.dockOverlayReady == true
+        (view as? TabBarPassThroughView)?.passThroughAllHits = false
+        (view as? TabBarPassThroughView)?.minimized = coordinator?.model.tabBarMinimized == true
+        tabs.tabBar.isUserInteractionEnabled = coordinator?.model.tabBarMinimized != true
+        let savedTransform = tabs.tabBar.transform
+        tabs.tabBar.transform = .identity
         let tabFrame = tabs.visibleCapsuleFrame(in: view)
+        (view as? TabBarPassThroughView)?.capsuleFrame = tabFrame
         let occupied = max(tabFrame.height, view.bounds.maxY - tabFrame.minY)
         coordinator?.model.updateNativeDockReserve(tabBarHeight: occupied)
         coordinator?.model.updateNativeTabBarFrame(tabFrame)
         let slotFrames = tabs.tabSlotFrames(in: view).map { view.convert($0, to: view.window) }
         coordinator?.model.updateNativeTabSlotFrames(slotFrames)
+        tabs.tabBar.transform = savedTransform
+        if let model = coordinator?.model {
+            TabBarMinimizeMotion.apply(to: tabs.tabBar, minimized: model.tabBarMinimized, animated: false)
+        }
     }
 
     func apply(model: SiteWebViewModel) {
         tabs.coordinator = coordinator
         tabs.apply(model: model)
         (view as? TabBarPassThroughView)?.tabBar = tabs.tabBar
-        (view as? TabBarPassThroughView)?.passThroughAllHits = model.dockOverlayReady
+        (view as? TabBarPassThroughView)?.passThroughAllHits = false
+        (view as? TabBarPassThroughView)?.minimized = model.tabBarMinimized
+        tabs.tabBar.isUserInteractionEnabled = !model.tabBarMinimized
+        TabBarMinimizeMotion.apply(to: tabs.tabBar, minimized: model.tabBarMinimized, animated: true)
+    }
+}
+
+extension NativeTabContainerController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer is UITapGestureRecognizer else { return true }
+        guard coordinator?.model.tabBarMinimized == true else { return false }
+        let capsule = (view as? TabBarPassThroughView)?.hitCapsule() ?? .zero
+        let point = touch.location(in: view)
+        return capsule.width > 8 && capsule.contains(point)
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        // The system tab bar draws the lifted refraction lens only while it owns
+        // the touch. Take the drag ourselves only after the capsule has shrunk.
+        guard coordinator?.model.tabBarMinimized == true else { return false }
+        let capsule = (view as? TabBarPassThroughView)?.hitCapsule() ?? .zero
+        let current = pan.location(in: view)
+        let translation = pan.translation(in: view)
+        let start = CGPoint(x: current.x - translation.x, y: current.y - translation.y)
+        guard capsule.width > 8, capsule.insetBy(dx: -6, dy: -6).contains(start) else { return false }
+        let velocity = pan.velocity(in: view)
+        if abs(translation.x) > 6 || abs(translation.y) > 6 {
+            return abs(translation.x) >= abs(translation.y)
+        }
+        return abs(velocity.x) > abs(velocity.y)
     }
 }
 
