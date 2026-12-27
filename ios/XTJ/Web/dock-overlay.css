@@ -54,19 +54,9 @@ html.xtj-dock-overlay .dock-liquid-shine {
 }
 
 html.xtj-dock-overlay #dockBar .dock-tab {
-  pointer-events: none !important;
+  pointer-events: auto !important;
   min-width: 0;
   background: transparent !important;
-}
-
-html.xtj-dock-overlay.xtj-dock-minimized #dockBar .dock-tab .dt-label {
-  display: none !important;
-}
-
-html.xtj-dock-overlay.xtj-tab-shrunk #dockBar .dock-tab .dt-icon,
-html.xtj-dock-overlay.xtj-tab-shrunk #dockBar .dock-tab .dt-svg,
-html.xtj-dock-overlay.xtj-tab-shrunk #dockBar .dock-tab .dt-label {
-  transform: scale(0.84) !important;
 }
 
 html.xtj-dock-overlay #dockBar .dock-tab .dt-icon,

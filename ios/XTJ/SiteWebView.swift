@@ -7,7 +7,6 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     @Published var hasLoadedOnce = false
     @Published var errorMessage: String?
     @Published var statusBarDark = false
-    @Published var pageThemeReady = false
     @Published var keyboardVisible = false
     @Published var nativeModalVisible = false
     @Published var photoChooserVisible = false
@@ -23,11 +22,6 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     @Published var nativeTabBarFrame: CGRect = CGRect(x: 16, y: 0, width: 360, height: 64)
     @Published var nativeTabSlotFrames: [CGRect] = []
     @Published var dockOverlayReady = false
-    @Published var tabBarMinimized = false
-    @Published var tabScrollTick = 0
-    var tabScrollOffset: CGFloat = 0
-    var tabScrollContentHeight: CGFloat = 1200
-    var tabScrollViewport: CGFloat = 800
     var dockOverlayHitRect: CGRect = .zero
     weak var dockOverlayWebView: WKWebView?
 
@@ -83,7 +77,6 @@ final class SiteWebViewModel: NSObject, ObservableObject {
 
     @objc private func keyboardHidden() {
         keyboardVisible = false
-        publishKeyboardOverlap(0)
         syncNativeDockReserve()
     }
 
@@ -102,70 +95,10 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         selectedTab = tab
         let flag = reselect ? "true" : "false"
         webView?.evaluateJavaScript("window.xtjNativeSelectTab && window.xtjNativeSelectTab('\(tab.rawValue)', \(flag))", completionHandler: nil)
-        dockOverlayWebView?.evaluateJavaScript("window.xtjDockOverlayPulse && window.xtjDockOverlayPulse('\(tab.rawValue)')", completionHandler: nil)
-    }
-
-    func applyTabScroll(_ body: [String: Any]?) {
-        tabScrollOffset = CGFloat((body?["y"] as? NSNumber)?.doubleValue ?? 0)
-        tabScrollContentHeight = max(1, CGFloat((body?["h"] as? NSNumber)?.doubleValue ?? 1200))
-        tabScrollViewport = max(1, CGFloat((body?["v"] as? NSNumber)?.doubleValue ?? 800))
-        let delta = tabScrollOffset - lastTabScrollOffset
-        lastTabScrollOffset = tabScrollOffset
-        if tabBarHidden || tabScrollOffset < 16 {
-            setTabBarMinimized(false)
-        } else if delta > 0.5 {
-            scrollDownAccum += delta
-            scrollUpAccum = 0
-            if scrollDownAccum > 36 { setTabBarMinimized(true) }
-        } else if delta < -0.5 {
-            scrollUpAccum += -delta
-            scrollDownAccum = 0
-            if scrollUpAccum > 22 { setTabBarMinimized(false) }
-        }
-        tabScrollTick &+= 1
-    }
-
-    func expandTabBarFromTap() {
-        scrollDownAccum = 0
-        scrollUpAccum = 0
-        beginTabSelectionBlock()
-        setTabBarMinimized(false)
-        tabScrollTick &+= 1
-    }
-
-    var blocksTabSelection: Bool {
-        tabBarMinimized || Date() < tabSelectionBlockedUntil
-    }
-
-    func consumeTabSelectionBlock() {
-        tabSelectionBlockedUntil = .distantPast
-    }
-
-    private func beginTabSelectionBlock() {
-        tabSelectionBlockGeneration += 1
-        let generation = tabSelectionBlockGeneration
-        tabSelectionBlockedUntil = Date().addingTimeInterval(0.45)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            guard let self, self.tabSelectionBlockGeneration == generation else { return }
-            self.tabSelectionBlockedUntil = .distantPast
-        }
-    }
-
-    private var lastTabScrollOffset: CGFloat = 0
-    private var scrollDownAccum: CGFloat = 0
-    private var scrollUpAccum: CGFloat = 0
-    private var tabSelectionBlockedUntil = Date.distantPast
-    private var tabSelectionBlockGeneration = 0
-
-    private func setTabBarMinimized(_ minimized: Bool) {
-        guard tabBarMinimized != minimized else { return }
-        tabBarMinimized = minimized
-        tabScrollTick &+= 1
     }
 
     func updateNativeDockReserve(tabBarHeight: CGFloat) {
-        // tabBarHeight 已是胶囊顶到屏幕底的距离，里面含底部安全区。只再留 8pt 缝，不再叠加安全区。
-        let measured = max(0, ceil(tabBarHeight) + 8)
+        let measured = max(120, ceil(tabBarHeight) + 28)
         if abs(measured - nativeDockReserve) > 0.5 {
             nativeDockReserve = measured
         }
@@ -183,7 +116,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     }
 
     func updateNativeTabSlotFrames(_ frames: [CGRect]) {
-        guard frames.count == NativeDockTab.allCases.count || frames.count == 1 else { return }
+        guard frames.count == NativeDockTab.allCases.count else { return }
         let changed = nativeTabSlotFrames.count != frames.count || zip(nativeTabSlotFrames, frames).contains { current, next in
             abs(current.minX - next.minX) > 0.5
                 || abs(current.minY - next.minY) > 0.5
@@ -209,25 +142,10 @@ final class SiteWebViewModel: NSObject, ObservableObject {
 
     func applyKeyboardFrame(_ note: Notification) {
         guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-        let window = webView?.window
-        let localFrame: CGRect
-        if let window {
-            localFrame = window.convert(frame, from: window.screen.coordinateSpace)
-        } else {
-            localFrame = frame
-        }
-        let limit = window?.bounds.maxY ?? UIScreen.main.bounds.maxY
-        let overlap = limit - localFrame.minY
-        keyboardVisible = overlap > 80 && localFrame.minY < limit - 40
-        publishKeyboardOverlap(keyboardVisible ? overlap : 0)
-        if keyboardVisible { setTabBarMinimized(false) }
+        let screen = webView?.window?.screen.bounds ?? UIScreen.main.bounds
+        let overlap = screen.maxY - frame.minY
+        keyboardVisible = overlap > 80 && frame.minY < screen.maxY - 40
         syncNativeDockReserve()
-    }
-
-    private func publishKeyboardOverlap(_ overlap: CGFloat) {
-        let value = Int(max(0, overlap).rounded())
-        let windowHeight = Int((webView?.window?.bounds.height ?? UIScreen.main.bounds.height).rounded())
-        webView?.evaluateJavaScript("window.xtjNativeKeyboard && window.xtjNativeKeyboard(\(value), \(windowHeight))", completionHandler: nil)
     }
 
     deinit {
@@ -399,7 +317,6 @@ struct SiteWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "xtjSaveImage")
         config.userContentController.add(context.coordinator, name: "xtjShare")
         config.userContentController.add(context.coordinator, name: "xtjDockState")
-        config.userContentController.add(context.coordinator, name: "xtjTabScroll")
         config.userContentController.add(context.coordinator, name: "xtjNativeConfirm")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -416,7 +333,6 @@ struct SiteWebView: UIViewRepresentable {
         #endif
         model.webView = webView
         model.photoPicker.webView = webView
-        context.coordinator.followSystemAppearance(on: webView)
         let chatPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleChatLongPress(_:)))
         chatPress.minimumPressDuration = 0.48
         chatPress.cancelsTouchesInView = false
@@ -439,62 +355,6 @@ struct SiteWebView: UIViewRepresentable {
             true
         }
 
-        private var appearanceProbe: UIWindow?
-        private weak var appearanceWebView: WKWebView?
-        private var appearanceTimer: Timer?
-        private let appearanceLaunchAt = Date()
-        private var appearanceLaunchSettled = false
-
-        func followSystemAppearance(on webView: WKWebView) {
-            appearanceWebView = webView
-            installAppearanceProbe(from: webView)
-            if appearanceTimer == nil {
-                appearanceTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-                    guard let self, let webView = self.appearanceWebView else { return }
-                    self.applySystemAppearance(on: webView)
-                }
-            }
-            applySystemAppearance(on: webView)
-        }
-
-        private func applySystemAppearance(on webView: WKWebView) {
-            // 窗口主题跟页面走时，网页仍按手机系统的深浅色计算，系统切换后页面才能跟着变。
-            let system = currentSystemStyle()
-            if webView.overrideUserInterfaceStyle != system {
-                webView.overrideUserInterfaceStyle = system
-            }
-        }
-
-        private func currentSystemStyle() -> UIUserInterfaceStyle {
-            let screen = UIScreen.main.traitCollection.userInterfaceStyle
-            // 冷启动最初两秒 UIScreen 可能仍报浅色，这时先跟探针窗口。
-            if !appearanceLaunchSettled {
-                if Date().timeIntervalSince(appearanceLaunchAt) > 2.5 {
-                    appearanceLaunchSettled = true
-                } else if let probe = appearanceProbe?.traitCollection.userInterfaceStyle, probe != .unspecified {
-                    return probe
-                }
-            }
-            return screen == .unspecified ? .light : screen
-        }
-
-        private func installAppearanceProbe(from webView: WKWebView) {
-            guard appearanceProbe == nil, let scene = webView.window?.windowScene else { return }
-            let probe = UIWindow(windowScene: scene)
-            probe.overrideUserInterfaceStyle = .unspecified
-            probe.windowLevel = UIWindow.Level.normal - 1
-            probe.isUserInteractionEnabled = false
-            probe.backgroundColor = .clear
-            let controller = SystemAppearanceProbeController()
-            controller.onChange = { [weak self] in
-                guard let self, let webView = self.appearanceWebView else { return }
-                self.applySystemAppearance(on: webView)
-            }
-            probe.rootViewController = controller
-            probe.isHidden = false
-            appearanceProbe = probe
-        }
-
         @objc func handleChatLongPress(_ gesture: UILongPressGestureRecognizer) {
             guard gesture.state == .began, let webView = gesture.view as? WKWebView else { return }
             let point = gesture.location(in: webView)
@@ -512,10 +372,7 @@ struct SiteWebView: UIViewRepresentable {
                 DispatchQueue.main.async { NativeHaptics.play(kind: kind, milestone: milestone) }
             case "xtjStatusBar":
                 let dark = body?["dark"] as? Bool ?? false
-                DispatchQueue.main.async {
-                    self.model.statusBarDark = dark
-                    self.model.pageThemeReady = true
-                }
+                DispatchQueue.main.async { self.model.statusBarDark = dark }
             case "xtjPhotoPick":
                 let inputId = body?["inputId"] as? String ?? ""
                 let multiple = (body?["multiple"] as? Bool) ?? false
@@ -534,8 +391,6 @@ struct SiteWebView: UIViewRepresentable {
                 DispatchQueue.main.async { self.share(body) }
             case "xtjDockState":
                 DispatchQueue.main.async { self.model.applyDockState(body) }
-            case "xtjTabScroll":
-                DispatchQueue.main.async { self.model.applyTabScroll(body) }
             case "xtjNativeConfirm":
                 DispatchQueue.main.async { self.presentNativeConfirm(body) }
             default:
@@ -550,7 +405,7 @@ struct SiteWebView: UIViewRepresentable {
                 return (id, title, (item["destructive"] as? Bool) ?? false)
             }
             guard !items.isEmpty else { return }
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
                 let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
                 let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
                 guard var presenter = window?.rootViewController else { return }
@@ -660,7 +515,6 @@ struct SiteWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            followSystemAppearance(on: webView)
             webView.evaluateJavaScript(AppConfig.nativeStyleInjectionScript(), completionHandler: nil)
             webView.evaluateJavaScript(AppConfig.nativeBridgeInjectionScript(), completionHandler: nil)
             DispatchQueue.main.async {
@@ -822,21 +676,5 @@ struct SiteWebView: UIViewRepresentable {
                 presenter.present(alert, animated: true)
             }
         }
-    }
-}
-
-private final class SystemAppearanceProbeController: UIViewController {
-    var onChange: (() -> Void)?
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
-        onChange?()
     }
 }
