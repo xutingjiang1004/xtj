@@ -87,6 +87,14 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.match(read('ios/XTJ/Web/ios-app.css'), /html\.xtj-ios-app #dockBar/);
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /UITabBarController/);
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /tabBarMinimizeBehavior/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /UIPanGestureRecognizer/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /0\.84/);
+  assert.match(read('ios/XTJ/SiteWebView.swift'), /xtjTabScroll/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /bindTabScroll/);
+  assert.match(read('ios/XTJ/Web/dock-overlay.js'), /shrunk/);
+  assert.match(read('ios/XTJ/Web/dock-overlay.js'), /xtjDockOverlayPulse/);
+  assert.match(read('ios/XTJ/SiteWebView.swift'), /xtjDockOverlayPulse/);
+  assert.match(read('ios/XTJ/Web/dock-overlay.js'), /placeSlots/);
   assert.match(read('ios/XTJ/SiteWebView.swift'), /nativeStyleInjectionScript\(\)/);
   assert.match(read('ios/XTJ/SiteWebView.swift'), /xtjDockState/);
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/ios-app-mock-server.js')));

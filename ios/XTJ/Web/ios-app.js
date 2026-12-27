@@ -760,6 +760,32 @@
     });
   }
 
+  function activeTabScroller() {
+    var tab = currentDockTab();
+    if (tab === 'posts') return document.getElementById('panelPosts');
+    if (tab === 'chat') return document.getElementById('panelChat') || document.querySelector('#panelChat .chat-thread, #dockChatMessages');
+    if (tab === 'ai-chat') return document.querySelector('#panelAiChat .ai-chat-messages, #aiChatMessages, #panelAiChat');
+    if (tab === 'ai') return document.getElementById('panelAi') || document.getElementById('photoGrid');
+    if (tab === 'profile') return document.querySelector('#panelProfile .dock-profile-container, #panelProfile');
+    return document.scrollingElement;
+  }
+
+  function bindTabScroll() {
+    var report = function (event) {
+      var active = activeTabScroller();
+      var el = event && event.target && event.target !== document ? event.target : active;
+      if (!active) return;
+      if (el !== active && !(el && active.contains && active.contains(el) && el.scrollHeight > el.clientHeight + 24)) return;
+      if (el !== active) el = active;
+      post('xtjTabScroll', {
+        y: el.scrollTop || 0,
+        h: el.scrollHeight || 0,
+        v: el.clientHeight || window.innerHeight || 0
+      });
+    };
+    document.addEventListener('scroll', report, { capture: true, passive: true });
+  }
+
   function bindNativeDock() {
     window.xtjNativeSelectTab = function (tab, reselect) {
       tab = String(tab || '');
@@ -814,6 +840,7 @@
         attributeFilter: ['class', 'aria-hidden', 'hidden', 'style']
       });
     }
+    bindTabScroll();
     document.addEventListener('xtj:visual-viewport-change', publishDockState);
     document.addEventListener('focusin', publishDockState);
     document.addEventListener('focusout', function () { setTimeout(publishDockState, 80); });

@@ -65,6 +65,13 @@
     el.classList.add('show');
   }
 
+  window.xtjDockOverlayPulse = function (tab) {
+    tab = String(tab || '');
+    if (!tab) return;
+    setActive(tab);
+    triggerTabAnimation(tab);
+  };
+
   window.xtjDockOverlayApply = function (state) {
     state = state || {};
     if (state.theme === 'dark' || state.theme === 'light') {
@@ -73,15 +80,32 @@
     if (state.tab) setActive(String(state.tab));
     setBadge('navChatBadge', state.chatBadge);
     setBadge('navReportBadge', state.profileBadge);
-    if (state.slots && state.slots.length) placeSlots(state.slots);
+    root.classList.toggle('xtj-tab-shrunk', !!state.shrunk);
+    if (state.slots && state.slots.length) placeSlots(state.slots, !!state.shrunk);
     reportHitRect();
   };
 
-  function placeSlots(slots) {
+  function placeSlots(slots, shrunk) {
     var left = Infinity;
     var top = Infinity;
     var right = -Infinity;
     var bottom = -Infinity;
+    var scale = shrunk ? 0.84 : 1;
+    var capsuleLeft = Infinity;
+    var capsuleRight = -Infinity;
+    var capsuleBottom = -Infinity;
+    for (var s = 0; s < slots.length; s++) {
+      var probe = slots[s] || {};
+      var px = Number(probe.left) || 0;
+      var pw = Math.max(1, Number(probe.width) || 0);
+      var py = Number(probe.top) || 0;
+      var ph = Math.max(1, Number(probe.height) || 0);
+      capsuleLeft = Math.min(capsuleLeft, px);
+      capsuleRight = Math.max(capsuleRight, px + pw);
+      capsuleBottom = Math.max(capsuleBottom, py + ph);
+    }
+    var cx = isFinite(capsuleLeft) ? (capsuleLeft + capsuleRight) / 2 : (window.innerWidth || 402) / 2;
+    var anchorBottom = isFinite(capsuleBottom) ? capsuleBottom : (window.innerHeight || 220);
     for (var i = 0; i < slots.length; i++) {
       var slot = slots[i] || {};
       var button = document.querySelector('.dock-tab[data-tab="' + String(slot.tab || '') + '"]');
@@ -90,6 +114,14 @@
       var y = Number(slot.top) || 0;
       var w = Math.max(1, Number(slot.width) || 0);
       var h = Math.max(1, Number(slot.height) || 0);
+      if (shrunk) {
+        var midX = cx + (x + w / 2 - cx) * scale;
+        var midY = anchorBottom + (y + h / 2 - anchorBottom) * scale + 8;
+        w *= scale;
+        h *= scale;
+        x = midX - w / 2;
+        y = midY - h / 2;
+      }
       button.style.left = x + 'px';
       button.style.top = y + 'px';
       button.style.width = w + 'px';

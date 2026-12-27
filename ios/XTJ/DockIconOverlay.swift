@@ -100,6 +100,7 @@ struct DockIconOverlay: UIViewRepresentable {
               width: \(Int(frame.width.rounded())),
               bottom: \(Int((screenHeight - frame.maxY).rounded())),
               height: \(Int(frame.height.rounded())),
+              shrunk: \(model.tabBarMinimized ? "true" : "false"),
               slots: \(slots)
             })
             """
