@@ -36,8 +36,24 @@ async function probeDeepSeekModelMetadata(config, deps = {}) {
   if (config.provider !== 'deepseek') return null;
   const key = String(config.api_key || '').trim();
   if (!key) return null;
+  const rawBase = String(config.base_url || '').trim();
+  if (rawBase) {
+    try {
+      const parsed = new URL(rawBase);
+      if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'api.deepseek.com' || (parsed.port && parsed.port !== '443') || parsed.username || parsed.password) {
+        return null;
+      }
+    } catch (_) {
+      return null;
+    }
+  }
   const fetchImpl = deps.fetchImpl || fetch;
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (deps.signal) {
+    if (deps.signal.aborted) return null;
+    if (typeof deps.signal.addEventListener === 'function') deps.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const resp = await fetchImpl('https://api.deepseek.com/models', {
@@ -70,6 +86,7 @@ async function probeDeepSeekModelMetadata(config, deps = {}) {
     return null;
   } finally {
     clearTimeout(timer);
+    if (deps.signal && typeof deps.signal.removeEventListener === 'function') deps.signal.removeEventListener('abort', onExternalAbort);
   }
 }
 

@@ -745,8 +745,8 @@ function encodeQrBytes(bytes) {
   // 长块比短块多 1 个数据码字
   var shortBlockLen = Math.floor(totalData / totalBlocks);
   var numLongBlocks = totalData % totalBlocks;
-  var shortDataLen = shortBlockLen - (numLongBlocks > 0 ? 1 : 0);
-  var longDataLen = shortDataLen + 1;
+  var shortDataLen = shortBlockLen;
+  var longDataLen = shortBlockLen + (numLongBlocks > 0 ? 1 : 0);
 
   var blocks = [];
   var offset = 0;

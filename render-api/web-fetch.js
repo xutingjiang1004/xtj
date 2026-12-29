@@ -272,7 +272,9 @@ function requestPinnedHttps(parsed, addresses, maxBytes, timeoutMs, headers, ext
           ok: (response.statusCode || 0) >= 200 && (response.statusCode || 0) < 300,
           headers: {
             get: function(key) {
-              return response.headers[String(key).toLowerCase()] || null;
+              var k = String(key).toLowerCase();
+              if (decompressor && (k === 'content-encoding' || k === 'content-length')) return null;
+              return response.headers[k] || null;
             }
           },
           body: body
@@ -1175,14 +1177,21 @@ function requestPinnedStream(parsedUrl, addresses, opts) {
       bodyStream.once('end', function () { finish(); });
 
       var init = { status: response.statusCode || 0, statusText: response.statusMessage || '' };
+      var isNullBody = init.status === 101 || init.status === 204 || init.status === 205 || init.status === 304;
+      var webBody = null;
+      if (isNullBody) {
+        try { bodyStream.resume(); } catch (_) {}
+      } else {
+        webBody = Readable.toWeb(bodyStream);
+      }
       try {
         init.headers = flatHeaders;
-        var result = new Response(Readable.toWeb(bodyStream), init);
+        var result = new Response(webBody, init);
         settled = true;
         resolve(result);
       } catch (eHeaders) {
         // 极端情况下上游头不合法 → 丢弃头信息，保留流（状态码判断仍可用）
-        try { delete init.headers; var fallback = new Response(Readable.toWeb(bodyStream), init); settled = true; resolve(fallback); }
+        try { delete init.headers; var fallback = new Response(webBody, init); settled = true; resolve(fallback); }
         catch (eFatal) { finish(eFatal); }
       }
     });

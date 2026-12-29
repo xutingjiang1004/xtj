@@ -30,7 +30,7 @@ function createAuthorSupport({ express, supabase, sharp, authenticateUser, verif
   }
   router.get('/api/chat/author-support', authenticateUser, rateLimit(60000,60), get);
   router.get('/admin/author-support', verifyToken, get);
-  router.post('/admin/author-support', verifyToken, rateLimit(60000,10), async (req,res) => {
+  router.post('/admin/author-support', verifyToken, rateLimit(60000,10), express.json({ limit: '4mb' }), async (req,res) => {
     const provider = req.body && req.body.provider, raw = req.body && req.body.image;
     if (!PROVIDERS.has(provider) || typeof raw !== 'string' || raw.length > 3 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
       return res.status(400).json({ok:false,error:'请选择微信或支付宝收款码，图片不超过 2MB'});

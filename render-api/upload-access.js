@@ -58,16 +58,22 @@ function installUploadAccess(app, { supabase, supabaseUrl, optionalAuth, rateLim
         // 视频封面与 Supabase 回退信息流缩略图（posts/thumb_<32hex>.jpg）存在帖子内容里，上面两条都查不到。
         const thumbOk = () => { try { return require('./aux-media').THUMB_PATH.test(path); } catch (_) { return false; } };
         if (!allowed && /^posts\/[^/]*_poster-[\w.-]+\.(?:jpe?g|png|webp)$/i.test(path)) {
-          // PostgREST 的 ilike 通配符是 *（不是 SQL 的 %）：传 % 只会被当成普通字符，
-          // 匹配永远为空，封面便一直 404。这里统一用 *，并转义文件名里的 _ 与 *。
-          const posterRows = await checked(supabase.from('posts').select('id,user_name,media_type,visibility,is_deleted,content')
-            .eq('media_type', 'video').ilike('content', '*' + path.replace(/[\\%_*]/g, '\\$&') + '*').limit(10));
+          // PostgREST 的 ilike 通配符是 *（不是 SQL 的 %）：同时覆盖原始、分段编码与完整编码（%2F/%E...）。
+          const posterCandidates = Array.from(new Set([path, path.split('/').map(encodeURIComponent).join('/'), encodeURIComponent(path)]));
+          let posterQuery = supabase.from('posts').select('id,user_name,media_type,visibility,is_deleted,content').eq('media_type', 'video');
+          if (posterCandidates.length > 1 && typeof posterQuery.or === 'function') {
+            posterQuery = posterQuery.or(posterCandidates.map(c => 'content.ilike.' + JSON.stringify('*' + c.replace(/[\\%_*]/g, '\\$&') + '*')).join(','));
+          } else {
+            posterQuery = posterQuery.ilike('content', '*' + path.replace(/[\\%_*]/g, '\\$&') + '*');
+          }
+          const posterRows = await checked(posterQuery.limit(10));
           allowed = (posterRows || []).some(readable);
         }
         if (!allowed && thumbOk()) {
+          const thumbName = path.slice('posts/'.length);
           let thumbQuery = supabase.from('posts').select('id,user_name,media_type,visibility,is_deleted,content');
           if (typeof thumbQuery.in === 'function') thumbQuery = thumbQuery.in('media_type', ['image', 'album', 'photo']);
-          const thumbRows = await checked(thumbQuery.ilike('content', '*' + path.replace(/[\\%_*]/g, '\\$&') + '*').limit(10));
+          const thumbRows = await checked(thumbQuery.ilike('content', '*' + thumbName.replace(/[\\%_*]/g, '\\$&') + '*').limit(10));
           allowed = (thumbRows || []).some(readable);
         }
         if (!allowed && req.userName && path.startsWith('chat/')) {

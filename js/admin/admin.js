@@ -508,8 +508,33 @@
         return (e && e.name === 'AbortError') || msg.indexOf('abort') >= 0 || msg.indexOf('fetch is aborted') >= 0;
     }
 
+    function formatAdminErrorMessage(raw, fallback) {
+        var fb = fallback || '请稍后重试';
+        if (raw == null || raw === '') return fb;
+        if (typeof raw === 'string') return raw.trim() || fb;
+        if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
+        if (typeof raw === 'object') {
+            if (typeof raw.message === 'string' && raw.message.trim()) return raw.message.trim();
+            if (typeof raw.error === 'string' && raw.error.trim()) return raw.error.trim();
+            if (raw.error && typeof raw.error === 'object') {
+                var nestedErr = formatAdminErrorMessage(raw.error, '');
+                if (nestedErr) return nestedErr;
+            }
+            if (typeof raw.detail === 'string' && raw.detail.trim()) return raw.detail.trim();
+            if (typeof raw.code === 'string' && raw.code.trim()) return raw.code.trim();
+            try {
+                var serialized = JSON.stringify(raw);
+                if (serialized && serialized !== '{}') return serialized.slice(0, 300);
+            } catch (_) {}
+        }
+        return fb;
+    }
+
     function adminApiError(message, status, data) {
-        var error = new Error(message); data = data || {};
+        var text = typeof formatAdminErrorMessage === 'function'
+            ? formatAdminErrorMessage(message, '请求失败')
+            : (typeof message === 'string' ? message : (message && typeof message.message === 'string' ? message.message : '请求失败'));
+        var error = new Error(text); data = data || {};
         error.status = status || 0; error.code = data.code || (status ? 'http_' + status : 'network_error');
         error.retryable = typeof data.retryable === 'boolean' ? data.retryable : !status || status === 408 || status === 429 || status >= 500;
         error.data = data; return error;
@@ -570,9 +595,17 @@
             if (externalSignal) externalSignal.removeEventListener('abort', forwardAbort);
             if (generation !== _adminSessionGeneration || externalSignal && externalSignal.aborted) throw new DOMException('请求已取消', 'AbortError');
             if (fetchErr && fetchErr.name === 'AbortError') {
-                throw adminApiError('请求超时（' + (timeoutMs / 1000) + '秒），请稍后重试', 408, { code:'request_timeout', retryable:true });
+                var timeoutError = adminApiError('请求超时（' + (timeoutMs / 1000) + '秒），请稍后重试', 408, { code:'request_timeout', retryable:true });
+                if (typeof console !== 'undefined' && console && typeof console.error === 'function') {
+                    console.error('[XTJ Admin API Error]', method, path, { status: 408, code: timeoutError.code, message: timeoutError.message });
+                }
+                throw timeoutError;
             }
-            throw adminApiError('网络连接失败，请稍后重试', 0, {code:'network_error',retryable:true});
+            var netError = adminApiError('网络连接失败，请稍后重试', 0, {code:'network_error',retryable:true});
+            if (typeof console !== 'undefined' && console && typeof console.error === 'function') {
+                console.error('[XTJ Admin API Error]', method, path, { status: 0, code: netError.code, message: netError.message, cause: fetchErr });
+            }
+            throw netError;
         }
         // ★ 401 会话清理前置：后端返回非 JSON（HTML 网关错误页）时也能正确清理会话
         if (res.status === 401 && !useUserAccessToken) {
@@ -587,7 +620,11 @@
             data = await res.json();
         } catch (jsonErr) {
             if (ac.signal.aborted || generation !== _adminSessionGeneration) throw new DOMException('请求已取消或超时', 'AbortError');
-            throw adminApiError('服务响应无法解析，请稍后重试',res.status,{code:'invalid_response',retryable:true});
+            var parseErr = adminApiError('服务响应无法解析，请稍后重试',res.status,{code:'invalid_response',retryable:true});
+            if (typeof console !== 'undefined' && console && typeof console.error === 'function') {
+                console.error('[XTJ Admin API Error]', method, path, { status: res.status, code: parseErr.code, message: parseErr.message, cause: jsonErr });
+            }
+            throw parseErr;
         } finally {
             _adminRequests.delete(ac);
             clearTimeout(at);
@@ -604,7 +641,16 @@
                 notice.appendChild(review); notice.hidden=false;
             }
         }
-        if (!res.ok || (!options.allowBusinessFailure && data.ok === false)) throw adminApiError(data.error || '操作未完成 (HTTP ' + res.status + ')',res.status,data);
+        if (!res.ok || (!options.allowBusinessFailure && data.ok === false)) {
+            var errText = typeof formatAdminErrorMessage === 'function'
+                ? formatAdminErrorMessage(data && (data.error || data.message), '操作未完成 (HTTP ' + res.status + ')')
+                : ((typeof (data && data.error) === 'string' && data.error) || '操作未完成 (HTTP ' + res.status + ')');
+            var apiErr = adminApiError(errText, res.status, data);
+            if (typeof console !== 'undefined' && console && typeof console.error === 'function') {
+                console.error('[XTJ Admin API Error]', method, path, { status: res.status, code: apiErr.code, message: apiErr.message, detail: data && data.detail, data: data });
+            }
+            throw apiErr;
+        }
         saveSession();
         return data;
     }
@@ -903,7 +949,10 @@
             if (btn) btn.classList.add('active');
             syncAdminTabSemantics(normalized);
 
-            if (Object.prototype.hasOwnProperty.call(_ADMIN_INDEPENDENT_TAB_KEYS, normalized)) {
+            if (normalized === 'ai' && _aiAdminSubTab === 'users' && (_aiAdminConvUser || _aiAdminConvId) && document.getElementById('aiAdminContent')) {
+                renderAiAdminContent();
+                showToast('数据已刷新', 'success');
+            } else if (Object.prototype.hasOwnProperty.call(_ADMIN_INDEPENDENT_TAB_KEYS, normalized)) {
                 _ADMIN_INDEPENDENT_TAB_KEYS[normalized].forEach(function(k) { adminTabDataLoaded[k] = false; });
                 await loadTabDataIfNeeded(normalized);
                 await window.renderTab(normalized);
@@ -1988,6 +2037,7 @@
                         reason: '管理员操作'
                     });
                 await loadMutesData();
+                renderTab(currentTab);
                 showToast('已禁言 ' + userName, 'success');
             } catch(e) { showToast('禁言失败: ' + e.message, 'error'); }
         });
@@ -2007,6 +2057,7 @@
                     reason: '管理员操作'
                 });
                 await loadBansData();
+                renderTab(currentTab);
                 showToast('已拉黑封禁 ' + userName, 'success');
             } catch(e) { showToast('拉黑封禁失败: ' + e.message, 'error'); }
         });
@@ -2089,8 +2140,18 @@
     // ===================== 通过 API 删除 =====================
     window.deleteAdminAnn = function(id) {
         var ann = annList.find(function(x) { return x.id === id; });
-        var preview = ann ? (ann.content || '').slice(0, 50) : '';
-        if (preview && ann.content && ann.content.length > 50) preview += '...';
+        var rawAnnContent = ann && ann.content ? String(ann.content) : '';
+        var annText = rawAnnContent;
+        if (rawAnnContent && rawAnnContent.charAt(0) === '{') {
+            try {
+                var parsedAnn = JSON.parse(rawAnnContent);
+                if (parsedAnn && typeof parsedAnn === 'object') {
+                    annText = [parsedAnn.title, parsedAnn.content].filter(Boolean).join('：') || rawAnnContent;
+                }
+            } catch (_) {}
+        }
+        var preview = annText.slice(0, 50);
+        if (preview && annText.length > 50) preview += '...';
         
         showConfirm('删除公告', '您确定要删除此公告吗？\n\n' + (preview ? '公告内容：' + preview + '\n\n' : '') + '删除后所有用户将无法查看此公告，此操作不可恢复。', '确认删除', async function() {
             try {
@@ -2466,7 +2527,8 @@
         _addMuteLock = true;
         try {
             await apiCall('POST', '/admin/mute', { user_name: userName, duration_hours: duration, reason: reason || '违反社区规定' });
-            closeAdminActionDialog(document.querySelector('.report-detail-modal'));
+            var muteInput = document.getElementById('muteUserName');
+            closeAdminActionDialog(muteInput ? muteInput.closest('.report-detail-modal') : document.querySelector('.report-detail-modal'));
             await loadMutesData();
             renderTab('mutes');
             showToast('已禁言 ' + userName, 'success');
@@ -2539,7 +2601,8 @@
         _addBlacklistLock = true;
         try {
             await apiCall('POST', '/admin/blacklist', { user_name: userName, duration_hours: duration, reason: reason || '违反社区规定' });
-            closeAdminActionDialog(document.querySelector('.report-detail-modal'));
+            var blacklistInput = document.getElementById('blacklistUserName');
+            closeAdminActionDialog(blacklistInput ? blacklistInput.closest('.report-detail-modal') : document.querySelector('.report-detail-modal'));
             await loadBlacklistData();
             renderTab('bans');
             showToast('已加入黑名单 ' + userName, 'success');
@@ -3016,7 +3079,12 @@
     function renderAdminTabLoadError(panel, tab, failure) {
         if (!panel) return;
         panel.removeAttribute('aria-busy');
-        var message=failure && failure.message || failure || '请稍后重试';
+        var message = typeof formatAdminErrorMessage === 'function'
+            ? formatAdminErrorMessage(failure, '请稍后重试')
+            : (failure && typeof failure.message === 'string' && failure.message) || (typeof failure === 'string' && failure) || '请稍后重试';
+        if (typeof console !== 'undefined' && console && typeof console.error === 'function') {
+            console.error('[XTJ Admin Load Error]', { tab: tab, message: message, status: failure && failure.status, code: failure && failure.code, detail: failure && failure.data && failure.data.detail, failure: failure });
+        }
         var action=failure && failure.retryable===false ? '<div class="text">请等待服务恢复</div>' : '<button class="btn-sm primary" type="button" onclick="refreshAdminTab(\''+safeJsStr(tab)+'\')">重新加载</button>';
         var lastData=panel.__xtjLastSuccessfulHtml || '';
         var lastNodes=panel.__xtjLastSuccessfulNodes;
@@ -4266,7 +4334,8 @@
 
     async function bindAdminFlashLimits(userName){
         var host=document.getElementById('adminFlashLimits');if(!host)return;
-        try{var body=await apiCall('GET','/admin/flash-photos?user_name='+encodeURIComponent(userName));if(document.getElementById('adminFlashLimits')!==host)return;var q=body.quota||{},s=body.settings;
+        try{var body=await apiCall('GET','/admin/flash-photos?user_name='+encodeURIComponent(userName));if(document.getElementById('adminFlashLimits')!==host)return;var q=body&&body.quota||null,s=body&&body.settings;
+            if(!q||q.ok===false||q.limit===undefined){host.innerHTML='<h4>闪图额度</h4><p>该账号暂不可配置闪图额度</p>';return;}
             host.innerHTML='<h4>闪图额度</h4><p>今日 '+escapeHtml(String(q.used||0))+' / '+escapeHtml(q.limit<0?'不限':String(q.limit))+' 张 · '+(q.is_pro?'Pro':'普通用户')+'</p><label>个人每日额度（留空沿用统一设置，-1 不限）<input id="adminFlashUserLimit" type="number" min="-1" max="10000" value="'+(q.override==null?'':escapeHtml(String(q.override)))+'"></label><label><input id="adminFlashPro" type="checkbox" '+(q.is_pro?'checked':'')+'> Pro 会员（与站内 Pro 共用）</label><button id="adminFlashUserSave">保存个人设置</button><details><summary>统一每日额度</summary><label>普通用户<input id="adminFlashFree" type="number" min="0" max="10000" value="'+s.free_daily+'"></label><label>Pro 用户<input id="adminFlashProDefault" type="number" min="0" max="10000" value="'+s.pro_daily+'"></label><label><input id="adminFlashApplyAll" type="checkbox">覆盖所有个人额度，所有账号（包括管理员）统一使用普通额度</label><button id="adminFlashDefaultSave">保存统一设置</button><p>个人自定义额度优先；清空个人额度后采用统一设置。每日北京时间零点重置。</p></details>';
             host.querySelector('#adminFlashUserSave').onclick=async function(){try{var value=host.querySelector('#adminFlashUserLimit').value,pro=host.querySelector('#adminFlashPro').checked;var params={user_name:userName,daily_limit:value===''?null:Number(value)};if(pro!==!!q.is_pro)params.pro=pro;await apiCall('POST','/admin/flash-photos',params);showToast('闪图设置已保存','success');await bindAdminFlashLimits(userName);}catch(e){showToast(e.message,'error');}};
             host.querySelector('#adminFlashDefaultSave').onclick=async function(){try{await apiCall('POST','/admin/flash-photos',{free_daily:Number(host.querySelector('#adminFlashFree').value),pro_daily:Number(host.querySelector('#adminFlashProDefault').value),apply_all:host.querySelector('#adminFlashApplyAll').checked});showToast('统一额度已保存','success');await bindAdminFlashLimits(userName);}catch(e){showToast(e.message,'error');}};
@@ -4614,8 +4683,9 @@
                 showToast('IP 解析失败：' + ((res && res.error) || '未知错误'), 'error');
             }
         } catch (e) {
-            var diagText = (e && Array.isArray(e.diagnostics) && e.diagnostics.length)
-                ? '（' + e.diagnostics.map(function(d) { return (d.provider || '?') + ':' + (d.error_code || d.http_status || '?'); }).join(', ') + '）'
+            var diags = (e && Array.isArray(e.diagnostics)) ? e.diagnostics : (e && e.data && Array.isArray(e.data.diagnostics) ? e.data.diagnostics : []);
+            var diagText = diags.length
+                ? '（' + diags.map(function(d) { return (d.provider || '?') + ':' + (d.error_code || d.http_status || '?'); }).join(', ') + '）'
                 : '';
             showToast('IP 解析请求失败：' + (e.message || '网络错误') + diagText, 'error');
         }
@@ -4839,7 +4909,14 @@
                 document.querySelectorAll('#emailManualList .email-manual-tag').forEach(function(tag){if(sentEmails.has(tag.dataset.email.toLowerCase()))tag.remove();});
                 emailUpdateCount();loadEmailHistory();
             }
-        }catch(error){showToast(error.message,'error');}
+        }catch(error){
+            if (error && (error.status === 404 || error.code === 'not_found')) {
+                try { sessionStorage.removeItem('xtj_email_pending_job'); } catch(_) {}
+                showToast('上一批次记录不存在，已解除发送锁定', 'info');
+            } else {
+                showToast(error.message,'error');
+            }
+        }
         var pendingEl=document.getElementById('emailPendingJob');if(pendingEl){try{pendingEl.hidden=!sessionStorage.getItem('xtj_email_pending_job');}catch(_){}}
     };
 
@@ -4936,6 +5013,7 @@
                 }
                 hintHtml += '<div style="margin-top:8px;padding:8px;background:rgba(47,109,246,0.06);border-radius:6px;font-size:12px;color:var(--text-secondary);">💡 ' + escapeHtml(data.hint) + '</div>';
                 resultEl.innerHTML = hintHtml;
+                if (data.status === 'completed' && !data.unknown_count) sessionStorage.removeItem('xtj_email_pending_job');
                 // 全部失败也刷新历史邮箱（用户输入过的收件人）
                 loadEmailRecipientHistory();
             } else {
@@ -4954,7 +5032,9 @@
                 resultEl.textContent = '发送结果尚未确认：请保留当前批次，再次点击查询；不要新建相同批次。';
             } else {
                 resultEl.textContent = '发送异常: ' + e.message;
-                if(e.code==='email_daily_limit' || e.status===400) sessionStorage.removeItem('xtj_email_pending_job');
+                if (e.code === 'email_daily_limit' || e.status === 400 || e.status === 401 || e.status === 403 || e.status === 429) {
+                    sessionStorage.removeItem('xtj_email_pending_job');
+                }
             }
         } finally {
             btn.disabled = false;
@@ -5649,6 +5729,7 @@
                                 avoid: cfgVal('orAvoid').split('\n').map(function(s) { return s.trim(); }).filter(Boolean),
                                 format: cfgVal('orFormat').split('\n').map(function(s) { return s.trim(); }).filter(Boolean)
                             },
+                            allow_web_search: cfgChecked('searchEnabled'),
                             search: {
                                 allow_web_search: cfgChecked('searchEnabled'),
                                 search_provider: 'auto',
@@ -5729,38 +5810,49 @@
                 var resultEl = document.getElementById('searchHealthResult');
                 if (!resultEl) { _searchHealthChecking = false; return; }
                 resultEl.textContent = '检查中...';
+                function renderDiagnostics(payload) {
+                    var done = (payload && payload.diagnostics) || {};
+                    if (!payload || (payload.ok === false && !payload.diagnostics)) {
+                        resultEl.textContent = '搜索异常: ' + (payload && payload.error || '无有效结果');
+                        return;
+                    }
+                    var parts = [];
+                    if (payload.ok === false) {
+                        parts.push('搜索异常' + (payload.error ? ': ' + formatAdminErrorMessage(payload.error, '无有效结果') : ''));
+                    }
+                    var envs = done.env_status || {};
+                    var enabledLower = Array.isArray(done.enabled_providers) ? done.enabled_providers.map(function(p) { return String(p || '').toLowerCase(); }) : [];
+                    var hasStable = Boolean(envs.TAVILY_API_KEY || envs.BRAVE_SEARCH_API_KEY || envs.SERPER_API_KEY || envs.DEEPSEEK_API_KEY || enabledLower.some(function(p) { return p === 'tavily' || p === 'brave' || p === 'serper' || p === 'deepseek'; }));
+                    if (hasStable) {
+                        parts.push('已配置稳定 API');
+                    } else {
+                        parts.push('无稳定 API');
+                    }
+                    if (done.enabled_providers && done.enabled_providers.length) {
+                        parts.push('可用: ' + done.enabled_providers.join(','));
+                    } else {
+                        parts.push('无可用的搜索提供商');
+                    }
+                    if (done.provider_errors && done.provider_errors.length) {
+                        parts.push('失败: ' + done.provider_errors.map(function(p) { return p.provider + '(' + (p.error || '').slice(0, 40) + ')'; }).join(','));
+                    }
+                    if (done.missing_env && done.missing_env.length) {
+                        parts.push('缺少: ' + done.missing_env.join(','));
+                    }
+                    if (payload.used_provider) {
+                        parts.push('当前使用: ' + payload.used_provider);
+                    }
+                    resultEl.textContent = parts.join(' | ');
+                }
                 try {
                     var query = encodeURIComponent('测试搜索健康');
                     var data = await apiCall('GET', '/api/agent/search-health?q=' + query, null, { authMode: 'user_access' });
-                        if (!data || data.ok === false) {
-                            resultEl.textContent = '搜索异常: ' + (data && data.error || '无有效结果');
-                            return;
-                        }
-                        var done = data.diagnostics || {};
-                        var parts = [];
-                        var envs = done.env_status || {};
-                        var hasStable = envs.TAVILY_API_KEY || envs.BRAVE_SEARCH_API_KEY || envs.SERPER_API_KEY;
-                        if (hasStable) {
-                            parts.push('已配置稳定 API');
-                        } else {
-                            parts.push('无稳定 API');
-                        }
-                        if (done.enabled_providers && done.enabled_providers.length) {
-                            parts.push('可用: ' + done.enabled_providers.join(','));
-                        } else {
-                            parts.push('无可用的搜索提供商');
-                        }
-                        if (done.provider_errors && done.provider_errors.length) {
-                            parts.push('失败: ' + done.provider_errors.map(function(p) { return p.provider + '(' + (p.error || '').slice(0, 40) + ')'; }).join(','));
-                        }
-                        if (done.missing_env && done.missing_env.length) {
-                            parts.push('缺少: ' + done.missing_env.join(','));
-                        }
-                        if (data.used_provider) {
-                            parts.push('当前使用: ' + data.used_provider);
-                        }
-                        resultEl.textContent = parts.join(' | ');
+                    renderDiagnostics(data);
                 } catch (e) {
+                    if (e && e.data && typeof e.data === 'object' && e.data.diagnostics) {
+                        renderDiagnostics(e.data);
+                        return;
+                    }
                     // ★ 修复：健康检查走用户侧 /api/agent/* 鉴权，凭证不可用时给出可执行的友好提示
                     var _healthErr = (e && e.message) || '网络错误';
                     if (String(_healthErr).indexOf('用户访问凭证') >= 0) {
@@ -5843,7 +5935,12 @@
 
             var html = [];
 
-            // ★ M-05/M-06：时间窗切换控件。放在最前，让用户明确知道自己看的是哪段时间的数据。
+            // ★ M-05/M-06：时间窗切换控件 + 训练数据导出控件。放在最前，让用户明确知道自己看的是哪段时间的数据。
+            var _selectedExportUser = (typeof window._aiExportUser === 'string') ? window._aiExportUser : '';
+            if (_selectedExportUser && !users.some(function(u) { return u && u.user_name === _selectedExportUser; })) {
+                _selectedExportUser = '';
+                window._aiExportUser = '';
+            }
             html.push('<div class="ai-usage-toolbar" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:8px 12px;border-radius:8px;">');
             html.push('<span style="font-size:12px;color:var(--text-muted)">统计时间窗</span>');
             html.push('<select id="aiUsageDaysSel" style="padding:5px 10px;border-radius:6px;border:1px solid var(--border);font-size:13px;">');
@@ -5852,6 +5949,18 @@
             });
             html.push('</select>');
             html.push('<span style="font-size:12px;color:var(--text-muted)">（统计与用户列表已统一为同一时间窗）</span>');
+            html.push('<div class="ai-export-controls">');
+            html.push('<span style="font-size:12px;color:var(--text-muted)">训练数据</span>');
+            html.push('<select id="aiExportUserSel" aria-label="按用户筛选导出训练数据">');
+            html.push('<option value="">全部用户</option>');
+            users.forEach(function(u) {
+                if (!u || !u.user_name) return;
+                var safeExportName = escapeHtml(u.user_name);
+                html.push('<option value="' + safeExportName + '"' + (_selectedExportUser === u.user_name ? ' selected' : '') + '>' + safeExportName + '</option>');
+            });
+            html.push('</select>');
+            html.push('<button type="button" class="btn-sm primary" id="aiExportTrainingBtn">导出训练数据</button>');
+            html.push('</div>');
             html.push('</div>');
 
             // 统计卡片
@@ -5914,6 +6023,20 @@
                 });
             }
 
+            var _exportSel = document.getElementById('aiExportUserSel');
+            if (_exportSel) {
+                _exportSel.addEventListener('change', function() {
+                    window._aiExportUser = _exportSel.value || '';
+                });
+            }
+            var _exportBtn = document.getElementById('aiExportTrainingBtn');
+            if (_exportBtn) {
+                _exportBtn.addEventListener('click', function() {
+                    var target = _exportSel ? _exportSel.value : '';
+                    exportAiTrainingDataset(target, _exportBtn);
+                });
+            }
+
             // 绑定点击
             content.querySelectorAll('.ai-conv-users-list li').forEach(function(li) {
                 var un = li.dataset.userName;
@@ -5927,11 +6050,71 @@
             });
         } catch(e) {
             if (_aiGen !== _aiAdminSubTabGeneration || (e && e.name === 'AbortError')) return; // ★ 过期/已取消请求丢弃
+            console.error('[XTJ Admin AI History Error]', { view: 'usage-summary', error: e, detail: e && e.data && e.data.detail });
             renderAdminTabLoadError(content,'ai',e);
         }
     }
 
     // ===================== AI 邀请码管理 =====================
+    async function exportAiTrainingDataset(targetUser, btnEl) {
+        if (!API_BASE) { showToast('导出失败：API_BASE 未配置', 'error'); return; }
+        var user = String(targetUser || '').trim();
+        var origText = btnEl ? btnEl.textContent : '';
+        if (btnEl) { btnEl.disabled = true; btnEl.textContent = '导出中...'; }
+        var generation = _adminSessionGeneration;
+        var ac = new AbortController();
+        _adminRequests.add(ac);
+        var timer = setTimeout(function() { ac.abort(); }, 60000);
+        try {
+            var url = API_BASE + '/admin/ai-agent/export-training' + (user ? '?user_name=' + encodeURIComponent(user) : '');
+            var res = await fetch(url, { method: 'GET', credentials: 'include', signal: ac.signal });
+            if (generation !== _adminSessionGeneration) return;
+            if (res.status === 401) {
+                console.error('[XTJ Admin AI Export Error]', { status: 401, user: user || 'all', message: '登录已过期' });
+                clearAdminClientState();
+                showToast('登录已过期，请重新登录', 'error');
+                return;
+            }
+            if (!res.ok) {
+                var errPayload = null;
+                var rawErrText = '';
+                try {
+                    rawErrText = await res.text();
+                    errPayload = rawErrText ? JSON.parse(rawErrText) : null;
+                } catch (_) {}
+                var errMsg = formatAdminErrorMessage(errPayload || rawErrText, 'HTTP ' + res.status);
+                console.error('[XTJ Admin AI Export Error]', { status: res.status, user: user || 'all', message: errMsg, detail: errPayload && errPayload.detail, payload: errPayload });
+                showToast('导出失败：' + errMsg, 'error');
+                return;
+            }
+            var text = await res.text();
+            var lines = text ? text.split('\n').filter(function(line) { return line.trim().length > 0; }) : [];
+            if (!lines.length) {
+                showToast('暂无可导出的纯文字对话数据', 'info');
+                return;
+            }
+            var blob = new Blob([text], { type: 'application/x-ndjson;charset=utf-8' });
+            var blobUrl = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = 'dataset-export.jsonl';
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function() { URL.revokeObjectURL(blobUrl); }, 1000);
+            showToast('已导出 ' + lines.length + ' 条纯文字对话（dataset-export.jsonl）', 'success');
+        } catch (e) {
+            if (generation !== _adminSessionGeneration) return;
+            var msg = formatAdminErrorMessage(e, '网络错误');
+            console.error('[XTJ Admin AI Export Error]', { user: user || 'all', error: e, message: msg });
+            showToast('导出失败：' + msg, 'error');
+        } finally {
+            clearTimeout(timer);
+            _adminRequests.delete(ac);
+            if (btnEl && btnEl.isConnected) { btnEl.disabled = false; btnEl.textContent = origText || '导出训练数据'; }
+        }
+    }
     function fmtAdminNum(n) {
         n = Math.max(0, Math.floor(Number(n) || 0));
         if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
@@ -6370,7 +6553,7 @@
     async function renderAiAdminUserConvs(content) {
         if (!content || !_aiAdminConvUser) return;
         var _convDaysRaw = window._aiUsageDays === undefined ? '30' : String(window._aiUsageDays);
-        var _convDays = _convDaysRaw === 'all' ? '365' : _convDaysRaw;
+        var _convDays = _convDaysRaw === 'all' ? 'all' : _convDaysRaw;
         var snapshotKey='renderAiAdminUserConvs|'+(_aiAdminConvUser || '')+'|'+(_aiAdminConvId || '')+'|'+_convDays;
         if(content.__xtjAiSnapshotKey!==snapshotKey){content.__xtjAiSnapshotKey=snapshotKey;content.__xtjLastSuccessfulHtml='';content.__xtjLastSuccessfulNodes=null;}
         content.innerHTML = '<div style="text-align:center;padding:30px;color:var(--text-muted)">加载中...</div>';
@@ -6379,10 +6562,15 @@
             var _convOpts = typeof _getAiAdminSignal === 'function' && _getAiAdminSignal() ? { signal: _getAiAdminSignal() } : undefined;
             var data = await apiCall('GET', '/admin/ai-agent/conversations?user_name=' + encodeURIComponent(_aiAdminConvUser) + '&days=' + encodeURIComponent(_convDays), null, _convOpts);
             var convs = data && data.conversations ? data.conversations : [];
+            var _winVal = data && data.window_days ? String(data.window_days) : _convDays;
+            var _winLabel = _winVal === 'all' ? '全部历史' : ('近 ' + _winVal + ' 天');
 
             var html = [
-                '<button class="ai-admin-back" onclick="window._backAiUserList()">← 返回用户列表</button>',
-                '<div class="ai-conv-header"><h3>' + escapeHtml(_aiAdminConvUser) + ' 的会话</h3><div class="conv-stat-line">共 ' + convs.length + ' 个会话（近 ' + escapeHtml(String(data && data.window_days || _convDays)) + ' 天）</div></div>'
+                '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
+                '<button class="ai-admin-back" style="margin:0;" onclick="window._backAiUserList()">← 返回用户列表</button>' +
+                '<button type="button" class="btn-sm primary" id="aiExportCurrentUserBtn">导出该用户训练数据</button>' +
+                '</div>',
+                '<div class="ai-conv-header"><h3>' + escapeHtml(_aiAdminConvUser) + ' 的会话</h3><div class="conv-stat-line">共 ' + convs.length + ' 个会话（' + escapeHtml(_winLabel) + '）</div></div>'
             ];
 
             if(data.truncated)html.push('<p role="status">仅显示本次已加载消息中的会话，早期统计可能不完整。</p>');
@@ -6413,6 +6601,14 @@
             content.__xtjLastSuccessfulHtml=content.innerHTML;
             content.__xtjLastSuccessfulNodes=Array.from(content.childNodes || []);
 
+            var exportUserBtn = content.querySelector('#aiExportCurrentUserBtn');
+            if (exportUserBtn) {
+                var targetForExport = _aiAdminConvUser;
+                exportUserBtn.addEventListener('click', function() {
+                    exportAiTrainingDataset(targetForExport, exportUserBtn);
+                });
+            }
+
             // 绑定点击
             content.querySelectorAll('.ai-conversation-item').forEach(function(item) {
                 var cid = item.dataset.convId;
@@ -6433,6 +6629,7 @@
             }
         } catch(e) {
             if (_aiGen !== _aiAdminSubTabGeneration || (e && e.name === 'AbortError')) return; // ★ 过期/已取消请求丢弃
+            console.error('[XTJ Admin AI History Error]', { view: 'conversations', user: _aiAdminConvUser, convId: _aiAdminConvId, error: e, detail: e && e.data && e.data.detail });
             renderAdminTabLoadError(content,'ai',e);
         }
     }
@@ -6519,6 +6716,7 @@
             }
         } catch(e) {
             if (_aiGen !== _aiAdminSubTabGeneration || (e && e.name === 'AbortError')) return; // ★ 过期/已取消请求丢弃
+            console.error('[XTJ Admin AI History Error]', { view: 'conversation', user: _aiAdminConvUser, convId: _aiAdminConvId, error: e, detail: e && e.data && e.data.detail });
             renderAdminTabLoadError(content,'ai',e);
         }
     }
@@ -6592,7 +6790,8 @@
             h += '</div>';
             el.innerHTML = h;
         } catch(e) {
-            el.innerHTML = '<div class="card"><div class="empty">加载失败: ' + escapeHtml(e.message || '') + '</div></div>';
+            if (isFetchAbortError(e)) return;
+            el.innerHTML = '<div class="card"><div class="empty">加载失败: ' + escapeHtml(formatAdminErrorMessage(e, '网络错误')) + '</div></div>';
         }
     }
 

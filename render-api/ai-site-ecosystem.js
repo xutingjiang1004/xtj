@@ -451,7 +451,7 @@ function createAiSiteEcosystem(deps) {
       supabase.rpc('chat_list_conversations', { p_actor_name: me }),
       supabase.rpc('chat_group_list', { p_actor: me }),
       supabase.from('posts').select('id', { count: 'exact', head: true }).eq('user_name', me).or('is_deleted.is.null,is_deleted.eq.false').or('media_type.is.null,media_type.eq."",media_type.in.(text,image,photo,album,video,audio)'),
-      supabase.from('posts').select('id', { count: 'exact', head: true }).eq('user_name', me).eq('media_type', '__photo_wall__').or('is_deleted.is.null,is_deleted.eq.false')
+      supabase.from('posts').select('id,media_type,media_url,is_deleted,content', { count: 'exact' }).eq('user_name', me).eq('media_type', '__photo_wall__').or('is_deleted.is.null,is_deleted.eq.false').neq('media_url', '__deleted__').limit(1000)
     ]);
     const infoRow = infoRes.status === 'fulfilled' && infoRes.value && !infoRes.value.error ? infoRes.value.data : null;
     const infoObj = parseJsonSafe(infoRow && infoRow.content);
@@ -459,7 +459,14 @@ function createAiSiteEcosystem(deps) {
     const groupData = groupsRes.status === 'fulfilled' && groupsRes.value && !groupsRes.value.error ? groupsRes.value.data : null;
     const groupList = Array.isArray(groupData) ? groupData : (groupData && Array.isArray(groupData.groups) ? groupData.groups : []);
     const totalPosts = postsCnt.status === 'fulfilled' && postsCnt.value && Number.isFinite(postsCnt.value.count) ? postsCnt.value.count : null;
-    const totalPhotos = photosCnt.status === 'fulfilled' && photosCnt.value && Number.isFinite(photosCnt.value.count) ? photosCnt.value.count : null;
+    const photoRowsOk = photosCnt.status === 'fulfilled' && photosCnt.value && !photosCnt.value.error;
+    const photoRowsRaw = photoRowsOk && Array.isArray(photosCnt.value.data) ? photosCnt.value.data : [];
+    const livePhotoRows = photoRowsRaw.filter(r => livePhoto(Object.assign({ media_type: '__photo_wall__' }, r)));
+    const totalPhotos = photoRowsOk
+      ? (photoRowsRaw.length > 0 || !Number.isFinite(photosCnt.value.count)
+        ? (Number.isFinite(photosCnt.value.count) && photoRowsRaw.length === livePhotoRows.length ? photosCnt.value.count : livePhotoRows.length)
+        : photosCnt.value.count)
+      : null;
 
     const lines = ['【我的 XTJ 站内总览（' + me + '）】'];
     if (infoObj.bio || infoObj.signature) lines.push('· 个人简介：' + clip(infoObj.bio || infoObj.signature, 120));

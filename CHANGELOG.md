@@ -1,5 +1,12 @@
 # 更新日志
 
+## 2026-12-29 后端全面审计修复、AI 对话记录加载修复与训练数据 JSONL 导出
+
+- **管理后台 AI 对话记录加载修复（`render-api/server.js`、`js/admin/admin.js`）**：拆分用户活跃度轻量扫描（零 TOAST）与助手用量分页缓存，改为游标分页 + 超时自适应缩页（`57014` 降页并回退 `count: 'exact'`），修正包含 `_user_` 用户名被误过滤的问题，支持 `days=all` 全部历史查看与刷新时保留当前选中会话；统一错误格式化避免 `[object Object]` 并把真实错误输出到 `console.error`。
+- **导出训练数据 JSONL（`render-api/ai-training-export.js`、`render-api/server.js`、`render-api/admin-audit-trail.js`、`js/admin/admin.js`、`css/admin.css`）**：在「AI管理 → 用户对话记录」及单用户会话页新增「导出训练数据」按钮，浏览器直接下载 `dataset-export.jsonl`；接口 `GET /admin/ai-agent/export-training` 校验管理员登录（未登录返回 401）、支持按 `user_name` 筛选（默认全部），仅导出纯文字对话（跳过图片轮次、删除/隐藏/中断/主动跟进/定时任务/深度研究记录），并在审计中间件监听 `finish` 正确落账非 JSON 下载响应。
+- **管理后台与 API 修复**：`POST /admin/author-support` 补充 4MB JSON 解析并加入 `LARGE_JSON_POST_PATHS`；`buildUserInfoMap` 保留 `email`；`GET /admin/data` 按 `canUserViewPost`/`stripPostVisibilityAudience` 过滤帖子及对应点赞评论；`POST /admin/{ban,mute,blacklist}` 与举报封禁校验预查错误并重置 `lifted_at`/`lifted_by`；`GET /admin/reports`、`POST /admin/report/:id/delete-post` 与 `POST /api/report` 完善 UUID 与内容类型校验及级联删举报容错；`GET /admin/stats/online` 移除错误的 `created_at` 五分钟过滤并提高上限；`POST /admin/cleanup-logs` 规范返回字符串 `error`；`POST /admin/email-recipient-history/delete` 改用分页读取与邮箱规范化；`DELETE /admin/ai-agent/invite-codes/:code` 统一大写；`POST /admin/ai-agent/config` 同步顶层与 `search.allow_web_search`；修复 `admin-audit-trail` 对 `resolve-ip`/`resolve-location` 的误拦截；后台前端修复搜索健康检查诊断、邮件任务清理、IP 诊断读取、闪图额度容错、禁言/黑名单弹窗关闭与公告删除预览。
+- **核心后端与 AI 引擎修复**：`applyAuthenticatedWriteRestrictions` 对只读回执/浏览计数/退订免除禁言拦截；`dm/upload` 与闪图接口拦截黑名单发送；`post/create`、`post/update`、`post/pin` 收紧可见模式校验、上传登记归属校验与失败回滚；`avatar`、`post-media`、`upload-access` 补齐编码路径引用保护与清理归属校验；`web-fetch` 移除解压后的 `content-encoding`/`content-length` 并处理 204/304；修复 `tool-helpers` QR v10-L 纠错块长度、`ai-model-capabilities` 自定义 BYOK 不探测 DeepSeek、`ai-workbench` `distinct_by`、`ai-quota` 优先级、`ai-agent-tools`/`ai-site-ecosystem`/`aiSiteSearch` 照片可见性与删除过滤、`recoverStaleCatJobs`/`ai-reply-retry` 字段与唤醒、`get_weather` 与定时任务搜索配额门禁、`getConvIdFromActorKey`/会话列表/历史过滤隐藏会话、`custom-chat` 游客限制统一、`DSML` 兜底 `modelFacingToolResult` 与 `research-native-parse` `expires_after` 兼容。
+
 ## 2026-12-27 iPhone App 底部胶囊拖动与滚动缩小
 
 - 仅 iPhone App：底部系统液态玻璃胶囊可以左右拖动切页。拖动时选中镜片会跟着手指抬起，并折射后面页面的颜色。向下浏览时胶囊缩小一点，往回拉或点一下会放大回来。五个图标和文字仍对准标签槽中心，切页动画照常播放。网页端、添加到主屏幕和安卓不变。

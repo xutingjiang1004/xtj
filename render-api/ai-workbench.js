@@ -10,7 +10,7 @@ const TOOL_FIELDS = Object.freeze({
   make_file: ['format','filename','headers','rows','sheet_name'],
   generate_pdf: ['filename','title','blocks'],
   diff_text: ['old_text','new_text'], text_stats: ['text'],
-  sort_filter: ['rows','sort_by','order','filter_field','filter_op','filter_value','limit','unique_by'],
+  sort_filter: ['rows','sort_by','order','filter_field','filter_op','filter_value','limit','unique_by','distinct_by'],
   date_calc: ['action','date1','date2','days','unit']
 });
 const KINDS = new Set(['clip','table','timeline','decision','note','workflow']);

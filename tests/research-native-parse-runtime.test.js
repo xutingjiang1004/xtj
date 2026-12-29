@@ -139,8 +139,10 @@ test('上传请求：purpose 严格排在 file 之前，且按扩展名选 rich_
   assert.equal(up.init.method, 'POST');
   assert.match(up.init.headers.Authorization, /^Bearer sk-test$/);
   const keys = Array.from(up.init.body.keys());
-  assert.deepEqual(keys, ['purpose', 'file'], '官方硬性要求顺序，错了直接 400');
+  assert.deepEqual(keys, ['purpose', 'file', 'expires_after[anchor]', 'expires_after[seconds]'], '官方硬性要求顺序，错了直接 400');
   assert.equal(up.init.body.get('purpose'), 'rich_layout_recognition');
+  assert.equal(up.init.body.get('expires_after[anchor]'), 'created_at');
+  assert.equal(up.init.body.get('expires_after[seconds]'), '86400');
 
   const tr = f.calls.find(c => c.url === RESPONSES_URL);
   const body = JSON.parse(tr.init.body);

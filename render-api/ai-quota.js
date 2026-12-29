@@ -526,8 +526,8 @@ function createAiQuota(supabase) {
       if (allowed && !!needSearch && q.can_search === false) allowed = false;
       var reason = null;
       if (!allowed) {
-        if (q.can_search === false && !!needSearch) reason = 'search_limit';
-        else if (q.exhausted_window === 'week') reason = 'token_limit_week';
+        if (q.can_chat === false) reason = q.exhausted_window === 'week' ? 'token_limit_week' : 'token_limit_5h';
+        else if (q.can_search === false && !!needSearch) reason = 'search_limit';
         else reason = 'token_limit_5h';
       }
       return { allowed: allowed, reason: reason, quota: q };

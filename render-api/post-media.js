@@ -19,10 +19,28 @@ function validExtraPath(value) {
 // 文件名里的下划线在 LIKE 里是单字符通配，只会让匹配更宽、更保守（宁可少删）。
 async function extraPathReferenced(supabase, path) {
   const name = path.slice(path.indexOf('/') + 1);
-  let q = supabase.from('posts').select('id');
-  if (typeof q.in === 'function') q = q.in('media_type', ['text', 'image', 'video', 'audio', 'photo', 'album']);
-  const rows = await checked(q.ilike('content', '%' + name + '%').limit(1));
-  return Array.isArray(rows) && rows.length > 0;
+  const candidates = Array.from(new Set([name, encodeURIComponent(name)])).filter(Boolean);
+  for (const candidate of candidates) {
+    let q = supabase.from('posts').select('id');
+    if (typeof q.in === 'function') q = q.in('media_type', ['text', 'image', 'video', 'audio', 'photo', 'album']);
+    const rows = await checked(q.ilike('content', '%' + candidate + '%').limit(1));
+    if (Array.isArray(rows) && rows.length > 0) return true;
+  }
+  return false;
+}
+async function extraOwnedOrUnregistered(supabase, path, actor) {
+  if (POSTER_PATH.test(path)) {
+    const prefix = 'posters/' + String(actor || '') + '_';
+    if (!actor || !path.startsWith(prefix)) return false;
+  }
+  if (typeof supabase.from === 'function') {
+    const regQ = supabase.from('post_media_uploads').select('user_name,status');
+    if (regQ && typeof regQ.eq === 'function' && typeof regQ.maybeSingle === 'function') {
+      const reg = await checked(regQ.eq('storage_path', path).maybeSingle());
+      if (reg && (reg.user_name !== actor || reg.status === 'attached')) return false;
+    }
+  }
+  return true;
 }
 // OSS 上的对象不归 Supabase 清理队列管；删除只是尽力而为（未配置 OSS 时什么也不做，404 视为已删）。
 async function removeOssBestEffort(paths) {
@@ -113,10 +131,10 @@ function installPostMedia(app, { supabase, authenticateUser, rateLimit, userBanE
       const claimed = await checked(supabase.rpc('claim_post_media_cleanup', { p_actor: req.userName, p_path: path, p_upload_id: uploadId }));
       if (!claimed || !claimed.ok) return res.status(403).json({ ok: false, code: claimed && claimed.code || 'media_ownership' });
       if (claimed.referenced) return res.json({ ok: true, referenced: true, cleanup_pending: false });
-      // 原图已确认属于调用者且没被引用；它的缩略图/封面同样没被引用时才一并删除。
+      // 原图已确认属于调用者且没被引用；它的缩略图/封面同样归属调用者且没被引用时才一并删除。
       const extraPaths = [];
       for (const extra of Array.isArray(extraRaw) ? extraRaw.filter(validExtraPath).slice(0, MAX_EXTRA_PATHS) : []) {
-        if (extra !== path && !extraPaths.includes(extra) && !(await extraPathReferenced(supabase, extra))) extraPaths.push(extra);
+        if (extra !== path && !extraPaths.includes(extra) && (await extraOwnedOrUnregistered(supabase, extra, req.userName)) && !(await extraPathReferenced(supabase, extra))) extraPaths.push(extra);
       }
       const removePaths = [path, ...extraPaths];
       const removed = await removeStorageWithQueue(supabase, { bucket: 'uploads', paths: removePaths, photoId: 'post-media:' + uploadId });

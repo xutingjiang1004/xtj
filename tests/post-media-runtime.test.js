@@ -139,11 +139,14 @@ test('failed publish also removes the unreferenced thumbnail it names, never a r
 });
 
 test('failed video publish removes the unreferenced poster it names', async () => {
-  const poster = 'posters/用户_12345_cover.jpg';
+  const poster = 'posters/A_12345_cover.jpg';
+  const victimPoster = 'posters/用户_12345_cover.jpg';
   const f = fixture(); await request(f.app).post('/api/post/media/prepare').set('authorization', 'A').send(body).expect(200);
-  f.files.add(path); f.files.add(poster);
-  await request(f.app).post('/api/post/media/cleanup').set('authorization', 'A').send({ ...body, extra_paths: [poster] }).expect(200);
+  f.files.add(path); f.files.add(poster); f.files.add(victimPoster);
+  f.posts.push({ id: 'p-victim', user_name: '用户', media_type: 'video', media_url: origin + '/storage/v1/object/public/uploads/posts/v.mp4', content: JSON.stringify({ meta: { poster_url: 'https://bucket.example/posters/' + encodeURIComponent('用户_12345_cover.jpg') } }) });
+  await request(f.app).post('/api/post/media/cleanup').set('authorization', 'A').send({ ...body, extra_paths: [poster, victimPoster] }).expect(200);
   assert.equal(f.files.has(poster), false); assert.equal(f.files.has(path), false);
+  assert.equal(f.files.has(victimPoster), true, 'cross-user or percent-encoded live poster must never be deleted');
   // 更多点名路径会被截断：一个原图最多带一张缩略图或封面。
   const g = fixture(); await request(g.app).post('/api/post/media/prepare').set('authorization', 'A').send(body).expect(200);
   const many = Array.from({ length: 5 }, (_, i) => 'posts/thumb_' + String(i).repeat(32) + '.jpg'); many.forEach(file => g.files.add(file)); g.files.add(path);

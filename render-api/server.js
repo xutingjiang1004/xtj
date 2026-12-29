@@ -2812,7 +2812,17 @@ async function executeToolCallInner(toolCall, context) {
       if (!context || context.preferWebSearchWeather !== false) {
         try {
           var weatherWebQuery = loc + ' 今日天气 实时温度 天气预报';
-          var weatherSearch = await searchWeb(weatherWebQuery, 6, { officialOnly: false });
+          var wGate = await claimSearchSlot(context);
+          if (!wGate.allowed) {
+            return Object.assign({ tool_name: name, query: weatherWebQuery, location: loc }, searchQuotaErrorPayload(wGate.reason), { quota: wGate.quota || null });
+          }
+          var weatherSearch = await searchWeb(weatherWebQuery, 6, {
+            officialOnly: false,
+            freeOnly: !!(context && context.freeOnly),
+            deepseekKey: context && context.deepseekKey,
+            signal: context && context.signal,
+            context: context
+          });
           var wItems = Array.isArray(weatherSearch && weatherSearch.results) ? weatherSearch.results : [];
           if (wItems.length) {
             var wCompact = wItems.slice(0, 6).map(function(item) {
@@ -2824,7 +2834,7 @@ async function executeToolCallInner(toolCall, context) {
               };
             });
             return {
-              tool_name: 'search_web',
+              tool_name: name,
               query: weatherWebQuery,
               location: loc,
               results_count: wCompact.length,
@@ -2832,10 +2842,10 @@ async function executeToolCallInner(toolCall, context) {
               cards: []
             };
           }
-          return { tool_name: 'search_web', query: weatherWebQuery, location: loc, error: '未搜索到该地点实时天气，请稍后重试或换更具体的城市名' };
+          return { tool_name: name, query: weatherWebQuery, location: loc, error: '未搜索到该地点实时天气，请稍后重试或换更具体的城市名' };
         } catch (eWebW) {
           console.warn('[get_weather->web_search] failed:', loc, (eWebW && eWebW.message) || '');
-          return { tool_name: 'search_web', location: loc, error: '网页天气搜索暂时不可用，请稍后重试。' };
+          return { tool_name: name, location: loc, error: '网页天气搜索暂时不可用，请稍后重试。' };
         }
       }
       try {
@@ -3634,8 +3644,9 @@ async function executeToolCallInner(toolCall, context) {
       });
       var sfSteps = [];
       // 1) 去重
-      if (args.distinct_by) {
-        var sfKey = String(args.distinct_by);
+      var sfDistinctArg = args.distinct_by || args.unique_by;
+      if (sfDistinctArg) {
+        var sfKey = String(sfDistinctArg);
         var sfSeen = new Set();
         var sfDedup = [];
         sfList.forEach(function(r) {
@@ -4846,7 +4857,8 @@ function buildUserInfoMap(userInfoRows) {
       last_ip_location_ip: snapshot.last_ip_location_ip || null,
       last_auth_event_id: snapshot.last_auth_event_id || null,
       last_device: snapshot.last_device || null,
-      last_device_id: snapshot.last_device_id || null
+      last_device_id: snapshot.last_device_id || null,
+      email: String(snapshot.email || info.email || (previous && previous.email) || '').trim() || null
     };
   });
   return userInfoMap;
@@ -5099,7 +5111,8 @@ var LARGE_JSON_POST_PATHS = {
   '/api/agent/workbench/parse': true,
   '/api/agent/workbench/ocr': true,
   '/api/admin/ai-agent/avatar': true,
-  '/admin/ai-agent/avatar': true
+  '/admin/ai-agent/avatar': true,
+  '/admin/author-support': true
 };
 app.use(express.json({
   limit: '2mb',
@@ -5830,7 +5843,8 @@ async function aiSiteSearch(source, query, userName, limit, isAdmin, searchPlan)
     // FIX: is_deleted 列为 NOT NULL DEFAULT false，用独立的 .eq() 过滤未删除照片。
     // 原来的写法把它们塞进一个 .or() 里，会被下方关键词的 .or(photoOrParts...) 覆盖
     // （PostgREST 的 .or() 是替换而非叠加），导致关键词命中时已删除照片也被搜出。
-    var photoQuery = supabase.from('posts').select('id,user_name,content,media_url,created_at,visibility').eq('media_type', '__photo_wall__').not('is_deleted', 'is', true);
+    var photoQuery = supabase.from('posts').select('id,user_name,content,media_url,media_type,is_deleted,created_at,visibility').eq('media_type', '__photo_wall__').not('is_deleted', 'is', true);
+    if (typeof photoQuery.neq === 'function') photoQuery = photoQuery.neq('media_url', '__deleted__');
     var photoOrParts = keywords.map(function(k) { return 'content.ilike.' + pgrstQuote('%' + escapeLikeValue(k) + '%'); });
     keywords.forEach(function(k) {
       photoOrParts.push('user_name.ilike.' + pgrstQuote('%' + escapeLikeValue(k) + '%'));
@@ -5848,7 +5862,17 @@ async function aiSiteSearch(source, query, userName, limit, isAdmin, searchPlan)
     var photoRes = await photoQuery.order('created_at', { ascending: false }).limit(take * 3);
     if (photoRes.error) { console.error('[aiSiteSearch] photos query error:', photoRes.error); return { results: [], error: { code: 'photos_query_failed', message: '照片搜索暂时不可用' } }; }
     
-    var candidates = (photoRes.data || []).filter(function(p) { return p.visibility !== 'private' || p.user_name === userName; });
+    var _photoCanRead = (typeof canReadPhoto === 'function')
+      ? canReadPhoto
+      : (typeof require === 'function' ? require('./photo-access').canReadPhoto : function(row, actor, admin) {
+          return !!actor && row && row.media_type === '__photo_wall__' && row.is_deleted !== true && row.media_url !== '__deleted__' &&
+            (row.visibility == null || row.visibility === 'public' || row.user_name === actor || actor === (admin || 'xxz'));
+        });
+    var _photoAdmin = (typeof ADMIN_USERNAME === 'string' && ADMIN_USERNAME) ? ADMIN_USERNAME : 'xxz';
+    var candidates = (photoRes.data || []).filter(function(p) {
+      if (!_photoCanRead(Object.assign({ media_type: '__photo_wall__' }, p), userName, _photoAdmin)) return false;
+      return p.visibility !== 'private' || p.user_name === userName;
+    });
     candidates = candidates.filter(function(p) {
       var text = aiSiteText(p.content, 10000);
       var photoIgnoreKeywords = ['照片', '图片', '图', 'photo'];
@@ -8337,7 +8361,7 @@ async function recoverStaleCatJobs() {
   try {
     var staleTime = new Date(Date.now() - (CAT_AI_TASK_TIMEOUT_MS + 15000)).toISOString();
     var { data: staleJobs } = await supabase.from('ai_comment_reply_jobs')
-      .select('id, attempts, request_user_id').eq('status', 'processing').lt('started_at', staleTime).limit(5);
+      .select('id, attempts, request_user_id, post_id, source_comment_id').eq('status', 'processing').lt('started_at', staleTime).limit(5);
     if (staleJobs && staleJobs.length) {
       for (var i = 0; i < staleJobs.length; i++) {
         // 修复：超时任务不直接标 failed。复用 requeueCatJob——前 3 次带退避重试，
@@ -8625,6 +8649,10 @@ app.post('/api/comments/ai-reply-retry', rateLimit(60000, 30), authenticateUser,
       }
       var retryResult = await updateCatJobCAS(existingJob.id, existingJob.status, {
           status: 'pending',
+          quota_refunded: false,
+          next_retry_at: null,
+          retry_delay_ms: null,
+          last_error_code: null,
           error_message: null,
           risk_type: null,
           generated_reply: null,
@@ -8641,6 +8669,7 @@ app.post('/api/comments/ai-reply-retry', rateLimit(60000, 30), authenticateUser,
         await callCatQuotaRefund(sourceComment.user_name, post.id, String(commentId)).catch(function() {});
         return res.status(409).json({ ok: false, code: 'job_state_conflict', error: '任务状态已变化，请刷新后重试', retryable: true });
       }
+      if (catWorkerPoller) catWorkerPoller.wake();
       return res.json({ ok: true, status: 'pending', job_id: existingJob.id, source_comment_id: commentId });
     }
 
@@ -13636,8 +13665,19 @@ function applyAuthenticatedWriteRestrictions(req, res) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return null;
   if (shouldSkipWriteRestriction(req)) return null;
   var path = String((req.originalUrl || req.url || '').split('?')[0] || '');
-  // AI：仅封禁拦截（禁言用户仍可用助手）；其余写操作：封禁+禁言
-  var blockMuted = path.indexOf('/api/agent/') !== 0;
+  var muteExemptPaths = [
+    '/api/dm/messages/loaded',
+    '/api/dm/read',
+    '/api/dm/deleted',
+    '/api/chat/flash/open',
+    '/api/chat/flash/viewed',
+    '/api/chat/flash/release',
+    '/api/post/view',
+    '/api/photo/view',
+    '/api/chat/push/unsubscribe'
+  ];
+  // AI 与只读回执/浏览计数/退订接口：仅拦截封禁与状态不可用，不拦截禁言
+  var blockMuted = path.indexOf('/api/agent/') !== 0 && muteExemptPaths.indexOf(path) < 0;
   var ban = userBanError(req, { blockMuted: blockMuted });
   if (!ban) return null;
   return res.status(ban.status || 403).json({ error: ban.message, code: ban.code });
@@ -13765,7 +13805,7 @@ const photoAccess = createPhotoAccess({ app, supabase, supabaseUrl:SUPABASE_URL,
   activeSession: isActiveMediaSession });
 const flashPhotos=require('./flash-photos').createFlashPhotos({express,supabase,sharp,authenticateUser,verifyToken,rateLimit,
  canSend:(actor,peer)=>assertCanSendDirectMessage(supabase,actor,peer,ADMIN_USERNAME),
- onSent:(actor,peer)=>recordAutoFriendOnMessage(supabase,actor,peer,publishChatEvent),banError:userBanError,
+ onSent:(actor,peer)=>recordAutoFriendOnMessage(supabase,actor,peer,publishChatEvent),banError:function(req,opts){var b=userBanError(req,opts);if(b)return b;if(req&&req.userRestrictions&&req.userRestrictions.is_blacklisted)return{code:'account_blacklisted',message:'您的账号已被限制发送消息',status:403};return null;},
  publish:publishDmRealtime,notifyConsumed:(sender,peer)=>{publishChatEvent(sender,'chat-state',{kind:'flash_consumed'});publishChatEvent(peer,'chat-state',{kind:'flash_consumed'});},audit:logAdminAudit,setPro:(actor,active)=>aiQuota.setPro(actor,active,{})});
 app.use(flashPhotos.router);
 require('./upload-access').installUploadAccess(app, {supabase,supabaseUrl:SUPABASE_URL,optionalAuth:async function(req,res,next) {
@@ -14496,10 +14536,25 @@ app.get('/admin/data', verifyToken, rateLimit(60000, 30), async (req, res) => {
       return res.status(503).json({ error: '数据加载部分失败：' + failedQuery[0] });
     }
 
+    const viewer = req.adminName || ADMIN_USERNAME;
+    const hiddenPostIds = new Set();
+    const visiblePosts = (postRes.data || []).filter(function(post) {
+      if (canUserViewPost(post, viewer)) return true;
+      if (post && post.id != null) hiddenPostIds.add(String(post.id));
+      return false;
+    }).map(function(post) {
+      return stripPostVisibilityAudience(post, viewer);
+    });
+    const visibleLikes = (likeRes.data || []).filter(function(like) {
+      return !(like && like.post_id != null && hiddenPostIds.has(String(like.post_id)));
+    });
+    const visibleComments = (commRes.data || []).filter(function(comment) {
+      return !(comment && comment.post_id != null && hiddenPostIds.has(String(comment.post_id)));
+    });
     return res.json({
-      posts: (await loadAdminPostAttachments(postRes.data || [])).map(post => adminPostPayload(post, SUPABASE_URL)),
-      likes: likeRes.data || [],
-      comments: commRes.data || [],
+      posts: (await loadAdminPostAttachments(visiblePosts)).map(post => adminPostPayload(post, SUPABASE_URL)),
+      likes: visibleLikes,
+      comments: visibleComments,
       bans: banRes.data || [],
       announcements: annRes.data || []
     });
@@ -15862,6 +15917,9 @@ app.post('/api/post/create', authenticateUser, rateLimit(60000, 20), async (req,
     if (content.length > 50000) return res.status(400).json({ error: '内容长度超过限制', code: 'content_too_long' });
     // 帖子元数据里的缩略图/封面地址由客户端自填，只保留本站自己的几种地址形态。
     content = sanitizePostContent(content, { supabaseUrl: SUPABASE_URL, hosts: [SERVER_HOSTNAME, req.headers.host] }).content;
+    if (requestedVisMode && ['public', 'private', 'allow_list', 'deny_list'].indexOf(requestedVisMode) < 0) {
+      return res.status(400).json({ error: '可见范围模式无效', code: 'invalid_visibility_mode' });
+    }
     if (requestedVisMode === 'allow_list' || requestedVisMode === 'deny_list') {
       var rawCreateUsers = req.body && req.body.visibility_users;
       if (!Array.isArray(rawCreateUsers)) return res.status(400).json({ error: '请选择指定用户', code: 'invalid_visibility_users' });
@@ -15876,6 +15934,13 @@ app.post('/api/post/create', authenticateUser, rateLimit(60000, 20), async (req,
       var appliedVis = applyPostVisibilityToContent(content, requestedVisMode, verifiedCreateUsers, req.userName);
       content = sanitizePostContent(appliedVis.content, { supabaseUrl: SUPABASE_URL, hosts: [SERVER_HOSTNAME, req.headers.host], authorName: req.userName }).content;
       visibility = appliedVis.dbVisibility;
+    } else if (requestedVisMode === 'public' || requestedVisMode === 'private') {
+      if (req.body && req.body.visibility != null && String(req.body.visibility).trim() !== '' && String(req.body.visibility).trim() !== requestedVisMode) {
+        return res.status(400).json({ error: '可见范围与模式冲突', code: 'visibility_conflict' });
+      }
+      visibility = requestedVisMode;
+      var appliedSimpleVis = applyPostVisibilityToContent(content, requestedVisMode, [], req.userName);
+      content = sanitizePostContent(appliedSimpleVis.content, { supabaseUrl: SUPABASE_URL, hosts: [SERVER_HOSTNAME, req.headers.host], authorName: req.userName }).content;
     } else if (['public', 'private'].indexOf(visibility) < 0) {
       return res.status(400).json({ error: '可见范围无效', code: 'invalid_visibility' });
     }
@@ -16244,7 +16309,12 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
     if (postLookupError) return res.status(503).json({ error: '修改校验暂不可用，请稍后重试', code: 'update_lookup_failed', retryable: true });
     if (!post || post.is_deleted === true) return res.status(404).json({ error: '帖子不存在' });
     var isAdmin = req.userName === ADMIN_USERNAME;
-    if (!isAdmin && post.user_name !== req.userName) return res.status(403).json({ error: '无权修改' });
+    if (!isAdmin && post.user_name !== req.userName) {
+      if (typeof canUserViewPost === 'function' && !canUserViewPost(post, req.userName)) {
+        return res.status(404).json({ error: '帖子不存在' });
+      }
+      return res.status(403).json({ error: '无权修改' });
+    }
     // ★ 只允许编辑"普通帖子"。posts 大表混存 DM/认证/用户资料/系统标记等行，
     // 若放行系统行编辑，用户可改自己名下的 DM（绕过撤回窗口）、auth/user_info 等。
     var postMediaType = String(post.media_type == null ? '' : post.media_type).trim().toLowerCase();
@@ -16321,7 +16391,7 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
           // 验证所有新上传图片的归属登记（post_media_uploads）与 OSS 对象存在性
           var newUploadIds = newAtts.map(function(a) { return a.upload_id; });
           var regCheck = await supabase.from('post_media_uploads')
-            .select('upload_id, storage_path, user_name, status')
+            .select('upload_id, storage_path, user_name, status, attached_post_id')
             .eq('user_name', req.userName)
             .in('upload_id', newUploadIds);
           if (regCheck.error) return res.status(503).json({ error: '上传登记校验失败，请重试', code: 'upload_registry_failed', retryable: true });
@@ -16329,7 +16399,7 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
           (regCheck.data || []).forEach(function(r) { regById.set(String(r.upload_id), r); });
           for (var na = 0; na < newAtts.length; na++) {
             var reg = regById.get(String(newAtts[na].upload_id));
-            if (!reg || reg.storage_path !== newAtts[na].storage_path || reg.status === 'cleanup') {
+            if (!reg || reg.storage_path !== newAtts[na].storage_path || !(reg.status === 'pending' || (reg.status === 'attached' && reg.attached_post_id === postId))) {
               return res.status(400).json({ error: '图片上传登记无效，请重新选择', code: 'media_ownership' });
             }
           }
@@ -16407,12 +16477,12 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
             return res.status(400).json({ error: '媒体上传登记无效，请重新选择附件', code: 'media_ownership' });
           }
           var singleReg = await supabase.from('post_media_uploads')
-            .select('upload_id, storage_path, user_name, status')
+            .select('upload_id, storage_path, user_name, status, attached_post_id')
             .eq('user_name', req.userName)
             .eq('upload_id', editUploadId)
             .maybeSingle();
           if (singleReg.error) return res.status(503).json({ error: '上传登记校验失败，请重试', code: 'upload_registry_failed', retryable: true });
-          if (!singleReg.data || singleReg.data.storage_path !== editMediaPath || singleReg.data.status === 'cleanup') {
+          if (!singleReg.data || singleReg.data.storage_path !== editMediaPath || !(singleReg.data.status === 'pending' || (singleReg.data.status === 'attached' && singleReg.data.attached_post_id === postId))) {
             return res.status(400).json({ error: '媒体上传登记无效，请重新选择附件', code: 'media_ownership' });
           }
           if (isOssMediaUrl(editMediaUrl)) {
@@ -16463,6 +16533,16 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
       var delAtt = await supabase.from('post_attachments').delete().eq('post_id', postId);
       if (delAtt && delAtt.error) {
         console.error('[API] post update delete old attachments failed:', delAtt.error.message);
+        try {
+          await supabase.from('posts').update({
+            media_url: post.media_url,
+            media_type: post.media_type,
+            content: post.content,
+            visibility: post.visibility
+          }).eq('id', postId);
+        } catch (rbErr) {
+          console.error('[API] post update rollback post failed:', rbErr && rbErr.message);
+        }
         return res.status(500).json({ error: '附件更新失败，请重试', code: 'attachments_update_failed' });
       }
       if (finalAttachmentRows.length) {
@@ -16487,6 +16567,16 @@ app.post('/api/post/update', authenticateUser, rateLimit(60000, 30), async (req,
             } catch (restoreErr) {
               console.error('[API] post update restore old attachments failed:', restoreErr && restoreErr.message);
             }
+          }
+          try {
+            await supabase.from('posts').update({
+              media_url: post.media_url,
+              media_type: post.media_type,
+              content: post.content,
+              visibility: post.visibility
+            }).eq('id', postId);
+          } catch (rbErr2) {
+            console.error('[API] post update rollback post failed:', rbErr2 && rbErr2.message);
           }
           return res.status(500).json({ error: '附件保存失败，请重试', code: 'attachments_update_failed' });
         }
@@ -16663,11 +16753,13 @@ app.post('/api/post/pin', authenticateUser, rateLimit(60000, 30), async (req, re
     }
 
     var { data: post, error: postError } = await supabase.from('posts')
-      .select('id, user_name, media_type')
+      .select('id, user_name, media_type, visibility, is_deleted, content')
       .eq('id', postId)
       .maybeSingle();
     if (postError) return res.status(500).json({ error: sanitizeError(postError) });
-    if (!post) return res.status(404).json({ error: 'Post not found', code: 'not_found' });
+    if (!post || post.is_deleted === true || (post.user_name !== req.userName && typeof canUserViewPost === 'function' && !canUserViewPost(post, req.userName))) {
+      return res.status(404).json({ error: 'Post not found', code: 'not_found' });
+    }
     if (!isPinnableFeedPost(post)) return res.status(400).json({ error: 'Post cannot be pinned', code: 'not_pinnable' });
 
     var isAdmin = req.userName === ADMIN_USERNAME;
@@ -17801,12 +17893,17 @@ app.post('/api/avatar', authenticateUser, rateLimit(60000, 10), async (req, res)
         var confirmedStale = staleRows.filter(function(row) { return deletedIds[String(row.id)] === true; });
         try {
           var stalePaths = [];
+          var staleMetaByPath = Object.create(null);
           confirmedStale.forEach(function(row) {
             if (!row || !row.media_url) return;
+            var avRawUrl = String(row.media_url).split('?')[0];
             var avMatch = String(row.media_url).match(/\/uploads\/(.+?)(?:\?|$)/);
             if (avMatch) {
               var avPath = decodeURIComponent(avMatch[1]);
-              if (avPath.indexOf('..') === -1 && stalePaths.indexOf(avPath) === -1) stalePaths.push(avPath);
+              if (avPath.indexOf('..') === -1 && stalePaths.indexOf(avPath) === -1) {
+                stalePaths.push(avPath);
+                staleMetaByPath[avPath] = avRawUrl;
+              }
             }
           });
           if (stalePaths.length) {
@@ -17818,19 +17915,33 @@ app.post('/api/avatar', authenticateUser, rateLimit(60000, 10), async (req, res)
             //   查询失败一律跳过（fail-closed），绝不赌一次删除。
             var safeToRemove = [];
             for (var avIdx = 0; avIdx < stalePaths.length; avIdx++) {
-              var avEscaped = stalePaths[avIdx].replace(/[\\%_]/g, '\\$&');
-              var stillRefRes = await supabase.from('posts')
+              var avRawPath = stalePaths[avIdx];
+              var avEscaped = avRawPath.replace(/[\\%_]/g, '\\$&');
+              var avEncPath = avRawPath.split('/').map(encodeURIComponent).join('/');
+              var avOrigUrl = staleMetaByPath[avRawPath] || '';
+              var avCandidates = [];
+              [avRawPath, avEncPath, avOrigUrl].forEach(function(c) {
+                if (c && avCandidates.indexOf(c) === -1) avCandidates.push(c);
+              });
+              var stillRefQ = supabase.from('posts')
                 .select('id')
                 .eq('media_type', '__avatar__')
-                .eq('actor_key', '__avatar__')
-                .ilike('media_url', '%' + avEscaped + '%')
-                .limit(1);
+                .eq('actor_key', '__avatar__');
+              if (typeof stillRefQ.or === 'function' && avCandidates.length > 1) {
+                var avOrExpr = avCandidates.map(function(c) {
+                  return 'media_url.ilike.' + pgrstQuote('%' + c.replace(/[\\%_]/g, '\\$&') + '%');
+                }).join(',');
+                stillRefQ = stillRefQ.or(avOrExpr);
+              } else {
+                stillRefQ = stillRefQ.ilike('media_url', '%' + avEscaped + '%');
+              }
+              var stillRefRes = await stillRefQ.limit(1);
               if (!stillRefRes || stillRefRes.error) {
                 console.warn('[API] avatar stale storage skip: reference query failed');
                 continue;
               }
               if (stillRefRes.data && stillRefRes.data.length > 0) continue; // 仍被引用 → 不删
-              safeToRemove.push(stalePaths[avIdx]);
+              safeToRemove.push(avRawPath);
             }
             if (safeToRemove.length) {
               var avDelRes = await supabase.storage.from('uploads').remove(safeToRemove).catch(function(stErr) { return { error: stErr }; });
@@ -18508,6 +18619,9 @@ app.post('/api/dm/upload', authenticateUser, rateLimit(3600000, 60), dmUploadRes
     if (!uploader) return res.status(401).json({ error: '未登录', code: 'auth_expired' });
     const banCheck = userBanError(req);
     if (banCheck) return res.status(banCheck.status || 403).json({ error: banCheck.message, code: banCheck.code });
+    if (req.userRestrictions && req.userRestrictions.is_blacklisted) {
+      return res.status(403).json({ error: '您的账号已被限制发送消息', code: 'account_blacklisted' });
+    }
 
     const buf = req.body;
     if (!Buffer.isBuffer(buf) || buf.length === 0) return res.status(400).json({ error: '缺少文件数据', code: 'INVALID_INPUT' });
@@ -19364,7 +19478,8 @@ app.post('/admin/ban', verifyToken, rateLimit(60000, 30), async (req, res) => {
     expiresAt = new Date(Date.now() + durationHoursVal * 3600000).toISOString();
   }
   
-  const { data: existing } = await supabase.from('bans').select('id, is_active, expires_at').eq('user_name', userNameVal).order('banned_at', { ascending: false }).limit(1);
+  const { data: existing, error: existingBanErr } = await supabase.from('bans').select('id, is_active, expires_at').eq('user_name', userNameVal).order('banned_at', { ascending: false }).limit(1);
+  if (existingBanErr) return sendAdminDbFailure(res, existingBanErr);
   if (existing && existing.length) {
     const activeBan = existing.find(moderationRecordIsLive);
     if (activeBan) return res.status(409).json({ error: '该用户已被拉黑封禁' });
@@ -19376,6 +19491,8 @@ app.post('/admin/ban', verifyToken, rateLimit(60000, 30), async (req, res) => {
       banned_by: ADMIN_USERNAME,
       expires_at: expiresAt,
       is_active: true,
+      lifted_at: null,
+      lifted_by: null,
       banned_at: new Date().toISOString()
     }).eq('id', existing[0].id);
     if (error) return sendAdminDbFailure(res,error);
@@ -19394,6 +19511,8 @@ app.post('/admin/ban', verifyToken, rateLimit(60000, 30), async (req, res) => {
           banned_by: ADMIN_USERNAME,
           expires_at: expiresAt,
           is_active: true,
+          lifted_at: null,
+          lifted_by: null,
           banned_at: new Date().toISOString()
         }).eq('user_name', userNameVal);
         if (updErr) return sendAdminDbFailure(res,updErr);
@@ -19451,7 +19570,8 @@ app.post('/admin/mute', verifyToken, rateLimit(60000, 30), async (req, res) => {
   if (reasonVal && reasonVal.error) return res.status(400).json({ error: reasonVal.error });
   if (isProtectedAdminTarget(userNameVal)) return res.status(403).json({ error: 'Operation not allowed for admin user' });
   
-  const { data: existingMutes } = await supabase.from('mutes').select('id, is_active, expires_at').eq('user_name', userNameVal).eq('is_active', true);
+  const { data: existingMutes, error: existingMuteErr } = await supabase.from('mutes').select('id, is_active, expires_at').eq('user_name', userNameVal).eq('is_active', true);
+  if (existingMuteErr) return sendAdminDbFailure(res, existingMuteErr);
   if (existingMutes && existingMutes.some(moderationRecordIsLive)) return res.status(409).json({ error: '该用户已被禁言' });
   
   let expiresAt = null;
@@ -19517,7 +19637,8 @@ app.post('/admin/blacklist', verifyToken, rateLimit(60000, 30), async (req, res)
     expiresAt = new Date(Date.now() + durationHoursVal * 3600000).toISOString();
   }
   
-  const { data: existing } = await supabase.from('blacklist').select('id, is_active, expires_at').eq('user_name', userNameVal);
+  const { data: existing, error: existingBlacklistErr } = await supabase.from('blacklist').select('id, is_active, expires_at').eq('user_name', userNameVal).order('created_at', { ascending: false }).limit(1);
+  if (existingBlacklistErr) return sendAdminDbFailure(res, existingBlacklistErr);
   if (existing && existing.length) {
     const activeEntry = existing.find(moderationRecordIsLive);
     if (activeEntry) return res.status(409).json({ error: '该用户已在黑名单中' });
@@ -19527,7 +19648,9 @@ app.post('/admin/blacklist', verifyToken, rateLimit(60000, 30), async (req, res)
       duration_hours: durationHoursVal,
       added_by: ADMIN_USERNAME,
       expires_at: expiresAt,
-      is_active: true
+      is_active: true,
+      lifted_at: null,
+      lifted_by: null
     }).eq('id', existing[0].id);
     if (error) return sendAdminDbFailure(res,error);
   } else {
@@ -19883,8 +20006,8 @@ app.get('/admin/reports', verifyToken, async (req, res) => {
   const missingTargetIds = Array.from(new Set(reports.filter(function(r) {
     return !r.target_user && r.target_id;
   }).map(function(r) {
-    return r.target_id;
-  })));
+    return normalizePostId(r.target_id);
+  }).filter(Boolean)));
 
   if (missingTargetIds.length) {
     const { data: targetPosts } = await supabase.from('posts').select('id, user_name').in('id', missingTargetIds);
@@ -19970,7 +20093,11 @@ app.post('/admin/report/:id/delete-post', verifyToken, securityRateLimit(60000, 
         .select('id, user_name, actor_key, media_type, media_url, content').eq('id', normalizedTargetId).maybeSingle();
       if (fetchPostErr) return sendAdminDbFailure(res,fetchPostErr);
       if (post) {
-        const expectPhoto = targetType === 'photo' || post.media_type === '__photo_wall__';
+        const typeMatches = targetType === 'photo' ? post.media_type === '__photo_wall__' : isNormalPost(post);
+        if (!typeMatches) {
+          return res.status(400).json({ error: '被举报内容类型与目标不匹配', code: 'target_type_mismatch' });
+        }
+        const expectPhoto = targetType === 'photo';
         const postCleanupPaths = expectPhoto ? { oss: [], storage: [] } : await readPostCleanupPaths(supabase, post, normalizedTargetId, { supabaseUrl: SUPABASE_URL });
         const ossPathsToClean = postCleanupPaths.oss;
         const deletion = await hardDeleteContent({
@@ -19990,15 +20117,24 @@ app.post('/admin/report/:id/delete-post', verifyToken, securityRateLimit(60000, 
         if (typeof invalidateAnonFeedCache === 'function') invalidateAnonFeedCache();
       }
     }
-    // 标记举报已处理
+    // 标记举报已处理（hard_delete_content 可能级联删掉关联举报记录，404/not_found 时仍发通知并返回成功）
     const adminMsg = '被举报的' + (targetType === 'photo' ? '照片' : '帖子') + '已被删除';
     c.status = 'actioned';
     c.reviewed_at = new Date().toISOString();
     c.reviewed_by = ADMIN_USERNAME;
     c.admin_response = adminMsg;
-    await patchReport(supabase,id,{status:c.status,reviewed_at:c.reviewed_at,reviewed_by:c.reviewed_by,admin_response:c.admin_response},reportNotification('content_deleted','管理员已删除被举报内容'));
+    var reportRemoved = false;
+    try {
+      await patchReport(supabase,id,{status:c.status,reviewed_at:c.reviewed_at,reviewed_by:c.reviewed_by,admin_response:c.admin_response},reportNotification('content_deleted','管理员已删除被举报内容'));
+    } catch (patchErr) {
+      if (patchErr && (patchErr.status === 404 || patchErr.code === 'not_found')) {
+        reportRemoved = true;
+      } else {
+        throw patchErr;
+      }
+    }
     sendAdminDm(reportPost.user_name, '[举报处理] ' + adminMsg);
-    return res.json({ ok: true });
+    return res.json(reportRemoved ? { ok: true, report_removed: true } : { ok: true });
   } catch(e) {
     console.error('[admin] 举报处理删除帖子失败:', e.message || e);
     return res.status(e.status || 503).json({ ok:false, error: sanitizeError(e),code:e.code || 'report_update_failed',retryable:e.status !== 404 });
@@ -20063,6 +20199,8 @@ app.post('/admin/report/:id/ban-user', verifyToken, securityRateLimit(60000, 30)
         banned_by: ADMIN_USERNAME,
         expires_at: expiresAt,
         is_active: true,
+        lifted_at: null,
+        lifted_by: null,
         banned_at: new Date().toISOString()
       }).eq('id', existing[0].id);
       if (updBanErr) {
@@ -20128,13 +20266,21 @@ app.post('/api/report', rateLimit(60000, 5), authenticateUser, async (req, res) 
   //   管理员按 target_user 封禁时就封错了人。这里服务端反查帖子归属并要求一致。
   //   只在 target_type=post 且 target_id 是合法 UUID 时校验；照片墙对象用 media_url
   //   无法按 id 反查，保持原有行为。
-  if (targetUserVal && (String(target_type) === 'post' || String(target_type) === 'photo') &&
+  if ((String(target_type) === 'post' || String(target_type) === 'photo') &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(target_id))) {
     var { data: targetPostRec, error: targetPostErr } = await supabase.from('posts')
-      .select('user_name').eq('id', String(target_id)).maybeSingle();
+      .select('user_name, media_type').eq('id', String(target_id)).maybeSingle();
     if (targetPostErr) return res.status(503).json({ error: '举报校验暂不可用' });
-    if (targetPostRec && String(targetPostRec.user_name || '') !== String(targetUserVal)) {
-      return res.status(400).json({ error: '举报目标与被举报用户不一致' });
+    if (targetPostRec) {
+      var targetTypeValid = String(target_type) === 'photo'
+        ? targetPostRec.media_type === '__photo_wall__'
+        : isNormalPost(targetPostRec);
+      if (!targetTypeValid) {
+        return res.status(400).json({ error: '举报目标类型无效', code: 'invalid_target_type' });
+      }
+      if (targetUserVal && String(targetPostRec.user_name || '') !== String(targetUserVal)) {
+        return res.status(400).json({ error: '举报目标与被举报用户不一致' });
+      }
     }
   }
   
@@ -21261,9 +21407,8 @@ app.get('/admin/stats/online', verifyToken, rateLimit(60000, 30), async (req, re
         supabase.from('posts')
           .select('user_name, content, created_at')
           .eq('media_type', USER_INFO_MARKER)
-          .gte('created_at', fiveMinAgo)
           .order('created_at', { ascending: false })
-          .limit(300)
+          .limit(1000)
       ).catch(function() { return { data: [], error: null }; })
     ]);
     if (activityRes.error) return sendAdminDbFailure(res, activityRes.error);
@@ -21557,6 +21702,7 @@ app.post('/admin/cleanup-logs', verifyToken, rateLimit(60000, 3), async (req, re
     var anyPartial = false;
     var anyRetryable = false;
     var aggregatedError = null;
+    var aggregatedErrorCode = null;
 
     if (types.indexOf('all') >= 0) types = ['login', 'security', 'error', 'behavior'];
 
@@ -21570,7 +21716,10 @@ app.post('/admin/cleanup-logs', verifyToken, rateLimit(60000, 3), async (req, re
       totalFailed += r.failed || 0;
       if (r.partial) anyPartial = true;
       if (r.retryable) anyRetryable = true;
-      if (r.error && !aggregatedError) aggregatedError = r.error;
+      if (r.error && !aggregatedError) {
+        aggregatedError = typeof r.error === 'string' ? r.error : (r.error.message || r.error.code || '清理失败');
+        if (r.error && typeof r.error === 'object' && r.error.code) aggregatedErrorCode = r.error.code;
+      }
     }
 
     var overallOk = totalFailed === 0 && !aggregatedError;
@@ -21586,14 +21735,17 @@ app.post('/admin/cleanup-logs', verifyToken, rateLimit(60000, 3), async (req, re
       total_succeeded: totalSucceeded,
       total_failed: totalFailed,
       retryable: anyRetryable,
-      error: aggregatedError
+      error: aggregatedError,
+      error_code: aggregatedErrorCode || undefined
     });
   } catch(e) {
     console.error('[API] 日志清理失败:', e.message);
     return res.status(500).json({
       ok: false,
       partial: false,
-      error: { code: 'CLEANUP_ERROR', message: '清理失败，请稍后重试' },
+      error: '清理失败，请稍后重试',
+      code: 'CLEANUP_ERROR',
+      error_code: 'CLEANUP_ERROR',
       retryable: true
     });
   }
@@ -22189,21 +22341,21 @@ app.post('/admin/email-recipient-history', verifyToken, rateLimit(60000, 10), as
 // 删除指定的历史收件人（按 id 精确删除）
 app.post('/admin/email-recipient-history/delete', verifyToken, rateLimit(60000, 10), async (req, res) => {
   try {
-    var email = String(req.body.email || '').trim().toLowerCase();
+    var email = normalizeEmailAddress(req.body && req.body.email);
     if (!email) return res.status(400).json({ error: '缺少邮箱' });
-    var { data, error } = await supabase.from('posts')
-      .select('id, content')
-      .eq('media_type', EMAIL_RECIPIENT_MARKER)
-      .eq('user_name', ADMIN_USERNAME);
-    if (error) return sendAdminDbFailure(res,error);
+    var data;
+    try {
+      data = await fetchAllPostsByMediaType(EMAIL_RECIPIENT_MARKER, 'id, user_name, media_url, content');
+    } catch (fetchErr) {
+      return sendAdminDbFailure(res, fetchErr);
+    }
     var idsToDelete = [];
     (data || []).forEach(function(row) {
-      try {
-        var info = JSON.parse(row.content || '{}');
-        if ((info.email || '').trim().toLowerCase() === email) {
-          idsToDelete.push(row.id);
-        }
-      } catch(e) {}
+      if (!row || row.user_name !== ADMIN_USERNAME) return;
+      var info = safeJsonParse(row.content);
+      if (normalizeEmailAddress(info.email || row.media_url || '') === email) {
+        idsToDelete.push(row.id);
+      }
     });
     if (idsToDelete.length === 0) {
       return res.json({ ok: true, deleted_count: 0 });
@@ -22618,11 +22770,27 @@ async function runScheduledTask(task) {
   }
   if (!stQueries.length) stQueries = [stPrompt.replace(/\s+/g, ' ').slice(0, 80)];
 
-  // ② 联网检索（底层 searchWeb，不走账号搜索额度；单条失败不影响整体）
+  // ② 联网检索（非管理员账号走 search_credit 门禁，额度耗尽时自动降级免费源；单条失败不影响整体）
+  var stSearchCtx = {
+    userName: stOwner,
+    accountId: (stAccount && stAccount.id) ? String(stAccount.id) : undefined,
+    guest: stIsGuest,
+    searchConsumed: 0
+  };
+  var stPaidSearches = 0;
   var stItems = [];
   for (var stQi = 0; stQi < stQueries.length; stQi++) {
     try {
-      var stRes = await searchWeb(stQueries[stQi], 6, {});
+      var stUseFreeOnly = false;
+      if (!stIsGuest && stOwner && stOwner !== ADMIN_USERNAME) {
+        var stSearchGate = await claimSearchSlot(stSearchCtx);
+        if (!stSearchGate || !stSearchGate.allowed) {
+          stUseFreeOnly = true;
+        } else {
+          stPaidSearches++;
+        }
+      }
+      var stRes = await searchWeb(stQueries[stQi], 6, stUseFreeOnly ? { freeOnly: true, context: stSearchCtx } : { context: stSearchCtx });
       var stRows = (stRes && Array.isArray(stRes.results)) ? stRes.results : [];
       stRows.slice(0, 6).forEach(function(r) {
         var url = String(r.url || '');
@@ -22664,8 +22832,8 @@ async function runScheduledTask(task) {
         conversation_id: task.conversation_id || null,
         message: stPrompt,
         content: stSummary,
-        search_count: stQueries.length,
-        did_search: stQueries.length > 0
+        search_count: stPaidSearches,
+        did_search: stPaidSearches > 0
       });
     } catch (eStQuota) {
       console.warn('[SCHEDULER] 配额计量失败:', eStQuota && eStQuota.message);
@@ -22745,20 +22913,8 @@ function parseMsgMeta(r) {
 }
 
 function getConvIdFromActorKey(actorKey) {
-  var ak = String(actorKey || '');
-  var prefix = 'ai_msg_conv_';
-  if (ak.indexOf(prefix) !== 0) return '';
-  var rest = ak.slice(prefix.length);
-  var markerUser = '_user_';
-  var markerAgent = '_agent_';
-  var idxUser = rest.indexOf(markerUser);
-  var idxAgent = rest.indexOf(markerAgent);
-  var idx = -1;
-  if (idxUser >= 0 && idxAgent >= 0) idx = Math.min(idxUser, idxAgent);
-  else if (idxUser >= 0) idx = idxUser;
-  else if (idxAgent >= 0) idx = idxAgent;
-  if (idx < 0) return '';
-  return rest.slice(0, idx);
+  var m = String(actorKey || '').match(/^ai_msg_conv_([A-Za-z0-9-]{6,128})_/);
+  return m ? m[1] : '';
 }
 
 function resolveConvId(r) {
@@ -23345,7 +23501,7 @@ app.get('/admin/ai-agent/invite-codes', verifyToken, securityRateLimit(60000, 60
 // DELETE /admin/ai-agent/invite-codes/:code — 删除邀请码
 app.delete('/admin/ai-agent/invite-codes/:code', verifyToken, securityRateLimit(60000, 30, { failOpen: true }), async (req, res) => {
   try {
-    var code = String(req.params.code || '').trim();
+    var code = String(req.params.code || '').trim().toUpperCase();
     if (!code) return res.status(400).json({ ok: false, error: '缺少邀请码' });
     // 精确匹配删除（ilike 会把 %/_ 当通配符误删其它码）
     var existR = await supabase
@@ -24156,7 +24312,7 @@ async function loadAiContext(userName, convId, clientHistory, historyOptions) {
       msgRows = historyPage.rows;
     } else {
       var r2 = await supabase.from('posts')
-        .select('user_name, content, media_url, created_at')
+        .select('user_name, actor_key, content, media_url, created_at')
         .eq('user_name', userName)
         .eq('media_type', AI_AGENT_MESSAGE_MARKER)
         .order('created_at', { ascending: false })
@@ -24175,7 +24331,15 @@ async function loadAiContext(userName, convId, clientHistory, historyOptions) {
     }
     if (Array.isArray(msgRows)) {
       // desc 拿到的是最新在前，reverse 后变正序（旧→新）
-      var parsedRows = msgRows.filter(function(r) { return !parseMsgMeta(r).deleted; }).reverse().map(function(r) {
+      var parsedRows = msgRows.filter(function(r) {
+        var rm = parseMsgMeta(r);
+        if (rm.deleted || rm.system_hidden === true) return false;
+        var rak = String((r && r.actor_key) || '');
+        if (rak.indexOf('ai_hidden_') === 0) return false;
+        var rcid = String((rm && rm.convId) || (typeof getConvIdFromActorKey === 'function' ? getConvIdFromActorKey(rak) : '') || '');
+        if (rcid.indexOf('HIDDEN-') === 0) return false;
+        return true;
+      }).reverse().map(function(r) {
         var meta = parseMsgMeta(r);
         var content = String(r.content || '');
         if (meta.role === 'user' && typeof meta.attachment_context === 'string' && meta.attachment_context) content = meta.attachment_context;
@@ -25353,7 +25517,7 @@ app.post('/api/agent/custom-chat/stream', guestOpenRouterAuth, aiChatConcurrency
   // sends the OpenRouter hint header but a different provider/base_url in the
   // body must not turn this route into an anonymous proxy for arbitrary hosts.
   // ★ 2026-11-13 限时开放 15 天：窗口内游客放开全部模型（provider 不再限 openrouter），窗口外保持；到期自动失效
-  if (req.guestAi && (!guestAiPublicWindowOpen() || provider !== 'openrouter')) {
+  if (req.guestAi && provider !== 'openrouter') {
     writeSse(res, { type: 'error', error: '请先登录后再使用第三方模型', code: 'auth_required' });
     return safeEnd();
   }
@@ -26054,7 +26218,7 @@ app.post('/api/agent/custom-chat/deep-stream', guestOpenRouterAuth, aiChatConcur
   // sends the OpenRouter hint header but a different provider/base_url in the
   // body must not turn this route into an anonymous proxy for arbitrary hosts.
   // ★ 2026-11-13 限时开放 15 天：窗口内游客放开全部模型（provider 不再限 openrouter），窗口外保持；到期自动失效
-  if (req.guestAi && !guestAiPublicWindowOpen() && provider !== 'openrouter') {
+  if (req.guestAi && provider !== 'openrouter') {
     writeSse(res, { type: 'error', error: '请先登录后再使用第三方模型', code: 'auth_required' });
     return safeEnd();
   }
@@ -29287,7 +29451,7 @@ app.post('/api/agent/chat/stream', guestAiAuth, aiChatConcurrencyGate, guestAwar
           siteToolCards.push(card);
           writeSse(res, { type: 'card', call_id: dsmlToolResults[dti].id, card: card });
         });
-        roundMessages.push({ role: 'tool', content: JSON.stringify(dTRes), tool_call_id: dsmlToolResults[dti].id });
+        roundMessages.push({ role: 'tool', content: modelFacingToolResult(dTRes), tool_call_id: dsmlToolResults[dti].id });
       }
       toolRound++;
       dsmlFallbackCalls = null;
@@ -29557,15 +29721,19 @@ async function listAiConversationsFast(params, accountId) {
         for (var i = 0; i < rows.length; i++) {
           var row = rows[i];
           var ak = String((row && row.actor_key) || '');
+          if (ak.indexOf('ai_hidden_') === 0) continue;
           var cid = typeof getConvIdFromActorKey === 'function' ? getConvIdFromActorKey(ak) : '';
+          if (cid && cid.indexOf('HIDDEN-') === 0) continue;
           if (!cid || !/^[A-Za-z0-9-]{6,128}$/.test(cid)) {
             // 遇到缺少规范 actor_key 的历史老行，交回 RPC 兜底以保完整性
             if (convOrder.length === 0 && scanPagesRun === 1) return false;
             continue;
           }
           var entry = convMap.get(cid);
-          var isUserActor = ak.indexOf('_user_') >= 0;
-          var isAgentActor = ak.indexOf('_agent_') >= 0 || ak.indexOf('_proactive_') >= 0;
+          var isUserActor = /^ai_msg_conv_[A-Za-z0-9-]{6,128}_user_/.test(ak) || /^ai_msg_conv_[A-Za-z0-9-]{6,128}_interrupted_.*_user$/.test(ak);
+          var isAgentActor = /^ai_msg_conv_[A-Za-z0-9-]{6,128}_(?:agent|proactive)_/.test(ak)
+            || /^ai_msg_conv_[A-Za-z0-9-]{6,128}_\d+$/.test(ak)
+            || /^ai_msg_conv_[A-Za-z0-9-]{6,128}_interrupted_.*_assistant$/.test(ak);
           if (!entry) {
             entry = {
               conversation_id: cid,
@@ -29694,13 +29862,17 @@ async function listAiConversationsFast(params, accountId) {
         var lastRow = rowById.get(String(c.lastId)) || metaRow;
         var firstRow = rowById.get(String(c.firstUserId || c.firstId)) || lastRow;
         var metaObj = metaRow ? parseMsgMeta(metaRow) : {};
-        if (metaObj && metaObj.deleted) continue;
+        if (metaObj && (metaObj.deleted || metaObj.system_hidden === true)) continue;
         var isDeep = !!(metaObj && (metaObj.chat_mode === 'deep_think' || (metaObj.role === 'assistant' && metaObj.type === 'tavily_research')));
         var chatMode = isDeep ? 'deep_think' : 'normal';
         if (mode && chatMode !== mode) continue;
-        var firstMeta = (firstRow && firstRow.media_url) ? parseMsgMeta(firstRow) : { role: (firstRow && typeof firstRow.actor_key === 'string' && firstRow.actor_key.indexOf('_user_') >= 0) ? 'user' : 'assistant' };
-        var lastMeta = (lastRow && lastRow.media_url) ? parseMsgMeta(lastRow) : { role: (lastRow && typeof lastRow.actor_key === 'string' && lastRow.actor_key.indexOf('_user_') >= 0) ? 'user' : 'assistant' };
-        var titleRaw = firstRow && ((firstMeta && firstMeta.role === 'user') || (typeof firstRow.actor_key === 'string' && firstRow.actor_key.indexOf('_user_') >= 0))
+        var firstAk = String((firstRow && firstRow.actor_key) || '');
+        var lastAk = String((lastRow && lastRow.actor_key) || '');
+        var firstIsUserAk = /^ai_msg_conv_[A-Za-z0-9-]{6,128}_user_/.test(firstAk) || /^ai_msg_conv_[A-Za-z0-9-]{6,128}_interrupted_.*_user$/.test(firstAk);
+        var lastIsUserAk = /^ai_msg_conv_[A-Za-z0-9-]{6,128}_user_/.test(lastAk) || /^ai_msg_conv_[A-Za-z0-9-]{6,128}_interrupted_.*_user$/.test(lastAk);
+        var firstMeta = (firstRow && firstRow.media_url) ? parseMsgMeta(firstRow) : { role: firstIsUserAk ? 'user' : 'assistant' };
+        var lastMeta = (lastRow && lastRow.media_url) ? parseMsgMeta(lastRow) : { role: lastIsUserAk ? 'user' : 'assistant' };
+        var titleRaw = firstRow && ((firstMeta && firstMeta.role === 'user') || firstIsUserAk)
           ? extractPreview(firstRow, firstMeta).slice(0, 20)
           : '新对话';
         var title = titleRaw.trim() || '新对话';
@@ -29774,6 +29946,11 @@ app.get('/api/agent/chat/conversations', guestAiAuth, async (req, res) => {
     if (!result || result.error || !result.data || result.data.ok !== true) {
       if (result && result.error) console.error('[AGENT-CONV] rpc error:', result.error.code, result.error.message);
       throw new Error('conversation_list_failed');
+    }
+    if (Array.isArray(result.data.conversations)) {
+      result.data.conversations = result.data.conversations.filter(function(item) {
+        return !(item && String(item.conversation_id || '').indexOf('HIDDEN-') === 0);
+      });
     }
     return res.json(result.data);
   } catch (e) {
@@ -31808,6 +31985,16 @@ app.post('/api/agent/scheduled-tasks/:id/run', guestAiAuth, guestAwareRateLimit(
     }
     scheduledManualRunAt[stTask.id] = stNow;
     var stResult = await runScheduledTask(stTask);
+    if (stResult && stResult.disabled) {
+      await supabase.from('ai_scheduled_tasks').update({
+        enabled: false,
+        last_run_at: new Date().toISOString(),
+        last_status: stResult.status || 'disabled',
+        last_error: String(stResult.error || '任务已停用').slice(0, 500),
+        updated_at: new Date().toISOString()
+      }).eq('id', stTask.id);
+      return res.status(400).json({ ok: false, error: stResult.error || '任务已停用', status: stResult.status || 'disabled' });
+    }
     await supabase.from('ai_scheduled_tasks').update({
       last_run_at: new Date().toISOString(), last_status: 'success', last_error: null,
       last_summary: String((stResult && stResult.summary) || '').slice(0, 2000),
@@ -32178,13 +32365,17 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
               for (var ri = 0; ri < recentScan.data.length; ri++) {
                 var rr = recentScan.data[ri];
                 var ak = String((rr && rr.actor_key) || '');
+                if (ak.indexOf('ai_hidden_') === 0) continue;
                 var cid = parseConvIdFromKey(ak);
+                if (cid && cid.indexOf('HIDDEN-') === 0) continue;
                 if (!cid || !/^[A-Za-z0-9-]{6,128}$/.test(cid)) {
                   if (candOrder.length === 0) sawLegacy = true;
                   continue;
                 }
                 var ce = candMap.get(cid);
-                var isAgent = ak.indexOf('_agent_') >= 0 || ak.indexOf('_proactive_') >= 0;
+                var isAgent = /^ai_msg_conv_[A-Za-z0-9-]{6,128}_(?:agent|proactive)_/.test(ak)
+                  || /^ai_msg_conv_[A-Za-z0-9-]{6,128}_\d+$/.test(ak)
+                  || /^ai_msg_conv_[A-Za-z0-9-]{6,128}_interrupted_.*_assistant$/.test(ak);
                 if (!ce) {
                   ce = { cid: cid, lastId: rr.id, lastAgentId: isAgent ? rr.id : null };
                   candMap.set(cid, ce);
@@ -32210,7 +32401,7 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
                     var tc = topCands[ci];
                     var br = checkById.get(String(tc.lastAgentId || tc.lastId)) || null;
                     var bm = br ? getMeta(br) : {};
-                    if (bm && bm.deleted) continue;
+                    if (bm && (bm.deleted || bm.system_hidden === true)) continue;
                     var isDeepCand = !!(bm && (bm.chat_mode === 'deep_think' || (bm.role === 'assistant' && bm.type === 'tavily_research')));
                     var candMode = isDeepCand ? 'deep_think' : 'normal';
                     if (!mode || candMode === mode) {
@@ -32249,7 +32440,10 @@ app.get('/api/agent/chat/history', guestAiAuth, async (req, res) => {
             if (!lookup || lookup.error || !lookup.data || lookup.data.ok !== true) throw new Error('history_unavailable');
             lookupData = lookup.data;
           }
-          var candidate = lookupData.conversations && lookupData.conversations[0];
+          var visibleCandidates = Array.isArray(lookupData.conversations)
+            ? lookupData.conversations.filter(function(item) { return !(item && String(item.conversation_id || '').indexOf('HIDDEN-') === 0); })
+            : [];
+          var candidate = visibleCandidates[0];
           if (!candidate) return { ok: true, conversation_id: null, messages: [], has_more: false };
           resolvedConvId = candidate.conversation_id;
         } else {
@@ -32453,11 +32647,24 @@ app.post('/admin/ai-agent/config', verifyToken, securityRateLimit(60000, 20, { f
     var allowGuestAi = typeof body.allow_guest_ai === 'boolean'
       ? body.allow_guest_ai
       : existingConfig.allow_guest_ai === true;
+    var hasTopAllowSearch = typeof body.allow_web_search === 'boolean';
+    var hasNestedAllowSearch = !!(body.search && typeof body.search === 'object' && typeof body.search.allow_web_search === 'boolean');
+    var allowWebSearch = hasTopAllowSearch
+      ? body.allow_web_search
+      : (hasNestedAllowSearch ? body.search.allow_web_search : (typeof existingConfig.allow_web_search === 'boolean' ? existingConfig.allow_web_search : !(existingConfig.search && existingConfig.search.allow_web_search === false)));
+    var mergedSearchCfg = Object.assign(
+      {},
+      (existingConfig.search && typeof existingConfig.search === 'object') ? existingConfig.search : {},
+      (configPayload.search && typeof configPayload.search === 'object') ? configPayload.search : {},
+      { allow_web_search: allowWebSearch }
+    );
 
     var payload = Object.assign({}, configPayload, {
       name: name, avatar: avatar, description: description, persona: persona,
       tone: tone, system_prompt: systemPrompt, welcome_message: welcomeMessage,
       allow_guest_ai: allowGuestAi,
+      allow_web_search: allowWebSearch,
+      search: mergedSearchCfg,
       task_budget: body.task_budget === undefined ? existingConfig.task_budget : configPayload.task_budget,
       avatar_url: avatarUrl, avatar_type: avatarType, avatar_version: avatarVersion,
       updated_at: nowIso, updated_by: req.adminName || 'admin'
@@ -32598,6 +32805,25 @@ app.post('/api/admin/ai-agent/avatar', verifyToken, adminAuditTrail.middleware, 
 app.post('/admin/ai-agent/avatar', verifyToken, securityRateLimit(60000, 20, { failOpen: true }), express.json({ limit: '10mb' }), handleAvatarUpload);
 
 
+function formatAdminAiQueryError(err) {
+  var code = err && (err.code || err.status || err.statusCode) ? String(err.code || err.status || err.statusCode).slice(0, 60) : '';
+  var rawMsg = typeof err === 'string'
+    ? err
+    : (err && (err.message || err.error_description || err.details) ? String(err.message || err.error_description || err.details) : '');
+  var details = err && err.details && typeof err.details === 'string' ? err.details : '';
+  var hint = err && err.hint && typeof err.hint === 'string' ? err.hint : '';
+  var cleanMsg = rawMsg.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]').replace(/\s+/g, ' ').trim().slice(0, 300);
+  var detail = (code ? '[' + code + '] ' : '') + cleanMsg;
+  if (!detail && details) detail = details.replace(/\s+/g, ' ').trim().slice(0, 200);
+  return {
+    code: code || 'query_failed',
+    message: cleanMsg,
+    details: details.slice(0, 300),
+    hint: hint.slice(0, 200),
+    detail: detail.trim()
+  };
+}
+
 // GET /admin/ai-agent/usage-summary - 管理员获取统计
 // 默认只查最近 30 天数据，避免全表扫描拖死接口。
 // 可通过 ?days=30 | 90 | all 切换窗口。
@@ -32617,8 +32843,9 @@ app.get('/admin/ai-agent/usage-summary', verifyToken, securityRateLimit(60000, 3
     // 性能优化：与窗口缓存/并发合并复用；usage-summary 只统计 assistant 行且最多 10000 条，直接跳过 user 行避免拉取带大图的 user 记录
     var fetched = await fetchAdminAiMsgWindowRows(useAll, days, 10000, { assistantOnly: true });
     if (fetched.error) {
-      console.error('[ADMIN-AI] usage-summary query error:', fetched.error.message);
-      return res.status(500).json({ error: '查询失败' });
+      var sumErrInfo = formatAdminAiQueryError(fetched.error);
+      console.error('[ADMIN-AI] usage-summary query error:', { code: sumErrInfo.code, message: sumErrInfo.message, details: sumErrInfo.details, hint: sumErrInfo.hint });
+      return res.status(500).json({ ok: false, error: sumErrInfo.detail ? '查询失败: ' + sumErrInfo.detail : '查询失败', code: sumErrInfo.code, detail: sumErrInfo.detail, retryable: true });
     }
     var rawRows = Array.isArray(fetched.data) ? fetched.data : [];
     var allRows = rawRows.length > 10000 ? rawRows.slice(0, 10000) : rawRows;
@@ -32707,8 +32934,9 @@ app.get('/admin/ai-agent/usage-summary', verifyToken, securityRateLimit(60000, 3
       }
     });
   } catch (e) {
-    console.error('[ADMIN-AI] usage-summary error:', e.message);
-    return res.status(500).json({ error: '查询失败' });
+    var sumCatchInfo = formatAdminAiQueryError(e);
+    console.error('[ADMIN-AI] usage-summary error:', { code: sumCatchInfo.code, message: sumCatchInfo.message, details: sumCatchInfo.details, hint: sumCatchInfo.hint });
+    return res.status(500).json({ ok: false, error: sumCatchInfo.detail ? '查询失败: ' + sumCatchInfo.detail : '查询失败', code: sumCatchInfo.code, detail: sumCatchInfo.detail, retryable: true });
   }
 });
 
@@ -32737,6 +32965,23 @@ function pruneAdminAiMsgWindowCache(nowMs) {
     }
   }
 }
+function isAdminAiTimeoutError(err) {
+  if (!err) return false;
+  var code = String(err.code || err.status || err.statusCode || '');
+  var msg = String(err.message || err.details || err || '');
+  return code === '57014' || /statement timeout|canceling statement|timeout|ETIMEDOUT|ECONNRESET|fetch failed/i.test(msg);
+}
+function buildAdminAiAssistantOrFilter() {
+  // 兼容：1) actor_key 为空的历史行；2) 用户名本身包含 _user_ 的 _agent_ / _proactive_ / _interrupted_..._assistant 行；
+  //      3) 跳过 _user_ 与 _interrupted_..._user，避免拉取多 MB 图片 Base64。
+  return [
+    'actor_key.is.null',
+    'actor_key.like."ai\\\\_msg\\\\_conv\\\\_%\\\\_agent\\\\_%"',
+    'actor_key.like."ai\\\\_msg\\\\_conv\\\\_%\\\\_proactive\\\\_%"',
+    'actor_key.like."ai\\\\_msg\\\\_conv\\\\_%\\\\_interrupted\\\\_%\\\\_assistant"',
+    'and(actor_key.not.like."ai\\\\_msg\\\\_conv\\\\_%\\\\_user\\\\_%",actor_key.not.like."ai\\\\_msg\\\\_conv\\\\_%\\\\_interrupted\\\\_%\\\\_user")'
+  ].join(',');
+}
 function fetchAdminAiMsgWindowRows(useAll, days, rowLimit, options) {
   var opts = options || {};
   var assistantOnly = !!opts.assistantOnly;
@@ -32751,34 +32996,88 @@ function fetchAdminAiMsgWindowRows(useAll, days, rowLimit, options) {
   pruneAdminAiMsgWindowCache(now);
   var since = (!useAll && days) ? new Date(now - days * 86400000).toISOString() : null;
   var p = (async function() {
-    var pageSize = 1000;
+    var probeQuery = supabase.from('posts')
+      .select('user_name, media_url, created_at', { count: 'exact' })
+      .eq('media_type', AI_AGENT_MESSAGE_MARKER);
+    var supportsRange = typeof probeQuery.range === 'function';
+    if (!supportsRange) {
+      if (assistantOnly && typeof probeQuery.not === 'function') {
+        probeQuery = probeQuery.not('actor_key', 'like', 'ai_msg_conv_%\\_user\\_%');
+      }
+      if (since && typeof probeQuery.gte === 'function') probeQuery = probeQuery.gte('created_at', since);
+      probeQuery = probeQuery.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(maxRows);
+      var simpleRes = await probeQuery;
+      if (!simpleRes || simpleRes.error) {
+        return { data: null, count: null, error: (simpleRes && simpleRes.error) || new Error('ai_usage_query_failed') };
+      }
+      return {
+        data: Array.isArray(simpleRes.data) ? simpleRes.data : [],
+        count: typeof simpleRes.count === 'number' ? simpleRes.count : null,
+        error: null
+      };
+    }
+
+    var activePageSize = assistantOnly ? 150 : 120;
     var rows = [];
     var totalCount = null;
-    for (var offset = 0; offset < maxRows; offset += pageSize) {
+    var wantCount = true;
+    var cursor = null;
+    var assistantFilter = assistantOnly ? buildAdminAiAssistantOrFilter() : '';
+    var startedAt = Date.now();
+    var softBudgetMs = 12000;
+    var retriesLeft = 3;
+
+    while (rows.length < maxRows) {
+      if (rows.length > 0 && (Date.now() - startedAt) >= softBudgetMs) {
+        totalCount = null;
+        break;
+      }
+      var batchSize = Math.min(activePageSize, maxRows - rows.length);
       var query = supabase.from('posts')
-        .select('user_name, media_url, created_at', offset === 0 ? { count: 'exact' } : undefined)
+        .select('id, user_name, actor_key, media_url, created_at', (cursor === null && wantCount) ? { count: 'exact' } : undefined)
         .eq('media_type', AI_AGENT_MESSAGE_MARKER);
-      if (assistantOnly && typeof query.not === 'function') {
+      if (since && typeof query.gte === 'function') query = query.gte('created_at', since);
+      if (typeof query.or === 'function') {
+        var cursorFilter = cursor
+          ? ('created_at.lt.' + cursor.at + ',and(created_at.eq.' + cursor.at + ',id.lt.' + cursor.id + ')')
+          : '';
+        if (assistantOnly && cursorFilter) {
+          query = query.or('and(or(' + assistantFilter + '),or(' + cursorFilter + '))');
+        } else if (assistantOnly) {
+          query = query.or(assistantFilter);
+        } else if (cursorFilter) {
+          query = query.or(cursorFilter);
+        }
+      } else if (assistantOnly && typeof query.not === 'function') {
         query = query.not('actor_key', 'like', 'ai_msg_conv_%\\_user\\_%');
       }
-      query = query
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false });
-      var supportsRange = typeof query.range === 'function';
-      if (supportsRange) {
-        query = query.range(offset, Math.min(offset + pageSize - 1, maxRows - 1));
-      } else {
-        query = query.limit(maxRows);
-      }
-      if (since) query = query.gte('created_at', since);
+      query = query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(batchSize);
       var res = await query;
       if (!res || res.error) {
-        return { data: null, count: null, error: (res && res.error) || new Error('ai_usage_query_failed') };
+        var err = (res && res.error) || new Error('ai_usage_query_failed');
+        if (isAdminAiTimeoutError(err) && (wantCount || activePageSize > 25) && retriesLeft > 0) {
+          retriesLeft--;
+          if (cursor === null && wantCount) wantCount = false;
+          if (activePageSize > 25) activePageSize = Math.max(25, Math.floor(activePageSize / 2));
+          continue;
+        }
+        if (rows.length > 0 && isAdminAiTimeoutError(err)) {
+          totalCount = null;
+          break;
+        }
+        return { data: null, count: null, error: err };
       }
-      if (offset === 0 && typeof res.count === 'number') totalCount = res.count;
+      if (cursor === null && typeof res.count === 'number') totalCount = res.count;
       var chunk = Array.isArray(res.data) ? res.data : [];
       if (chunk.length) rows = rows.concat(chunk);
-      if (!supportsRange || chunk.length < pageSize) break;
+      if (chunk.length < batchSize) break;
+      var last = chunk[chunk.length - 1];
+      if (!last || !last.created_at || !last.id) {
+        totalCount = null;
+        break;
+      }
+      if (cursor && cursor.at === last.created_at && cursor.id === last.id) break;
+      cursor = { at: last.created_at, id: last.id };
     }
     return { data: rows, count: totalCount, error: null };
   })().then(function(res) {
@@ -32799,6 +33098,64 @@ function fetchAdminAiMsgWindowRows(useAll, days, rowLimit, options) {
   return p;
 }
 
+async function fetchAdminAiUserActivityRows(useAll, days, maxRows) {
+  var cap = Math.max(1000, Math.min(parseInt(maxRows, 10) || 50000, 50000));
+  var probe = supabase.from('posts').select('id', { count: 'exact' }).eq('media_type', AI_AGENT_MESSAGE_MARKER);
+  if (typeof probe.range !== 'function') return null;
+  var since = (!useAll && days) ? new Date(Date.now() - days * 86400000).toISOString() : null;
+  var rows = [];
+  var totalCount = null;
+  var wantCount = true;
+  var activePageSize = 1000;
+  var cursor = null;
+  var startedAt = Date.now();
+  var softBudgetMs = 10000;
+  var retriesLeft = 3;
+
+  while (rows.length < cap) {
+    if (rows.length > 0 && (Date.now() - startedAt) >= softBudgetMs) {
+      totalCount = null;
+      break;
+    }
+    var batchSize = Math.min(activePageSize, cap - rows.length);
+    var query = supabase.from('posts')
+      .select('id, user_name, actor_key, created_at', (cursor === null && wantCount) ? { count: 'exact' } : undefined)
+      .eq('media_type', AI_AGENT_MESSAGE_MARKER);
+    if (since && typeof query.gte === 'function') query = query.gte('created_at', since);
+    if (cursor && typeof query.or === 'function') {
+      query = query.or('created_at.lt.' + cursor.at + ',and(created_at.eq.' + cursor.at + ',id.lt.' + cursor.id + ')');
+    }
+    query = query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(batchSize);
+    var res = await query;
+    if (!res || res.error) {
+      var err = (res && res.error) || new Error('ai_activity_query_failed');
+      if (isAdminAiTimeoutError(err) && (wantCount || activePageSize > 200) && retriesLeft > 0) {
+        retriesLeft--;
+        if (cursor === null && wantCount) wantCount = false;
+        if (activePageSize > 200) activePageSize = Math.max(200, Math.floor(activePageSize / 2));
+        continue;
+      }
+      if (rows.length > 0 && isAdminAiTimeoutError(err)) {
+        totalCount = null;
+        break;
+      }
+      return { data: null, count: null, error: err };
+    }
+    if (cursor === null && typeof res.count === 'number') totalCount = res.count;
+    var chunk = Array.isArray(res.data) ? res.data : [];
+    if (chunk.length) rows = rows.concat(chunk);
+    if (chunk.length < batchSize) break;
+    var last = chunk[chunk.length - 1];
+    if (!last || !last.created_at || !last.id) {
+      totalCount = null;
+      break;
+    }
+    if (cursor && cursor.at === last.created_at && cursor.id === last.id) break;
+    cursor = { at: last.created_at, id: last.id };
+  }
+  return { data: rows, count: totalCount, error: null };
+}
+
 // GET /admin/ai-agent/users - 管理员查看有 AI 聊天记录的用户列表（含 tokens 统计）
 app.get('/admin/ai-agent/users', verifyToken, securityRateLimit(60000, 30, { failOpen: true }), async (req, res) => {
   try {
@@ -32808,52 +33165,126 @@ app.get('/admin/ai-agent/users', verifyToken, securityRateLimit(60000, 30, { fai
     var useAll = String(req.query.days || '').toLowerCase() === 'all';
     var since = new Date(Date.now() - days * 86400000).toISOString();
 
-    var fetched;
-    if (typeof fetchAdminAiMsgWindowRows === 'function') {
-      fetched = await fetchAdminAiMsgWindowRows(useAll, days, 50000);
-    } else {
-      var query = supabase.from('posts')
-        .select('user_name, media_url, created_at', { count:'exact' })
-        .eq('media_type', AI_AGENT_MESSAGE_MARKER)
-        .order('created_at', { ascending: false })
-        .limit(50000);
-      if (!useAll) query = query.gte('created_at',since);
-      fetched = await query;
-    }
-    var rows = fetched && fetched.data;
-    var totalRows = fetched && fetched.count;
-    var readError = fetched && fetched.error;
-
-    if (readError) throw readError;
-    if (!Array.isArray(rows)) return res.json({ ok: true, users: [], window_days: useAll ? 'all' : days });
-
     var userMap = Object.create(null);
-    rows.forEach(function(r) {
-      if (!r.user_name) return;
-      if (!userMap[r.user_name]) {
-        userMap[r.user_name] = {
+    function ensureUser(name) {
+      if (!userMap[name]) {
+        userMap[name] = {
           message_count: 0, convs: Object.create(null),
           total_tokens: 0, input_tokens: 0, output_tokens: 0,
           cache_hit_tokens: 0, cache_miss_tokens: 0,
           total_cost: 0, last_at: null
         };
       }
-      var u = userMap[r.user_name];
-      u.message_count++;
-      var meta = parseMsgMeta(r);
-      if (meta.convId) u.convs[meta.convId] = (u.convs[meta.convId] || 0) + 1;
-      if (meta.role === 'assistant' && meta.usage) {
-        var x = meta.usage;
-        u.input_tokens += x.prompt_tokens || 0;
-        u.output_tokens += x.completion_tokens || 0;
-        u.total_tokens += x.total_tokens || 0;
-        if (typeof x.prompt_cache_hit_tokens === 'number')  u.cache_hit_tokens  += x.prompt_cache_hit_tokens;
-        if (typeof x.prompt_cache_miss_tokens === 'number') u.cache_miss_tokens += x.prompt_cache_miss_tokens;
-        var _uCurr = typeof DEEPSEEK_CURRENCY === 'string' ? DEEPSEEK_CURRENCY : null;
-        if (x.cost && (!_uCurr || !x.currency || x.currency === _uCurr)) u.total_cost += x.cost;
+      return userMap[name];
+    }
+    function extractActorConvId(ak) {
+      if (typeof getConvIdFromActorKey === 'function') return getConvIdFromActorKey(ak);
+      var m = String(ak || '').match(/^ai_msg_conv_([A-Za-z0-9-]{6,128})_/);
+      return m ? m[1] : '';
+    }
+    function isHiddenActor(ak) {
+      return String(ak || '').indexOf('ai_hidden_') === 0;
+    }
+
+    var rows;
+    var totalRows = null;
+    var truncatedFlag = false;
+    var usedSplitScan = false;
+
+    if (typeof fetchAdminAiUserActivityRows === 'function' && typeof fetchAdminAiMsgWindowRows === 'function') {
+      var activityProbe = await fetchAdminAiUserActivityRows(useAll, days, 50000);
+      if (activityProbe !== null) {
+        usedSplitScan = true;
+        if (activityProbe.error) throw activityProbe.error;
+        var asstFetched = await fetchAdminAiMsgWindowRows(useAll, days, 10000, { assistantOnly: true });
+        if (asstFetched && asstFetched.error) throw asstFetched.error;
+
+        var actRows = Array.isArray(activityProbe.data) ? activityProbe.data : [];
+        var asstRows = (asstFetched && Array.isArray(asstFetched.data)) ? asstFetched.data : [];
+        rows = actRows;
+        totalRows = activityProbe.count;
+        var actTruncated = typeof activityProbe.count !== 'number' || activityProbe.count > actRows.length;
+        var asstTruncated = !asstFetched || typeof asstFetched.count !== 'number' || asstFetched.count > asstRows.length;
+        truncatedFlag = actTruncated || asstTruncated;
+
+        var seenActivityIds = Object.create(null);
+        actRows.forEach(function(r) {
+          if (!r || !r.user_name || isHiddenActor(r.actor_key)) return;
+          if (r.id) seenActivityIds[r.id] = true;
+          var u = ensureUser(r.user_name);
+          u.message_count++;
+          var cid = extractActorConvId(r.actor_key);
+          if (cid) u.convs[cid] = (u.convs[cid] || 0) + 1;
+          if (!u.last_at || (r.created_at && r.created_at > u.last_at)) u.last_at = r.created_at;
+        });
+
+        asstRows.forEach(function(r) {
+          if (!r || !r.user_name || isHiddenActor(r.actor_key)) return;
+          var meta = parseMsgMeta(r);
+          if (meta && meta.system_hidden === true) return;
+          var u = ensureUser(r.user_name);
+          if (r.id && !seenActivityIds[r.id]) {
+            seenActivityIds[r.id] = true;
+            u.message_count++;
+          }
+          var cid = (meta && meta.convId) || extractActorConvId(r.actor_key);
+          if (cid && String(cid).indexOf('HIDDEN-') !== 0) u.convs[cid] = (u.convs[cid] || 0) + 1;
+          if (meta.role === 'assistant' && meta.usage) {
+            var x = meta.usage;
+            u.input_tokens += x.prompt_tokens || 0;
+            u.output_tokens += x.completion_tokens || 0;
+            u.total_tokens += x.total_tokens || 0;
+            if (typeof x.prompt_cache_hit_tokens === 'number')  u.cache_hit_tokens  += x.prompt_cache_hit_tokens;
+            if (typeof x.prompt_cache_miss_tokens === 'number') u.cache_miss_tokens += x.prompt_cache_miss_tokens;
+            var _uCurr = typeof DEEPSEEK_CURRENCY === 'string' ? DEEPSEEK_CURRENCY : null;
+            if (x.cost && (!_uCurr || !x.currency || x.currency === _uCurr)) u.total_cost += x.cost;
+          }
+          if (!u.last_at || (r.created_at && r.created_at > u.last_at)) u.last_at = r.created_at;
+        });
       }
-      if (!u.last_at || (r.created_at && r.created_at > u.last_at)) u.last_at = r.created_at;
-    });
+    }
+
+    if (!usedSplitScan) {
+      var fetched;
+      if (typeof fetchAdminAiMsgWindowRows === 'function') {
+        fetched = await fetchAdminAiMsgWindowRows(useAll, days, 50000);
+      } else {
+        var query = supabase.from('posts')
+          .select('user_name, media_url, created_at', { count:'exact' })
+          .eq('media_type', AI_AGENT_MESSAGE_MARKER)
+          .order('created_at', { ascending: false })
+          .limit(50000);
+        if (!useAll) query = query.gte('created_at',since);
+        fetched = await query;
+      }
+      rows = fetched && fetched.data;
+      totalRows = fetched && fetched.count;
+      var readError = fetched && fetched.error;
+
+      if (readError) throw readError;
+      if (!Array.isArray(rows)) return res.json({ ok: true, users: [], window_days: useAll ? 'all' : days });
+
+      rows.forEach(function(r) {
+        if (!r || !r.user_name || isHiddenActor(r.actor_key)) return;
+        var meta = parseMsgMeta(r);
+        if (meta && meta.system_hidden === true) return;
+        var u = ensureUser(r.user_name);
+        u.message_count++;
+        if (meta.convId) u.convs[meta.convId] = (u.convs[meta.convId] || 0) + 1;
+        if (meta.role === 'assistant' && meta.usage) {
+          var x = meta.usage;
+          u.input_tokens += x.prompt_tokens || 0;
+          u.output_tokens += x.completion_tokens || 0;
+          u.total_tokens += x.total_tokens || 0;
+          if (typeof x.prompt_cache_hit_tokens === 'number')  u.cache_hit_tokens  += x.prompt_cache_hit_tokens;
+          if (typeof x.prompt_cache_miss_tokens === 'number') u.cache_miss_tokens += x.prompt_cache_miss_tokens;
+          var _uCurr = typeof DEEPSEEK_CURRENCY === 'string' ? DEEPSEEK_CURRENCY : null;
+          if (x.cost && (!_uCurr || !x.currency || x.currency === _uCurr)) u.total_cost += x.cost;
+        }
+        if (!u.last_at || (r.created_at && r.created_at > u.last_at)) u.last_at = r.created_at;
+      });
+      truncatedFlag = typeof totalRows !== 'number' || totalRows > rows.length;
+    }
 
     function hitRate(hit, miss) {
       var total = hit + miss;
@@ -32882,55 +33313,41 @@ app.get('/admin/ai-agent/users', verifyToken, securityRateLimit(60000, 30, { fai
     userList.sort(function(a, b) { return (b.last_at || '').localeCompare(a.last_at || ''); });
 
     // ★ 2026-09-13（M-06）：同 usage-summary，把 50000 条上限是否触顶如实告知前端
-    return res.json({ ok: true, users: userList, window_days: useAll ? 'all' : days, truncated: typeof totalRows !== 'number' || totalRows > rows.length, loaded_rows: rows.length, matched_rows: totalRows == null ? null : totalRows });
+    return res.json({ ok: true, users: userList, window_days: useAll ? 'all' : days, truncated: truncatedFlag, loaded_rows: rows.length, matched_rows: totalRows == null ? null : totalRows });
   } catch (e) {
-    console.error('[ADMIN-AI] GET users error:', e.message);
-    return res.status(500).json({ error: '查询失败' });
+    var usrErr = typeof formatAdminAiQueryError === 'function' ? formatAdminAiQueryError(e) : { code: 'query_failed', detail: String(e && e.message || ''), message: String(e && e.message || ''), details: '', hint: '' };
+    console.error('[ADMIN-AI] GET users error:', { code: usrErr.code, message: usrErr.message, details: usrErr.details, hint: usrErr.hint });
+    return res.status(500).json({ ok: false, error: usrErr.detail ? '查询失败: ' + usrErr.detail : '查询失败', code: usrErr.code, detail: usrErr.detail, retryable: true });
   }
 });
 
 // GET /admin/ai-agent/conversations?user_name=xxx&days=30 - 获取用户对话列表
-// 性能：限制最近 30 天，可通过 days 调整
+// 性能：限制最近 30 天，可通过 days 调整（支持 all）
 app.get('/admin/ai-agent/conversations', verifyToken, securityRateLimit(60000, 30, { failOpen: true }), async (req, res) => {
   try {
     var targetUser = String(req.query.user_name || '').trim();
     if (!targetUser) return res.status(400).json({ error: '缺少 user_name 参数' });
 
+    var useAll = String(req.query.days || '').toLowerCase() === 'all';
     var days = parseInt(req.query.days, 10);
     if (isNaN(days) || days < 1) days = 30;
     if (days > 365) days = 365;
-    var since = new Date(Date.now() - days * 86400000).toISOString();
+    var since = useAll ? null : new Date(Date.now() - days * 86400000).toISOString();
 
-    var pageSize = 1000;
     var maxRows = 5000;
     var rows = [];
     var totalRows = null;
-    for (var offset = 0; offset < maxRows; offset += pageSize) {
-      var convQuery = supabase.from('posts')
-        .select('id, user_name, media_url, created_at', offset === 0 ? { count: 'exact' } : undefined)
-        .eq('user_name', targetUser)
-        .eq('media_type', AI_AGENT_MESSAGE_MARKER)
-        .gte('created_at', since)
-        .order('created_at', { ascending: false }).order('id', { ascending: false });
-      var convSupportsRange = typeof convQuery.range === 'function';
-      convQuery = convSupportsRange ? convQuery.range(offset, offset + pageSize - 1) : convQuery.limit(maxRows);
-      var pageRes = await convQuery;
-      if (pageRes.error) throw pageRes.error;
-      if (offset === 0 && typeof pageRes.count === 'number') totalRows = pageRes.count;
-      var chunk = Array.isArray(pageRes.data) ? pageRes.data : [];
-      if (chunk.length) rows = rows.concat(chunk);
-      if (!convSupportsRange || chunk.length < pageSize) break;
-    }
-
-    if (!rows.length) return res.json({ ok: true, user_name: targetUser, conversations: [], window_days: days, truncated: false, loaded_rows: 0, matched_rows: totalRows == null ? 0 : totalRows });
-
-    rows.reverse();
-    // 按 conversation_id 分组（不拉取/不保留未使用的正文 content，显著降低传输与内存开销）
     var convMap = Object.create(null);
     var _dsCurr = typeof DEEPSEEK_CURRENCY === 'string' ? DEEPSEEK_CURRENCY : null;
-    rows.forEach(function(r) {
-      var meta = parseMsgMeta(r);
-      var cid = meta.convId || 'legacy';
+    function extractConvIdFromAk(ak) {
+      if (typeof getConvIdFromActorKey === 'function') return getConvIdFromActorKey(ak);
+      var m = String(ak || '').match(/^ai_msg_conv_([A-Za-z0-9-]{6,128})_/);
+      return m ? m[1] : '';
+    }
+    function isHiddenAk(ak) {
+      return String(ak || '').indexOf('ai_hidden_') === 0;
+    }
+    function ensureConv(cid) {
       if (!convMap[cid]) {
         convMap[cid] = {
           conversation_id: cid, message_count: 0, created_at: null, last_at: null,
@@ -32939,22 +33356,165 @@ app.get('/admin/ai-agent/conversations', verifyToken, securityRateLimit(60000, 3
           total_cost: 0, model: null, last_thinking_mode: null
         };
       }
-      var conv = convMap[cid];
-      conv.message_count++;
-      if (!conv.created_at) conv.created_at = r.created_at || null;
-      if (r.created_at) conv.last_at = r.created_at;
-      if (meta.role === 'assistant' && meta.usage) {
-        var x = meta.usage;
-        conv.input_tokens += x.prompt_tokens || 0;
-        conv.output_tokens += x.completion_tokens || 0;
-        conv.total_tokens += x.total_tokens || 0;
-        if (typeof x.prompt_cache_hit_tokens === 'number')  conv.cache_hit_tokens  += x.prompt_cache_hit_tokens;
-        if (typeof x.prompt_cache_miss_tokens === 'number') conv.cache_miss_tokens += x.prompt_cache_miss_tokens;
-        if (x.cost && (!_dsCurr || !x.currency || x.currency === _dsCurr)) conv.total_cost += x.cost;
-        if (x.model) conv.model = x.model;
-        if (x.thinking_mode) conv.last_thinking_mode = x.thinking_mode;
+      return convMap[cid];
+    }
+
+    var probeConv = supabase.from('posts')
+      .select('id, user_name, media_url, created_at', { count: 'exact' })
+      .eq('user_name', targetUser)
+      .eq('media_type', AI_AGENT_MESSAGE_MARKER);
+    var convSupportsRange = typeof probeConv.range === 'function';
+    var convTruncated = false;
+
+    if (!convSupportsRange) {
+      if (since && typeof probeConv.gte === 'function') probeConv = probeConv.gte('created_at', since);
+      var singleRes = await probeConv.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(maxRows);
+      if (singleRes.error) throw singleRes.error;
+      if (typeof singleRes.count === 'number') totalRows = singleRes.count;
+      rows = Array.isArray(singleRes.data) ? singleRes.data : [];
+      if (!rows.length) return res.json({ ok: true, user_name: targetUser, conversations: [], window_days: useAll ? 'all' : days, truncated: false, loaded_rows: 0, matched_rows: totalRows == null ? 0 : totalRows });
+      rows.reverse();
+      rows.forEach(function(r) {
+        if (!r || isHiddenAk(r.actor_key)) return;
+        var meta = parseMsgMeta(r);
+        if (meta && meta.system_hidden === true) return;
+        var cid = meta.convId || 'legacy';
+        if (String(cid).indexOf('HIDDEN-') === 0) return;
+        var conv = ensureConv(cid);
+        conv.message_count++;
+        if (!conv.created_at) conv.created_at = r.created_at || null;
+        if (r.created_at) conv.last_at = r.created_at;
+        if (meta.role === 'assistant' && meta.usage) {
+          var x = meta.usage;
+          conv.input_tokens += x.prompt_tokens || 0;
+          conv.output_tokens += x.completion_tokens || 0;
+          conv.total_tokens += x.total_tokens || 0;
+          if (typeof x.prompt_cache_hit_tokens === 'number')  conv.cache_hit_tokens  += x.prompt_cache_hit_tokens;
+          if (typeof x.prompt_cache_miss_tokens === 'number') conv.cache_miss_tokens += x.prompt_cache_miss_tokens;
+          if (x.cost && (!_dsCurr || !x.currency || x.currency === _dsCurr)) conv.total_cost += x.cost;
+          if (x.model) conv.model = x.model;
+          if (x.thinking_mode) conv.last_thinking_mode = x.thinking_mode;
+        }
+      });
+      convTruncated = typeof totalRows !== 'number' || totalRows > rows.length;
+    } else {
+      // 真实 Supabase 路径：轻量扫 id/actor_key/created_at（零 TOAST），再分页扫 assistant 行聚合 token/费用
+      var actCursor = null;
+      var actPageSize = 1000;
+      var actWantCount = true;
+      var actRetries = 3;
+      while (rows.length < maxRows) {
+        var actBatch = Math.min(actPageSize, maxRows - rows.length);
+        var actQuery = supabase.from('posts')
+          .select('id, user_name, actor_key, created_at', (actCursor === null && actWantCount) ? { count: 'exact' } : undefined)
+          .eq('user_name', targetUser)
+          .eq('media_type', AI_AGENT_MESSAGE_MARKER);
+        if (since && typeof actQuery.gte === 'function') actQuery = actQuery.gte('created_at', since);
+        if (actCursor && typeof actQuery.or === 'function') {
+          actQuery = actQuery.or('created_at.lt.' + actCursor.at + ',and(created_at.eq.' + actCursor.at + ',id.lt.' + actCursor.id + ')');
+        }
+        actQuery = actQuery.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(actBatch);
+        var actRes = await actQuery;
+        if (!actRes || actRes.error) {
+          var actErr = (actRes && actRes.error) || new Error('conversations_query_failed');
+          if (typeof isAdminAiTimeoutError === 'function' && isAdminAiTimeoutError(actErr) && (actWantCount || actPageSize > 200) && actRetries > 0) {
+            actRetries--;
+            if (actCursor === null && actWantCount) actWantCount = false;
+            if (actPageSize > 200) actPageSize = Math.max(200, Math.floor(actPageSize / 2));
+            continue;
+          }
+          if (rows.length > 0 && typeof isAdminAiTimeoutError === 'function' && isAdminAiTimeoutError(actErr)) {
+            totalRows = null;
+            break;
+          }
+          throw actErr;
+        }
+        if (actCursor === null && typeof actRes.count === 'number') totalRows = actRes.count;
+        var actChunk = Array.isArray(actRes.data) ? actRes.data : [];
+        if (actChunk.length) rows = rows.concat(actChunk);
+        if (actChunk.length < actBatch) break;
+        var actLast = actChunk[actChunk.length - 1];
+        if (!actLast || !actLast.created_at || !actLast.id) { totalRows = null; break; }
+        if (actCursor && actCursor.at === actLast.created_at && actCursor.id === actLast.id) break;
+        actCursor = { at: actLast.created_at, id: actLast.id };
       }
-    });
+
+      if (!rows.length) return res.json({ ok: true, user_name: targetUser, conversations: [], window_days: useAll ? 'all' : days, truncated: false, loaded_rows: 0, matched_rows: totalRows == null ? 0 : totalRows });
+
+      var asstRows = [];
+      var asstCursor = null;
+      var asstPageSize = 150;
+      var asstRetries = 3;
+      var asstFilter = typeof buildAdminAiAssistantOrFilter === 'function' ? buildAdminAiAssistantOrFilter() : '';
+      var asstStartedAt = Date.now();
+      while (asstRows.length < maxRows) {
+        if (asstRows.length > 0 && (Date.now() - asstStartedAt) >= 10000) { convTruncated = true; break; }
+        var asstBatch = Math.min(asstPageSize, maxRows - asstRows.length);
+        var asstQuery = supabase.from('posts')
+          .select('id, user_name, actor_key, media_url, created_at')
+          .eq('user_name', targetUser)
+          .eq('media_type', AI_AGENT_MESSAGE_MARKER);
+        if (since && typeof asstQuery.gte === 'function') asstQuery = asstQuery.gte('created_at', since);
+        if (typeof asstQuery.or === 'function') {
+          var asstCurFilter = asstCursor
+            ? ('created_at.lt.' + asstCursor.at + ',and(created_at.eq.' + asstCursor.at + ',id.lt.' + asstCursor.id + ')')
+            : '';
+          if (asstFilter && asstCurFilter) asstQuery = asstQuery.or('and(or(' + asstFilter + '),or(' + asstCurFilter + '))');
+          else if (asstFilter) asstQuery = asstQuery.or(asstFilter);
+          else if (asstCurFilter) asstQuery = asstQuery.or(asstCurFilter);
+        }
+        asstQuery = asstQuery.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(asstBatch);
+        var asstRes = await asstQuery;
+        if (!asstRes || asstRes.error) {
+          var asstErr = (asstRes && asstRes.error) || new Error('conversations_meta_query_failed');
+          if (typeof isAdminAiTimeoutError === 'function' && isAdminAiTimeoutError(asstErr) && asstPageSize > 25 && asstRetries > 0) {
+            asstRetries--;
+            asstPageSize = Math.max(25, Math.floor(asstPageSize / 2));
+            continue;
+          }
+          if (typeof isAdminAiTimeoutError === 'function' && isAdminAiTimeoutError(asstErr)) { convTruncated = true; break; }
+          throw asstErr;
+        }
+        var asstChunk = Array.isArray(asstRes.data) ? asstRes.data : [];
+        if (asstChunk.length) asstRows = asstRows.concat(asstChunk);
+        if (asstChunk.length < asstBatch) break;
+        var asstLast = asstChunk[asstChunk.length - 1];
+        if (!asstLast || !asstLast.created_at || !asstLast.id) { convTruncated = true; break; }
+        if (asstCursor && asstCursor.at === asstLast.created_at && asstCursor.id === asstLast.id) break;
+        asstCursor = { at: asstLast.created_at, id: asstLast.id };
+      }
+
+      var metaById = Object.create(null);
+      asstRows.forEach(function(r) {
+        if (!r || !r.id || isHiddenAk(r.actor_key)) return;
+        metaById[r.id] = parseMsgMeta(r);
+      });
+
+      rows.reverse();
+      rows.forEach(function(r) {
+        if (!r || isHiddenAk(r.actor_key)) return;
+        var meta = (r.id && metaById[r.id]) || null;
+        if (meta && meta.system_hidden === true) return;
+        var cid = (meta && meta.convId) || extractConvIdFromAk(r.actor_key) || 'legacy';
+        if (String(cid).indexOf('HIDDEN-') === 0) return;
+        var conv = ensureConv(cid);
+        conv.message_count++;
+        if (!conv.created_at) conv.created_at = r.created_at || null;
+        if (r.created_at) conv.last_at = r.created_at;
+        if (meta && meta.role === 'assistant' && meta.usage) {
+          var x = meta.usage;
+          conv.input_tokens += x.prompt_tokens || 0;
+          conv.output_tokens += x.completion_tokens || 0;
+          conv.total_tokens += x.total_tokens || 0;
+          if (typeof x.prompt_cache_hit_tokens === 'number')  conv.cache_hit_tokens  += x.prompt_cache_hit_tokens;
+          if (typeof x.prompt_cache_miss_tokens === 'number') conv.cache_miss_tokens += x.prompt_cache_miss_tokens;
+          if (x.cost && (!_dsCurr || !x.currency || x.currency === _dsCurr)) conv.total_cost += x.cost;
+          if (x.model) conv.model = x.model;
+          if (x.thinking_mode) conv.last_thinking_mode = x.thinking_mode;
+        }
+      });
+      convTruncated = convTruncated || typeof totalRows !== 'number' || totalRows > rows.length;
+    }
 
     function hitRate(hit, miss) {
       var total = hit + miss;
@@ -32983,10 +33543,11 @@ app.get('/admin/ai-agent/conversations', verifyToken, securityRateLimit(60000, 3
 
     conversations.sort(function(a, b) { return (b.last_at || '').localeCompare(a.last_at || ''); });
 
-    return res.json({ ok: true, user_name: targetUser, conversations: conversations, window_days: days, truncated: typeof totalRows !== 'number' || totalRows > rows.length, loaded_rows: rows.length, matched_rows: totalRows == null ? null : totalRows });
+    return res.json({ ok: true, user_name: targetUser, conversations: conversations, window_days: useAll ? 'all' : days, truncated: convTruncated, loaded_rows: rows.length, matched_rows: totalRows == null ? null : totalRows });
   } catch (e) {
-    console.error('[ADMIN-AI] GET conversations exception:', e.message);
-    return res.status(500).json({ error: '查询失败' });
+    var convErr = typeof formatAdminAiQueryError === 'function' ? formatAdminAiQueryError(e) : { code: 'query_failed', detail: String(e && e.message || ''), message: String(e && e.message || ''), details: '', hint: '' };
+    console.error('[ADMIN-AI] GET conversations exception:', { code: convErr.code, message: convErr.message, details: convErr.details, hint: convErr.hint });
+    return res.status(500).json({ ok: false, error: convErr.detail ? '查询失败: ' + convErr.detail : '查询失败', code: convErr.code, detail: convErr.detail, retryable: true });
   }
 });
 
@@ -32998,6 +33559,20 @@ app.get('/admin/ai-agent/conversation', verifyToken, securityRateLimit(60000, 60
     if (!targetUser || !convId) return res.status(400).json({ error: '缺少参数' });
     if (convId !== 'legacy' && !/^[A-Z0-9\-]{6,}$/i.test(convId)) {
       return res.status(400).json({ error: 'conversation_id 格式无效' });
+    }
+    if (convId !== 'legacy' && convId.length > 128) {
+      return res.status(400).json({ error: 'conversation_id 格式无效' });
+    }
+
+    function unwrapAdminMsgContent(rawContent, role) {
+      var text = String(rawContent || '');
+      if (role === 'assistant' && text.charAt(0) === '{') {
+        try {
+          var parsed = JSON.parse(text);
+          if (parsed && typeof parsed === 'object' && typeof parsed.reply === 'string') return { content: parsed.reply, reasoning: parsed.reasoning || '' };
+        } catch (_) {}
+      }
+      return { content: text, reasoning: '' };
     }
 
     var query;
@@ -33016,9 +33591,11 @@ app.get('/admin/ai-agent/conversation', verifyToken, securityRateLimit(60000, 60
         return raw.indexOf('{') !== 0;
       });
       var msgs = legacyRows.map(function(r) {
+        var role = r.media_url === 'assistant' ? 'assistant' : 'user';
+        var unwrapped = unwrapAdminMsgContent(r.content, role);
         return {
-          id: r.id, role: r.media_url === 'assistant' ? 'assistant' : 'user',
-          content: r.content || '', created_at: r.created_at, usage: null
+          id: r.id, role: role,
+          content: unwrapped.content, reasoning: unwrapped.reasoning, created_at: r.created_at, usage: null
         };
       });
       return res.json({ ok: true, user_name: targetUser, conversation_id: 'legacy', messages: msgs, truncated: typeof totalRows !== 'number' || totalRows > (rows || []).length });
@@ -33042,11 +33619,13 @@ app.get('/admin/ai-agent/conversation', verifyToken, securityRateLimit(60000, 60
     var oldest = rows[rows.length-1];
     var msgs = rows.reverse().map(function(r) {
       var meta = parseMsgMeta(r);
+      var role = meta.role || 'user';
+      var unwrapped = unwrapAdminMsgContent(r.content, role);
       return {
         id: r.id,
-        role: meta.role || 'user',
-        content: r.content || '',
-        reasoning: meta.reasoning || '',
+        role: role,
+        content: unwrapped.content,
+        reasoning: meta.reasoning || unwrapped.reasoning || '',
         created_at: r.created_at,
         usage: meta.usage || null,
         search_count: meta.search_count || 0,
@@ -33062,8 +33641,9 @@ app.get('/admin/ai-agent/conversation', verifyToken, securityRateLimit(60000, 60
       next_cursor: hasMore && oldest ? { before_at: oldest.created_at, before_id: oldest.id } : null
     });
   } catch (e) {
-    console.error('[ADMIN-AI] GET conversation exception:', e.message);
-    return res.status(500).json({ error: '查询失败' });
+    var detErr = typeof formatAdminAiQueryError === 'function' ? formatAdminAiQueryError(e) : { code: 'query_failed', detail: String(e && e.message || ''), message: String(e && e.message || ''), details: '', hint: '' };
+    console.error('[ADMIN-AI] GET conversation exception:', { code: detErr.code, message: detErr.message, details: detErr.details, hint: detErr.hint });
+    return res.status(500).json({ ok: false, error: detErr.detail ? '查询失败: ' + detErr.detail : '查询失败', code: detErr.code, detail: detErr.detail, retryable: true });
   }
 });
 
@@ -33125,6 +33705,84 @@ app.post('/admin/ai-agent/cleanup', verifyToken, securityRateLimit(600000, 5, { 
   } catch (e) {
     console.error('[ADMIN-CLEANUP] exception:', e && e.message);
     return res.status(500).json({ error: sanitizeError(e) });
+  }
+});
+
+// GET /admin/ai-agent/export-training — 导出纯文字 AI 对话为 JSONL 训练集（dataset-export.jsonl）
+// 默认全部用户，可通过 ?user_name=xxx 筛选；可选 ?days=30 | 90 | all（默认 all）。
+app.get('/admin/ai-agent/export-training', verifyToken, securityRateLimit(60000, 15, { failOpen: true }), async (req, res) => {
+  try {
+    var aiTrainingExport = require('./ai-training-export');
+    var targetUser = String((req.query && req.query.user_name) || '').trim();
+    var daysParam = String((req.query && req.query.days) || 'all').trim().toLowerCase();
+    var since = null;
+    if (daysParam && daysParam !== 'all') {
+      var days = parseInt(daysParam, 10);
+      if (isNaN(days) || days < 1) days = 30;
+      if (days > 3650) days = 3650;
+      since = new Date(Date.now() - days * 86400000).toISOString();
+    }
+
+    var maxRows = 20000;
+    var activePageSize = 100;
+    var rows = [];
+    var cursor = null;
+    var startedAt = Date.now();
+    var softBudgetMs = 20000;
+    var retriesLeft = 3;
+
+    while (rows.length < maxRows) {
+      if (rows.length > 0 && (Date.now() - startedAt) >= softBudgetMs) break;
+      var batchSize = Math.min(activePageSize, maxRows - rows.length);
+      var query = supabase.from('posts')
+        .select('id, user_name, actor_key, content, media_url, created_at, is_deleted')
+        .eq('media_type', AI_AGENT_MESSAGE_MARKER);
+      if (targetUser) query = query.eq('user_name', targetUser);
+      if (since && typeof query.gte === 'function') query = query.gte('created_at', since);
+      if (cursor && typeof query.or === 'function') {
+        query = query.or('created_at.lt.' + cursor.at + ',and(created_at.eq.' + cursor.at + ',id.lt.' + cursor.id + ')');
+      }
+      query = query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(batchSize);
+      var pageRes = await query;
+      if (!pageRes || pageRes.error) {
+        var err = (pageRes && pageRes.error) || new Error('export_query_failed');
+        if (typeof isAdminAiTimeoutError === 'function' && isAdminAiTimeoutError(err) && activePageSize > 25 && retriesLeft > 0) {
+          retriesLeft--;
+          activePageSize = Math.max(25, Math.floor(activePageSize / 2));
+          continue;
+        }
+        if (rows.length > 0 && typeof isAdminAiTimeoutError === 'function' && isAdminAiTimeoutError(err)) break;
+        throw err;
+      }
+      var chunk = Array.isArray(pageRes.data) ? pageRes.data : [];
+      if (chunk.length) rows = rows.concat(chunk);
+      if (chunk.length < batchSize) break;
+      var last = chunk[chunk.length - 1];
+      if (!last || !last.created_at || !last.id) break;
+      if (cursor && cursor.at === last.created_at && cursor.id === last.id) break;
+      cursor = { at: last.created_at, id: last.id };
+    }
+
+    var exported = aiTrainingExport.buildTrainingJsonl(rows, {
+      parseMeta: parseMsgMeta,
+      resolveConvId: function(row, meta) {
+        if (meta && meta.convId) return String(meta.convId);
+        return typeof getConvIdFromActorKey === 'function' ? getConvIdFromActorKey(row && row.actor_key) : '';
+      }
+    });
+
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="dataset-export.jsonl"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Export-Conversations', String(exported.conversationCount));
+    res.setHeader('X-Export-Turns', String(exported.turnCount));
+    res.setHeader('X-Export-Skipped-Image-Turns', String(exported.skippedImageTurns));
+    return res.status(200).send(exported.jsonl);
+  } catch (e) {
+    var expErr = typeof formatAdminAiQueryError === 'function' ? formatAdminAiQueryError(e) : { code: 'export_failed', detail: String(e && e.message || ''), message: String(e && e.message || ''), details: '', hint: '' };
+    console.error('[ADMIN-AI] export-training error:', { code: expErr.code, message: expErr.message, details: expErr.details, hint: expErr.hint });
+    return res.status(500).json({ ok: false, error: expErr.detail ? '导出失败: ' + expErr.detail : '导出失败', code: expErr.code, detail: expErr.detail, retryable: true });
   }
 });
 

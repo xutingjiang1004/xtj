@@ -124,9 +124,25 @@ function createResearchNativeParse(options) {
     const decoded = decodeDataUrl(att.dataUrl || att.data_url);
     if (!pick || !decoded) return '';
     // 官方硬性要求：purpose 字段必须排在 file 之前，顺序错了直接 400。
+    const rawExpires = env.DEEPSEEK_FILES_EXPIRES_SECONDS != null && env.DEEPSEEK_FILES_EXPIRES_SECONDS !== ''
+      ? env.DEEPSEEK_FILES_EXPIRES_SECONDS
+      : env.DEEPSEEK_FILE_EXPIRES_SECONDS;
+    let expiresSec = 86400;
+    if (rawExpires != null && rawExpires !== '') {
+      if (String(rawExpires) === '0' || String(rawExpires).toLowerCase() === 'never') {
+        expiresSec = 0;
+      } else {
+        const parsedExp = Math.floor(Number(rawExpires));
+        expiresSec = Number.isFinite(parsedExp) ? Math.max(3600, Math.min(2592000, parsedExp)) : 86400;
+      }
+    }
     const form = new FormData();
     form.append('purpose', pick.purpose);
     form.append('file', new Blob([decoded.buffer], { type: decoded.mime || 'application/octet-stream' }), filename);
+    if (expiresSec >= 3600 && expiresSec <= 2592000) {
+      form.append('expires_after[anchor]', 'created_at');
+      form.append('expires_after[seconds]', String(expiresSec));
+    }
     const combo = combinationSignal(externalSignal, timeoutMs);
     try {
       const resp = await fetchImpl(FILES_URL, {

@@ -97,15 +97,18 @@ function createAgentTools(deps) {
     const days = Number.isInteger(args.days) ? Math.min(365, Math.max(1, args.days)) : 30;
     const since = new Date(Date.now() - days * 86400000).toISOString();
     const me = user(ctx), db = d.supabase;
-    const posts = d.normalPostAllowlist(db.from('posts').select('id,content,created_at,visibility', { count: 'exact' }).eq('user_name', me).gte('created_at', since)).order('created_at', { ascending: false }).limit(6);
+    const { livePhoto } = require('./photo-access');
+    const posts = d.normalPostAllowlist(db.from('posts').select('id,content,created_at,visibility,is_deleted', { count: 'exact' }).eq('user_name', me).not('is_deleted', 'is', true).gte('created_at', since)).order('created_at', { ascending: false }).limit(6);
     const comments = db.from('comments').select('id,post_id,content,created_at', { count: 'exact' }).eq('user_name', me).gte('created_at', since).order('created_at', { ascending: false }).limit(4);
     const likes = db.from('likes').select('id', { count: 'exact', head: true }).eq('user_name', me).gte('created_at', since);
-    const photos = db.from('posts').select('id,content,created_at', { count: 'exact' }).eq('user_name', me).eq('media_type', '__photo_wall__').or('is_deleted.is.null,is_deleted.eq.false').gte('created_at', since).order('created_at', { ascending: false }).limit(4);
+    const photos = db.from('posts').select('id,media_type,media_url,is_deleted,content,created_at', { count: 'exact' }).eq('user_name', me).eq('media_type', '__photo_wall__').or('is_deleted.is.null,is_deleted.eq.false').neq('media_url', '__deleted__').gte('created_at', since).order('created_at', { ascending: false }).limit(12);
     const [p, c, l, ph] = await Promise.allSettled([posts, comments, likes, photos]);
     const ok = r => r.status === 'fulfilled' && r.value && !r.value.error;
     const num = r => ok(r) ? (Number.isFinite(r.value.count) ? r.value.count : (r.value.data || []).length) : null;
+    const livePhotosList = ok(ph) ? (ph.value.data || []).filter(r => livePhoto(Object.assign({ media_type: '__photo_wall__' }, r))) : [];
+    const photoCount = ok(ph) ? (Number.isFinite(ph.value.count) && (ph.value.data || []).length === livePhotosList.length ? ph.value.count : livePhotosList.length) : null;
     const lines = ['最近 ' + days + ' 天（' + me + '）：'];
-    lines.push('发帖 ' + (num(p) == null ? '暂时读不到' : num(p) + ' 条') + '｜评论 ' + (num(c) == null ? '暂时读不到' : num(c) + ' 条') + '｜点赞 ' + (num(l) == null ? '暂时读不到' : num(l) + ' 次') + '｜照片 ' + (num(ph) == null ? '暂时读不到' : num(ph) + ' 张'));
+    lines.push('发帖 ' + (num(p) == null ? '暂时读不到' : num(p) + ' 条') + '｜评论 ' + (num(c) == null ? '暂时读不到' : num(c) + ' 条') + '｜点赞 ' + (num(l) == null ? '暂时读不到' : num(l) + ' 次') + '｜照片 ' + (photoCount == null ? '暂时读不到' : photoCount + ' 张'));
     const results = [];
     if (ok(p)) (p.value.data || []).filter(row => d.isNormalPost ? d.isNormalPost(row) : true).slice(0, 4).forEach(row => {
       const snippet = clip(siteText(row.content, 400), 120);
@@ -113,7 +116,7 @@ function createAgentTools(deps) {
       results.push(d.siteResult('posts', row.id, '我的帖子', snippet, row.created_at, { type: 'post', post_id: row.id }));
     });
     if (ok(c)) (c.value.data || []).slice(0, 3).forEach(row => lines.push('· 评论 ' + String(row.created_at || '').slice(0, 10) + '：' + clip(siteText(row.content, 300), 100)));
-    if (ok(ph)) (ph.value.data || []).slice(0, 3).forEach(row => {
+    if (ok(ph)) livePhotosList.slice(0, 3).forEach(row => {
       const snippet = clip(siteText(row.content, 300), 100);
       lines.push('· 照片 ' + String(row.created_at || '').slice(0, 10) + '：' + (snippet || '（无描述）'));
       if (d.photoUrl) results.push(d.siteResult('photos', row.id, '我的照片', snippet, row.created_at, { type: 'photo', post_id: row.id, image_url: d.photoUrl(row.id), user_name: me }));
@@ -129,13 +132,14 @@ function createAgentTools(deps) {
     if ((args.from && !from) || (args.to && !to)) return fail('photo_timeline', '日期格式应为 YYYY-MM-DD 或 YYYY-MM');
     const keyword = clip(args.keyword, 40), limit = Number.isInteger(args.limit) ? Math.min(40, Math.max(1, args.limit)) : 12;
     const me = user(ctx), mine = args.scope !== 'visible';
-    let q = d.supabase.from('posts').select('id,user_name,content,created_at,visibility').eq('media_type', '__photo_wall__').or('is_deleted.is.null,is_deleted.eq.false');
+    const { canReadPhoto } = require('./photo-access');
+    let q = d.supabase.from('posts').select('id,user_name,media_type,media_url,is_deleted,content,created_at,visibility').eq('media_type', '__photo_wall__').or('is_deleted.is.null,is_deleted.eq.false').neq('media_url', '__deleted__');
     if (mine) q = q.eq('user_name', me);
     if (from) q = q.gte('created_at', from);
     if (to) q = q.lt('created_at', to);
     const res = await q.order('created_at', { ascending: false }).limit(400);
     if (res.error) return fail('photo_timeline', '照片墙暂时读不到，请稍后再试');
-    let rows = (res.data || []).filter(r => r.visibility !== 'private' || r.user_name === me);
+    let rows = (res.data || []).filter(r => canReadPhoto(Object.assign({ media_type: '__photo_wall__' }, r), me, d.adminUsername || 'xxz'));
     if (keyword) rows = rows.filter(r => siteText(r.content, 500).toLowerCase().includes(keyword.toLowerCase()) || String(r.user_name || '').toLowerCase().includes(keyword.toLowerCase()));
     if (!rows.length) return { tool_name: 'photo_timeline', results_count: 0, content: '这段时间没有符合条件的照片。' };
     const byMonth = new Map();

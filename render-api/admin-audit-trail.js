@@ -8,14 +8,15 @@ const SENSITIVE_READS = new Set([
   '/admin/email-history', '/admin/email-recipient-history',
   '/admin/data', '/admin/stats/users', '/admin/ai-agent/config', '/admin/ai-agent/effective-prompt',
   '/admin/ai-agent/invite-codes', '/admin/ai-agent/invite-redemptions', '/admin/ai-agent/pro-users',
-  '/admin/ai-agent/users', '/admin/ai-agent/conversations', '/admin/ai-agent/conversation'
+  '/admin/ai-agent/users', '/admin/ai-agent/conversations', '/admin/ai-agent/conversation',
+  '/admin/ai-agent/export-training'
 ]);
 
 function operationPath(req) {
   const path = String(req.originalUrl || req.url || '').split('?')[0].replace(/\/$/, '').toLowerCase();
   // Keep route shapes, never invitation codes, query strings, bodies or credentials.
   return path.replace(/(\/admin\/ai-agent\/invite-codes)\/[^/]+$/, '$1/:code')
-    .replace(/(\/admin\/user)\/[^/]+$/, '$1/:userName')
+    .replace(/(\/admin\/user)\/(?!resolve-location$|resolve-ip$)[^/]+$/, '$1/:userName')
     .replace(/(\/admin\/(?:post|photo|comment|announcement|ban|mute|blacklist|report|email-job))\/[^/]+/, '$1/:id')
     .slice(0, 160);
 }
@@ -128,6 +129,13 @@ function createAdminAuditTrail({ supabase, marker = '__admin_audit__', timeoutMs
           audit_warning: '操作结果已返回，审计结果尚未确认，请勿重复执行，可在操作审计中核对' });
       });
     };
+    res.once('finish', () => {
+      if (finishing) return;
+      finishing = true;
+      finish('completed', { ok: (res.statusCode || 200) < 400 }).catch(() => {
+        if (readFailOpen && isReadOnly) readAuditCooldownUntil = Date.now() + READ_AUDIT_COOLDOWN_MS;
+      });
+    });
     res.once('close', () => {
       if (finishing) return;
       finishing = true;
