@@ -3,6 +3,7 @@ html.xtj-ios-app {
   --xtj-ios-brand: #16a085;
   --xtj-dock-reserve: 128px;
   --dock-reserve: 128px;
+  --xtj-ios-composer-reserve: 92px;
 }
 
 html.xtj-ios-app .xtj-ios-offline {
@@ -32,6 +33,21 @@ html.xtj-ios-app .dock-panel,
 html.xtj-ios-app #panelProfile .dock-profile-container {
   padding-bottom: calc(var(--xtj-dock-reserve, 128px) + env(safe-area-inset-bottom, 0px)) !important;
   scroll-padding-bottom: calc(var(--xtj-dock-reserve, 128px) + env(safe-area-inset-bottom, 0px));
+}
+
+/* Native tab-bar height already includes the home-indicator area. Keep the
+   小猫AI and friend-chat composers just above that capsule, without a second
+   safe-area gap. Keyboard-open layout stays with the existing keyboard rules. */
+@media (max-width: 767.98px) {
+  html.xtj-ios-app:not(.xtj-keyboard-open) #panelAiChat.ai-secondary-panel .ai-chat-root {
+    padding-bottom: var(--xtj-ios-composer-reserve, 92px) !important;
+  }
+
+  html.xtj-ios-app:not(.xtj-keyboard-open) #panelChat,
+  html.xtj-ios-app:not(.xtj-keyboard-open) #panelChat.active {
+    padding-bottom: var(--xtj-ios-composer-reserve, 92px) !important;
+    scroll-padding-bottom: var(--xtj-ios-composer-reserve, 92px) !important;
+  }
 }
 
 html.xtj-ios-app.xtj-ios-native-menu .post-tools-menu,

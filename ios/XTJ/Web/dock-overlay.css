@@ -78,6 +78,30 @@ html.xtj-dock-overlay #dockBar .dock-tab .dt-label {
   text-align: center !important;
 }
 
+/* iOS 26/27 Liquid Glass tab bars tint the selected item with the system accent. */
+html.xtj-dock-overlay #dockBar .dock-tab.active,
+html.xtj-dock-overlay #dockBar .dock-tab.active .dt-icon,
+html.xtj-dock-overlay #dockBar .dock-tab.active .dt-label,
+html.xtj-dock-overlay #dockBar .dock-tab.active .dt-svg {
+  color: #007aff !important;
+}
+
+html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab.active,
+html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab.active .dt-icon,
+html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab.active .dt-label,
+html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab.active .dt-svg {
+  color: #0a84ff !important;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab.active .dt-svg,
+html.xtj-dock-overlay #dockBar .dock-tab.active .dt-svg * {
+  stroke: currentColor !important;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab.active[data-tab="ai"] .dt-svg circle {
+  stroke: currentColor !important;
+}
+
 html.xtj-dock-overlay #dockBar .dock-tab[data-tab="ai"] .dt-label {
   height: 0 !important;
   overflow: hidden !important;
