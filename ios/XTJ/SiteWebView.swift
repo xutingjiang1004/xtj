@@ -29,7 +29,9 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     weak var dockOverlayWebView: WKWebView?
 
     var tabBarHidden: Bool {
-        keyboardVisible || nativeModalVisible || webHidesTabBar || errorMessage != nil
+        // Photo chooser / picker must not collapse the tab bar or the page
+        // reserve: that jump is what made the composers go fullscreen.
+        keyboardVisible || webHidesTabBar || errorMessage != nil
     }
 
     var lastMenuAnchor: CGRect?
@@ -49,6 +51,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
             guard let self else { return }
             self.nativeModalVisible = visible || self.photoChooserVisible
             if !visible { self.pendingPhotoSource = nil }
+            self.syncNativeDockReserve()
         }
         photoPicker.onFailure = { [weak self] message in
             guard let self else { return }
@@ -61,6 +64,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
             if !self.photoPicker.isBusy {
                 self.nativeModalVisible = self.photoChooserVisible
             }
+            self.syncNativeDockReserve()
         }
     }
 
@@ -190,6 +194,14 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     func syncNativeDockReserve() {
         let reserve = tabBarHidden ? 0 : nativeDockReserve
         webView?.evaluateJavaScript("window.xtjNativeDockReserve && window.xtjNativeDockReserve(\(Int(reserve)))", completionHandler: nil)
+        let screenHeight = webView?.window?.bounds.height ?? webView?.bounds.height ?? 874
+        let composer: Int
+        if tabBarHidden || nativeTabBarFrame.minY <= 1 {
+            composer = tabBarHidden ? 0 : 92
+        } else {
+            composer = max(72, Int(ceil(screenHeight - nativeTabBarFrame.minY) + 8))
+        }
+        webView?.evaluateJavaScript("window.xtjNativeComposerReserve && window.xtjNativeComposerReserve(\(composer))", completionHandler: nil)
     }
 
     private static func badgeCount(_ value: Any?) -> Int {

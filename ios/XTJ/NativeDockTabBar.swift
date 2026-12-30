@@ -232,6 +232,7 @@ final class NativeTabContainerController: UIViewController {
         let occupied = max(tabFrame.height, view.bounds.maxY - tabFrame.minY)
         coordinator?.model.updateNativeDockReserve(tabBarHeight: occupied)
         coordinator?.model.updateNativeTabBarFrame(tabFrame)
+        coordinator?.model.syncNativeDockReserve()
         let slotFrames = tabs.tabSlotFrames(in: view).map { view.convert($0, to: view.window) }
         coordinator?.model.updateNativeTabSlotFrames(slotFrames)
         tabs.tabBar.transform = savedTransform

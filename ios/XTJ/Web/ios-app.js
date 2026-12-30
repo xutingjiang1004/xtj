@@ -806,6 +806,10 @@
       root.style.setProperty('--xtj-dock-reserve', n + 'px');
       root.style.setProperty('--dock-reserve', n + 'px');
     };
+    window.xtjNativeComposerReserve = function (px) {
+      var n = Math.max(0, parseInt(px, 10) || 0);
+      root.style.setProperty('--xtj-ios-composer-reserve', n + 'px');
+    };
     var hookTries = 0;
     var hookTimer = setInterval(function () {
       hookTries += 1;
