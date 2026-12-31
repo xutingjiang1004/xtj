@@ -6,18 +6,15 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             Color("LaunchBackground").ignoresSafeArea()
+            NativeComposerGlass(model: model)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
             SiteWebView(model: model)
                 .ignoresSafeArea()
             NativeDockTabBar(model: model)
                 .ignoresSafeArea()
                 .opacity(model.tabBarHidden ? 0 : 1)
                 .allowsHitTesting(!model.tabBarHidden)
-            DockIconOverlay(model: model)
-                .frame(height: 220)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .ignoresSafeArea()
-                .opacity(model.tabBarHidden ? 0 : 1)
-                .allowsHitTesting(false)
             if model.isLoading && !model.hasLoadedOnce {
                 ProgressView()
                     .progressViewStyle(.circular)

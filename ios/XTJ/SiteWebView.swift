@@ -27,6 +27,12 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     var tabScrollOffset: CGFloat = 0
     var dockOverlayHitRect: CGRect = .zero
     weak var dockOverlayWebView: WKWebView?
+    var dockOverlayHost: DockOverlayHitView?
+    var dockOverlayStage: UIView?
+    var dockOverlayLifted = false
+    var dockOverlayDragging = false
+    var dockOverlayCoordinator: DockIconOverlay.Coordinator?
+    @Published var composerGlass = ComposerGlassState()
 
     var tabBarHidden: Bool {
         // Photo chooser / picker must not collapse the tab bar or the page
@@ -96,6 +102,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         webHidesTabBar = (body?["hidden"] as? Bool) ?? false
         if tabBarHidden { setTabBarMinimized(false) }
         syncNativeDockReserve()
+        refreshDockOverlay()
     }
 
     func applyTabScroll(_ body: [String: Any]?) {
@@ -160,6 +167,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         let flag = reselect ? "true" : "false"
         webView?.evaluateJavaScript("window.xtjNativeSelectTab && window.xtjNativeSelectTab('\(tab.rawValue)', \(flag))", completionHandler: nil)
         dockOverlayWebView?.evaluateJavaScript("window.xtjDockOverlayPulse && window.xtjDockOverlayPulse('\(tab.rawValue)')", completionHandler: nil)
+        refreshDockOverlay()
     }
 
     func updateNativeDockReserve(tabBarHeight: CGFloat) {
@@ -189,6 +197,101 @@ final class SiteWebViewModel: NSObject, ObservableObject {
                 || abs(current.height - next.height) > 0.5
         }
         if changed { nativeTabSlotFrames = frames }
+        refreshDockOverlay()
+    }
+
+    func applyComposerGlass(_ body: [String: Any]?) {
+        composerGlass = ComposerGlassState(body: body)
+    }
+
+    func ensureDockOverlay() {
+        guard dockOverlayHost == nil else { return }
+        let coordinator = DockIconOverlay.Coordinator(model: self)
+        let container = DockOverlayHitView()
+        container.backgroundColor = .clear
+        container.isOpaque = false
+        container.isUserInteractionEnabled = false
+        container.clipsToBounds = false
+
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = false
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(coordinator, name: "xtjDockOverlay")
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.navigationDelegate = coordinator
+        webView.isUserInteractionEnabled = false
+        #if DEBUG
+        webView.isInspectable = true
+        #endif
+        container.webView = webView
+        container.addSubview(webView)
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: container.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+        coordinator.webView = webView
+        dockOverlayCoordinator = coordinator
+        dockOverlayHost = container
+        dockOverlayWebView = webView
+        webView.loadHTMLString(AppConfig.dockOverlayHTML(), baseURL: AppConfig.homeURL)
+    }
+
+    func attachDockOverlay(under tabBar: UITabBar, lifted: Bool = false) {
+        let parkUnderLens = lifted && dockOverlayDragging
+        dockOverlayLifted = parkUnderLens
+        ensureDockOverlay()
+        guard let overlay = dockOverlayHost else { return }
+        tabBar.clipsToBounds = false
+        let platter = tabBar.subviews.first { String(describing: type(of: $0)).contains("Platter") } ?? tabBar
+        platter.clipsToBounds = false
+        platter.subviews.forEach { subview in
+            if String(describing: type(of: subview)).contains("DestOut") {
+                subview.isHidden = true
+            }
+        }
+        let lens = platter.subviews.first { String(describing: type(of: $0)).contains("LiquidLens") }
+        // Tap switching lifts the system lens, but the icon overlay must stay on
+        // the stable stage. Reparenting it into the platter changes the web view
+        // coordinate space mid-animation and makes the tab icons fly. Dragging
+        // still parks the overlay under the lens so the glass can refract it.
+        if parkUnderLens, let lens {
+            if overlay.superview !== platter {
+                overlay.removeFromSuperview()
+                platter.insertSubview(overlay, belowSubview: lens)
+            } else if platter.subviews.last !== lens {
+                platter.insertSubview(overlay, belowSubview: lens)
+            }
+            overlay.frame = CGRect(
+                x: 0,
+                y: platter.bounds.maxY - 220,
+                width: platter.bounds.width,
+                height: 220
+            )
+        } else if let stage = dockOverlayStage {
+            if overlay.superview !== stage {
+                overlay.removeFromSuperview()
+                stage.addSubview(overlay)
+            }
+            overlay.frame = stage.bounds
+        }
+        overlay.isHidden = false
+        overlay.alpha = 1
+        overlay.superview?.layoutIfNeeded()
+        overlay.layoutIfNeeded()
+        refreshDockOverlay()
+    }
+
+    func refreshDockOverlay() {
+        dockOverlayCoordinator?.apply(model: self)
     }
 
     func syncNativeDockReserve() {
@@ -392,6 +495,7 @@ struct SiteWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "xtjDockState")
         config.userContentController.add(context.coordinator, name: "xtjTabScroll")
         config.userContentController.add(context.coordinator, name: "xtjNativeConfirm")
+        config.userContentController.add(context.coordinator, name: "xtjComposerGlass")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -400,8 +504,8 @@ struct SiteWebView: UIViewRepresentable {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.keyboardDismissMode = .interactive
         webView.isOpaque = false
-        webView.backgroundColor = UIColor(named: "LaunchBackground")
-        webView.scrollView.backgroundColor = UIColor(named: "LaunchBackground")
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -469,6 +573,8 @@ struct SiteWebView: UIViewRepresentable {
                 DispatchQueue.main.async { self.model.applyTabScroll(body) }
             case "xtjNativeConfirm":
                 DispatchQueue.main.async { self.presentNativeConfirm(body) }
+            case "xtjComposerGlass":
+                DispatchQueue.main.async { self.model.applyComposerGlass(body) }
             default:
                 break
             }

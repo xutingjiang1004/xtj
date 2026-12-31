@@ -165,10 +165,27 @@ html.xtj-dock-overlay #dockBarLens .dock-tab[data-tab="ai"] .dt-svg circle {
   stroke: currentColor !important;
 }
 
-html.xtj-dock-overlay #dockBarLens .anim-layer,
 html.xtj-dock-overlay #dockBarLens .nav-chat-badge {
   display: none !important;
   opacity: 0 !important;
+}
+
+/* Keep the original tab-switch drawing centered on its own slot. The lens
+   clone uses the same animation, so both copies must share this origin. */
+html.xtj-dock-overlay #dockBar .dock-tab .anim-layer,
+html.xtj-dock-overlay #dockBarLens .dock-tab .anim-layer {
+  position: absolute !important;
+  top: 50% !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: 60px !important;
+  height: 50px !important;
+  margin: 0 !important;
+  transform: translate(-50%, -50%) !important;
+  -webkit-transform: translate(-50%, -50%) !important;
+  pointer-events: none !important;
+  overflow: visible !important;
 }
 
 html.xtj-dock-overlay #dockBar .dock-tab[data-tab="ai"] .dt-label,

@@ -35,8 +35,8 @@ struct DockIconOverlay: UIViewRepresentable {
         NSLayoutConstraint.activate([
             webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            webView.heightAnchor.constraint(equalToConstant: 220)
+            webView.topAnchor.constraint(equalTo: container.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
         ])
         context.coordinator.webView = webView
         model.dockOverlayWebView = webView
@@ -100,7 +100,7 @@ struct DockIconOverlay: UIViewRepresentable {
               width: \(Int(frame.width.rounded())),
               bottom: \(Int((screenHeight - frame.maxY).rounded())),
               height: \(Int(frame.height.rounded())),
-              shrunk: \(model.tabBarMinimized ? "true" : "false"),
+              shrunk: false,
               slots: \(slots)
             })
             """

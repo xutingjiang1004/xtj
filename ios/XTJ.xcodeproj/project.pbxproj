@@ -21,6 +21,7 @@
 		9F9F801CCCCA4A2E5A28EA50 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E527A507A4444DFA4E58A6 /* ContentView.swift */; };
 		AC283237FDED623E44DDAF02 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9EEAB6ADA0643BE372D2BC06 /* Assets.xcassets */; };
 		AC535380F80B59E0CDD970F5 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9691381B7FA9E38A5DE090F0 /* AppConfig.swift */; };
+		B312C9E8887EE13E92F31927 /* NativeComposerGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA60C260277283DA1E56AC3 /* NativeComposerGlass.swift */; };
 		CD29F27401E507A1A3DC9B45 /* XTJApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47FE343CC1B797A9CFAF4A8F /* XTJApp.swift */; };
 		D96177451D8B92CCD6A8B1DD /* NativeShellUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88DE83B2B773DFB2FE165B47 /* NativeShellUITests.swift */; };
 		FA1675710EFFE24638B4DB2D /* dock-overlay.js in Resources */ = {isa = PBXBuildFile; fileRef = DB02C3876025FF79FE71150D /* dock-overlay.js */; };
@@ -65,6 +66,7 @@
 		DB02C3876025FF79FE71150D /* dock-overlay.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "dock-overlay.js"; sourceTree = "<group>"; };
 		EC892E5AE431B7D8A84760EA /* XTJUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = XTJUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F2C65552CD0BA85E7D596C93 /* XTJ.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = XTJ.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FEA60C260277283DA1E56AC3 /* NativeComposerGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeComposerGlass.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -86,6 +88,7 @@
 				08E527A507A4444DFA4E58A6 /* ContentView.swift */,
 				A42400C3F67EBF0A45D5BCF5 /* DockIconOverlay.swift */,
 				70C93D75C85335EA804BB88E /* Info.plist */,
+				FEA60C260277283DA1E56AC3 /* NativeComposerGlass.swift */,
 				800042AC59251CF616C78848 /* NativeDockTabBar.swift */,
 				D2ECEB6D7B0F98D86B780451 /* NativeHaptics.swift */,
 				2D1EFAE7150F475A4288A098 /* NativeMediaActions.swift */,
@@ -266,6 +269,7 @@
 				AC535380F80B59E0CDD970F5 /* AppConfig.swift in Sources */,
 				9F9F801CCCCA4A2E5A28EA50 /* ContentView.swift in Sources */,
 				84F32F7FAC878B52AE2B1A4F /* DockIconOverlay.swift in Sources */,
+				B312C9E8887EE13E92F31927 /* NativeComposerGlass.swift in Sources */,
 				94E5F09191BF712D463FD07D /* NativeDockTabBar.swift in Sources */,
 				55CFFEFCAF5B416AFDDEB107 /* NativeHaptics.swift in Sources */,
 				65F8C105B87863E8AB237200 /* NativeMediaActions.swift in Sources */,

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WebKit
 
 enum NativeDockTab: String, CaseIterable, Identifiable, Hashable {
     case posts
@@ -154,6 +155,13 @@ final class NativeTabContainerController: UIViewController {
         tabs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(tabs.view)
         tabs.didMove(toParent: self)
+        let stage = UIView()
+        stage.backgroundColor = .clear
+        stage.isOpaque = false
+        stage.isUserInteractionEnabled = false
+        stage.clipsToBounds = false
+        view.addSubview(stage)
+        coordinator?.model.dockOverlayStage = stage
         (view as? TabBarPassThroughView)?.tabBar = tabs.tabBar
         (view as? TabBarPassThroughView)?.passThroughAllHits = false
         let drag = UIPanGestureRecognizer(target: self, action: #selector(handleTabDrag(_:)))
@@ -197,6 +205,10 @@ final class NativeTabContainerController: UIViewController {
         guard let model = coordinator?.model, let webView = model.dockOverlayWebView else { return }
         let windowFrame = currentLensWindowFrame() ?? fallbackLensWindowFrame()
         guard windowFrame.width > 8, windowFrame.height > 8 else { return }
+        if model.dockOverlayLifted != model.dockOverlayDragging {
+            model.attachDockOverlay(under: tabs.tabBar, lifted: model.dockOverlayDragging)
+            lastLensFrame = .null
+        }
         let local = webView.convert(windowFrame, from: nil)
         if abs(local.minX - lastLensFrame.minX) < 0.2,
            abs(local.minY - lastLensFrame.minY) < 0.2,
@@ -254,11 +266,17 @@ final class NativeTabContainerController: UIViewController {
             if coordinator?.model.tabBarMinimized == true {
                 coordinator?.model.expandTabBarFromTap()
             }
+            coordinator?.model.dockOverlayDragging = true
+            lastLensFrame = .null
+            coordinator?.model.attachDockOverlay(under: tabs.tabBar, lifted: true)
             selectDraggedTab(at: point, haptic: false)
         case .changed:
             selectDraggedTab(at: point, haptic: true)
         case .ended, .cancelled:
             selectDraggedTab(at: point, haptic: false)
+            coordinator?.model.dockOverlayDragging = false
+            lastLensFrame = .null
+            coordinator?.model.attachDockOverlay(under: tabs.tabBar, lifted: false)
         default:
             break
         }
@@ -296,6 +314,10 @@ final class NativeTabContainerController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         tabs.view.frame = view.bounds
+        if let stage = coordinator?.model.dockOverlayStage {
+            stage.frame = CGRect(x: 0, y: view.bounds.maxY - 220, width: view.bounds.width, height: 220)
+            view.bringSubviewToFront(stage)
+        }
         (view as? TabBarPassThroughView)?.tabBar = tabs.tabBar
         (view as? TabBarPassThroughView)?.passThroughAllHits = false
         (view as? TabBarPassThroughView)?.minimized = coordinator?.model.tabBarMinimized == true
@@ -377,12 +399,14 @@ final class NativeTabHostController: UITabBarController {
         }
         hideSystemIcons()
         clearChrome()
+        coordinator?.model.attachDockOverlay(under: tabBar, lifted: coordinator?.model.dockOverlayLifted == true)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         hideSystemIcons()
         clearChrome()
+        coordinator?.model.attachDockOverlay(under: tabBar, lifted: coordinator?.model.dockOverlayLifted == true)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -390,6 +414,7 @@ final class NativeTabHostController: UITabBarController {
         delegate = coordinator
         hideSystemIcons()
         clearChrome()
+        coordinator?.model.attachDockOverlay(under: tabBar, lifted: coordinator?.model.dockOverlayLifted == true)
     }
 
     func apply(model: SiteWebViewModel) {
@@ -403,6 +428,7 @@ final class NativeTabHostController: UITabBarController {
         }
         hideSystemIcons()
         clearChrome()
+        model.attachDockOverlay(under: tabBar, lifted: model.dockOverlayLifted)
     }
 
     private func hideSystemIcons() {
@@ -473,6 +499,7 @@ final class NativeTabHostController: UITabBarController {
     }
 
     private func hideLabelsAndImages(_ node: UIView) {
+        if node is DockOverlayHitView || node is WKWebView { return }
         if node is UIImageView || node is UILabel {
             node.alpha = 0
             node.isHidden = true

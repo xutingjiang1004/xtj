@@ -17,19 +17,26 @@
     }
   }
 
+  function tabButtons(tab) {
+    return document.querySelectorAll('.dock-tab[data-tab="' + tab + '"]');
+  }
+
   function clearTabAnimation(tab) {
     if (timers[tab]) {
       clearTimeout(timers[tab]);
       delete timers[tab];
     }
-    var el = document.querySelector('.dock-tab[data-tab="' + tab + '"]');
-    if (el) el.classList.remove(animClassMap[tab]);
+    var cls = animClassMap[tab];
+    if (!cls) return;
+    tabButtons(tab).forEach(function (el) {
+      el.classList.remove(cls);
+    });
   }
 
   function triggerTabAnimation(tab) {
     var cls = animClassMap[tab];
-    var el = document.querySelector('.dock-tab[data-tab="' + tab + '"]');
-    if (!cls || !el) return;
+    var els = tabButtons(tab);
+    if (!cls || !els.length) return;
     var current = ++generation;
     Object.keys(animClassMap).forEach(clearTabAnimation);
     try {
@@ -37,9 +44,11 @@
     } catch (_) {}
     requestAnimationFrame(function () {
       if (current !== generation) return;
-      el.classList.remove(cls);
-      void el.offsetWidth;
-      el.classList.add(cls);
+      els.forEach(function (el) {
+        el.classList.remove(cls);
+        void el.offsetWidth;
+        el.classList.add(cls);
+      });
       timers[tab] = setTimeout(function () {
         if (current === generation) clearTabAnimation(tab);
       }, (animDurations[tab] || 900) + 50);
@@ -70,10 +79,28 @@
     clone.id = 'dockBarLens';
     clone.setAttribute('aria-hidden', 'true');
     clone.querySelectorAll('[id]').forEach(function (node) {
-      node.removeAttribute('id');
+      var oldId = node.getAttribute('id');
+      if (!oldId) return;
+      var nextId = oldId + 'Lens';
+      node.setAttribute('id', nextId);
+      clone.querySelectorAll('[stroke="url(#' + oldId + ')"], [fill="url(#' + oldId + ')"]').forEach(function (ref) {
+        if (ref.getAttribute('stroke') === 'url(#' + oldId + ')') ref.setAttribute('stroke', 'url(#' + nextId + ')');
+        if (ref.getAttribute('fill') === 'url(#' + oldId + ')') ref.setAttribute('fill', 'url(#' + nextId + ')');
+      });
     });
     clip.appendChild(clone);
     document.body.appendChild(clip);
+    var box = (root.getAttribute('data-xtj-slot-box') || '');
+    if (box) {
+      source.querySelectorAll('.dock-tab').forEach(function (tab) {
+        var copy = clone.querySelector('.dock-tab[data-tab="' + tab.getAttribute('data-tab') + '"]');
+        if (!copy) return;
+        copy.style.left = tab.style.left;
+        copy.style.top = tab.style.top;
+        copy.style.width = tab.style.width;
+        copy.style.height = tab.style.height;
+      });
+    }
   }
 
   function applyLens(lens) {
@@ -89,9 +116,10 @@
     var cy = top + height / 2;
     var rx = width / 2;
     var ry = height / 2;
+    clip.style.display = '';
     clip.style.clipPath = 'ellipse(' + rx + 'px ' + ry + 'px at ' + cx + 'px ' + cy + 'px)';
     clip.style.webkitClipPath = clip.style.clipPath;
-    var scale = lens.lifted ? 1.16 : 1.1;
+    var scale = 1;
     bar.style.transform = 'none';
     bar.querySelectorAll('.dock-tab').forEach(function (tab) {
       tab.style.transformOrigin = 'center center';
