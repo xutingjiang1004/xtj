@@ -52,6 +52,63 @@
     });
   }
 
+  function lensClip() {
+    return document.getElementById('dockLensClip');
+  }
+
+  function lensBar() {
+    return document.getElementById('dockBarLens');
+  }
+
+  function ensureLensLayer() {
+    if (lensClip() && lensBar()) return;
+    var source = document.getElementById('dockBar');
+    if (!source) return;
+    var clip = document.createElement('div');
+    clip.id = 'dockLensClip';
+    var clone = source.cloneNode(true);
+    clone.id = 'dockBarLens';
+    clone.setAttribute('aria-hidden', 'true');
+    clone.querySelectorAll('[id]').forEach(function (node) {
+      node.removeAttribute('id');
+    });
+    clip.appendChild(clone);
+    document.body.appendChild(clip);
+  }
+
+  function applyLens(lens) {
+    ensureLensLayer();
+    var clip = lensClip();
+    var bar = lensBar();
+    if (!clip || !bar || !lens) return;
+    var left = Number(lens.left) || 0;
+    var top = Number(lens.top) || 0;
+    var width = Math.max(1, Number(lens.width) || 0);
+    var height = Math.max(1, Number(lens.height) || 0);
+    var cx = left + width / 2;
+    var cy = top + height / 2;
+    var rx = width / 2;
+    var ry = height / 2;
+    clip.style.clipPath = 'ellipse(' + rx + 'px ' + ry + 'px at ' + cx + 'px ' + cy + 'px)';
+    clip.style.webkitClipPath = clip.style.clipPath;
+    var scale = lens.lifted ? 1.16 : 1.1;
+    bar.style.transform = 'none';
+    bar.querySelectorAll('.dock-tab').forEach(function (tab) {
+      tab.style.transformOrigin = 'center center';
+      tab.style.transform = 'scale(' + scale + ')';
+    });
+    var base = document.getElementById('dockBar');
+    if (base) {
+      var hole = 'radial-gradient(ellipse ' + rx + 'px ' + ry + 'px at ' + cx + 'px ' + cy + 'px, transparent 97%, #000 100%)';
+      base.style.webkitMaskImage = hole;
+      base.style.maskImage = hole;
+    }
+  }
+
+  window.xtjDockOverlayLens = function (lens) {
+    applyLens(lens || {});
+  };
+
   function setBadge(id, count) {
     var el = document.getElementById(id);
     if (!el) return;
@@ -108,28 +165,31 @@
     var anchorBottom = isFinite(capsuleBottom) ? capsuleBottom : (window.innerHeight || 220);
     for (var i = 0; i < slots.length; i++) {
       var slot = slots[i] || {};
-      var button = document.querySelector('.dock-tab[data-tab="' + String(slot.tab || '') + '"]');
-      if (!button) continue;
-      var x = Number(slot.left) || 0;
-      var y = Number(slot.top) || 0;
-      var w = Math.max(1, Number(slot.width) || 0);
-      var h = Math.max(1, Number(slot.height) || 0);
-      if (shrunk) {
-        var midX = cx + (x + w / 2 - cx) * scale;
-        var midY = anchorBottom + (y + h / 2 - anchorBottom) * scale + 8;
-        w *= scale;
-        h *= scale;
-        x = midX - w / 2;
-        y = midY - h / 2;
-      }
-      button.style.left = x + 'px';
-      button.style.top = y + 'px';
-      button.style.width = w + 'px';
-      button.style.height = h + 'px';
-      left = Math.min(left, x);
-      top = Math.min(top, y);
-      right = Math.max(right, x + w);
-      bottom = Math.max(bottom, y + h);
+      var tabName = String(slot.tab || '');
+      var buttons = document.querySelectorAll('.dock-tab[data-tab="' + tabName + '"]');
+      if (!buttons.length) continue;
+      buttons.forEach(function (button) {
+        var x = Number(slot.left) || 0;
+        var y = Number(slot.top) || 0;
+        var w = Math.max(1, Number(slot.width) || 0);
+        var h = Math.max(1, Number(slot.height) || 0);
+        if (shrunk) {
+          var midX = cx + (x + w / 2 - cx) * scale;
+          var midY = anchorBottom + (y + h / 2 - anchorBottom) * scale + 8;
+          w *= scale;
+          h *= scale;
+          x = midX - w / 2;
+          y = midY - h / 2;
+        }
+        button.style.left = x + 'px';
+        button.style.top = y + 'px';
+        button.style.width = w + 'px';
+        button.style.height = h + 'px';
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x + w);
+        bottom = Math.max(bottom, y + h);
+      });
     }
     if (isFinite(left) && isFinite(top)) {
       root.setAttribute('data-xtj-slot-box', [left, top, right - left, bottom - top].join(','));
@@ -171,6 +231,7 @@
   });
 
   window.addEventListener('resize', reportHitRect);
+  ensureLensLayer();
   reportHitRect();
   post('xtjDockOverlay', { kind: 'ready' });
 }());
