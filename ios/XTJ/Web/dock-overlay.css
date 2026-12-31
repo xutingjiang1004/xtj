@@ -11,7 +11,8 @@ html.xtj-dock-overlay body {
   pointer-events: none;
 }
 
-html.xtj-dock-overlay #dockBar {
+html.xtj-dock-overlay #dockBar,
+html.xtj-dock-overlay #dockBarLens {
   display: block !important;
   position: fixed !important;
   pointer-events: none !important;
@@ -28,12 +29,31 @@ html.xtj-dock-overlay #dockBar {
   height: auto !important;
   margin: 0 !important;
   padding: 0 !important;
-  transform: none !important;
   gap: 0 !important;
+}
+
+html.xtj-dock-overlay #dockBar {
+  transform: none !important;
+}
+
+html.xtj-dock-overlay #dockBar {
   z-index: 2;
 }
 
-html.xtj-dock-overlay #dockBar .dock-tab {
+html.xtj-dock-overlay #dockLensClip {
+  position: fixed !important;
+  inset: 0 !important;
+  pointer-events: none !important;
+  z-index: 3;
+  overflow: hidden;
+}
+
+html.xtj-dock-overlay #dockBarLens {
+  z-index: 3;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab,
+html.xtj-dock-overlay #dockBarLens .dock-tab {
   display: flex !important;
   position: absolute !important;
   flex-direction: column !important;
@@ -42,8 +62,11 @@ html.xtj-dock-overlay #dockBar .dock-tab {
   gap: 1px !important;
   margin: 0 !important;
   padding: 0 !important;
-  transform: none !important;
   box-sizing: border-box !important;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab {
+  transform: none !important;
 }
 
 html.xtj-dock-overlay #dockIndicator,
@@ -53,7 +76,8 @@ html.xtj-dock-overlay .dock-liquid-shine {
   opacity: 0 !important;
 }
 
-html.xtj-dock-overlay #dockBar .dock-tab {
+html.xtj-dock-overlay #dockBar .dock-tab,
+html.xtj-dock-overlay #dockBarLens .dock-tab {
   pointer-events: none !important;
   min-width: 0;
   background: transparent !important;
@@ -61,54 +85,101 @@ html.xtj-dock-overlay #dockBar .dock-tab {
 
 html.xtj-dock-overlay.xtj-tab-shrunk #dockBar .dock-tab .dt-icon,
 html.xtj-dock-overlay.xtj-tab-shrunk #dockBar .dock-tab .dt-svg,
-html.xtj-dock-overlay.xtj-tab-shrunk #dockBar .dock-tab .dt-label {
+html.xtj-dock-overlay.xtj-tab-shrunk #dockBar .dock-tab .dt-label,
+html.xtj-dock-overlay.xtj-tab-shrunk #dockBarLens .dock-tab .dt-icon,
+html.xtj-dock-overlay.xtj-tab-shrunk #dockBarLens .dock-tab .dt-svg,
+html.xtj-dock-overlay.xtj-tab-shrunk #dockBarLens .dock-tab .dt-label {
   transform: scale(0.84) !important;
 }
 
 html.xtj-dock-overlay #dockBar .dock-tab .dt-icon,
 html.xtj-dock-overlay #dockBar .dock-tab .dt-label,
-html.xtj-dock-overlay #dockBar .dock-tab .dt-svg {
+html.xtj-dock-overlay #dockBar .dock-tab .dt-svg,
+html.xtj-dock-overlay #dockBarLens .dock-tab .dt-icon,
+html.xtj-dock-overlay #dockBarLens .dock-tab .dt-label,
+html.xtj-dock-overlay #dockBarLens .dock-tab .dt-svg {
   margin: 0 !important;
   transform: none !important;
 }
 
-html.xtj-dock-overlay #dockBar .dock-tab .dt-label {
+html.xtj-dock-overlay #dockBar .dock-tab .dt-label,
+html.xtj-dock-overlay #dockBarLens .dock-tab .dt-label {
   font-size: 10px !important;
   line-height: 1.1 !important;
   text-align: center !important;
 }
 
-/* iOS 26/27 Liquid Glass tab bars tint the selected item with the system accent. */
+/* Resting and dragging: only the glass lens tints icons. The previously
+   selected tab stays unselected-colored once the capsule leaves it. */
+html.xtj-dock-overlay #dockBar .dock-tab,
 html.xtj-dock-overlay #dockBar .dock-tab.active,
+html.xtj-dock-overlay #dockBar .dock-tab .dt-icon,
+html.xtj-dock-overlay #dockBar .dock-tab .dt-label,
+html.xtj-dock-overlay #dockBar .dock-tab .dt-svg,
 html.xtj-dock-overlay #dockBar .dock-tab.active .dt-icon,
 html.xtj-dock-overlay #dockBar .dock-tab.active .dt-label,
 html.xtj-dock-overlay #dockBar .dock-tab.active .dt-svg {
-  color: #007aff !important;
+  color: var(--text-muted, #6b7280) !important;
 }
 
+html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab,
 html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab.active,
+html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab .dt-icon,
+html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab .dt-label,
+html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab .dt-svg,
 html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab.active .dt-icon,
 html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab.active .dt-label,
 html.xtj-dock-overlay[data-theme="dark"] #dockBar .dock-tab.active .dt-svg {
+  color: #9e9eb0 !important;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab.active .dt-icon,
+html.xtj-dock-overlay #dockBar .dock-tab.active .dt-label {
+  transform: none !important;
+}
+
+/* iOS 26/27 Liquid Glass: content under the selection lens is system blue
+   and slightly magnified, matching the native SelectedContentView. */
+html.xtj-dock-overlay #dockBarLens .dock-tab,
+html.xtj-dock-overlay #dockBarLens .dock-tab.active,
+html.xtj-dock-overlay #dockBarLens .dock-tab .dt-icon,
+html.xtj-dock-overlay #dockBarLens .dock-tab .dt-label,
+html.xtj-dock-overlay #dockBarLens .dock-tab .dt-svg {
+  color: #007aff !important;
+}
+
+html.xtj-dock-overlay[data-theme="dark"] #dockBarLens .dock-tab,
+html.xtj-dock-overlay[data-theme="dark"] #dockBarLens .dock-tab.active,
+html.xtj-dock-overlay[data-theme="dark"] #dockBarLens .dock-tab .dt-icon,
+html.xtj-dock-overlay[data-theme="dark"] #dockBarLens .dock-tab .dt-label,
+html.xtj-dock-overlay[data-theme="dark"] #dockBarLens .dock-tab .dt-svg {
   color: #0a84ff !important;
 }
 
-html.xtj-dock-overlay #dockBar .dock-tab.active .dt-svg,
-html.xtj-dock-overlay #dockBar .dock-tab.active .dt-svg * {
+html.xtj-dock-overlay #dockBarLens .dock-tab .dt-svg,
+html.xtj-dock-overlay #dockBarLens .dock-tab .dt-svg * {
   stroke: currentColor !important;
 }
 
-html.xtj-dock-overlay #dockBar .dock-tab.active[data-tab="ai"] .dt-svg circle {
+html.xtj-dock-overlay #dockBarLens .dock-tab[data-tab="ai"] .dt-svg circle {
   stroke: currentColor !important;
 }
 
-html.xtj-dock-overlay #dockBar .dock-tab[data-tab="ai"] .dt-label {
+html.xtj-dock-overlay #dockBarLens .anim-layer,
+html.xtj-dock-overlay #dockBarLens .nav-chat-badge {
+  display: none !important;
+  opacity: 0 !important;
+}
+
+html.xtj-dock-overlay #dockBar .dock-tab[data-tab="ai"] .dt-label,
+html.xtj-dock-overlay #dockBarLens .dock-tab[data-tab="ai"] .dt-label {
   height: 0 !important;
   overflow: hidden !important;
   opacity: 0 !important;
 }
 
-html.xtj-dock-overlay #dockBar .dock-tab[data-tab="ai"] .dt-icon {
+html.xtj-dock-overlay #dockBar .dock-tab[data-tab="ai"] .dt-icon,
+html.xtj-dock-overlay #dockBarLens .dock-tab[data-tab="ai"] .dt-icon {
   transform: none !important;
 }
 

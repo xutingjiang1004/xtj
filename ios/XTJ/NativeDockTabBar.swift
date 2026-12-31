@@ -137,6 +137,8 @@ final class TabBarPassThroughView: UIView {
 final class NativeTabContainerController: UIViewController {
     weak var coordinator: NativeDockTabBar.Coordinator?
     private let tabs = NativeTabHostController()
+    private var lensLink: CADisplayLink?
+    private var lastLensFrame = CGRect.null
 
     override func loadView() {
         view = TabBarPassThroughView()
@@ -165,6 +167,79 @@ final class NativeTabContainerController: UIViewController {
         tap.cancelsTouchesInView = true
         tap.delegate = self
         view.addGestureRecognizer(tap)
+        startLensTracking()
+    }
+
+    deinit {
+        lensLink?.invalidate()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        startLensTracking()
+        syncLensTint()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        lensLink?.invalidate()
+        lensLink = nil
+    }
+
+    private func startLensTracking() {
+        guard lensLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(syncLensTint))
+        link.add(to: .main, forMode: .common)
+        lensLink = link
+    }
+
+    @objc private func syncLensTint() {
+        guard let model = coordinator?.model, let webView = model.dockOverlayWebView else { return }
+        let windowFrame = currentLensWindowFrame() ?? fallbackLensWindowFrame()
+        guard windowFrame.width > 8, windowFrame.height > 8 else { return }
+        let local = webView.convert(windowFrame, from: nil)
+        if abs(local.minX - lastLensFrame.minX) < 0.2,
+           abs(local.minY - lastLensFrame.minY) < 0.2,
+           abs(local.width - lastLensFrame.width) < 0.2,
+           abs(local.height - lastLensFrame.height) < 0.2 {
+            return
+        }
+        lastLensFrame = local
+        let lifted = windowFrame.width > 84 || windowFrame.height > 58
+        let script = String(
+            format: "window.xtjDockOverlayLens && window.xtjDockOverlayLens({left:%.2f,top:%.2f,width:%.2f,height:%.2f,lifted:%@})",
+            local.minX, local.minY, local.width, local.height, lifted ? "true" : "false"
+        )
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    private func currentLensWindowFrame() -> CGRect? {
+        guard let lens = findLiquidLens(in: tabs.tabBar) else { return nil }
+        let layer = lens.layer.presentation() ?? lens.layer
+        guard let windowLayer = lens.window?.layer else {
+            return lens.convert(lens.bounds, to: nil)
+        }
+        let frame = layer.convert(layer.bounds, to: windowLayer)
+        guard frame.width > 8, frame.height > 8 else { return nil }
+        return frame
+    }
+
+    private func fallbackLensWindowFrame() -> CGRect {
+        let slots = tabs.tabSlotFrames(in: view)
+        let index = tabs.selectedIndex
+        if slots.indices.contains(index) {
+            return view.convert(slots[index], to: nil)
+        }
+        return .zero
+    }
+
+    private func findLiquidLens(in node: UIView) -> UIView? {
+        let name = String(describing: type(of: node))
+        if name.contains("LiquidLens") { return node }
+        for subview in node.subviews {
+            if let found = findLiquidLens(in: subview) { return found }
+        }
+        return nil
     }
 
     @objc private func handleTabTap(_ tap: UITapGestureRecognizer) {

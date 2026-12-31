@@ -79,7 +79,12 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.match(read('ios/XTJ/AppConfig.swift'), /dockOverlayHTML/);
   assert.match(read('ios/XTJ/Web/ios-app.css'), /chat-msg[\s\S]*-webkit-touch-callout:\s*none/);
   assert.match(read('ios/XTJ/Web/dock-overlay.css'), /#007aff/);
-  assert.match(read('ios/XTJ/Web/dock-overlay.css'), /\.dock-tab\.active/);
+  assert.match(read('ios/XTJ/Web/dock-overlay.css'), /#dockBarLens/);
+  assert.match(read('ios/XTJ/Web/dock-overlay.css'), /#dockLensClip/);
+  assert.match(read('ios/XTJ/Web/dock-overlay.js'), /xtjDockOverlayLens/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /LiquidLens/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /xtjDockOverlayLens/);
+  assert.match(read('ios/XTJ/ContentView.swift'), /DockIconOverlay\(model: model\)/);
   assert.match(read('ios/XTJ/Web/ios-app.css'), /--xtj-ios-composer-reserve/);
   assert.match(read('ios/XTJ/Web/ios-app.js'), /xtjNativeComposerReserve/);
   assert.match(read('ios/XTJ/SiteWebView.swift'), /xtjNativeComposerReserve/);
