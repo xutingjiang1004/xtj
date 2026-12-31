@@ -165,7 +165,6 @@ html.xtj-dock-overlay #dockBarLens .dock-tab[data-tab="ai"] .dt-svg circle {
   stroke: currentColor !important;
 }
 
-html.xtj-dock-overlay #dockBarLens .anim-layer,
 html.xtj-dock-overlay #dockBarLens .nav-chat-badge {
   display: none !important;
   opacity: 0 !important;

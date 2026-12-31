@@ -84,7 +84,14 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.match(read('ios/XTJ/Web/dock-overlay.js'), /xtjDockOverlayLens/);
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /LiquidLens/);
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /xtjDockOverlayLens/);
-  assert.match(read('ios/XTJ/ContentView.swift'), /DockIconOverlay\(model: model\)/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /attachDockOverlay/);
+  assert.match(read('ios/XTJ/ContentView.swift'), /NativeComposerGlass\(model: model\)/);
+  assert.match(read('ios/XTJ/Web/ios-app.css'), /dockChatImgBtn/);
+  assert.match(read('ios/XTJ/Web/ios-app.css'), /#dockChatDetailView \.chat-input-area \*/);
+  assert.match(read('ios/XTJ/Web/ios-app.css'), /xtj-composer-glass #panelChat[\s\S]*backdrop-filter:\s*none/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /panelChat[\s\S]*classList\.contains\('active'\)/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /xtjComposerGlass/);
+  assert.match(read('ios/XTJ/Web/ios-app.js'), /dockChatDetailView/);
   assert.match(read('ios/XTJ/Web/ios-app.css'), /--xtj-ios-composer-reserve/);
   assert.match(read('ios/XTJ/Web/ios-app.js'), /xtjNativeComposerReserve/);
   assert.match(read('ios/XTJ/SiteWebView.swift'), /xtjNativeComposerReserve/);

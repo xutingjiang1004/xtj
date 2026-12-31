@@ -66,3 +66,150 @@ html.xtj-ios-app .chat-msg * {
   user-select: none;
   -webkit-touch-callout: none;
 }
+
+/* iOS 26 iMessage composer: separate glass + circle and glass input capsule.
+   Native UIGlassEffect sits behind these transparent holes. Chat list is unchanged. */
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar,
+html.xtj-ios-app[data-theme="dark"] body #panelAiChat #aiChatRoot > .ai-chat-input-bar {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill,
+html.xtj-ios-app[data-theme="dark"] body #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-composer-pill,
+html.xtj-ios-app body #panelAiChat #aiChatInputBar .ai-dm-composer-pill[data-glass-ready="1"] {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+  gap: 8px !important;
+  padding: 0 !important;
+  align-items: center !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiChatInputBar .ai-dm-composer-pill > .xtj-lg-surface-canvas,
+html.xtj-ios-app body #panelChat #dockChatDetailView .xtj-lg-surface-canvas {
+  display: none !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-plus-wrap {
+  flex: 0 0 36px !important;
+  width: 36px !important;
+  height: 36px !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar #aiPlusBtn.ai-plus-btn,
+html.xtj-ios-app[data-theme="dark"] body #panelAiChat #aiChatRoot > .ai-chat-input-bar #aiPlusBtn.ai-plus-btn {
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-chat-input-field,
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar .ai-dm-act-slot {
+  min-height: 36px;
+  background: transparent !important;
+}
+
+html.xtj-ios-app body #panelChat #dockChatDetailView .chat-input-area,
+html.xtj-ios-app[data-theme="dark"] body #panelChat #dockChatDetailView .chat-input-area {
+  background: transparent !important;
+  border-top-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html.xtj-ios-app body #panelChat #dockChatDetailView .chat-input-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+html.xtj-ios-app body #panelChat #dockChatDetailView #dockChatImgBtn {
+  order: -1;
+  flex: 0 0 36px !important;
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+html.xtj-ios-app body #panelChat #dockChatContainer #dockChatDetailView .chat-input-wrap,
+html.xtj-ios-app[data-theme="dark"] body #panelChat #dockChatContainer #dockChatDetailView .chat-input-wrap {
+  flex: 1 1 auto !important;
+  min-height: 36px !important;
+  height: 36px !important;
+  border: 0 !important;
+  border-radius: 18px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Global button glass blurs the native UIGlassEffect sitting behind the transparent WebView. */
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar,
+html.xtj-ios-app body #panelAiChat #aiChatRoot > .ai-chat-input-bar *,
+html.xtj-ios-app body #panelChat #dockChatDetailView .chat-input-area,
+html.xtj-ios-app body #panelChat #dockChatDetailView .chat-input-area * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Punch a transparent hole so native UIGlassEffect behind the WebView can show,
+   while message lists and headers stay opaque. */
+html.xtj-ios-app.xtj-composer-glass,
+html.xtj-ios-app.xtj-composer-glass body,
+html.xtj-ios-app.xtj-composer-glass #panelAiChat,
+html.xtj-ios-app.xtj-composer-glass #panelAiChat #aiChatRoot,
+html.xtj-ios-app.xtj-composer-glass #panelChat,
+html.xtj-ios-app.xtj-composer-glass #panelChat .dock-chat-container,
+html.xtj-ios-app.xtj-composer-glass #dockChatDetailView {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+/* .dock-panel uses backdrop-filter: blur(8px), which smears native glass behind the transparent hole. */
+html.xtj-ios-app.xtj-composer-glass #panelChat,
+html.xtj-ios-app.xtj-composer-glass #panelAiChat {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.xtj-ios-app.xtj-composer-glass #panelAiChat #aiChatRoot > .ai-chat-messages {
+  grid-row: 2 !important;
+  background: #ffffff !important;
+}
+
+html.xtj-ios-app.xtj-composer-glass[data-theme="dark"] #panelAiChat #aiChatRoot > .ai-chat-messages {
+  background: #0f1312 !important;
+}
+
+html.xtj-ios-app.xtj-composer-glass #dockChatMessages {
+  background: #ffffff !important;
+}
+
+html.xtj-ios-app.xtj-composer-glass[data-theme="dark"] #dockChatMessages {
+  background: #0f1312 !important;
+}
+
+html.xtj-ios-app.xtj-composer-glass #dockChatDetailView {
+  background: linear-gradient(#ffffff, #ffffff) top / 100% calc(100% - 72px) no-repeat !important;
+}
+
+html.xtj-ios-app.xtj-composer-glass[data-theme="dark"] #dockChatDetailView {
+  background: linear-gradient(#0f1312, #0f1312) top / 100% calc(100% - 72px) no-repeat !important;
+}
+
+html.xtj-ios-app.xtj-composer-glass #panelAiChat #aiChatRoot > .ai-chat-header,
+html.xtj-ios-app.xtj-composer-glass #dockChatDetailView .chat-header {
+  background: #ffffff !important;
+}
+
+html.xtj-ios-app.xtj-composer-glass[data-theme="dark"] #panelAiChat #aiChatRoot > .ai-chat-header,
+html.xtj-ios-app.xtj-composer-glass[data-theme="dark"] #dockChatDetailView .chat-header {
+  background: #0f1312 !important;
+}

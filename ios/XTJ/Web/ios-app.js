@@ -845,10 +845,78 @@
       });
     }
     bindTabScroll();
+    bindComposerGlass();
     document.addEventListener('xtj:visual-viewport-change', publishDockState);
     document.addEventListener('focusin', publishDockState);
     document.addEventListener('focusout', function () { setTimeout(publishDockState, 80); });
     publishDockState();
+  }
+
+  function rectPayload(el) {
+    if (!el) return null;
+    var style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return null;
+    var rect = el.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) return null;
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  }
+
+  function visibleComposer() {
+    var aiRoot = document.getElementById('aiChatRoot');
+    var aiPanel = document.getElementById('panelAiChat');
+    var aiPlus = document.getElementById('aiPlusBtn');
+    var aiField = document.querySelector('#panelAiChat .ai-chat-input-field') || document.getElementById('aiChatMsgInput');
+    var aiSlot = document.querySelector('#panelAiChat .ai-dm-act-slot');
+    if (aiPanel && aiRoot && aiPlus && aiField && aiPanel.classList.contains('active') && !aiPanel.classList.contains('hidden')) {
+      return { plus: aiPlus, field: aiField, fieldExtra: aiSlot };
+    }
+    var chatPanel = document.getElementById('panelChat');
+    var chatDetail = document.getElementById('dockChatDetailView');
+    var chatPlus = document.getElementById('dockChatImgBtn');
+    if (chatPlus && !chatPlus.__xtjPlusIcon) {
+      chatPlus.__xtjPlusIcon = true;
+      chatPlus.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+      chatPlus.setAttribute('aria-label', '添加');
+    }
+    var chatField = document.querySelector('#dockChatDetailView .chat-input-wrap') || document.getElementById('dockChatInput');
+    if (chatPanel && chatPanel.classList.contains('active') && chatDetail && chatPlus && chatField && !chatDetail.classList.contains('hidden')) {
+      return { plus: chatPlus, field: chatField };
+    }
+    return null;
+  }
+
+  function publishComposerGlass() {
+    var composer = visibleComposer();
+    var plus = composer ? rectPayload(composer.plus) : null;
+    var field = composer ? rectPayload(composer.field) : null;
+    if (field && composer && composer.fieldExtra) {
+      var extra = rectPayload(composer.fieldExtra);
+      if (extra) {
+        var left = Math.min(field.left, extra.left);
+        var top = Math.min(field.top, extra.top);
+        var right = Math.max(field.left + field.width, extra.left + extra.width);
+        var bottom = Math.max(field.top + field.height, extra.top + extra.height);
+        field = { left: left, top: top, width: right - left, height: bottom - top };
+      }
+    }
+    var visible = !!(plus && field);
+    root.classList.toggle('xtj-composer-glass', visible);
+    post('xtjComposerGlass', {
+      visible: visible,
+      plus: plus || {},
+      field: field || {}
+    });
+  }
+
+  function bindComposerGlass() {
+    var tick = function () { publishComposerGlass(); };
+    window.addEventListener('resize', tick);
+    window.addEventListener('scroll', tick, true);
+    document.addEventListener('xtj:visual-viewport-change', tick);
+    document.addEventListener('focusin', tick);
+    document.addEventListener('focusout', function () { setTimeout(tick, 80); });
+    setInterval(tick, 120);
+    tick();
   }
 
   function boot() {
