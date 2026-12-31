@@ -30,6 +30,7 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     var dockOverlayHost: DockOverlayHitView?
     var dockOverlayStage: UIView?
     var dockOverlayLifted = false
+    var dockOverlayDragging = false
     var dockOverlayCoordinator: DockIconOverlay.Coordinator?
     @Published var composerGlass = ComposerGlassState()
 
@@ -245,7 +246,8 @@ final class SiteWebViewModel: NSObject, ObservableObject {
     }
 
     func attachDockOverlay(under tabBar: UITabBar, lifted: Bool = false) {
-        dockOverlayLifted = lifted
+        let parkUnderLens = lifted && dockOverlayDragging
+        dockOverlayLifted = parkUnderLens
         ensureDockOverlay()
         guard let overlay = dockOverlayHost else { return }
         tabBar.clipsToBounds = false
@@ -257,15 +259,15 @@ final class SiteWebViewModel: NSObject, ObservableObject {
             }
         }
         let lens = platter.subviews.first { String(describing: type(of: $0)).contains("LiquidLens") }
-        if overlay.superview !== platter {
-            overlay.removeFromSuperview()
-            platter.addSubview(overlay)
-        }
-        if lifted, let lens {
+        // Tap switching lifts the system lens, but the icon overlay must stay on
+        // the stable stage. Reparenting it into the platter changes the web view
+        // coordinate space mid-animation and makes the tab icons fly. Dragging
+        // still parks the overlay under the lens so the glass can refract it.
+        if parkUnderLens, let lens {
             if overlay.superview !== platter {
                 overlay.removeFromSuperview()
                 platter.insertSubview(overlay, belowSubview: lens)
-            } else {
+            } else if platter.subviews.last !== lens {
                 platter.insertSubview(overlay, belowSubview: lens)
             }
             overlay.frame = CGRect(
@@ -283,6 +285,8 @@ final class SiteWebViewModel: NSObject, ObservableObject {
         }
         overlay.isHidden = false
         overlay.alpha = 1
+        overlay.superview?.layoutIfNeeded()
+        overlay.layoutIfNeeded()
         refreshDockOverlay()
     }
 

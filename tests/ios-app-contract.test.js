@@ -85,6 +85,9 @@ test('native iOS shell loads the live site and marks the WebView', () => {
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /LiquidLens/);
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /xtjDockOverlayLens/);
   assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /attachDockOverlay/);
+  assert.match(read('ios/XTJ/NativeDockTabBar.swift'), /dockOverlayDragging/);
+  assert.match(read('ios/XTJ/SiteWebView.swift'), /dockOverlayDragging/);
+  assert.match(read('ios/XTJ/Web/dock-overlay.css'), /translate\(-50%, -50%\)/);
   assert.match(read('ios/XTJ/ContentView.swift'), /NativeComposerGlass\(model: model\)/);
   assert.match(read('ios/XTJ/Web/ios-app.css'), /dockChatImgBtn/);
   assert.match(read('ios/XTJ/Web/ios-app.css'), /#dockChatDetailView \.chat-input-area \*/);

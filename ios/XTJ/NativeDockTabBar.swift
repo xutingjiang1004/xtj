@@ -205,6 +205,10 @@ final class NativeTabContainerController: UIViewController {
         guard let model = coordinator?.model, let webView = model.dockOverlayWebView else { return }
         let windowFrame = currentLensWindowFrame() ?? fallbackLensWindowFrame()
         guard windowFrame.width > 8, windowFrame.height > 8 else { return }
+        if model.dockOverlayLifted != model.dockOverlayDragging {
+            model.attachDockOverlay(under: tabs.tabBar, lifted: model.dockOverlayDragging)
+            lastLensFrame = .null
+        }
         let local = webView.convert(windowFrame, from: nil)
         if abs(local.minX - lastLensFrame.minX) < 0.2,
            abs(local.minY - lastLensFrame.minY) < 0.2,
@@ -214,7 +218,6 @@ final class NativeTabContainerController: UIViewController {
         }
         lastLensFrame = local
         let lifted = windowFrame.width > 84 || windowFrame.height > 58
-        model.attachDockOverlay(under: tabs.tabBar, lifted: lifted)
         let script = String(
             format: "window.xtjDockOverlayLens && window.xtjDockOverlayLens({left:%.2f,top:%.2f,width:%.2f,height:%.2f,lifted:%@})",
             local.minX, local.minY, local.width, local.height, lifted ? "true" : "false"
@@ -263,11 +266,17 @@ final class NativeTabContainerController: UIViewController {
             if coordinator?.model.tabBarMinimized == true {
                 coordinator?.model.expandTabBarFromTap()
             }
+            coordinator?.model.dockOverlayDragging = true
+            lastLensFrame = .null
+            coordinator?.model.attachDockOverlay(under: tabs.tabBar, lifted: true)
             selectDraggedTab(at: point, haptic: false)
         case .changed:
             selectDraggedTab(at: point, haptic: true)
         case .ended, .cancelled:
             selectDraggedTab(at: point, haptic: false)
+            coordinator?.model.dockOverlayDragging = false
+            lastLensFrame = .null
+            coordinator?.model.attachDockOverlay(under: tabs.tabBar, lifted: false)
         default:
             break
         }

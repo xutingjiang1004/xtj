@@ -90,6 +90,17 @@
     });
     clip.appendChild(clone);
     document.body.appendChild(clip);
+    var box = (root.getAttribute('data-xtj-slot-box') || '');
+    if (box) {
+      source.querySelectorAll('.dock-tab').forEach(function (tab) {
+        var copy = clone.querySelector('.dock-tab[data-tab="' + tab.getAttribute('data-tab') + '"]');
+        if (!copy) return;
+        copy.style.left = tab.style.left;
+        copy.style.top = tab.style.top;
+        copy.style.width = tab.style.width;
+        copy.style.height = tab.style.height;
+      });
+    }
   }
 
   function applyLens(lens) {
